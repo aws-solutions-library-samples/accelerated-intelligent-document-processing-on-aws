@@ -150,6 +150,21 @@ def test_unnamed_queue_gets_the_stack_prefixed_name_and_keeps_it(vendored):
     assert adoption(tr, "MyDLQ") == [("aws_sqs_queue.my_dlq", "{queue_url}")]
 
 
+def test_an_unset_message_size_is_created_at_the_service_default(vendored):
+    """The provider sends 256 KiB for an unset max_message_size, where SQS gives a
+    CloudFormation queue its own default of 1 MiB (measured): parity reported 18
+    queues 256 KiB smaller under Terraform. The module writes SQS's default, and
+    keeps ignoring later changes so an adopted queue keeps its size, as a
+    CloudFormation queue does."""
+    from idp_tf.aws_mappers_messaging import SQS_SERVICE_DEFAULT_MAX_MESSAGE_SIZE
+
+    assert SQS_SERVICE_DEFAULT_MAX_MESSAGE_SIZE == 1048576
+    tr = translate({"MyDLQ": {"Type": "AWS::SQS::Queue", "Properties": {}}}, vendored)
+    q = norm(block(tr.render()["main.tf"], 'resource "aws_sqs_queue" "my_dlq"'))
+    assert "max_message_size = 1048576" in q
+    assert "ignore_changes = [name, max_message_size]" in q
+
+
 def test_queue_with_a_message_size_manages_it(vendored):
     out = norm(
         main_tf(
@@ -781,7 +796,7 @@ def test_managed_policy_keeps_the_name_the_awscc_path_generated(vendored):
     assert 'description = "Allows pulls"' in p
     assert "policy = jsonencode(" in p
     assert '"Action" = [\n "ecr:BatchGetImage",' in p or '"ecr:BatchGetImage"' in p
-    assert "ignore_changes = [name]" in p
+    assert "ignore_changes = [name, description]" in p
     assert (
         ref(tr, "LambdaECRAccessPolicy")
         == "aws_iam_policy.lambda_ecr_access_policy.arn"

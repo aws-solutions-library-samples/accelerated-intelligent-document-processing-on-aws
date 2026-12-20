@@ -173,6 +173,11 @@ client.manifest.validate(...)
 # Terraform-only operations (genai-idp-terraform migration)
 client.terraform.migrate_from_genai_idp_terraform.plan(...)
 
+# In-place upgrade pre-flight and recovery
+client.upgrade.check(...)
+client.upgrade.shimmed_functions(...)
+client.upgrade.restore_shims(...)
+
 # Fit check (sample documents against the stack)
 client.fit_check.run(...)
 
@@ -194,6 +199,7 @@ client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
 client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
+client.publish.push_images(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
@@ -1524,6 +1530,7 @@ Deploy or update an IDP CloudFormation stack.
 - `wait` (bool, optional): Wait for operation to complete (default: True)
 - `no_rollback` (bool, optional): Disable rollback on failure (default: False)
 - `role_arn` (str, optional): CloudFormation service role ARN
+- `ecr_repository` (str, optional): An ECR repository you own, in the stack's Region, holding the release's images; sets `ExternalImageRepositoryUri` (see `idp-cli deploy --ecr-repository`). `stack.validate_ecr_repository(uri)` applies the same check on its own and raises `ValueError` naming the problem; an empty string switches back to the stack's own repository
 
 **Returns:** `StackDeploymentResult` with `success`, `operation`, `status`, `stack_name`, `stack_id`, `outputs`, and `error`
 
@@ -1541,6 +1548,25 @@ if result.success:
     print(f"Stack deployed: {result.stack_name}")
     print(f"Outputs: {result.outputs}")
 ```
+
+### upgrade.check()
+
+The pre-flight for an in-place upgrade: what the update will do to the previous release's functions, and every reason it would be refused. `client.stack.deploy` does not call it; `idp-cli deploy` does before it updates an existing stack.
+
+**Parameters:**
+- `stack_name` (str, optional): the deployed stack (uses the client default if not provided)
+- `template_path` (str, optional) or `template_url` (str, optional): the template the update will deploy, a local file or an S3 or HTTPS URL. Without one only the stack-side checks run
+
+**Returns:** an `UpgradePlan` (`idp_sdk._core.upgrade`) with `ok` (False when the update would be refused), `is_upgrade` (the update replaces previous-release zip functions), `refusals`, `notes`, `to_shim` (the previous-release functions `UpgradeNeutraliser` will shim), `shimmed` (functions that carry the shim now), `importers`, `deployed_version`, `target_version`, and `lines()`, the printable report.
+
+```python
+plan = client.upgrade.check(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok:
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url)
+```
+
+`upgrade.shimmed_functions(stack_name)` lists the functions of the stack's tree that carry the upgrade shim now, and `upgrade.restore_shims(stack_name)` removes it from each (the handler encoded in the shimmed one, and the layer list without the shim layer; the code is never touched), refusing while the stack is being updated. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
 
 ### stack.delete()
 
@@ -1757,7 +1783,7 @@ Accessed via `client.publish.*`.
 
 ### publish.build()
 
-Build and publish IDP CloudFormation artifacts (SAM templates, Lambda functions, Lambda layers, UI, container images) to S3. Optionally also generates a **headless** (no-UI) template variant.
+Build and publish IDP CloudFormation artifacts (every Lambda function's container image, SAM templates with the image digests stamped in, the UI) to S3. Optionally also generates a **headless** (no-UI) template variant.
 
 This is the programmatic equivalent of `idp-cli publish` — see [Headless Deployment](./headless-deployment.md) and [IDP CLI — publish](./idp-cli.md#publish) for end-to-end examples.
 
@@ -1774,6 +1800,11 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
 - `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
+- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. Every image the publish builds is pushed there (the copy [`publish.push_images()`](#publishpush_images) makes) right after the build and before any template is uploaded, and only `images.json` and the image manifests are uploaded to the artifacts bucket instead of the whole image layout, so a stack from this publish must be deployed with `ecr_repository` set to the same repository (see `stack.deploy`). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
+- `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is exported to every tool the publish runs, the container image build included. Default: `None` (the variable, else the tool's own default).
+- `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
+- `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
+- `remote_arm64_builder` (str, optional): `"auto"`, `"always"` or `"never"`: where an image whose build steps run arm64 code is built. `auto` builds it locally on an arm64 host, locally under QEMU when its `image.json` declares it `qemuSafe`, and otherwise in an AWS CodeBuild arm64 build in the publishing account; `always` uses CodeBuild on any host; `never` fails the publish where CodeBuild would be needed. Another value raises `IDPValidationError`. Default: `None` (`IDP_REMOTE_ARM64_BUILDER`, else `auto`). See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -1786,10 +1817,13 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `version` (str, optional): Version string from the project's `VERSION` file
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
-- `error` (str, optional): Error message if the build failed
+- `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
+- `image_layout` (`ImageLayoutResult`, optional): What the publish uploaded under `<prefix>/<version>/images/`: `manifest_key` and `manifest_sha256` (the published `images.json`, which the stack's `ImageBootstrap` names), `images`, `blobs_total`, `blobs_uploaded`, `bytes_total`, `bytes_uploaded`, `manifest_uploaded` (whether `images.json` changed), and `manifests_only` (true with `ecr_repository`). A second publish of the same checkout reports `blobs_uploaded` 0 and `manifest_uploaded` false. `None` when the publish built no image
+- `extensions_left_out` (list of str): Bundled extensions not published, because an image of theirs was left out with `IDP_SKIP_DOCKERFILE_IMAGES=1`; they are not in the catalog and their templates were not uploaded
+- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs before any template is uploaded, so no template of that publish was published
 
 **Raises:**
-- `IDPConfigurationError`: If the source directory is invalid or region cannot be determined
+- `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region, or has nothing to push
 - `IDPStackError`: If the build pipeline fails
 
 ```python
@@ -1924,6 +1958,38 @@ client.publish.print_deployment_urls(
     headless_template_url=result.headless_template_url,
     stack_name="MyStack",
 )
+```
+
+### publish.push_images()
+
+Push every image of a local OCI image layout to an ECR repository. `build(ecr_repository=...)` makes the same copy from inside the publish; this method repeats it on its own, for instance after a failed push. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
+
+The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`), each manifest is stored verbatim with `PutImage`, and no container engine is involved, so every image keeps its digest. Each blob is hashed while it streams and the upload is abandoned before it completes if the bytes do not match the digest. Blobs the repository already has are skipped, and an image already present with its tag is not put again, so a second push of the same layout uploads nothing. Each image is tagged `sha256-<hex of its digest>`, a tag that never moves, which suits a repository with `IMMUTABLE` tags. Nothing is deleted from the repository.
+
+**Parameters:**
+- `ecr_repository` (str, required): `<account>.dkr.ecr.<region>.amazonaws.com/<name>`, in `region`. A URI with a tag or digest is refused.
+- `layout_dir` (str, optional): The layout directory, holding `oci-layout`, `blobs/sha256/` and `images.json`. Default: the publisher's store, `<source_dir>/.aws-sam/images/oci`.
+- `source_dir` (str, optional): The project root, used only to find the default layout. Default: `"."`.
+- `region` (str, optional): AWS region. Falls back to the client's region.
+- `workers` (int, optional): Concurrent blob uploads. Default: 16, the point past which a measured copy got no faster.
+
+`images.json` is `{"schemaVersion": 1, "images": [...]}`, one record per image with a unique `key` and the manifest `digest` (`sha256:<64 hex>`). `mediaType` (which must agree with the manifest's own) and `stacks` (a list of strings) are checked when present, any other field is ignored, and the blob list is always read from the manifest itself.
+
+**Returns:** `ImagePushResult` with `repository_uri`, `images` (image key to `<repository>@sha256:...`), `images_put`, `images_tagged` (present but missing their tag), `images_present`, `blobs_total`, `blobs_uploaded`, `bytes_uploaded`, `verified` (images `DescribeImages` found by digest after the push), `untagged` (digests still without their content tag, which an untagged-expiry lifecycle rule could remove; normally empty) and `seconds`.
+
+**Raises:**
+- `IDPConfigurationError`: The URI is invalid or in another Region, or the repository does not exist
+- `IDPValidationError`: The layout is missing or malformed, or a digest does not match its bytes
+- `IDPProcessingError`: An AWS call failed. The message names the call and the repository, and says when the cause is a KMS key (disabled, or a key policy that does not let ECR use it) or a missing permission
+
+The caller needs `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`, `ecr:ListImages` and `ecr:DescribeImages` on the repository, and no KMS permission.
+
+```python
+result = client.publish.push_images(
+    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+    layout_dir=".aws-sam/images/oci",
+)
+print(result.verified, result.images["api-handler"])
 ```
 
 ### Deploying a Headless Stack Programmatically

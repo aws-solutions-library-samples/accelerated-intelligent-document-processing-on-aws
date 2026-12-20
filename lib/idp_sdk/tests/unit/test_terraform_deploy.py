@@ -1176,6 +1176,55 @@ class _Calls:
         return subprocess.CompletedProcess(cmd, 0, self.outputs.get(key, ""), "")
 
 
+class _StatefulCalls(_Calls):
+    """``_Calls`` holding a state that ``state rm`` and ``state push`` change, as
+    Terraform's do, and failing the step named by ``fail`` (``plan``, ``show`` or
+    ``apply``)."""
+
+    def __init__(self, outputs, state):
+        super().__init__(outputs)
+        self.state = json.loads(json.dumps(state))
+        self.fail = None
+
+    def addresses(self):
+        return sorted(
+            f"{r['module']}.{r['type']}.{r['name']}" for r in self.state["resources"]
+        )
+
+    def __call__(self, cmd, **kwargs):
+        args = cmd[1:]
+        if args[:2] == ["state", "pull"]:
+            self.cmds.append(args)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.state), "")
+        if args[:2] == ["state", "rm"]:
+            self.cmds.append(args)
+            gone = set(args[2:])
+            self.state["resources"] = [
+                r
+                for r in self.state["resources"]
+                if f"{r['module']}.{r['type']}.{r['name']}" not in gone
+            ]
+            self.state["serial"] += 1
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if args[:2] == ["state", "push"]:
+            self.cmds.append(args)
+            if self.fail == "push":
+                return subprocess.CompletedProcess(cmd, 1, "", "lock held")
+            pushed = json.loads(Path(args[2]).read_text())
+            if (
+                pushed["lineage"] != self.state["lineage"]
+                or pushed["serial"] <= self.state["serial"]
+            ):
+                return subprocess.CompletedProcess(cmd, 1, "", "serial too low")
+            self.state = pushed
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        step = {"plan": "plan", "show": "show", "apply": "apply"}.get(args[0])
+        if step and step == self.fail:
+            self.cmds.append(args)
+            return subprocess.CompletedProcess(cmd, 1, "Error: refused\n", "refused")
+        return super().__call__(cmd, **kwargs)
+
+
 class _LocalInit(_Calls):
     """``_Calls`` whose ``init`` writes the modules.json Terraform writes for
     ``source = "./.idp-module"``."""
@@ -1257,8 +1306,12 @@ class TestDeployOperation:
         )
         assert fetched[-1] == MODULE_URL
         assert calls.cmds == [
+            # The OpenTofu floor check, before init (TerraformRunner.check_version).
+            ["version"],
             ["init", "-input=false", "-upgrade"],
-            # Read for awscc resources to adopt (none: there is no state yet).
+            # The state before this deploy changes it (tf.StateBeforePlan), then
+            # the read for awscc resources to adopt (none: there is no state yet).
+            ["state", "pull"],
             ["state", "pull"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
             ["show", "-json", tf.PLAN_FILE],
@@ -1270,9 +1323,11 @@ class TestDeployOperation:
             in (tmp_path / "terraform.tfvars").read_text()
         )
 
-    def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes):
+    def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes, stateful=False):
         """Deploy a module whose manifest adopts one awscc queue, over a state
-        that holds it, with ``plan_changes`` as the plan's resource changes."""
+        that holds it, with ``plan_changes`` as the plan's resource changes. With
+        ``stateful`` the state is a ``_StatefulCalls`` one that ``state rm`` and
+        ``state push`` change."""
         manifest = dict(
             MANIFEST,
             formatVersion=4,
@@ -1310,12 +1365,16 @@ class TestDeployOperation:
                 }
             ],
         }
-        calls = _Calls(
-            {
-                "state pull": json.dumps(state),
-                SHOW_PLAN: json.dumps({"resource_changes": plan_changes}),
-            }
-        )
+        outputs = {
+            "state pull": json.dumps(state),
+            SHOW_PLAN: json.dumps({"resource_changes": plan_changes}),
+        }
+        if stateful:
+            state.update(serial=7, lineage="l")
+            (tmp_path / tf.LOCAL_STATE_FILE).write_text(json.dumps(state))
+            calls = _StatefulCalls(outputs, state)
+        else:
+            calls = _Calls(outputs)
         monkeypatch.setattr(tf.subprocess, "run", calls)
         client = IDPClient(stack_name="tfidp", region=REGION)
 
@@ -1346,9 +1405,15 @@ class TestDeployOperation:
 
         monkeypatch.setattr(tf.TerraformRunner, "state_rm", state_rm)
         deploy()
-        assert calls.cmds[1:4] == [
+        assert calls.cmds[2:8] == [
+            # The state before this deploy changes it (tf.StateBeforePlan), then
+            # the adoption's own read.
+            ["state", "pull"],
+            ["state", "pull"],
+            # The serial before and after this deploy's write (StateBeforePlan.track).
             ["state", "pull"],
             ["state", "rm", "module.idp.awscc_sqs_queue.queue"],
+            ["state", "pull"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
         ]
         assert "to = module.idp.aws_sqs_queue.queue" in written["text"]
@@ -1422,11 +1487,192 @@ class TestDeployOperation:
     def test_an_upgrade_whose_plan_does_not_adopt_exactly_applies_nothing(
         self, monkeypatch, tmp_path, no_cfn_stack, changes
     ):
-        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, changes)
+        calls, deploy = self._adopting_deploy(
+            monkeypatch, tmp_path, changes, stateful=True
+        )
         with pytest.raises(IDPStackError, match="does not adopt"):
             deploy()
         assert ["apply", "-input=false", tf.PLAN_FILE] not in calls.cmds
-        # Kept for the next deploy, which no longer finds the old address.
+        # Nothing was applied, so the state is put back as it was: the old address
+        # is in state again, where a delete destroys it, and the adoption file is
+        # gone, as it was before this deploy.
+        assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+
+    @pytest.mark.parametrize("failure", ["plan", "show"])
+    def test_an_adoption_whose_plan_fails_puts_the_state_back(
+        self, monkeypatch, tmp_path, no_cfn_stack, failure
+    ):
+        """A failed plan used to leave the adopted awscc resources out of state, so a
+        delete in between left them standing (a leaked Cognito domain then stopped
+        its user pool's deletion)."""
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(
+            monkeypatch, tmp_path, [imported], stateful=True
+        )
+        calls.fail = failure
+        with pytest.raises(IDPStackError):
+            deploy()
+        assert ["state", "rm", "module.idp.awscc_sqs_queue.queue"] in calls.cmds
+        assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+        # Pushed above the serial the state rm left, so Terraform accepts it.
+        assert calls.state["serial"] == 9
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+        # This deploy wrote main.tf for a module with no awscc provider, so the
+        # restored awscc resources get one, which a delete destroys them through.
+        leftover = (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).read_text()
+        assert 'provider "awscc" {' in leftover and '"us-west-2"' in leftover
+        # The next deploy adopts it again and applies.
+        calls.fail = None
+        deploy()
+        assert calls.cmds[-1][:1] == ["apply"]
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+
+    def test_an_earlier_deploys_adoption_file_is_put_back_as_it_was(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        earlier = adopt.render_adoption_file(
+            [
+                adopt.Adoption(
+                    old="module.idp.awscc_sqs_queue.gone",
+                    imports=[adopt.Import(to="module.idp.aws_sqs_queue.gone", id="g")],
+                )
+            ]
+        )
+        (tmp_path / adopt.ADOPTION_FILE).write_text(earlier)
+        calls.fail = "plan"
+        with pytest.raises(IDPStackError):
+            deploy()
+        assert (tmp_path / adopt.ADOPTION_FILE).read_text() == earlier
+        assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+
+    def test_a_restore_that_cannot_push_keeps_the_adoption_file_and_the_cause(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """The state goes back first: when its push fails, the adoption file still
+        names every import for the next deploy, and the plan's failure is what is
+        raised."""
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        real = calls.__class__.__call__
+
+        def plan_then_push_fails(self, cmd, **kwargs):
+            if cmd[1:2] == ["plan"]:
+                self.fail = "plan"
+                out = real(self, cmd, **kwargs)
+                self.fail = "push"
+                return out
+            return real(self, cmd, **kwargs)
+
+        monkeypatch.setattr(_StatefulCalls, "__call__", plan_then_push_fails)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
+        assert "Could not put the state back" in caplog.text
+
+    @staticmethod
+    def _another_writer_before_the_plan(monkeypatch):
+        """The plan fails, and just before it another writer (an operator sharing
+        the backend) adds a resource to the state."""
+        real = _StatefulCalls.__call__
+
+        def call(self, cmd, **kwargs):
+            if cmd[1:2] == ["plan"] and not getattr(self, "wrote", False):
+                self.wrote = True
+                self.state["resources"].append(
+                    {
+                        "module": "module.idp",
+                        "mode": "managed",
+                        "type": "aws_sqs_queue",
+                        "name": "theirs",
+                        "instances": [{"attributes": {}}],
+                    }
+                )
+                self.state["serial"] += 1
+                self.fail = "plan"
+            return real(self, cmd, **kwargs)
+
+        monkeypatch.setattr(_StatefulCalls, "__call__", call)
+
+    def test_a_restore_never_pushes_over_another_writers_change(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        self._another_writer_before_the_plan(monkeypatch)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert "module.idp.aws_sqs_queue.theirs" in calls.addresses()
+        assert not [c for c in calls.cmds if c[:2] == ["state", "push"]]
+        # The adoption file stays for the next deploy, and the log says why.
+        assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
+        assert "written by something other than this deploy" in caplog.text
+
+    def test_a_write_before_this_deploys_first_one_also_stops_the_restore(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """Another writer between the capture and this deploy's first write: the
+        state this deploy then changes is no longer the one it captured, so the
+        captured one is not pushed back over it."""
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        real = _StatefulCalls.__call__
+
+        def call(self, cmd, **kwargs):
+            if cmd[1:3] == ["state", "pull"]:
+                self.pulls = getattr(self, "pulls", 0) + 1
+                if self.pulls == 2:  # the adoption's read, after the capture
+                    self.state["resources"].append(
+                        {
+                            "module": "module.idp",
+                            "mode": "managed",
+                            "type": "aws_sqs_queue",
+                            "name": "theirs",
+                            "instances": [{"attributes": {}}],
+                        }
+                    )
+                    self.state["serial"] += 1
+            if cmd[1:2] == ["plan"]:
+                self.fail = "plan"
+            return real(self, cmd, **kwargs)
+
+        monkeypatch.setattr(_StatefulCalls, "__call__", call)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert "module.idp.aws_sqs_queue.theirs" in calls.addresses()
+        assert not [c for c in calls.cmds if c[:2] == ["state", "push"]]
+        assert "written by something other than this deploy" in caplog.text
+
+    def test_a_deploy_that_wrote_nothing_restores_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        # Nothing to adopt: the state holds no awscc resource.
+        calls.state["resources"][0]["type"] = "aws_sqs_queue"
+        self._another_writer_before_the_plan(monkeypatch)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert not [
+            c for c in calls.cmds if c[:2] in (["state", "push"], ["state", "rm"])
+        ]
+        assert "module.idp.aws_sqs_queue.theirs" in calls.addresses()
+
+    def test_a_failed_apply_keeps_the_state_terraform_wrote(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(
+            monkeypatch, tmp_path, [imported], stateful=True
+        )
+        calls.fail = "apply"
+        with pytest.raises(IDPStackError):
+            deploy()
+        assert not [c for c in calls.cmds if c[:2] == ["state", "push"]]
+        # The adoption file stays for the next deploy, as before.
         assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
 
     def test_a_pointer_checksum_mismatch_is_refused(
@@ -2013,6 +2259,102 @@ class TestStatefulResourceGuard:
             "aws_s3_bucket.b": "stateful",
         }
 
+    #: A renamed custom resource the module forgets, in a counted nested module.
+    FORGOTTEN = "module.patternstack.aws_lambda_invocation.test_set_bucket_auto_delete"
+
+    def test_a_forgotten_address_is_protected_whatever_its_type(self):
+        """An ``aws_lambda_invocation`` is in no stateful list, so without the
+        manifest's ``forgottenAddresses`` its delete (the old handler's Delete)
+        would pass the guard."""
+        new = {"forgottenAddresses": [self.FORGOTTEN]}
+        assert tf.protected_addresses({}, new) == {self.FORGOTTEN: "forgotten"}
+        # The installed module's forgotten addresses count too.
+        assert tf.protected_addresses(new, {}) == {self.FORGOTTEN: "forgotten"}
+        plan = {
+            "resource_changes": [
+                _change(
+                    "module.idp.module.patternstack[0].aws_lambda_invocation."
+                    "test_set_bucket_auto_delete",
+                    "delete",
+                ),
+                # Forgotten (a removed block with destroy = false): not a delete.
+                _change("module.idp.aws_lambda_invocation.other", "forget"),
+            ]
+        }
+        protected = tf.protected_addresses(
+            new, {"forgottenAddresses": ["aws_lambda_invocation.other"]}
+        )
+        assert tf.protected_deletions(plan, protected) == [
+            "module.idp.module.patternstack[0].aws_lambda_invocation."
+            "test_set_bucket_auto_delete"
+        ]
+
+    def test_a_forgotten_address_is_explained_in_the_refusal(self, tmp_path):
+        protected = tf.protected_addresses({"forgottenAddresses": [self.FORGOTTEN]})
+        blocked = [f"module.idp.{self.FORGOTTEN}"]
+        with pytest.raises(IDPStackError) as e:
+            tf.refuse_protected_deletions(blocked, tmp_path, protected)
+        text = str(e.value)
+        assert "runs the old release's Delete handler" in text
+        assert "lifecycle { destroy = false }" in text
+        assert "OpenTofu 1.10 or later" in text
+
+    def test_forgotten_wins_over_stateful_and_retained_wins_over_both(self):
+        address = "aws_lambda_invocation.kb"
+        assert tf.protected_addresses(
+            {"statefulAddresses": [address]}, {"forgottenAddresses": [address]}
+        ) == {address: "forgotten"}
+        assert tf.protected_addresses(
+            {"retainedAddresses": [address], "forgottenAddresses": [address]}
+        ) == {address: "retained"}
+
+
+class TestOpenTofuFloor:
+    """``init`` refuses OpenTofu before 1.10, which cannot parse the module's
+    ``removed { lifecycle { destroy = false } }`` blocks; ``required_version``
+    cannot, because Terraform 1.7 reads the same constraint."""
+
+    def _runner(self, monkeypatch, tmp_path, version_output):
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/" + b)
+        calls = _Calls({"version": version_output})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        return tf.TerraformRunner("tofu", tmp_path), calls
+
+    @pytest.mark.parametrize("version", ["1.7.10", "1.9.4", "1.8.0"])
+    def test_opentofu_before_1_10_is_refused_before_init(
+        self, monkeypatch, tmp_path, version
+    ):
+        runner, calls = self._runner(
+            monkeypatch, tmp_path, f"OpenTofu v{version}\non linux_amd64\n"
+        )
+        with pytest.raises(IDPConfigurationError) as e:
+            runner.init()
+        assert calls.cmds == [["version"]]  # init never ran
+        assert f"OpenTofu {version}" in str(e.value)
+        assert "OpenTofu 1.10.0 or later" in str(e.value)
+        assert "removed" in str(e.value)
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            "OpenTofu v1.10.0\non linux_amd64\n",
+            "OpenTofu v1.13.9\non linux_amd64\n",
+            # Terraform's floor is required_version's business, not this check's.
+            "Terraform v1.7.5\non linux_amd64\n",
+            # Output naming neither tool: init applies required_version.
+            "",
+        ],
+    )
+    def test_a_supported_or_unrecognised_binary_reaches_init(
+        self, monkeypatch, tmp_path, output
+    ):
+        runner, calls = self._runner(monkeypatch, tmp_path, output)
+        runner.init()
+        assert calls.cmds == [["version"], ["init", "-input=false"]]
+
+    def test_the_floor_is_the_one_the_message_names(self):
+        assert tf.OPENTOFU_MIN_VERSION == (1, 10, 0)
+
 
 class TestPreviousReleaseManifest:
     """Publishing passes the previous release's manifest to the translator, so
@@ -2152,7 +2494,8 @@ class TestInitUpgrade:
             module_url=module_url,
             terraform_dir=str(tmp_path),
         )
-        return calls.cmds[0]
+        assert calls.cmds[0] == ["version"]  # the OpenTofu floor check
+        return calls.cmds[1]
 
     UPGRADE = ["init", "-input=false", "-upgrade"]
     PLAIN = ["init", "-input=false"]
@@ -2581,6 +2924,7 @@ class TestDeleteOperation:
         client = IDPClient(stack_name="tfidp", region=REGION)
         result = client.stack.delete_terraform(terraform_dir=str(tmp_path))
         assert calls.cmds == [
+            ["version"],
             ["init", "-input=false"],
             ["show", "-json"],
             ["state", "list"],
@@ -2594,10 +2938,108 @@ class TestDeleteOperation:
             ["destroy", "-auto-approve", "-input=false"],
         ]
         # Emptied after reading the state and before `state rm`.
-        assert emptied == [(3, ["tfidp-input", "tfidp-output"])]
+        assert emptied == [(4, ["tfidp-input", "tfidp-output"])]
         assert result.success
         assert [r["physical_id"] for r in result.retained_resources["s3_buckets"]] == [
             "tfidp-logging"
+        ]
+
+    def test_a_retained_resource_still_under_its_awscc_address_is_kept(
+        self, monkeypatch, tmp_path
+    ):
+        """After an upgrade whose plan failed, the state is the earlier release's
+        and holds the retained key under its awscc address, while the installed
+        module names only the adopted one. Matching the new address alone destroyed
+        the key the module retains; the old address is retained too."""
+        manifest = dict(
+            MANIFEST,
+            retainedAddresses=["aws_kms_key.customer_managed_encryption_key"],
+            adoptions=[
+                {
+                    "logicalId": "CustomerManagedEncryptionKey",
+                    "cfnType": "AWS::KMS::Key",
+                    "from": "awscc_kms_key.customer_managed_encryption_key",
+                    "to": [
+                        {
+                            "address": "aws_kms_key.customer_managed_encryption_key",
+                            "importId": "{key_id}",
+                        }
+                    ],
+                },
+                {
+                    "logicalId": "Queue",
+                    "cfnType": "AWS::SQS::Queue",
+                    "from": "awscc_sqs_queue.queue",
+                    "to": [{"address": "aws_sqs_queue.queue", "importId": "{q}"}],
+                },
+            ],
+        )
+        self._initialised(tmp_path)
+        mod = tmp_path / ".terraform" / "modules" / "idp"
+        (mod / tf.MANIFEST_NAME).write_text(json.dumps(manifest))
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        listed = [
+            "module.idp.awscc_kms_key.customer_managed_encryption_key",
+            "module.idp.awscc_sqs_queue.queue",
+        ]
+        calls = _Calls({"show -json": json.dumps({}), "state list": "\n".join(listed)})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+            terraform_dir=str(tmp_path)
+        )
+        assert [
+            "state",
+            "rm",
+            "module.idp.awscc_kms_key.customer_managed_encryption_key",
+        ] in calls.cmds
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+
+    def test_what_the_earlier_module_retained_is_kept_until_an_upgrade_applies(
+        self, monkeypatch, tmp_path
+    ):
+        """An upgrade that has not applied leaves the earlier module's record
+        (PREVIOUS_MANIFEST_FILE); a delete then keeps what that module retained,
+        under an address the new module no longer retains."""
+        self._initialised(tmp_path)
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text(
+            json.dumps(
+                {
+                    "version": "0.6.18",
+                    "retainedAddresses": ["aws_s3_bucket.old_name_bucket"],
+                    "statefulAddresses": [],
+                    "forgottenAddresses": [],
+                }
+            )
+        )
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        listed = ["module.idp.aws_s3_bucket.old_name_bucket", *STATE_LIST]
+        calls = _Calls({"show -json": json.dumps({}), "state list": "\n".join(listed)})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+            terraform_dir=str(tmp_path)
+        )
+        removed = next(c for c in calls.cmds if c[:2] == ["state", "rm"])
+        assert "module.idp.aws_s3_bucket.old_name_bucket" in removed
+        assert "module.idp.aws_s3_bucket.logging_bucket" in removed
+
+    def test_only_a_retained_resources_adopted_source_is_retained(self):
+        manifest = {
+            "adoptions": [
+                {"from": "awscc_kms_key.k", "to": [{"address": "aws_kms_key.k"}]},
+                {"from": "awscc_sqs_queue.q", "to": [{"address": "aws_sqs_queue.q"}]},
+                {
+                    "from": "module.m.awscc_x.y",
+                    "to": [{"address": "module.m.aws_x.y[0]"}],
+                },
+            ]
+        }
+        assert tf.retained_with_adopted_sources(
+            ["aws_kms_key.k", "module.m.aws_x.y"], manifest
+        ) == [
+            "aws_kms_key.k",
+            "awscc_kms_key.k",
+            "module.m.aws_x.y",
+            "module.m.awscc_x.y",
         ]
 
     def _deployed(self, monkeypatch, directory: Path) -> None:
@@ -3622,3 +4064,217 @@ class TestNoCloudFormationCallWithTheLabelOff:
     ):
         with pytest.raises(IDPConfigurationError, match="is a CloudFormation stack"):
             self._deploy(monkeypatch, tmp_path, stack={"Description": "IDP stack"})
+
+
+class TestRetriedUpgradeKeepsTheEarlierProtection:
+    """A deploy run again after its upgrade's plan was refused still refuses what
+    only the earlier module protected: the first attempt installs the new module
+    before it plans, so the module installed on the retry is already the new one.
+    Measured on an upgrade of a 0.6.17 deployment with EnableWorkflows=true, whose
+    retry planned the DMN engine's artifact bucket for deletion unrefused."""
+
+    BUCKET = "aws_s3_bucket.engine_artifact_bucket"
+
+    @staticmethod
+    def _manifest(version, stateful):
+        return {**MANIFEST, "version": version, "statefulAddresses": stateful}
+
+    def _deploy(self, monkeypatch, directory, data, plan=None, **kwargs):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        plan = plan or {"resource_changes": []}
+        monkeypatch.setattr(
+            tf.subprocess, "run", _LocalInit(directory, {SHOW_PLAN: json.dumps(plan)})
+        )
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+            **kwargs,
+        )
+
+    def test_the_retry_is_refused_too_until_an_apply_succeeds(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(
+            monkeypatch, tmp_path, _module_zip(self._manifest("0.6.17", [self.BUCKET]))
+        )
+        new = _module_zip(self._manifest("0.7.0", []))
+        plan = {"resource_changes": [_change(f"module.idp.{self.BUCKET}[0]", "delete")]}
+        for _attempt in range(2):
+            with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
+                self._deploy(monkeypatch, tmp_path, new, plan)
+        assert (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+        # A record of another shape is refused, never read as no protection.
+        good = (tmp_path / tf.PREVIOUS_MANIFEST_FILE).read_text()
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text('{"statefulAddresses": "x"}')
+        with pytest.raises(IDPConfigurationError, match="not a list of addresses"):
+            self._deploy(monkeypatch, tmp_path, new, plan)
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text(good)
+        self._deploy(monkeypatch, tmp_path, new, plan, allow_replace_stateful=True)
+        assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+
+    def test_a_redeploy_of_the_same_version_records_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        data = _module_zip(self._manifest("0.7.0", []))
+        self._deploy(monkeypatch, tmp_path, data)
+        self._deploy(monkeypatch, tmp_path, data)
+        assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+
+    def test_an_unreadable_record_is_refused(self, monkeypatch, tmp_path, no_cfn_stack):
+        self._deploy(monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", [])))
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text("{not json")
+        with pytest.raises(IDPConfigurationError, match="cannot be read"):
+            self._deploy(
+                monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", []))
+            )
+
+
+class _CyclingPlan(_LocalInit):
+    """``_LocalInit`` whose first ``plan`` is refused, with ``first_plan`` as its
+    output, and whose later ones succeed."""
+
+    def __init__(self, directory, outputs, first_plan):
+        super().__init__(directory, outputs)
+        self.first_plan = first_plan
+        self.plans = 0
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:2] == ["plan"]:
+            self.plans += 1
+            # The streamed plan, then the captured one that classifies its failure.
+            if self.plans <= 2:
+                self.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 1, self.first_plan, "")
+        return super().__call__(cmd, **kwargs)
+
+
+class TestBoundaryRewriteAtDeploy:
+    """``deploy --terraform`` rewrites the recorded dependencies only when an
+    update's plan is refused with ``Error: Cycle``, and then plans again."""
+
+    STATE = {
+        "version": 4,
+        "serial": 3,
+        "lineage": "l",
+        "resources": [
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_lambda_function",
+                "name": "f",
+                "instances": [{"dependencies": ["module.idp.time_sleep.gone"]}],
+            },
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "time_sleep",
+                "name": "gone",
+                "instances": [{"dependencies": []}],
+            },
+        ],
+    }
+    CYCLE = "\x1b[31mError: \x1b[0mCycle: module.idp.aws_lambda_function.f, ...\n"
+
+    @staticmethod
+    def _zip() -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                zipfile.ZipInfo("main.tf"), 'resource "aws_lambda_function" "f" {\n}\n'
+            )
+            zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(MANIFEST))
+        return buf.getvalue()
+
+    def _deploy(self, monkeypatch, directory, state, first_plan=None):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: self._zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        outputs = {
+            SHOW_PLAN: json.dumps({"resource_changes": []}),
+            "state pull": json.dumps(state),
+        }
+        calls = (
+            _LocalInit(directory, outputs)
+            if first_plan is None
+            else _CyclingPlan(directory, outputs, first_plan)
+        )
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        self.calls = calls
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+        return [c[:2] for c in calls.cmds]
+
+    def test_a_cycle_is_rewritten_and_planned_again(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        assert len(plans) == 3
+        push = cmds.index(["state", "push"])
+        assert plans[1] < push < plans[2]
+        assert cmds[-1][:1] == ["apply"]
+
+    def test_a_plan_that_does_not_cycle_rewrites_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE)
+        assert ["state", "push"] not in cmds
+        assert len([c for c in cmds if c[:1] == ["plan"]]) == 1
+
+    def test_another_plan_failure_is_raised_without_a_rewrite(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        with pytest.raises(IDPStackError, match="exit code 1"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, "Error: Invalid value\n")
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+    def test_a_cycle_with_nothing_to_rewrite_is_refused(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        state = json.loads(json.dumps(self.STATE))
+        state["resources"][0]["instances"][0]["dependencies"] = []
+        with pytest.raises(IDPStackError, match="no recorded dependency"):
+            self._deploy(monkeypatch, tmp_path, state, self.CYCLE)
+
+    def test_a_first_deploy_rewrites_nothing(self, monkeypatch, tmp_path, no_cfn_stack):
+        with pytest.raises(IDPStackError, match="Error: Cycle"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+
+class TestRetriedUpgradeKeepsTheRolePolicyCheck(
+    TestRetriedUpgradeKeepsTheEarlierProtection
+):
+    """The role-policy convergence check of an upgrade across 0.6.16 reads the module
+    before the upgrade, also on the retry that applies after a refused attempt."""
+
+    def test_the_retry_that_applies_runs_the_follow_up_plan(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(
+            monkeypatch, tmp_path, _module_zip(self._manifest("0.6.15", [self.BUCKET]))
+        )
+        new = _module_zip(self._manifest("0.7.0", []))
+        plan = {"resource_changes": [_change(f"module.idp.{self.BUCKET}[0]", "delete")]}
+        with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
+            self._deploy(monkeypatch, tmp_path, new, plan)
+        calls = _LocalInit(tmp_path, {SHOW_PLAN: json.dumps(plan)})
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: new)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+            allow_replace_stateful=True,
+        )
+        # The deploy's plan, then the follow-up plan of the 0.6.16 check.
+        assert len([c for c in calls.cmds if c[:1] == ["plan"]]) == 2

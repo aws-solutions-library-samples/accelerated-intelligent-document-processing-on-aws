@@ -429,7 +429,8 @@ def custom_resource_only_violation(rel_path: str, name: str) -> str | None:
 
     An exempt function must be reachable only during a stack operation: a
     ``ServiceToken`` target in this template, or an install hook whose ARN is
-    exported via a direct ``GetAtt`` on that function. It must also have no
+    exported via a direct ``GetAtt`` on that function, or built from its fixed
+    ``FunctionName``. It must also have no
     event source of any kind.
 
     Public, and it loads the template itself, because
@@ -461,8 +462,12 @@ def custom_resource_only_violation(rel_path: str, name: str) -> str | None:
         if isinstance(body, dict)
     )
 
-    # (b) Install hook: ARN exported via a DIRECT GetAtt on this function,
-    # not merely a string that mentions it.
+    # (b) Install hook: ARN exported via a DIRECT GetAtt on this function, or
+    # built with Fn::Sub from this function's own fixed FunctionName (the feature
+    # platform's host functions, whose export must never change value) — not
+    # merely a string that mentions it.
+    fixed_name = ((resources[name].get("Properties") or {}).get("FunctionName")) or {}
+    fixed_name = fixed_name.get("Fn::Sub") if isinstance(fixed_name, dict) else None
     is_exported_hook = False
     for output in outputs.values():
         if not isinstance(output, dict) or not output.get("Export"):
@@ -473,6 +478,13 @@ def custom_resource_only_violation(rel_path: str, name: str) -> str | None:
             target = attr.split(".")[0] if isinstance(attr, str) else str(attr[0])
             if target == name:
                 is_exported_hook = True
+        built = value.get("Fn::Sub") if isinstance(value, dict) else None
+        if (
+            isinstance(fixed_name, str)
+            and isinstance(built, str)
+            and built.endswith(f":function:{fixed_name}")
+        ):
+            is_exported_hook = True
 
     # (c) No event source of any kind.
     properties = resources[name].get("Properties") or {}

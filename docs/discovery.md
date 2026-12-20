@@ -736,7 +736,7 @@ discovery:
 The Discovery configuration is defined in the CloudFormation template with comprehensive UI schema support:
 
 ```yaml
-UpdateSchemaConfig:
+UpdateSchemaConfigG2:
   Type: AWS::CloudFormation::CustomResource
   Properties:
     ServiceToken: !Ref UpdateConfigurationFunctionArn

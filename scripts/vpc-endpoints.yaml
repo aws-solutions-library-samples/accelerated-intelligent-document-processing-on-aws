@@ -74,13 +74,17 @@ Parameters:
   # reached; scripts/tests/test_vpc_endpoint_inventory.py checks this template
   # against it.
   #
-  # On by default (the endpoints this template has always created):
+  # On by default:
   #   execute-api (the private API Gateway REST API the Web UI calls - and, when
   #     WebUIHosting=APIGateway, the UI itself; this is what a private deployment
   #     is unreachable without),
   #   sqs, states, kms, logs,
   #   bedrock-runtime, ssm (Lambda->SSM Parameter Store calls),
   #   secretsmanager, lambda, events, athena,
+  #   cloudformation (the image bootstrap's preflight: stack status, ListImports),
+  #   ecr.api (the image bootstrap writes the release's images into the stack's
+  #     ECR repository through ECR's layer-upload API; ecr.dkr is not used, and
+  #     Lambda pulls each function's image outside the VPC),
   #   textract (OCR pattern - ocr/service.py calls Textract API),
   #   sts (BDA pattern - bda/bda_service.py and bda/blueprint_optimizer.py call STS for AssumeRole),
   #   monitoring (CloudWatch - workflow_tracker publishes metrics, dashboard_merger manages dashboards)
@@ -190,6 +194,18 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: Create the lambda Interface endpoint. Set to "false" if already exists.
 
+  CreateCloudFormationEndpoint:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create the cloudformation Interface endpoint (the image bootstrap's preflight reads the stack status and the importers of changing exports). Set to "false" if already exists.
+
+  CreateEcrApiEndpoint:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create the ecr.api Interface endpoint (the image bootstrap writes the release's images into the stack's ECR repository through ECR's layer-upload API on every create and update). Set to "false" if already exists.
+
   CreateEventsEndpoint:
     Type: String
     Default: "true"
@@ -230,38 +246,10 @@ Parameters:
       Set to "false" if already exists.
 
   # ----------------------------------------------------------
-  # Optional endpoints (all default "false", so a stack deployed with default
-  # parameters creates exactly the endpoints it always has). Turn one on when the
+  # Optional endpoints (all default "false"). Turn one on when the
   # feature that calls the service runs inside the VPC without an egress route.
   # scripts/vpc_endpoint_inventory.yaml lists which functions call each one.
   # ----------------------------------------------------------
-
-  CreateCodeBuildEndpoint:
-    Type: String
-    Default: "false"
-    AllowedValues: ["true", "false"]
-    Description: >-
-      Create the codebuild Interface endpoint. Off by default; needed when this
-      runs in the VPC without egress: Deploy-time container image builds; a stack
-      update or rollback waits on them. See scripts/vpc_endpoint_inventory.yaml.
-
-  CreateEcrApiEndpoint:
-    Type: String
-    Default: "false"
-    AllowedValues: ["true", "false"]
-    Description: >-
-      Create the ecr.api Interface endpoint. Off by default; needed when this runs
-      in the VPC without egress: Checking for built container images at deploy
-      time; CodeBuild registry login. See scripts/vpc_endpoint_inventory.yaml.
-
-  CreateEcrDkrEndpoint:
-    Type: String
-    Default: "false"
-    AllowedValues: ["true", "false"]
-    Description: >-
-      Create the ecr.dkr Interface endpoint. Off by default; needed when this runs
-      in the VPC without egress: Image pushes and pulls by CodeBuild running in
-      the VPC. See scripts/vpc_endpoint_inventory.yaml.
 
   CreateGlueEndpoint:
     Type: String
@@ -288,16 +276,6 @@ Parameters:
     Description: >-
       Create the servicequotas Interface endpoint. Off by default; needed when
       this runs in the VPC without egress: The capacity view and its alerts. See
-      scripts/vpc_endpoint_inventory.yaml.
-
-  CreateCloudFormationEndpoint:
-    Type: String
-    Default: "false"
-    AllowedValues: ["true", "false"]
-    Description: >-
-      Create the cloudformation Interface endpoint. Off by default; needed when
-      this runs in the VPC without egress: Pre-deployment key check, deploy-time
-      image builds, stack lookups, data-mart rollup, feature registration. See
       scripts/vpc_endpoint_inventory.yaml.
 
   CreateTaggingEndpoint:
@@ -437,17 +415,15 @@ Conditions:
   ShouldCreateSecretsManagerEndpoint: !Equals [ !Ref CreateSecretsManagerEndpoint, "true" ]
   ShouldCreateLambdaEndpoint: !Equals [ !Ref CreateLambdaEndpoint, "true" ]
   ShouldCreateEventsEndpoint: !Equals [ !Ref CreateEventsEndpoint, "true" ]
+  ShouldCreateCloudFormationEndpoint: !Equals [ !Ref CreateCloudFormationEndpoint, "true" ]
+  ShouldCreateEcrApiEndpoint: !Equals [ !Ref CreateEcrApiEndpoint, "true" ]
   ShouldCreateAthenaEndpoint: !Equals [ !Ref CreateAthenaEndpoint, "true" ]
   ShouldCreateTextractEndpoint: !Equals [ !Ref CreateTextractEndpoint, "true" ]
   ShouldCreateStsEndpoint: !Equals [ !Ref CreateStsEndpoint, "true" ]
   ShouldCreateMonitoringEndpoint: !Equals [ !Ref CreateMonitoringEndpoint, "true" ]
-  ShouldCreateCodeBuildEndpoint: !Equals [ !Ref CreateCodeBuildEndpoint, "true" ]
-  ShouldCreateEcrApiEndpoint: !Equals [ !Ref CreateEcrApiEndpoint, "true" ]
-  ShouldCreateEcrDkrEndpoint: !Equals [ !Ref CreateEcrDkrEndpoint, "true" ]
   ShouldCreateGlueEndpoint: !Equals [ !Ref CreateGlueEndpoint, "true" ]
   ShouldCreateSnsEndpoint: !Equals [ !Ref CreateSnsEndpoint, "true" ]
   ShouldCreateServiceQuotasEndpoint: !Equals [ !Ref CreateServiceQuotasEndpoint, "true" ]
-  ShouldCreateCloudFormationEndpoint: !Equals [ !Ref CreateCloudFormationEndpoint, "true" ]
   ShouldCreateTaggingEndpoint: !Equals [ !Ref CreateTaggingEndpoint, "true" ]
   ShouldCreateBedrockDataAutomationEndpoint: !Equals [ !Ref CreateBedrockDataAutomationEndpoint, "true" ]
   ShouldCreateBedrockDataAutomationRuntimeEndpoint: !Equals [ !Ref CreateBedrockDataAutomationRuntimeEndpoint, "true" ]
@@ -816,6 +792,44 @@ Resources:
         - Key: Environment
           Value: !Ref EnvironmentTag
 
+  CloudFormationVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateCloudFormationEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.cloudformation"
+      VpcEndpointType: Interface
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds:
+        - !Ref VpcEndpointSecurityGroup
+      PrivateDnsEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${IDPStackName}-cloudformation"
+        - Key: IDPStack
+          Value: !Ref IDPStackName
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  EcrApiVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateEcrApiEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api"
+      VpcEndpointType: Interface
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds:
+        - !Ref VpcEndpointSecurityGroup
+      PrivateDnsEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${IDPStackName}-ecr-api"
+        - Key: IDPStack
+          Value: !Ref IDPStackName
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
   AthenaVpcEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Condition: ShouldCreateAthenaEndpoint
@@ -900,63 +914,6 @@ Resources:
   # Optional Interface Endpoints (off by default; see the parameters above)
   ##########################################################################
 
-  CodeBuildVpcEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: ShouldCreateCodeBuildEndpoint
-    Properties:
-      VpcId: !Ref VpcId
-      ServiceName: !Sub "com.amazonaws.${AWS::Region}.codebuild"
-      VpcEndpointType: Interface
-      SubnetIds: !Ref SubnetIds
-      SecurityGroupIds:
-        - !Ref VpcEndpointSecurityGroup
-      PrivateDnsEnabled: true
-      Tags:
-        - Key: Name
-          Value: !Sub "${IDPStackName}-codebuild"
-        - Key: IDPStack
-          Value: !Ref IDPStackName
-        - Key: Environment
-          Value: !Ref EnvironmentTag
-
-  EcrApiVpcEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: ShouldCreateEcrApiEndpoint
-    Properties:
-      VpcId: !Ref VpcId
-      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api"
-      VpcEndpointType: Interface
-      SubnetIds: !Ref SubnetIds
-      SecurityGroupIds:
-        - !Ref VpcEndpointSecurityGroup
-      PrivateDnsEnabled: true
-      Tags:
-        - Key: Name
-          Value: !Sub "${IDPStackName}-ecr.api"
-        - Key: IDPStack
-          Value: !Ref IDPStackName
-        - Key: Environment
-          Value: !Ref EnvironmentTag
-
-  EcrDkrVpcEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: ShouldCreateEcrDkrEndpoint
-    Properties:
-      VpcId: !Ref VpcId
-      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.dkr"
-      VpcEndpointType: Interface
-      SubnetIds: !Ref SubnetIds
-      SecurityGroupIds:
-        - !Ref VpcEndpointSecurityGroup
-      PrivateDnsEnabled: true
-      Tags:
-        - Key: Name
-          Value: !Sub "${IDPStackName}-ecr.dkr"
-        - Key: IDPStack
-          Value: !Ref IDPStackName
-        - Key: Environment
-          Value: !Ref EnvironmentTag
-
   GlueVpcEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Condition: ShouldCreateGlueEndpoint
@@ -1009,25 +966,6 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${IDPStackName}-servicequotas"
-        - Key: IDPStack
-          Value: !Ref IDPStackName
-        - Key: Environment
-          Value: !Ref EnvironmentTag
-
-  CloudFormationVpcEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: ShouldCreateCloudFormationEndpoint
-    Properties:
-      VpcId: !Ref VpcId
-      ServiceName: !Sub "com.amazonaws.${AWS::Region}.cloudformation"
-      VpcEndpointType: Interface
-      SubnetIds: !Ref SubnetIds
-      SecurityGroupIds:
-        - !Ref VpcEndpointSecurityGroup
-      PrivateDnsEnabled: true
-      Tags:
-        - Key: Name
-          Value: !Sub "${IDPStackName}-cloudformation"
         - Key: IDPStack
           Value: !Ref IDPStackName
         - Key: Environment

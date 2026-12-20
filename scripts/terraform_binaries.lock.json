@@ -17,17 +17,17 @@
       "darwin_amd64": "0eaf64e28f82e2defd06f7a6f3187d8cea03d5d9fcd2af54f549a6c32d6833f7",
       "darwin_arm64": "99c4d4feafb0183af2f7fbe07beeea6f83e5f5a29ae29fee3168b6810e37ff98"
     },
+    "tofu@1.10.10": {
+      "linux_amd64": "6c839b92be842e190083a1616226191f6d61bc4b7be5f5a30f09851b5318234c",
+      "linux_arm64": "936ff281d42fe34e01da5bf334ad15b65aa80175b3f4a34adffefba963cd2590",
+      "darwin_amd64": "2afb80851b557b39d2b950e2cb87536ce2895e12357d3f0e643cdbc907a6af51",
+      "darwin_arm64": "9acde339e44eb4f9f35e5573e8584d9b26f9fcbc402f3ca76927b1aa607b4f55"
+    },
     "tofu@1.13.9": {
       "linux_amd64": "bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce",
       "linux_arm64": "04f7c93828b859d420269ed30f923ffebf09157b5d7fb95bf8d88a4d208b7fa3",
       "darwin_amd64": "ac5505dd19d896f327d0ab727d4b853413c694931a7602b31f93c3a3e9d46d00",
       "darwin_arm64": "29ba2f4c78556a8d25476e5070fe4745495ef649c4a3b827170eb7436d23feb3"
-    },
-    "tofu@1.7.10": {
-      "linux_amd64": "ef97612fdde380de15c821da4ca11dfc111913c6700ff576bf85b3a03b452e73",
-      "linux_arm64": "68e4a9337b3d629ccb56e21b5c43b66b55bd05f3f130e2353b3b6599d4628a33",
-      "darwin_amd64": "2975f8f050bf0901e435b0b91e5d63af7366158ecd32b14a582d9cc926293377",
-      "darwin_arm64": "8ffe14bf1f02e7da3d13dc484ddbb41b0d29d0b548f103115510b206e839d516"
     }
   }
 }

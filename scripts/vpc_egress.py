@@ -11,8 +11,9 @@ than kept as a second list.
 
 A ``used_by`` item resolves to a resource when it names
 
-* the resource's code directory (``CodeUri``, or for a container image the
-  ``<template dir>/src/<tag>`` directory its image tag is built from), or a file
+* the resource's code directory (``CodeUri``; for an image function the
+  repository-relative ``Metadata.IdpImage.source`` the publish builds it from, or
+  the ``<template dir>/src/<tag>`` directory its image tag names), or a file
   inside it;
 * ``<template>#<LogicalId>``, for a function written inline or any other resource
   (a CodeBuild project, for example).
@@ -133,9 +134,17 @@ class Resource:
         return f"{self.template}#{self.logical_id}"
 
 
-def _code_units(template: str, logical_id: str, props: dict[str, Any]) -> list[str]:
+def _code_units(
+    template: str,
+    logical_id: str,
+    props: dict[str, Any],
+    metadata: dict[str, Any] | None = None,
+) -> list[str]:
     base = Path(template).parent
     units = [f"{template}#{logical_id}"]
+    idp_image = (metadata or {}).get("IdpImage")
+    if isinstance(idp_image, dict) and isinstance(idp_image.get("source"), str):
+        units.append(os.path.normpath(idp_image["source"]))
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str):
         units.append(os.path.normpath(base / code_uri))
@@ -167,7 +176,11 @@ def resources(templates: list[str] | None = None) -> list[Resource]:
                     template,
                     logical_id,
                     res["Type"],
-                    tuple(_code_units(template, logical_id, props)),
+                    tuple(
+                        _code_units(
+                            template, logical_id, props, res.get("Metadata") or {}
+                        )
+                    ),
                     props,
                 )
             )

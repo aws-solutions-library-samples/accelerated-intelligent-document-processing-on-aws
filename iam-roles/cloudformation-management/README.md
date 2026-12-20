@@ -510,7 +510,7 @@ case.
 | Category | Services Count | Services |
 |----------|---------------|----------|
 | Core Infrastructure | 2 | CloudFormation, IAM (scoped — see below) |
-| Compute & Serverless | 3 | Lambda, Step Functions, CodeBuild |
+| Compute & Serverless | 3 | Lambda, Step Functions, CodeBuild (upgrade-only: project lifecycle, see below) |
 | AI/ML Services | 1 | Bedrock |
 | Storage Services | 3 | S3, DynamoDB, ECR |
 | API & Application | 2 | API Gateway, AppSync (vestigial — upgrade-only, see below) |
@@ -532,7 +532,7 @@ this role as least-privilege — it is not.
 | IAM | **Scoped** — specific actions, name-prefixed resources, permissions-boundary and PassedToService conditions | Role and policy management for IDP components |
 | Lambda | Full Access | Function creation and management |
 | Step Functions | Full Access | State machine orchestration |
-| CodeBuild | Full Access | Build automation for custom container images |
+| CodeBuild | Project lifecycle only | The CodeBuild projects of a stack created before 0.7: deleted on an in-place upgrade, recreated by a Terraform re-apply of the old module |
 | Bedrock | Full Access | Foundation models, Data Automation projects, Knowledge Bases |
 | S3 | Full Access | Bucket and object management |
 | DynamoDB | Full Access | Table and data management |
@@ -777,19 +777,41 @@ states:*
 <details>
 <summary><strong>AWS CodeBuild</strong> (<code>codebuild</code>)</summary>
 
-**Permission Level**: Full (`*`)
+**Permission Level**: Upgrade-only: the project lifecycle (statement `LegacyCodeBuildProjectLifecycle`)
 
-**Purpose**: Build automation for custom container images and deployment artifacts
+**Purpose**: No template declares a CodeBuild project any more: container images
+and the web UI are built when a release is published, and a stack builds nothing.
+A stack created by a release before 0.7 does hold CodeBuild projects. An in-place
+CloudFormation update to 0.7 or later deletes them in its cleanup phase; a
+Terraform deployment, which has no automatic rollback, recreates them if you apply
+the previous module again; and deploying a release from before 0.7 with this role
+(as the repository's weekly Terraform upgrade test does, with a role derived from
+this one) creates them.
 
-**Actions Granted**:
+**Actions Granted** (on `arn:<partition>:codebuild:<region>:<account>:project/*`):
 ```
-codebuild:*
+codebuild:CreateProject
+codebuild:UpdateProject
+codebuild:BatchGetProjects
+codebuild:DeleteProject
+codebuild:UpdateProjectVisibility
+codebuild:CreateWebhook
+codebuild:UpdateWebhook
+codebuild:DeleteWebhook
 ```
-- `CreateProject`, `UpdateProject`, `DeleteProject`
-- `BatchGetProjects`, `ListProjects`
-- `StartBuild`, `StopBuild`, `BatchGetBuilds`, `ListBuilds`
-- `CreateReportGroup`, `DeleteReportGroup`
-- `BatchGetReportGroups`, `ListReportGroups`
+These are what CloudFormation's `AWS::CodeBuild::Project` create, update, read and
+delete handlers declare (`aws cloudformation describe-type --type RESOURCE
+--type-name AWS::CodeBuild::Project`). Those handlers also declare `iam:PassRole`,
+which is why `codebuild` stays in the PassRole statement's `iam:PassedToService`
+list. Nothing that starts, reads or stops a build, and nothing else in CodeBuild,
+is granted. The resource is every project in the account and Region because some
+older templates gave their projects generated names without the stack name. Remove
+the statement once releases from before 0.7 are no longer deployed or upgraded from.
+
+`ecr:*` is kept, for a different reason: every stack still owns an
+`AWS::ECR::Repository` that its image bootstrap fills, so the role creates,
+updates and deletes that repository. The images are pushed by the bootstrap
+function under its own role, not by this one.
 
 </details>
 

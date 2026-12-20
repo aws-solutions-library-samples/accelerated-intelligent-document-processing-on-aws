@@ -35,6 +35,21 @@ A resource whose Terraform type changed cannot be moved (the state formats
 differ) and is reported instead; the plan guard is what stops it. Moves are
 kept in the manifest and written again by every later release, so a deployment
 that skips releases still follows every move.
+
+A rename marked ``forget_old: true`` is not a move. It is for a custom
+resource whose old handler must never receive a Delete (the old release's
+Delete is destructive) and whose new resource must receive a Create rather
+than an Update (a ``moved`` block gives it the old state, so it gets an
+Update). Such an entry produces no ``moved`` block. It produces one ``removed``
+block per old ``aws_lambda_invocation`` address, always with
+``lifecycle { destroy = false }``: without that sub-block Terraform reads
+``removed`` as ``destroy = true`` and sends the old Delete, with no warning,
+while OpenTofu reads it as a forget (measured on Terraform 1.7.5 and 1.17.1
+and OpenTofu 1.7.10 to 1.13.9). OpenTofu accepts the sub-block from 1.10.0.
+The forgotten addresses are kept in the manifest (``forgottenAddresses``) and
+written again by every later release, as moves are, so a deployment that
+skips releases is still covered; a block naming an address absent from state
+is a no-op.
 """
 
 from __future__ import annotations
@@ -48,7 +63,7 @@ from typing import Any
 
 import yaml
 
-from .aws_mappers import managed_policy_key
+from .hcl import snake
 
 RENAMES_FILE = Path(__file__).resolve().parents[1] / "renames.yaml"
 
@@ -75,13 +90,33 @@ def load_renames(path: Path = RENAMES_FILE) -> dict[str, dict[str, str]]:
     data = yaml.safe_load(path.read_text()) or {}
     out: dict[str, dict[str, str]] = {}
     for entry in data.get("renames") or []:
-        missing = {"from", "to", "reason"} - set(entry)
+        missing = {"from", "to", "reason", "since"} - set(entry)
         if missing:
             raise ValueError(f"{path}: rename entry {entry} lacks {sorted(missing)}")
+        if not isinstance(entry["since"], str):
+            # `since: 0.10` is the number 0.1 to YAML.
+            raise ValueError(
+                f"{path}: {entry['from']}: since is {entry['since']!r}; quote it, "
+                'as in since: "0.7.0"'
+            )
         if entry["from"] in out:
             raise ValueError(f"{path}: {entry['from']} is renamed twice")
+        if any(e["to"] == entry["to"] for e in out.values()):
+            # Two resources cannot become one, and original_identity follows a
+            # `to` back to exactly one `from`.
+            raise ValueError(f"{path}: two entries rename to {entry['to']}")
+        if not isinstance(entry.get("forget_old", False), bool):
+            raise ValueError(
+                f"{path}: {entry['from']}: forget_old is "
+                f"{entry['forget_old']!r}, not true or false"
+            )
         out[entry["from"]] = entry
     return out
+
+
+def is_forget(entry: dict[str, Any]) -> bool:
+    """Whether a rename entry forgets the old resource rather than moving it."""
+    return entry.get("forget_old") is True
 
 
 _POLICY_BLOCK = re.compile(
@@ -196,15 +231,46 @@ def _split(address: str) -> tuple[str, str, str]:
 
 def _renamed(old_id: str, renames: dict[str, dict[str, str]]) -> str | None:
     """The identity a rename table gives ``old_id``: an exact entry, or the
-    longest renamed nested-stack path it is under."""
+    longest renamed nested-stack path it is under. A ``forget_old`` entry gives
+    none: its old resource is forgotten (:func:`plan_forgets`), not moved."""
     if old_id in renames:
-        return renames[old_id]["to"]
+        entry = renames[old_id]
+        return None if is_forget(entry) else entry["to"]
     parts = old_id.split("/")
     for n in range(len(parts) - 1, 0, -1):
         stack = "/".join(parts[:n])
-        if stack in renames:
+        if stack in renames and not is_forget(renames[stack]):
             return "/".join([renames[stack]["to"], *parts[n:]])
     return None
+
+
+def original_identity(ident: str, renames: dict[str, dict[str, str]]) -> str:
+    """The identity ``ident`` had before every rename in the table: each entry,
+    ``forget_old`` ones included, followed back from its ``to``, and a renamed
+    nested-stack path followed back as a prefix. ``ident`` itself when no entry
+    leads to it.
+
+    A value the module keeps in state and compares across releases must name a
+    resource by this, not by its current logical id, or a rename changes the
+    value: the replacement keys of ``translate.STABLE_CUSTOM_OUTPUTS`` hold a
+    custom resource's name, and a changed key replaces the stateful resource that
+    reads it."""
+    back = {entry["to"]: old for old, entry in renames.items()}
+    seen: set[str] = set()
+    while ident not in seen:
+        seen.add(ident)
+        if ident in back:
+            ident = back[ident]
+            continue
+        parts = ident.split("/")
+        for n in range(len(parts) - 1, 0, -1):
+            stack = "/".join(parts[:n])
+            if stack in back:
+                ident = "/".join([back[stack], *parts[n:]])
+                break
+        else:
+            break
+    return ident
 
 
 def _counterpart(old: str, old_entry: dict, new_entry: dict) -> str | None:
@@ -288,6 +354,15 @@ def manifest_errors(previous: dict[str, Any]) -> list[str]:
     for where, m in items("moves"):
         for key in ("from", "to"):
             address(m.get(key), f"{where}.{key}")
+    forgotten = previous.get("forgottenAddresses")
+    if forgotten is not None:
+        if isinstance(forgotten, list):
+            for i, a in enumerate(forgotten):
+                address(a, f"forgottenAddresses[{i}]")
+        else:
+            errors.append(
+                f"forgottenAddresses is a {type(forgotten).__name__}, not a list"
+            )
     return errors
 
 
@@ -305,7 +380,25 @@ def plan_moves(
     previous_names = previous_policy_names or {}
     cur_by_id = {identity(e): e for e in current}
     live = {a for e in current for a in e["addresses"]}
+    prev_ids_named = {identity(e) for e in previous.get("resources") or []}
     for old_id, entry in renames.items():
+        if (
+            entry["to"] not in cur_by_id
+            and old_id not in cur_by_id
+            and old_id not in prev_ids_named
+        ):
+            # Neither end, and the previous release did not have the old one
+            # either: a variant of the main template without the resource (the
+            # headless one drops the knowledge base and the MCP resources), which
+            # has nothing to move or forget. When the previous release had it, a
+            # missing `to` is an error, because the old resource would then be
+            # destroyed. The main templates are held to every `to` by
+            # scripts/tests/test_custom_resource_renames.py.
+            result.warnings.append(
+                f"renames.yaml: {old_id} -> {entry['to']}: the template has "
+                "neither, so the entry does not apply to it"
+            )
+            continue
         if entry["to"] not in cur_by_id:
             result.errors.append(
                 f"renames.yaml: {old_id} -> {entry['to']}, but the template has no "
@@ -403,19 +496,45 @@ def carry_history(
     previous: dict[str, Any], new_moves: list[tuple[str, str]], live: set[str]
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Every earlier release's moves plus this one's, without any whose source is
-    a live address again (Terraform refuses those) or whose chain ends nowhere."""
+    a live address again (Terraform refuses those) or whose chain ends nowhere.
+
+    A move recorded inside a nested stack names the stack's path at that
+    release at both ends. When a later release renames or moves the stack, the
+    move is carried where the module-call moves put it, the same rewriting
+    :func:`plan_moves` gives a move inside a stack renamed in the same release:
+    Terraform applies the call's move first and then the move inside it.
+    Without that the move's destination names the old path, which is never
+    live, so the move was dropped, and a deployment that skipped the releases
+    since held the resource at an address nothing named and destroyed it; for a
+    ``forget_old`` resource that sent the old handler its Delete."""
     warnings = []
+
+    def exists(address: str) -> bool:
+        # An instance key names an instance of a live resource; the manifest
+        # records resources only, so an instance move is judged by its resource.
+        address = _resource_of(address)
+        return address in live or any(a.startswith(address + ".") for a in live)
+
     history = [(m["from"], m["to"]) for m in previous.get("moves") or []]
     # An instance move this release computed from the previous module replaces
     # a carried one from the same instance: Terraform refuses two blocks with
     # one source, and the previous module is what the state was written from.
     fresh = {src for src, _ in new_moves if src != _resource_of(src)}
     history = [m for m in history if m[0] not in fresh]
+    calls = [
+        (src, dst)
+        for src, dst in history + new_moves
+        if _is_call(src) and _is_call(dst) and not exists(src)
+    ]
     out: list[tuple[str, str]] = []
-    for move in history + new_moves:
-        if move in out:
+    for src, dst in history + new_moves:
+        if not (_is_call(src) and _is_call(dst)):
+            src, dst = after_call_moves(src, calls), after_call_moves(dst, calls)
+            if src == dst:
+                continue
+        if (src, dst) in out:
             continue
-        out.append(move)
+        out.append((src, dst))
     targets = {src: dst for src, dst in out}
 
     def end(address: str) -> str:
@@ -424,12 +543,6 @@ def carry_history(
             seen.add(address)
             address = targets[address]
         return address
-
-    def exists(address: str) -> bool:
-        # An instance key names an instance of a live resource; the manifest
-        # records resources only, so an instance move is judged by its resource.
-        address = _resource_of(address)
-        return address in live or any(a.startswith(address + ".") for a in live)
 
     kept = []
     for src, dst in out:
@@ -852,6 +965,10 @@ def attachment_key_moves(
     detached. A previous block whose ``for_each`` this cannot read, or an ARN
     expression that yields no policy key, is an error: its instances would get
     no move and the upgrade would detach them silently."""
+    # Imported here: translate imports this module, and aws_mappers imports
+    # translate, so a module-level import is a cycle.
+    from .aws_mappers import managed_policy_key
+
     result = MoveResult()
     origin = {dst: src for src, dst in moves}
     for address, body in sorted(current.items()):
@@ -918,3 +1035,265 @@ def moved_tf(moves: list[tuple[str, str]]) -> str:
     )
     blocks = [f"moved {{\n  from = {src}\n  to   = {dst}\n}}\n" for src, dst in moves]
     return header + "\n" + "\n".join(blocks)
+
+
+# ------------------------------------------------------------- forget_old
+#: The type a custom resource becomes; the only type a ``forget_old`` entry
+#: forgets. The old ``aws_lambda_permission`` companion is left to be destroyed,
+#: which removes the bridge's right to invoke the old handler for it.
+INVOCATION_TYPE = "aws_lambda_invocation"
+
+
+@dataclass
+class ForgetResult:
+    #: Every address to forget, this release's and every earlier one's,
+    #: module-qualified from the root module, with no instance keys.
+    addresses: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def invocation_address(ident: str) -> str:
+    """The address the translator gives the custom resource ``ident``
+    (``<nested-stack path>/<LogicalId>``): each nested stack is a module call
+    named after its logical id, the resource an ``aws_lambda_invocation``."""
+    *stacks, lid = ident.split("/")
+    prefix = "".join(f"module.{snake(s)}." for s in stacks)
+    return f"{prefix}{INVOCATION_TYPE}.{snake(lid)}"
+
+
+def after_call_moves(address: str, moves: list[tuple[str, str]]) -> str:
+    """Where ``address`` is once every ``moved`` block of a module call has been
+    applied: a resource under a renamed or moved nested stack is moved with its
+    module before any ``removed`` block is matched, so a block naming it at the
+    old module path names nothing and the resource is destroyed (measured on all
+    four pinned binaries). Followed to the end of a chain of moves."""
+    seen: set[str] = set()
+    changed = True
+    while changed and address not in seen:
+        seen.add(address)
+        changed = False
+        for src, dst in moves:
+            if _is_call(src) and _is_call(dst) and address.startswith(src + "."):
+                address = dst + address[len(src) :]
+                changed = True
+                break
+    return address
+
+
+def _move_sources(
+    address: str,
+    history: list[tuple[str, str]],
+    moves: list[tuple[str, str]] | None = None,
+) -> list[str]:
+    """Every resource address a chain of recorded moves leads from to
+    ``address`` (not ``address`` itself), all of them where the module-call
+    ``moves`` put them, as ``address`` is. A move recorded inside a nested
+    stack that was renamed since names the stack's old path at both ends, so
+    each end is mapped before it is matched. Moves of a module call are not
+    followed back: Terraform applies those before matching a ``removed`` block,
+    which is :func:`after_call_moves`'s side."""
+    moves = moves or []
+    mapped = [
+        (after_call_moves(src, moves), after_call_moves(dst, moves))
+        for src, dst in history
+        if not _is_call(src)
+    ]
+    out: list[str] = []
+    pending = [address]
+    while pending:
+        target = pending.pop()
+        for src, dst in mapped:
+            if dst == target and src not in out and src != address:
+                out.append(src)
+                pending.append(src)
+    return out
+
+
+def plan_forgets(
+    previous: dict[str, Any],
+    current: list[dict[str, Any]],
+    renames: dict[str, dict[str, str]],
+    moves: list[tuple[str, str]] | None = None,
+) -> ForgetResult:
+    """The addresses the module forgets: one per ``forget_old`` entry of the
+    rename table, plus every one the previous release's manifest forgot.
+
+    The blocks are a function of the rename table and the previous manifest,
+    not of a deployment's state, so a module with no previous manifest still
+    writes this release's. :func:`plan_moves` checks each entry's two ends; this
+    checks that the new end is a custom resource, because only an
+    ``aws_lambda_invocation`` is forgotten and anything else would be destroyed.
+    A carried address the tree declares again is dropped, with a warning:
+    Terraform refuses a ``removed`` block naming a resource the configuration
+    still has.
+
+    ``moves`` are the module's ``moved`` blocks (this release's and the carried
+    ones). Every address, this release's and the carried ones, is rewritten
+    through the moves of module calls (:func:`after_call_moves`) and recorded
+    there, because Terraform applies a module's move before matching a
+    ``removed`` block. When the previous manifest has the old resource, its
+    type must be a custom resource too."""
+    result = ForgetResult()
+    moves = moves or []
+    cur_by_id = {identity(e): e for e in current}
+    prev_by_id = {identity(e): e for e in previous.get("resources") or []}
+    live = {a for e in current for a in e["addresses"]}
+    found: list[str] = []
+    for old_id, entry in renames.items():
+        if not is_forget(entry):
+            continue
+        new = cur_by_id.get(entry["to"])
+        if new is None:
+            continue  # plan_moves reports a `to` naming nothing
+        if _split(new["address"])[1] != INVOCATION_TYPE:
+            result.errors.append(
+                f"renames.yaml: {old_id} -> {entry['to']} has forget_old, which "
+                f"forgets a custom resource, but {entry['to']} is a "
+                f"{new['cfnType']}; use an ordinary rename, which moves it"
+            )
+            continue
+        old = prev_by_id.get(old_id)
+        if old is not None and _split(old["address"])[1] != INVOCATION_TYPE:
+            result.errors.append(
+                f"renames.yaml: {old_id} has forget_old, which forgets a custom "
+                f"resource, but the previous release's {old_id} is a "
+                f"{old['cfnType']}; use an ordinary rename, which moves it"
+            )
+            continue
+        address = old["address"] if old is not None else invocation_address(old_id)
+        found.append(after_call_moves(address, moves))
+    # A deployment that skipped the releases since an earlier move of the
+    # resource still holds it at that move's source, and carry_history drops
+    # the move once its destination is gone; so every address that a recorded
+    # move chains to a forgotten one is forgotten too.
+    history = [(m["from"], m["to"]) for m in previous.get("moves") or []]
+    found += [
+        after_call_moves(a, moves)
+        for address in list(found)
+        for a in _move_sources(address, history, moves)
+    ]
+    for address in found:
+        if address in live:
+            # plan_moves reports the `from` that still exists.
+            continue
+        if address not in result.addresses:
+            result.addresses.append(address)
+    carried = [
+        after_call_moves(a, moves) for a in previous.get("forgottenAddresses") or []
+    ]
+    carried += [a for c in list(carried) for a in _move_sources(c, history, moves)]
+    for address in carried:
+        address = after_call_moves(address, moves)
+        if address in result.addresses:
+            continue
+        if address in live:
+            result.warnings.append(
+                f"removed {address} dropped: the module declares {address} again"
+            )
+            continue
+        result.addresses.append(address)
+    result.addresses.sort()
+    return result
+
+
+def forget_conflicts(forgotten: list[str], moves: list[tuple[str, str]]) -> list[str]:
+    """A forgotten address that a ``moved`` block also names: Terraform cannot
+    both move and forget one address, and either reading loses the intent."""
+    errors = []
+    names = set(forgotten)
+    for src, dst in moves:
+        for end in (src, dst):
+            if end in names:
+                errors.append(
+                    f"{end} is forgotten (forget_old) and is also an end of the "
+                    f"moved block {src} -> {dst}"
+                )
+    return errors
+
+
+def place_forgets(
+    addresses: list[str], called: set[tuple[str, ...]]
+) -> dict[tuple[str, ...], list[str]]:
+    """``{module path: addresses}``: where each ``removed`` block is written.
+
+    In the module that held the resource, with a module-relative address, when
+    the current tree still calls that module (a block there applies to every
+    instance of a module called with ``count``); otherwise in the root, with the
+    full address. ``removed`` takes no instance keys in either place, and both
+    placements forgot the resource on every binary measured, including inside a
+    module called with ``count``."""
+    out: dict[tuple[str, ...], list[str]] = {}
+    for address in addresses:
+        path, local = _container(address)
+        if path and path not in called:
+            out.setdefault((), []).append(address)
+        else:
+            out.setdefault(path, []).append(local)
+    return out
+
+
+def removed_tf(addresses: list[str]) -> str:
+    """One ``removed`` block per address, each with ``destroy = false``.
+
+    This is the only writer of ``removed`` blocks, and it has no bare form:
+    :func:`removed_block_errors` fails a generated tree holding one."""
+    header = (
+        "# Generated by the translator from terraform/translator/renames.yaml\n"
+        "# (forget_old) and the previous release's manifest: each block removes a\n"
+        "# renamed custom resource from the state without invoking its handler.\n"
+        "# Never remove the lifecycle block: without it Terraform destroys the\n"
+        "# resource, which sends the old handler its Delete.\n"
+    )
+    blocks = [
+        f"removed {{\n  from = {a}\n\n  lifecycle {{\n    destroy = false\n  }}\n}}\n"
+        for a in addresses
+    ]
+    return header + "\n" + "\n".join(blocks)
+
+
+_REMOVED_START = re.compile(r"^[ \t]*removed[ \t]*\{", re.M)
+_DESTROY_FALSE = re.compile(
+    r"^[ \t]*lifecycle[ \t]*\{[^{}]*^[ \t]*destroy[ \t]*=[ \t]*false[ \t]*$", re.M
+)
+
+
+def _block_body(text: str, start: int) -> str:
+    """The text of the block whose ``{`` is at ``start``, braces balanced."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return text[start:]
+
+
+def removed_block_errors(text: str, where: str = "") -> list[str]:
+    """One message per ``removed`` block in ``text`` that lacks
+    ``lifecycle { destroy = false }``. Terraform reads such a block as
+    ``destroy = true``, which for a custom resource sends its old handler the
+    Delete the block exists to prevent."""
+    errors = []
+    for m in _REMOVED_START.finditer(text):
+        body = _block_body(text, m.end() - 1)
+        if not _DESTROY_FALSE.search(body):
+            line = text.count("\n", 0, m.start()) + 1
+            first = body.splitlines()[1].strip() if "\n" in body else body
+            errors.append(
+                f"{where}:{line}: a removed block without "
+                f"lifecycle {{ destroy = false }} ({first})"
+            )
+    return errors
+
+
+def tree_removed_errors(root: Path) -> list[str]:
+    """:func:`removed_block_errors` over every ``.tf`` file of a module tree."""
+    errors = []
+    for path in sorted(root.rglob("*.tf")):
+        errors.extend(
+            removed_block_errors(path.read_text(), path.relative_to(root).as_posix())
+        )
+    return errors

@@ -784,6 +784,7 @@ def test_the_build_runs_npm_and_vite_only_under_the_wrapper(
     assert wrapped == [
         ["npm", "ci", "--prefer-offline", "--no-audit"],
         ["npm", "run", "build:only"],
+        ["npm", "run", "runtime-config:local", "--", "build/runtime-config.json"],
     ], wrapped
 
 
@@ -852,7 +853,11 @@ def test_the_build_writes_the_ui_env_first_and_hands_npm_none_of_the_jobs_secret
     assert shown.returncode == 0, (shown.stdout + shown.stderr)[-600:]
     runs = sorted(calls.iterdir(), key=lambda run: int(run.name))
     argvs = [(run / "argv").read_text(encoding="utf-8").splitlines() for run in runs]
-    assert argvs == [["ci", "--prefer-offline", "--no-audit"], ["run", "build:only"]]
+    assert argvs == [
+        ["ci", "--prefer-offline", "--no-audit"],
+        ["run", "build:only"],
+        ["run", "runtime-config:local", "--", "build/runtime-config.json"],
+    ]
     for run in runs:
         assert Path((run / "cwd").read_text(encoding="utf-8").strip()) == (
             ui_dir.resolve()

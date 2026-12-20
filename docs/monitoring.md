@@ -187,7 +187,7 @@ These alarms publish to `AlertsTopic`:
   counter item is the opposite of benign and reaches the same alarm.**
   `active_count > 0` is also false when the `workflow_counter` item or its
   `active_count` attribute does not exist, so the refusal looks identical. That
-  state should be unreachable: `InitializeConcurrencyTableCustomResource` writes
+  state should be unreachable: `InitializeConcurrencyTableCustomResourceG2` writes
   the item at `0` on stack create, and a compensating hand-back always follows a
   *successful* increment, whose own `active_count < MaxConcurrentWorkflows`
   condition would already have refused against a missing attribute. So if you
@@ -930,7 +930,7 @@ X-Ray write policy only to a role it *generates*:
 | Functions in the six extension templates | Traces recorded |
 |---|---|
 | Those with a SAM-generated execution role — the majority, and every one that serves requests | Yes — SAM attaches its X-Ray managed policy because `Tracing` is declared, so these emit segments and are billed |
-| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `DockerBuildRunFunction` and `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
+| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
 
 To see the split for the version you are running, rather than trusting a number
 written down here, `scripts/tests/test_xray_tracing.py`'s `_traced_without_a_grant`

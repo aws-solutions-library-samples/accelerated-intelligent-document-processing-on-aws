@@ -144,6 +144,11 @@ def create_index(oss_http_client, index_name, request_body):
     return oss_http_client.indices.create(index_name, body=request_body)
 
 
+def index_exists(oss_http_client, index_name):
+    """Whether an index of this name is already in the collection."""
+    return bool(oss_http_client.indices.exists(index=index_name))
+
+
 def create_index_with_retries(oss_http_client, index_name, request_body):
     attempts = 0
     while attempts < 10:
@@ -156,6 +161,10 @@ def create_index_with_retries(oss_http_client, index_name, request_body):
             sleep(120)
             return response
         except Exception as e:
+            if "resource_already_exists_exception" in str(e):
+                # Made by an earlier attempt of this request, or concurrently: done.
+                logger.info("Index {} already exists".format(index_name))
+                return None
             logger.info("Caught: " + str(e))
             logger.info("Sleeping for 10 seconds and retrying.")
             sleep(10)

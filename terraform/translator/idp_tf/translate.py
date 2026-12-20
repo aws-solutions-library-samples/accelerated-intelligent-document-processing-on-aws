@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import create_only, hcl, oauth_urls, suppressions
+from . import create_only, hcl, moved, oauth_urls, suppressions
 from .awscc_schema import ANY, AwsccSchema, Hint, awscc_type_name
 from .plugin import ClaimedResource, ModuleCall, Plugin, PluginError
 
@@ -47,7 +47,7 @@ RESOURCE_KEYS = {
 }
 STACK_NAME_VAR = "stack_name"
 #: The root module's ``stack_name`` validation: the main template's
-#: IsStacknameLengthOK limit, refused at plan.
+#: ImageBootstrapPreflight limit, refused at plan.
 STACK_NAME_MAX_LENGTH = 25
 #: The parameter every IDP template uses for an optional IAM permissions
 #: boundary; the bridge role the translator adds honours it too.
@@ -147,12 +147,12 @@ DIRECTORY_KEY = "terraform/cfn-resource-directory.json"
 LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
     ("AWS::SSM::Parameter", "SettingsParameter"): (
         ["value"],
-        "UpdateSettingsFunction (custom resource UpdateSettings) merges the "
+        "UpdateSettingsFunction (custom resource UpdateSettingsValuesG2) merges the "
         "deployment's settings into this parameter at deploy time",
     ),
     ("AWS::Cognito::UserPoolClient", "UserPoolClient"): (
         ["callback_urls", "logout_urls"],
-        "WebUIClientOAuthUrlsFunction (custom resource WebUIClientOAuthUrls) writes "
+        "WebUIClientOAuthUrlsFunction (custom resource WebUIClientOAuthUrlsG2) writes "
         "the client's OAuth URL lists, adding the API Gateway Web UI's URL, which "
         "the client cannot reference (idp_tf.oauth_urls)",
     ),
@@ -166,44 +166,54 @@ LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
 # `ignore_changes`, plus `replace_triggered_by` a `terraform_data` holding the
 # value with every custom-resource output replaced by that resource's name, so
 # a change in anything else the value is made of still replaces the resource,
-# as it would under CloudFormation. idp_tf.safety finds the edges; a stateful
+# as it would under CloudFormation. The name is the resource's logical id before
+# any rename in renames.yaml (moved.original_identity), so renaming the custom
+# resource (the G2 renames) does not change the key and replace the resource that
+# reads it. idp_tf.safety finds the edges; a stateful
 # edge with no entry here fails the translation, and an entry naming nothing
 # fails it too.
 STABLE_CUSTOM_OUTPUTS: dict[tuple[str, str, str], str] = {
     ("AWS::Bedrock::DataSource", "S3DataSource", "KnowledgeBaseId"): (
-        "KnowledgeBaseS3VectorsCustom's handler (s3_vectors_manager) returns the "
+        "KnowledgeBaseS3VectorsCustomG2's handler (s3_vectors_manager) returns the "
         "knowledge base id held in its PhysicalResourceId on every Update; only a "
         "Create makes a new one"
     ),
     ("AWS::Bedrock::DataSource", "WebDataSource", "KnowledgeBaseId"): (
-        "KnowledgeBaseS3VectorsCustom's handler (s3_vectors_manager) returns the "
+        "KnowledgeBaseS3VectorsCustomG2's handler (s3_vectors_manager) returns the "
         "knowledge base id held in its PhysicalResourceId on every Update; only a "
         "Create makes a new one"
     ),
     ("AWS::OpenSearchServerless::Collection", "OSSCollection", "Name"): (
-        "AdjustedStackName (Custom::GetLowercase) lowercases the stack name, which "
+        "AdjustedStackNameG2 (Custom::GetLowercase) lowercases the stack name, which "
         "a deployment cannot change"
     ),
 }
 
 # Custom-resource attributes whose handler returns one of the resource's own
-# properties unchanged: (custom type, attribute) -> property. Terraform reads the
-# property instead of the invocation's result, so a reference to the attribute
-# neither waits for the bridge (which would put every key reference, the bridge's
-# own log group included, behind the check the bridge runs) nor is unknown at plan.
-# CloudFormation still orders every reference after the check, which is what the
-# attribute is for there.
-ECHOED_CUSTOM_ATTRS: dict[tuple[str, str], str] = {
-    # src/lambda/customer_managed_kms_key_check/index.py returns
+# properties unchanged: (custom type, Mode property or None, attribute) -> property.
+# Terraform reads the property instead of the invocation's result, so a reference
+# to the attribute neither waits for the bridge (which would put every key
+# reference, the bridge's own log group included, behind the check the bridge runs)
+# nor is unknown at plan. CloudFormation still orders every reference after the
+# check, which is what the attribute is for there.
+ECHOED_CUSTOM_ATTRS: dict[tuple[str, str | None, str], str] = {
+    # The image bootstrap's kms-key-check mode
+    # (lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py) returns
     # {"KeyArn": ResourceProperties.KeyArn} on every SUCCESS.
-    ("Custom::CustomerManagedKmsKeyCheck", "KeyArn"): "KeyArn",
+    ("Custom::IdpImageBootstrap", "kms-key-check", "KeyArn"): "KeyArn",
+    # The same check as its own function, before releases served it from the
+    # bootstrap; kept so that a published release's template still translates.
+    ("Custom::CustomerManagedKmsKeyCheck", None, "KeyArn"): "KeyArn",
 }
 
 
 def echoed_property(res: dict[str, Any], attr: str) -> Any:
     """The property a custom resource's ``attr`` echoes, or None."""
-    prop = ECHOED_CUSTOM_ATTRS.get((str(res.get("Type", "")), attr))
     props = res.get("Properties") or {}
+    mode = props.get("Mode")
+    prop = ECHOED_CUSTOM_ATTRS.get(
+        (str(res.get("Type", "")), mode if isinstance(mode, str) else None, attr)
+    )
     if prop is None or prop not in props:
         return None
     return props[prop]
@@ -348,6 +358,8 @@ class Translator:
         aws_mapped: frozenset[str] | None = None,
         survey: bool = False,
         nested_loader: Callable[[str], dict[str, Any]] | None = None,
+        renames: dict[str, dict[str, str]] | None = None,
+        stack_path: str = "",
         plugin: Plugin | None = None,
     ):
         from . import aws_mappers, mapper_registry
@@ -408,6 +420,11 @@ class Translator:
         self._opaque = False
         # True while rendering a STABLE_CUSTOM_OUTPUTS replacement key.
         self._stable = False
+        # The rename table (moved.load_renames) and this template's nested-stack
+        # path from the main template, which name a custom resource in a
+        # replacement key by its logical id before any rename (_stable_name).
+        self.renames = renames or {}
+        self.stack_path = stack_path
         # Only the root reads the pseudo-parameters from data sources. A data
         # source inside a module that has depends_on is deferred to apply, which
         # would make every condition reading it unknown at plan time.
@@ -623,6 +640,12 @@ class Translator:
             aws_mapped=self.aws_mapped,
             survey=self.survey,
             nested_loader=self.nested_loader,
+            renames=self.renames,
+            stack_path=(
+                f"{self.stack_path}/{plan.logical_id}"
+                if self.stack_path
+                else plan.logical_id
+            ),
             plugin=self.plugin,
         )
         child.is_root = False
@@ -642,6 +665,13 @@ class Translator:
             self.errors.extend(f"{plan.logical_id}/{e}" for e in child.errors)
 
     # ----------------------------------------------------------- references
+    def _stable_name(self, name: str) -> str:
+        """The logical id a replacement key names custom resource ``name`` by:
+        the one it had before every rename in the table, so a rename leaves the
+        key, and the resource the key guards, unchanged."""
+        ident = f"{self.stack_path}/{name}" if self.stack_path else name
+        return moved.original_identity(ident, self.renames).split("/")[-1]
+
     def cond_ref(self, name: str) -> str:
         if name not in self.conditions:
             raise TranslationError(f"unknown condition {name}")
@@ -685,7 +715,7 @@ class Translator:
         if plan is None:
             raise TranslationError(f"{self._current}: Ref to unknown name {name}")
         if plan.kind == "custom" and self._stable:
-            return hcl.string(f"custom-resource:{name}")
+            return hcl.string(f"custom-resource:{self._stable_name(name)}")
         if plan.kind == "custom":
             self._refs.add(name)
             inner = f"jsondecode({plan.address}{'[0]' if plan.condition else ''}"
@@ -723,7 +753,7 @@ class Translator:
         if plan is None:
             raise TranslationError(f"{self._current}: GetAtt on unknown {name}")
         if plan.kind == "custom" and self._stable:
-            return hcl.string(f"custom-resource:{name}.{attr}")
+            return hcl.string(f"custom-resource:{self._stable_name(name)}.{attr}")
         if plan.kind == "custom":
             self._refs.add(name)
             idx = "[0]" if plan.condition else ""
@@ -1582,9 +1612,9 @@ class Translator:
                         hcl.block(
                             "validation",
                             [
-                                # The main template's IsStacknameLengthOK refuses
-                                # more than 25; caught here at plan instead of
-                                # part-way through an apply.
+                                # The main template's ImageBootstrapPreflight
+                                # refuses more than 25; caught here at plan
+                                # instead of part-way through an apply.
                                 f"condition = length(var.{STACK_NAME_VAR}) "
                                 f"<= {STACK_NAME_MAX_LENGTH}",
                                 'error_message = "stack_name must be at most '
@@ -1818,22 +1848,39 @@ class Translator:
     def _plan_enforced_check(self, lid: str) -> bool:
         """True for a stack-name length check the root's ``stack_name``
         validation (``STACK_NAME_MAX_LENGTH``) already refuses at plan, before
-        anything is created, so waiting for it orders nothing."""
+        anything is created, so waiting for it orders nothing.
+
+        Two shapes: the image bootstrap's ``preflight`` resource, and the
+        ``Custom::StacknameCheck`` it replaced. The preflight also refuses an
+        update while another stack imports a changing export, but only for a
+        CloudFormation stack: under the bridge its ``StackId`` names no stack, so
+        the name check is all it does.
+        """
         res = self.t.get("Resources", {}).get(lid, {})
         props = res.get("Properties", {})
+        if not self.is_root:
+            return False
+        if res.get("Type") == "Custom::IdpImageBootstrap":
+            limit = props.get("StackNameMaxLength")
+            return (
+                props.get("Mode") == "preflight"
+                and props.get("StackName") == {"Ref": "AWS::StackName"}
+                and isinstance(limit, int)
+                and limit >= STACK_NAME_MAX_LENGTH
+            )
         limit = props.get("MaxLength")
         return (
-            self.is_root
-            and res.get("Type") == "Custom::StacknameCheck"
+            res.get("Type") == "Custom::StacknameCheck"
             and props.get("InputString") == {"Ref": "AWS::StackName"}
             and isinstance(limit, int)
             and limit >= STACK_NAME_MAX_LENGTH
         )
 
     def _creation_fixed_check(self, lid: str) -> bool:
-        """True for the root's ``Custom::CustomerManagedKmsKeyCheck``.
+        """True for the root's ``CustomerManagedKmsKeyArn`` check.
 
-        The deployment's key waits for it under CloudFormation so that clearing
+        Two shapes: the image bootstrap's ``kms-key-check`` resource, and the
+        ``Custom::CustomerManagedKmsKeyCheck`` it replaced. The deployment's key waits for it under CloudFormation so that clearing
         ``CustomerManagedKmsKeyArn`` on an existing stack is refused before a
         stack key is created. Under Terraform that edge would make the bridge
         unable to use the key at all (the bridge runs the check), and the
@@ -1844,9 +1891,14 @@ class Translator:
         as stateful. The check itself still runs through the bridge.
         """
         res = self.t.get("Resources", {}).get(lid, {})
+        kind = res.get("Type")
+        mode = (res.get("Properties") or {}).get("Mode")
         return (
             self.is_root
-            and res.get("Type") == "Custom::CustomerManagedKmsKeyCheck"
+            and (
+                kind == "Custom::CustomerManagedKmsKeyCheck"
+                or (kind == "Custom::IdpImageBootstrap" and mode == "kms-key-check")
+            )
             and not res.get("Condition")
         )
 

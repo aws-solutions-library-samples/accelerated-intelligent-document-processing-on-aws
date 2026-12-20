@@ -42,6 +42,7 @@ solution-profile-release workflow, which attaches the profile tarball.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -388,6 +389,50 @@ def verify_artifacts(version: str) -> list[str]:
         say(
             f"  {region}: {'ok' if not any(p.startswith(region) for p in problems) else 'PROBLEM'}"
         )
+    problems.extend(images_manifest_problems(version))
+    return problems
+
+
+def images_manifest_problems(version: str) -> list[str]:
+    """Every Region must publish the same ``images.json``, byte for byte.
+
+    Each Region's publish stamps the digests of its own build into its templates, and
+    the image build does not depend on the Region, so the Regions' manifests differ
+    only when a build was not reproducible or a Region published another tree. Its
+    key is ``<prefix>/<version>/images/images.json``. Each Region must also serve
+    the same bytes under ``images/manifests/sha256-<hex>.json``, the
+    content-addressed key the templates name as ``ManifestKey`` and a stack's image
+    bootstrap reads: a Region without it serves templates whose stacks cannot copy
+    their images.
+    """
+    problems = []
+    hashes: dict[str, str] = {}
+    for region, basename, prefix in publish_targets():
+        images = f"{base_url(region, basename, prefix)}/{version}/images"
+        url = f"{images}/images.json"
+        try:
+            hashes[region] = hashlib.sha256(fetch(url).encode()).hexdigest()
+        except Exception as e:  # noqa: BLE001 - reported, not raised
+            problems.append(f"{region}: could not read {url} ({e})")
+            continue
+        content_url = f"{images}/manifests/sha256-{hashes[region]}.json"
+        try:
+            content = hashlib.sha256(fetch(content_url).encode()).hexdigest()
+        except Exception as e:  # noqa: BLE001 - reported, not raised
+            problems.append(f"{region}: could not read {content_url} ({e})")
+            continue
+        if content != hashes[region]:
+            problems.append(
+                f"{region}: {content_url} does not hold the bytes of images.json"
+            )
+    if len(set(hashes.values())) > 1:
+        listed = ", ".join(f"{r} {h[:12]}" for r, h in sorted(hashes.items()))
+        problems.append(
+            f"the Regions published different images.json files ({listed}); their "
+            "templates pin different image digests"
+        )
+    elif hashes:
+        say(f"  images.json: identical in {len(hashes)} Regions")
     return problems
 
 
@@ -471,7 +516,8 @@ def phase_all(version: str, account: str | None, assume_yes: bool) -> None:
         version,
         f"About to release {tag}: merge develop into main, tag {tag} and push both to "
         f"{', '.join(REMOTES)}; publish with {RELEASE_SCRIPT.name} using {identity}; create and "
-        "publish the GitHub Release; deploy the docs; and start the next version on develop.",
+        "publish the GitHub Release; deploy the docs; and start the next version on develop. "
+        + images_decision(),
         assume_yes,
     )
     phase_git(version, assume_yes=True, standalone=False)
@@ -484,13 +530,15 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
     confirm(
         version,
         f"About to publish {tag} publicly with {RELEASE_SCRIPT.name}, using {identity}, "
-        f"and create the GitHub Release {tag} (draft until verified).",
+        f"and create the GitHub Release {tag} (draft until verified). "
+        + images_decision(),
         assume_yes,
     )
 
     LOG_DIR.mkdir(exist_ok=True)
     log_path = LOG_DIR / f"release-{version}-publish.log"
     say(f"Publish (log: {log_path.relative_to(ROOT)})")
+    say(f"  {images_decision()}")
     say(
         f"  $ bash {RELEASE_SCRIPT.relative_to(ROOT)} > {log_path.relative_to(ROOT)} 2>&1"
     )
@@ -618,6 +666,39 @@ def phase_post(version: str, skip_docs: bool = False, skip_bump: bool = False) -
     say("\nDone. Still to run: the live validation battery (release-validation skill).")
 
 
+LEAVE_OUT_VALUES = ("1", "true", "yes", "y", "on")
+INCLUDE_VALUES = ("", "0", "false", "no", "n", "off")
+
+
+def dockerfile_images_skipped() -> bool:
+    """Whether IDP_SKIP_DOCKERFILE_IMAGES leaves the decider and generator images out
+    of the release (they are in it by default); the values aws-release.sh accepts."""
+    value = os.environ.get("IDP_SKIP_DOCKERFILE_IMAGES", "")
+    if value.lower() in LEAVE_OUT_VALUES:
+        return True
+    if value.lower() in INCLUDE_VALUES:
+        return False
+    raise ValueError(
+        f"IDP_SKIP_DOCKERFILE_IMAGES is {value!r}; set it to 1 to leave the "
+        "dockerfile-recipe images out of the release, or unset it"
+    )
+
+
+def images_decision() -> str:
+    """The dockerfile-recipe image decision, worded for the confirmation prompt, so an
+    IDP_SKIP_DOCKERFILE_IMAGES exported in the shell is seen before confirming."""
+    if dockerfile_images_skipped():
+        return (
+            "The Strands Decider and Test Set Generator images are LEFT OUT "
+            "(IDP_SKIP_DOCKERFILE_IMAGES is set in this environment)."
+        )
+    return (
+        "The Strands Decider and Test Set Generator images are built (from an x86_64 "
+        "host in the remote arm64 builder, AWS CodeBuild in this account); set "
+        "IDP_SKIP_DOCKERFILE_IMAGES=1 to leave them out."
+    )
+
+
 def main() -> int:
     global DRY_RUN, CONFIRMED
     p = argparse.ArgumentParser(
@@ -653,6 +734,13 @@ def main() -> int:
     )
     a = p.parse_args()
     DRY_RUN = a.dry_run
+    # Checked before any phase, so a mistyped value cannot stop the release after
+    # main has been merged and tagged (aws-release.sh refuses it too, later).
+    try:
+        dockerfile_images_skipped()
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
     CONFIRMED = a.confirm.strip()
     try:
         version = read_version()

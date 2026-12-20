@@ -77,9 +77,9 @@ Mode B fits central-network-account topologies where one team manages all VPC en
 
 ### 1. Build tools
 
-See [Deployment Guide → Dependencies](./deployment.md#dependencies) for AWS CLI, SAM CLI, Python 3.12+, Node.js 26+. Docker is **not** required locally — images are built in AWS by CodeBuild.
+Publishing from source needs the tools in [Deployment Guide → Dependencies](./deployment.md#dependencies): AWS CLI, SAM CLI, uv, Python 3.12+, Node.js 26+, and Docker with the buildx plugin, because `idp-cli publish` builds every Lambda container image and the web UI on the publishing machine. Deploying an already-published template needs none of them.
 
-> **Note**: When `DeployInVPC=true`, all CodeBuild projects (WebUI build, Docker image builds, SDLC pipeline) run inside the VPC. They require either a **NAT Gateway** for public registry access or an **internal artifact repository** (JFrog Artifactory, AWS CodeArtifact, etc.) for air-gapped builds. With [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint) set, the Web UI and container image builds run on those subnets instead, so only they need the NAT route. See [Dependency Mirroring](./dependency-mirroring.md) for generating the full dependency manifest.
+> **Note**: The deployed stack builds nothing and contains no CodeBuild project, so nothing inside the VPC downloads packages. Package registries are reached only by the publishing machine (see [Dependency Mirroring](./dependency-mirroring.md) to point the publish at an internal artifact repository). Inside the VPC, the image bootstrap copies the published images from the artifacts bucket into the stack's ECR repository, which in a VPC with no NAT route needs the endpoints in [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created).
 
 ### 2. VPC requirements
 
@@ -88,7 +88,24 @@ See [Deployment Guide → Dependencies](./deployment.md#dependencies) for AWS CL
 - **An `execute-api` Interface VPC Endpoint** with `PrivateDnsEnabled: true`, passed as `ApiGatewayVpcEndpointId`. This is what makes the regional `execute-api.<region>.amazonaws.com` hostname resolve to private IPs inside the VPC — it fronts **both the Web UI and the data API**.
 - **(Mode B only) DNS resolution for the BYO S3 Interface VPCE** — `PrivateDnsEnabled` is **off** for S3 VPCEs by AWS design; bucket-vhost addressing routes via the per-endpoint `bucket.<vpce-id>-<random>.s3.<region>.vpce.amazonaws.com` name. **VPC DNS resolution is what makes that name resolvable** for in-VPC clients (Lambdas). Browsers only need to resolve this name when `S3PresignedUrlViaVpcEndpoint=true`; with the default (`false`), browsers use `s3.amazonaws.com` via NAT.
 - **A Lambda security group** allowing outbound HTTPS, passed as `LambdaSecurityGroupId`. It is required: the stack refuses `DeployInVPC=true` without it.
-- **No `0.0.0.0/0 → IGW` or `→ NAT` route** on the Lambda subnets (`PrivateSubnetIds`, and `LambdaSubnetIds` when it differs) — proves no public-internet egress (verify after deployment). A few functions and the deploy-time builds must reach a public endpoint, Cognito above all; give them separate subnets with a NAT or proxy route through [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint). Without it, review notifications time out in such a VPC, and the deploy-time builds fail.
+- **No `0.0.0.0/0 → IGW` or `→ NAT` route** on the Lambda subnets (`PrivateSubnetIds`, and `LambdaSubnetIds` when it differs) — proves no public-internet egress (verify after deployment). A few functions must reach a public endpoint, Cognito above all; give them separate subnets with a NAT or proxy route through [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint). Without it, review notifications time out in such a VPC.
+- **The endpoints the image bootstrap calls, before the stack is created** — see the next section.
+
+#### Endpoints the stack needs before it is created
+
+With `DeployInVPC=true`, `ImageBootstrapFunction` runs in `PrivateSubnetIds` and is the first function the stack runs, on a create and on every update. It reads the published images from the artifacts bucket (S3), writes them to the stack's ECR repository through ECR's layer-upload API (`ecr.api`; `ecr.dkr` is not used), reads the stack's status and the importers of changing exports (`cloudformation`), on an update reads the tracking table's indexes (`dynamodb`, the gateway endpoint), re-invokes itself when a copy outlasts one invocation (`lambda`), and, when `CustomerManagedKmsKeyArn` is set, checks the key (`kms`). In a VPC with no NAT route those endpoints must exist and accept HTTPS from the Lambda security group **before** Step 2, or the deployment fails at `ImageBootstrapPreflight` or `ImageBootstrap`. [Step 3](#step-3-deploy-service-vpc-endpoints)'s script cannot create them then, because it reads the IDP stack's outputs. Create them first with `scripts/create_vpc_endpoints.sh`, which needs no stack and creates the S3 and DynamoDB gateway endpoints and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints among others, given a security group that allows inbound 443 from the Lambda security group:
+
+```bash
+scripts/create_vpc_endpoints.sh \
+  --vpc-id <vpc-id> \
+  --subnet-ids <private-subnet-a>,<private-subnet-b> \
+  --security-group-id <endpoint-sg-id> \
+  --region <region>
+```
+
+It creates no `codebuild` or `ecr.dkr` endpoint, because no stack of this release uses either. Step 3's template creates the bootstrap's endpoints by default too. The two tools' defaults differ elsewhere, as the [endpoint inventory](#endpoint-inventory) shows: the template creates `glue` only when asked, and creates `execute-api`, `secretsmanager`, `athena`, `ssmmessages` and `ec2messages` by default, which this script creates only with `--with`. On a later run Step 3's script skips the endpoints that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
+
+An upgrade of a stack created with `CustomerManagedKmsKeyArn` set also reads the key the stack's tracking table is encrypted with (`dynamodb`), to refuse a changed value; the DynamoDB gateway endpoint the stack's functions already use covers it.
 
 > **Don't have a VPC?** A ready-made, self-contained test VPC (NAT egress + one execute-api
 > endpoint) is provided at `scripts/sdlc/apigw-hosting-test-vpc.yaml` and is used by the CI
@@ -119,6 +136,7 @@ Every private-mode knob is exposed as a CloudFormation parameter, so the stack c
 2. **VPC + subnets** — 2+ subnets in 2+ AZs (`enableDnsSupport=true`, `enableDnsHostnames=true`).
 3. **execute-api Interface VPC Endpoint** — `vpce-id` with `PrivateDnsEnabled: true` (see Prereq §2), passed as `ApiGatewayVpcEndpointId`.
 4. **(Mode B only)** the `vpce-id` and full DNS name (with random suffix) of your existing S3 Interface VPCE.
+5. **In a VPC with no NAT route, the endpoints the image bootstrap calls** — see [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created).
 
 ### Launch URL
 
@@ -154,8 +172,8 @@ https://<region>.console.aws.amazon.com/cloudformation/home?region=<region>#/sta
 |-----------|-------------|
 | `WAFAllowedIPv4Ranges` | Restrict the API stage (UI + API) to specific CIDRs via the built-in WAFv2 IP allow-list. Needs at least one CIDR; the default, `0.0.0.0/0`, turns the WAF off and allows every IP. |
 | `S3PresignedUrlViaVpcEndpoint` | Set to `true` to route browser S3 uploads through a BYO S3 VPCE instead of global S3. Default `false` (uses NAT). |
-| `EgressSubnetIds` | Subnets with a NAT or proxy route, when the Lambda subnets have none. Only the functions and builds that need a public endpoint attach to them; see [Egress subnets](#egress-subnets-for-the-functions-that-need-a-public-endpoint). |
-| `EgressSecurityGroupId` | A separate security group for those functions and builds, so `LambdaSecurityGroupId` can stay limited to the VPC endpoints. |
+| `EgressSubnetIds` | Subnets with a NAT or proxy route, when the Lambda subnets have none. Only the functions that need a public endpoint attach to them; see [Egress subnets](#egress-subnets-for-the-functions-that-need-a-public-endpoint). |
+| `EgressSecurityGroupId` | A separate security group for those functions, so `LambdaSecurityGroupId` can stay limited to the VPC endpoints. |
 | `ArtifactsBucketKmsKeyArn` | Required if artifact bucket is KMS-encrypted. |
 
 #### Mode B only (BYO S3 VPC Endpoint)
@@ -193,13 +211,15 @@ idp-cli publish \
 # Example: idp-cli publish --source-dir . --bucket-basename idp-<account-id> --prefix idp --region us-east-1
 ```
 
-Creates `<bucket-basename>-<region>` if needed, builds Lambda layers and templates, uploads. Prints the **Template URL** to use in Step 2.
+Creates `<bucket-basename>-<region>` if needed, builds every Lambda container image (arm64), the web UI and the templates, and uploads them. Prints the **Template URL** to use in Step 2.
 
 > `publish.py` is deprecated — use `idp-cli publish`.
 
+> **Publishing from an x86_64 host builds two optional images in AWS CodeBuild.** The Strands Decider image (and, without QEMU, the Test Set Generator's container) runs arm64 build steps, so an x86_64 publish builds it in a CodeBuild arm64 build in the publishing account, outside any VPC, which needs CodeBuild access in that account and outbound internet access to the image's upstream sources. This happens at publish time only; the deployed stack is unchanged. Where that is not possible, publish with `IDP_SKIP_DOCKERFILE_IMAGES=1` to leave those images out, or from an arm64 host. See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+
 ### Enterprise artifact bucket hardening (optional)
 
-Pre-create a compliant bucket (KMS, tags, bucket policy, access logging, block public access) and pass it via `--bucket-basename`. When deploying, pass `ArtifactsBucketKmsKeyArn=<key-arn>` so CodeBuild (`DockerBuildRole`) and `ConfigurationCopyFunction` get `kms:Decrypt`.
+Pre-create a compliant bucket (KMS, tags, bucket policy, access logging, block public access) and pass it via `--bucket-basename`. When deploying, pass `ArtifactsBucketKmsKeyArn=<key-arn>` so the functions that read the published artifacts (`ImageBootstrapFunction`, `WebUIDeployerFunction` and `ConfigurationCopyFunction`) get `kms:Decrypt`.
 
 ```bash
 aws s3api create-bucket --bucket my-idp-artifacts --region us-east-1
@@ -267,11 +287,11 @@ S3VpcEndpointDnsNameOverride=$DNS_NAME"
 |-----------|-------|---------|
 | `WebUIHosting` | `APIGateway` | Serve the UI from the REST API (S3 proxy) instead of CloudFront |
 | `ApiGatewayVisibility` | `PRIVATE` | REST API (UI + data) only inside VPC via execute-api endpoint |
-| `DeployInVPC` | `true` | Place Lambdas + CodeBuild in the VPC |
+| `DeployInVPC` | `true` | Place the Lambda functions in the VPC |
 | `VpcId` | vpc-id | VPC for the deployment |
 | `PrivateSubnetIds` | subnet ids | Private subnets (2+ AZs) |
 | `LambdaSubnetIds` | subnet ids | Subnets where Lambdas run (can match `PrivateSubnetIds`) |
-| `EgressSubnetIds` | (optional) subnet ids | Subnets with a NAT or proxy route for the few functions and builds that need a public endpoint; empty (default) changes nothing |
+| `EgressSubnetIds` | (optional) subnet ids | Subnets with a NAT or proxy route for the few functions that need a public endpoint; empty (default) changes nothing |
 | `EgressSecurityGroupId` | (optional) sg-id | Security group for the resources on `EgressSubnetIds` (outbound HTTPS to the NAT or proxy); empty (default) keeps `LambdaSecurityGroupId` |
 | `ApiGatewayVpcEndpointId` | `vpce-...` | execute-api Interface VPCE (`PrivateDnsEnabled: true`); fronts UI + API |
 | `LambdaSecurityGroupId` | sg-id | Lambda SG allowing outbound HTTPS; required when `DeployInVPC=true` |
@@ -292,7 +312,7 @@ S3VpcEndpointDnsNameOverride=$DNS_NAME"
 The stack itself creates no service VPC endpoints. You supply the **execute-api** interface
 endpoint (fronts the private REST API — UI + data) as `ApiGatewayVpcEndpointId`, and the
 remaining service endpoints (Bedrock, Textract, S3, SQS, States, KMS, Logs, monitoring, SSM,
-Lambda, Events, Athena, STS, secretsmanager, plus DynamoDB Gateway) come from
+Lambda, Events, Athena, STS, secretsmanager, CloudFormation, ECR API, plus DynamoDB Gateway) come from
 `scripts/vpc-endpoints.yaml` via the deploy script:
 
 ```bash
@@ -312,19 +332,20 @@ The script:
 
 Pass `--dry-run` to preview without changes.
 
-Some endpoints are optional and off by default, so a default run creates the same
-endpoints it always has. Each is needed only when the feature that calls the service
-runs inside the VPC without an egress route; for example `sns` for alert
-notifications, `servicequotas` for the capacity view, and `cloudformation`, `codebuild`,
-`ecr.api` and `ecr.dkr` for the deploy-time checks and image builds. Name the ones you
-need with `--optional-endpoints`:
+> **⚠️ The image bootstrap's endpoints must exist before Step 2.** `scripts/vpc-endpoints.yaml` creates them (`ecr.api`, `cloudformation`, `lambda`, `kms` and, with `RouteTableIds`, the S3 gateway endpoint), but this script runs only after the stack exists, so in a VPC with no NAT route create the bootstrap's endpoints first, as [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created) describes.
+
+Some endpoints are optional and off by default. Each is needed only when the feature
+that calls the service runs inside the VPC without an egress route; for example `sns`
+for alert notifications, `servicequotas` for the capacity view, and `glue` and
+`tagging` for reporting and the data-mart rollup. Name the ones you need with
+`--optional-endpoints`:
 
 ```bash
 python scripts/deploy-vpc-endpoints.py \
   --vpc-id <vpc-id> \
   --stack-name IDP-PRIVATE \
   --region <region> \
-  --optional-endpoints sns,servicequotas,cloudformation,codebuild,ecr.api,ecr.dkr
+  --optional-endpoints sns,servicequotas,glue,tagging
 ```
 
 An optional endpoint the endpoints stack created on an earlier run is kept on later
@@ -425,7 +446,7 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `execute-api` | Interface | The private REST API (and the Web UI when WebUIHosting=APIGateway), reached by browsers in the VPC | Browsers and other clients inside the VPC; no function calls it through boto3. | `CreateExecuteApiEndpoint` (on by default) | `--with execute-api` |
 | `sqs` | Interface | Document queue, review queues and test-run queues | `src/lambda/queue_sender`, `src/lambda/queue_processor`, `lib/idp_common_pkg/idp_common/review_queues` | `CreateSqsEndpoint` (on by default) | created by default |
 | `states` | Interface | Starting, inspecting and stopping Step Functions workflows | `src/lambda/queue_processor`, `nested/api-resolvers/src/lambda/abort_workflow_resolver`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateStatesEndpoint` (on by default) | created by default |
-| `kms` | Interface | Customer managed key checks and signed pagination tokens | `src/lambda/customer_managed_kms_key_check`, `lib/idp_common_pkg/idp_common/page_tokens.py`. Every call to a KMS-encrypted S3 object, table or queue also needs it. | `CreateKmsEndpoint` (on by default) | created by default |
+| `kms` | Interface | Customer managed key checks (the image bootstrap's key check, the CloudFront decrypt-grant check) and signed pagination tokens | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `src/lambda/customer_managed_kms_key_grant_check`, `lib/idp_common_pkg/idp_common/page_tokens.py`. Every call to a KMS-encrypted S3 object, table or queue also needs it. | `CreateKmsEndpoint` (on by default) | created by default |
 | `logs` | Interface | CloudWatch Logs API calls (error analysis log search, AgentCore gateway log groups) | `src/lambda/agentcore_gateway_manager`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateLogsEndpoint` (on by default) | created by default |
 | `bedrock-runtime` | Interface | Model invocation for classification, extraction, assessment, summarization, evaluation, rule validation and chat | `lib/idp_common_pkg/idp_common/bedrock`, `src/lambda/chat_stream_processor`, `src/lambda/chat_with_document_processor` | `CreateBedrockRuntimeEndpoint` (on by default) | created by default |
 | `ssm` | Interface | Parameter Store settings lookups | `src/lambda/update_settings`, `lib/idp_common_pkg/idp_common/utils` | `CreateSsmEndpoint` (on by default) | created by default |
@@ -438,13 +459,11 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `textract` | Interface | Textract OCR, Textract Insights blueprints and its deploy-time OCR project | `lib/idp_common_pkg/idp_common/ocr`, `lib/idp_common_pkg/idp_common/blueprints`, `src/lambda/textract_insights_ocr_project` | `CreateTextractEndpoint` (on by default) | created by default |
 | `sts` | Interface | Role assumption (cross-account Bedrock, Blueprint mode) and caller identity | `lib/idp_common_pkg/idp_common/bedrock`, `lib/idp_common_pkg/idp_common/blueprints`, `nested/bedrockkb/src/s3_vectors_manager` | `CreateStsEndpoint` (on by default) | created by default |
 | `monitoring` | Interface | CloudWatch metrics and the deploy-time dashboard merge | `src/lambda/workflow_tracker`, `src/lambda/dashboard_merger`, `lib/idp_common_pkg/idp_common/metrics` | `CreateMonitoringEndpoint` (on by default) | created by default |
-| `codebuild` | Interface | Deploy-time container image builds; a stack update or rollback waits on them | `src/lambda/start_codebuild`, `nested/workflows/src/engine_build` | `CreateCodeBuildEndpoint` (off by default) | created by default |
-| `ecr.api` | Interface | Checking for built container images at deploy time; CodeBuild registry login | `src/lambda/start_codebuild` | `CreateEcrApiEndpoint` (off by default) | created by default |
-| `ecr.dkr` | Interface | Image pushes and pulls by CodeBuild running in the VPC | CodeBuild builds in the VPC; no function calls it through boto3. | `CreateEcrDkrEndpoint` (off by default) | created by default |
+| `ecr.api` | Interface | The image bootstrap writing the release's images into the stack's ECR repository through ECR's layer-upload API, on every create and update | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `lib/idp_sdk/idp_sdk/_core/oci_ecr.py` | `CreateEcrApiEndpoint` (on by default) | created by default |
+| `cloudformation` | Interface | The image bootstrap's preflight (stack status, importers of changing exports) and key check, custom-resource stack-status reads, stack lookups, data-mart rollup, feature registration | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `src/lambda/customer_managed_kms_key_grant_check`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (on by default) | created by default |
 | `glue` | Interface | Reporting catalog partitions and data-mart rollup | `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
 | `sns` | Interface | Alert notifications (workflow failures, queue alarms, circuit breaker) | `src/lambda/workflow_tracker`, `src/lambda/queue_sender`, `src/lambda/circuit_breaker_manager` | `CreateSnsEndpoint` (off by default) | `--with sns` |
 | `servicequotas` | Interface | The capacity view and its alerts | `src/lambda/calculate_capacity` | `CreateServiceQuotasEndpoint` (off by default) | `--with servicequotas` |
-| `cloudformation` | Interface | Pre-deployment key check, deploy-time image builds, stack lookups, data-mart rollup, feature registration | `src/lambda/customer_managed_kms_key_check`, `src/lambda/start_codebuild`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (off by default) | `--with cloudformation` |
 | `tagging` | Interface | Resource discovery by tag in the data-mart rollup | `src/lambda/data_mart_rollup` | `CreateTaggingEndpoint` (off by default) | `--with tagging` |
 | `bedrock-data-automation` | Interface | The deploy-time Bedrock Data Automation OCR project and Blueprint mode project management. Without it (and without egress) set EnableBDAOCRProject=false, or the deployment fails creating the OCR project. | `src/lambda/bda_ocr_project`, `lib/idp_common_pkg/idp_common/blueprints`, `lib/idp_common_pkg/idp_common/ocr` | `CreateBedrockDataAutomationEndpoint` (off by default) | `--with bedrock-data-automation` |
 | `bedrock-data-automation-runtime` | Interface | Blueprint mode on Bedrock Data Automation and the bda OCR backend | `lib/idp_common_pkg/idp_common/blueprints`, `lib/idp_common_pkg/idp_common/ocr`, `patterns/unified/src/bda_processresults_function` | `CreateBedrockDataAutomationRuntimeEndpoint` (off by default) | `--with bedrock-data-automation-runtime` |
@@ -464,12 +483,15 @@ Services with an endpoint that neither tool creates:
 | Endpoint | Used for | Called from | Why neither tool creates it |
 |---|---|---|---|
 | `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
+| `codebuild` | Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish | No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys. | No function this release deploys calls CodeBuild. |
+| `ecr.dkr` | Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC | — | Nothing in the VPC pulls or pushes images through the registry endpoint. |
 
 Services and hosts an in-VPC function cannot reach through an endpoint. A function that calls one of these needs a NAT or proxy route, or the feature in its row has to be turned off:
 
 | Service or host | Used for | Called from | Why there is no usable endpoint |
 |---|---|---|---|
-| `cognito-idp` | User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens) | `src/lambda/user_management`, `src/lambda/user_sync`, `src/lambda/external_idp_group_mapping`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `lib/idp_common_pkg/idp_common/notifications/recipients.py`, `lib/idp_common_pkg/idp_common/review_queues/annotators.py`, `lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py`, `src/lambda/workflow_tracker`, `nested/api-resolvers/src/lambda/bulk_review_worker`, `nested/api-resolvers/src/lambda/review_queues_resolver`, `nested/api-resolvers/src/lambda/test_set_resolver`, `nested/api-resolvers/src/lambda/bulk_review_resolver`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`, `template.yaml#WebUIClientOAuthUrlsFunction`. The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway. | The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured"). |
+| `cognito-idp` | User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens) | `src/lambda/user_management`, `src/lambda/user_sync`, `src/lambda/external_idp_group_mapping`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `lib/idp_common_pkg/idp_common/notifications/recipients.py`, `lib/idp_common_pkg/idp_common/review_queues/annotators.py`, `lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py`, `src/lambda/workflow_tracker`, `nested/api-resolvers/src/lambda/bulk_review_worker`, `nested/api-resolvers/src/lambda/review_queues_resolver`, `nested/api-resolvers/src/lambda/test_set_resolver`, `nested/api-resolvers/src/lambda/bulk_review_resolver`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`, `src/lambda/webui_client_oauth_urls`, `src/lambda/get_domain`. The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. src/lambda/webui_client_oauth_urls (WebUIClientOAuthUrlsFunction) runs at deploy time when the Web UI is hosted on API Gateway, and src/lambda/get_domain on every stack create and update, to adopt the user pool's existing domain prefix. | The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured"). |
+| `cloudfront` | Invalidating the Web UI's no-cache paths after each Web UI deployment (WebUIHosting=CloudFront) | `src/lambda/webui_deployer`. Best effort. Without a route the call fails once its retries time out, the deployer logs a warning and the deployment succeeds, and the distribution keeps serving the previous runtime-config.json and index.html until its cache expires. | CloudFront is a global service with no VPC endpoint. |
 | `marketplace-entitlement` | Feature entitlement checks and unsubscribe (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement`, `feature-platform/main-stack-extensions/lambdas/unsubscribe_feature` | AWS Marketplace Entitlement Service is not listed among the services that integrate with AWS PrivateLink. |
 | `marketplace-agreement` | Buyer-side agreement lookup for feature entitlement (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement` | The Agreement API is called in us-east-1 whatever the stack's Region, so an endpoint in the stack's own VPC does not serve it unless that VPC is in us-east-1 (`com.amazonaws.us-east-1.agreement-marketplace`). |
 | `huggingface.co` | Downloading the sample test-set datasets at deploy time | `src/lambda/docsplit_testset_deployer`, `src/lambda/extractbenchpro_dataset_deployer`, `src/lambda/fcc_dataset_deployer`, `src/lambda/ocr_benchmark_deployer`, `src/lambda/w2_dataset_deployer` | A public internet host, not an AWS service. Disable the test-set parameters, or give these functions egress. |
@@ -478,10 +500,8 @@ Services and hosts an in-VPC function cannot reach through an endpoint. A functi
 | `bedrock-mantle` | OpenAI models on Bedrock, called through the OpenAI Responses API with SigV4-signed HTTPS | `lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`. Plain HTTPS to `bedrock-mantle.<region>.api.aws`, so the boto3 scan cannot see it. Only configurations that select an OpenAI model call it. | Whether a PrivateLink endpoint serves `bedrock-mantle.<region>.api.aws` has not been verified for this inventory, so treat it as needing egress. |
 | `mcp.deepwiki.com` | The code intelligence agent's DeepWiki MCP tool | `lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | A public internet host, not an AWS service. |
 | `external-mcp-servers` | External MCP agents connecting to the MCP server URLs you configure | `lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted. |
-| `container-build-dependencies` | Deploy-time container image builds pulling base images (ghcr.io, public.ecr.aws) and Python packages (pypi.org) | `Dockerfile.optimized`, `nested/multi-doc-discovery/Dockerfile`, `patterns/unified/template.yaml#DockerBuildProject`, `nested/multi-doc-discovery/template.yaml#DockerBuildProject`. CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access. | Public registries and package indexes with no VPC endpoint. |
-| `ui-build-dependencies` | The deploy-time Web UI build installing Node.js (nodejs.org), npm packages (registry.npmjs.org) and the SheetJS package (cdn.sheetjs.com) | `src/ui/package-lock.json`, `template.yaml#UICodeBuildProject`. CodeBuild runs this build in the VPC. | Public download hosts and a package registry with no VPC endpoint. |
 
-With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions and CodeBuild projects are attached to the egress subnets and every other one stays on the Lambda subnets. The list is resolved from the table above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in the VPC, so a resource is marked *outside the VPC* only if a test that requires otherwise is failing.
+With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions are attached to the egress subnets and every other one stays on the Lambda subnets. The list is resolved from the table above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in the VPC, so a resource is marked *outside the VPC* only if a test that requires otherwise is failing.
 
 | Resource | Template | Needs | Placement with `EgressSubnetIds` set |
 |---|---|---|---|
@@ -498,7 +518,8 @@ With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these fun
 | `AgentProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
 | `WebUIClientOAuthUrlsFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `ExternalIdPGroupMappingFunction` | `template.yaml` | `cognito-idp` | egress subnets |
-| `UICodeBuildProject` | `template.yaml` | `ui-build-dependencies` | egress subnets |
+| `GetDomainLambda` | `template.yaml` | `cognito-idp` | egress subnets |
+| `WebUIDeployerFunction` | `template.yaml` | `cloudfront` | egress subnets |
 | `UserManagementFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `UserSyncFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `CheckFeatureEntitlementFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement`, `marketplace-agreement` | egress subnets |
@@ -508,8 +529,6 @@ With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these fun
 | `BulkReviewWorkerFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
 | `TestSetResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
 | `CreateOSSIndexLambdaFunction` | `nested/bedrockkb/template.yaml` | `opensearch-serverless-collection` | egress subnets |
-| `DockerBuildProject` | `nested/multi-doc-discovery/template.yaml` | `container-build-dependencies` | egress subnets |
-| `DockerBuildProject` | `patterns/unified/template.yaml` | `container-build-dependencies` | egress subnets |
 | `MLflowLoggerFunction` | `patterns/unified/template.yaml` | `mlflow-tracking-server` | egress subnets |
 
 These entries name only shared library code, so `EgressSubnetIds` attaches no function for them, and the functions that reach them through that code stay on `PrivateSubnetIds`. In a VPC whose main subnets have no egress, leave the feature off: `bedrock-mantle` (`lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`).
@@ -655,8 +674,8 @@ review notifications, and without a route the call waits until the function's 30
 timeout.
 
 Set **`EgressSubnetIds`** (comma-separated, two or more Availability Zones) to those
-separate subnets. With `DeployInVPC=true`, the functions and CodeBuild projects that
-need a public endpoint then attach to them, and every other function stays on
+separate subnets. With `DeployInVPC=true`, the functions that need a public endpoint
+then attach to them, and every other function stays on
 `PrivateSubnetIds`. Which resources move is not a hand-kept list: it is resolved from
 the `needs_egress` entries of the [endpoint inventory](#endpoint-inventory) by
 `scripts/vpc_egress.py`, and the table at the end of that section is generated from
@@ -767,11 +786,12 @@ Things to know before relying on it:
 
 - **A function in the VPC reaches only what its subnets can reach.** Each one needs the
   endpoints of the services it calls, or a NAT or proxy route. The
-  [endpoint inventory](#endpoint-inventory) lists the callers of each service. Several
-  of the endpoints the deploy-time functions call are optional and off by default, so
-  in a VPC with no egress turn on the ones your configuration uses, for example
-  `cloudformation` (stack lookups and the customer-managed key check), `codebuild` and
-  `ecr.api` (the deploy-time builds), `servicequotas` (the capacity view),
+  [endpoint inventory](#endpoint-inventory) lists the callers of each service. The
+  image bootstrap's endpoints (`ecr.api`, `cloudformation`, `lambda`, `kms` and the S3
+  gateway endpoint) are on by default in both endpoint tools. Several of the endpoints
+  other deploy-time functions call are optional and off by default, so in a VPC with no
+  egress turn on the ones your configuration uses, for example `servicequotas` (the
+  capacity view),
   `bedrock-data-automation` (the deploy-time OCR project), and `bedrock-agent` and
   `s3vectors` for the default knowledge base. The `s3vectors` endpoint service was
   confirmed in us-west-2 only. Where it does not exist, the knowledge base cannot be
@@ -880,12 +900,11 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 
 - **REST API** → deployed as `PRIVATE` with a resource policy pinning access to the
   `ApiGatewayVpcEndpointId` execute-api endpoint; serves both the UI (S3 proxy) and data ops (`POST /op/{field}`)
-- **Cognito callback / logout URLs** → the execute-api `/api/` URL, registered post-deploy via the `WebUIClientOAuthUrls` custom resource; plus `CustomDomainUrl` (with and without trailing slash) when set
-- **UI build** → built with Vite `base=/api/` (`VITE_UI_BASE_PATH=/api/`); `VITE_CLOUDFRONT_DOMAIN` set to the execute-api `/api/` URL by default, or `""` when `CustomDomainUrl` is set (the Web UI then uses `window.location.origin` so both URLs work side by side — see [API Gateway Hosting Guide](./apigateway-hosting.md))
+- **Cognito callback / logout URLs** → the execute-api `/api/` URL, registered post-deploy via the `WebUIClientOAuthUrlsG2` custom resource; plus `CustomDomainUrl` (with and without trailing slash) when set
+- **Web UI** → the prebuilt UI (relative asset URLs) is copied into the Web UI bucket by the `WebUIDeployment` custom resource and served from `/api/index.html` (`GET /api` redirects there); the `runtime-config.json` it writes sets `cloudFrontDomain` to the execute-api `/api/` URL by default, or `""` when `CustomDomainUrl` is set (the Web UI then uses `window.location.origin` so both URLs work side by side — see [API Gateway Hosting Guide](./apigateway-hosting.md))
 - **Web UI bucket policy** → APIGateway branch restricts reads to the `WebUIProxyRole` (API Gateway S3 proxy)
 - **App bucket policies** → `aws:sourceVpce` condition restricts access to the BYO S3 VPCE when `S3PresignedUrlViaVpcEndpoint=true`
-- **CodeBuild projects** (WebUI build, Docker image builds, SDLC pipeline) → placed in VPC with `LambdaSecurityGroup`; requires NAT or internal artifact repository for dependency resolution
-- **Lambda functions** → every function is placed in the VPC; the API resolvers use `LambdaSubnetIds` with the stack's `LambdaVpcSecurityGroup`, the others `PrivateSubnetIds` with `LambdaSecurityGroupId`, and the functions that need a public endpoint `EgressSubnetIds` when it is set, the API resolvers among them (see [Every function runs in the VPC](#every-function-runs-in-the-vpc))
+- **Lambda functions** → every function is placed in the VPC; the API resolvers use `LambdaSubnetIds` with the stack's `LambdaVpcSecurityGroup`, the others `PrivateSubnetIds` with `LambdaSecurityGroupId`, and the functions that need a public endpoint `EgressSubnetIds` when it is set, the API resolvers among them (see [Every function runs in the VPC](#every-function-runs-in-the-vpc)). `ImageBootstrapFunction` and `WebUIDeployerFunction` (in `PrivateSubnetIds`) run during stack operations (see [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created))
 - **`S3_ENDPOINT_URL` env** injected on presigner Lambdas (only when `S3PresignedUrlViaVpcEndpoint=true` or BYO endpoint override is set):
   - `UploadResolverFunction` (browser presigned POST)
   - `DiscoveryUploadResolverFunction`
@@ -900,7 +919,7 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 
 ### The problem
 
-When `ApiGatewayVisibility=PRIVATE`, the IDP stack deploys the REST API (Web UI **and** data operations) as a **private** API Gateway API that is **only reachable via the execute-api VPC Interface Endpoint** (`com.amazonaws.<region>.execute-api`). The frontend (browser) is baked at build time — and the Cognito callback/logout URLs are registered — with the API's **regional** hostname:
+When `ApiGatewayVisibility=PRIVATE`, the IDP stack deploys the REST API (Web UI **and** data operations) as a **private** API Gateway API that is **only reachable via the execute-api VPC Interface Endpoint** (`com.amazonaws.<region>.execute-api`). The Web UI's runtime configuration (`runtime-config.json`, written into the Web UI bucket at deployment) names — and the Cognito callback/logout URLs are registered with — the API's **regional** hostname:
 
 ```
 https://<api-id>.execute-api.<region>.amazonaws.com/api/
@@ -943,8 +962,8 @@ For S3, the IDP stack solves cross-VPC access by rewriting presigned URLs to use
 
 **The private REST API is harder to redirect at the URL layer** because:
 
-1. The SPA origin is fixed at build time (the Vite `/api/` base and `VITE_CLOUDFRONT_DOMAIN`), and the Cognito OAuth callback/logout URLs are registered to the regional `<api-id>.execute-api.<region>.amazonaws.com` origin. Swapping in a VPCE hostname would break the single-origin model and the Cognito redirect URLs.
-2. You *can* invoke a private API via the VPCE's own hostname (`<vpce-id>.execute-api.<region>.vpce.amazonaws.com`), but only if the request also carries `Host: <api-id>.execute-api.<region>.amazonaws.com` (or an `x-apigw-api-id: <api-id>` header) so API Gateway can route to the correct private API. A browser sets `Host` from the URL and cannot override it for SPA asset loads and navigations, so this path is impractical for a baked SPA.
+1. The SPA origin is fixed when the stack is deployed (the `/api/` stage path the UI is served under, and `cloudFrontDomain` in its `runtime-config.json`), and the Cognito OAuth callback/logout URLs are registered to the regional `<api-id>.execute-api.<region>.amazonaws.com` origin. Swapping in a VPCE hostname would break the single-origin model and the Cognito redirect URLs.
+2. You *can* invoke a private API via the VPCE's own hostname (`<vpce-id>.execute-api.<region>.vpce.amazonaws.com`), but only if the request also carries `Host: <api-id>.execute-api.<region>.amazonaws.com` (or an `x-apigw-api-id: <api-id>` header) so API Gateway can route to the correct private API. A browser sets `Host` from the URL and cannot override it for SPA asset loads and navigations, so this path is impractical for an SPA.
 
 > **Note:** Unlike AWS AppSync (which required an `X-AppSync-Domain`/`Host` header and could not be reached over browser WebSockets), the private REST API needs **no** custom-header workaround on the happy path — the DNS-layer fix below makes the ordinary regional hostname resolve to the endpoint and every request works unchanged. Document status is delivered by REST polling, and chat streaming uses a separate Lambda **Function URL** origin that is direct-to-browser and **not** behind the private API, so streaming is unaffected by this DNS problem.
 
@@ -1200,8 +1219,8 @@ The `ALB*` parameters (`ALBVpcId`, `ALBSubnetIds`, `ALBCertificateArn`, `ALBSche
 
 - **Does**: adds `https://idp.example.gov` (with and without a trailing slash) to the Cognito
   App Client callback/logout URLs; adds it to every browser-accessed S3 bucket's CORS origins;
-  sets `VITE_CLOUDFRONT_DOMAIN=""` so the SPA's OAuth `redirectSignIn`/`redirectSignOut` use
-  `window.location.origin` (see `src/ui/src/aws-exports.js`).
+  sets `cloudFrontDomain` to `""` in the UI's `runtime-config.json`, so the SPA's OAuth
+  `redirectSignIn`/`redirectSignOut` use `window.location.origin` (see `src/ui/src/aws-exports.js`).
 - **Does not**: create the ACM certificate, the API Gateway custom domain name, the base path
   mapping, the domain name access association, or any DNS record.
 
@@ -1229,7 +1248,7 @@ Value format: **host only** — `https://<host>` with no path or trailing slash 
 
 ### The `/api` base-path consideration (read before mapping)
 
-The v6 SPA is built with `VITE_UI_BASE_PATH=/api/`, so its assets are referenced under `/api/`
+The v6 SPA is built with relative asset URLs and served from `/api/index.html`, so its assets are fetched under `/api/`
 (this matches the `api` stage on the raw execute-api URL). But with a custom domain the OAuth
 redirect is the **domain root** — `window.location.origin + '/'` → `https://idp.example.gov/` —
 because `window.location.origin` never includes a path. That interaction drives the base path
@@ -1238,27 +1257,28 @@ mapping:
 - A single mapping with base path **`api`** (app at `https://idp.example.gov/api/`) loads the
   SPA and its assets, **but OAuth returns to `https://idp.example.gov/` (root), which that
   mapping does not serve → `Forbidden`.**
-- A single **empty** base path mapping serves the shell at the root (good for the OAuth return)
-  **but the SPA's `/api/assets/...` requests then fail to resolve.**
+- A single **empty** base path mapping answers the OAuth return at the root, with the stage
+  root's redirect to `/api/index.html`, **but that redirect and the SPA's `/api/...` requests
+  then fail to resolve.**
 
 To satisfy both, create **two base path mappings to the same `api` stage**:
 
 | Base path | Serves |
 |---|---|
-| *(empty)* | the app shell at `https://idp.example.gov/` — the OAuth redirect target |
-| `api` | the SPA assets at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
+| *(empty)* | `https://idp.example.gov/`, the OAuth redirect target, which redirects to `/api/index.html` with the query string kept |
+| `api` | the SPA (`index.html`, its assets and `runtime-config.json`) at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
 
-> The `api` mapping is **load-bearing for data operations**, not only for assets: the bundle's
-> API base is `https://idp.example.gov/api` (see below). A deployment that maps only the root
+> The `api` mapping is **load-bearing for data operations**, not only for assets: the UI's
+> API base (`apiBaseUrl` in its `runtime-config.json`) is `https://idp.example.gov/api` (see below). A deployment that maps only the root
 > will load the SPA and then 404 every `/op/{field}` call. Verify both mappings with
 > `aws apigateway get-base-path-mappings --domain-name <host>` — you should see one entry with
 > `basePath: "(none)"` and one with `basePath: "api"`, both on stage `api`.
 
-`VITE_API_BASE_URL` is built as **`https://idp.example.gov/api`** whenever `CustomDomainUrl` is
+`apiBaseUrl` in the UI's `runtime-config.json` is written as **`https://idp.example.gov/api`** whenever `CustomDomainUrl` is
 set under APIGateway hosting, so backend data operations (`POST /op/{field}`) travel to the same
 origin the browser is on and resolve through the `api` base-path mapping. This is required, not
 cosmetic: the raw `<api-id>.execute-api.<region>.amazonaws.com` hostname usually does **not**
-resolve for a client outside the VPC that owns the execute-api endpoint, so a bundle pinned to
+resolve for a client outside the VPC that owns the execute-api endpoint, so a UI configured with
 it loads the SPA shell from the vanity domain and then fails every data call — Test Studio's
 `getTestSets`, document lists, everything — while looking like a backend outage.
 
@@ -1273,7 +1293,7 @@ origin and no `/api` behaviour, so a custom domain in front of it cannot route t
 > **Validate in a non-production deployment first.** Confirm the full login round-trip *and*
 > that the SPA loads and routes correctly through the vanity domain before requesting any
 > production DNS change. If a clean single-mapping experience is required, the alternative is
-> CloudFront hosting (which builds the UI with `base=/`) — but CloudFront is public-facing and
+> CloudFront hosting (which serves the UI from the root of its own origin) — but CloudFront is public-facing and
 > is generally not used in strict private-network deployments.
 
 ### Implementation steps
@@ -1342,8 +1362,8 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 
 ### After the domain is live
 
-1. Set `CustomDomainUrl=https://idp.example.gov` on the stack (triggers a UI rebuild that
-   switches the OAuth origin to the domain).
+1. Set `CustomDomainUrl=https://idp.example.gov` on the stack (the update rewrites the UI's
+   `runtime-config.json`, which switches the OAuth origin to the domain).
 2. Confirm the Cognito App Client callback/logout lists include the domain (added automatically
    when the parameter is set).
 3. Access the app **only via the vanity domain** — not the raw execute-api `/api/` URL. With a
@@ -1369,11 +1389,11 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 | **BDA Lambda fails STS `AssumeRole`** | Missing `sts` VPC endpoint. Re-run `deploy-vpc-endpoints.py`. |
 | **403 Forbidden loading the UI** | WAF is enabled and your client IP is not in `WAFAllowedIPv4Ranges`, or (PRIVATE mode) the request did not arrive via the `ApiGatewayVpcEndpointId` execute-api endpoint the API resource policy pins to. |
 | **UI unreachable in PRIVATE mode** | The execute-api endpoint's private DNS is off, or its SG blocks your client. Confirm `PrivateDnsEnabled: true` and 443 ingress from your source network. |
-| **UI assets 404** | The UI was not built with `VITE_UI_BASE_PATH=/api/`. CodeBuild sets this automatically when `WebUIHosting=APIGateway`; asset URLs in `index.html` must start with `/api/`. |
+| **UI assets 403 or 404, blank page** | Open the UI at `/api/` or `/api/index.html` (`GET /api` redirects there). Asset URLs in `index.html` are relative (`./assets/...`) and resolve under `/api/` only from those URLs. |
 | **Login hangs on `cognito-idp.amazonaws.com` (browser inside VPC)** | No VPCE for Cognito IDP. Browser needs internet egress: NAT GW in a public subnet + private route `0.0.0.0/0 → NAT GW`. End-user browsers on VPN don't need this. |
-| **CodeBuild fails: timeout on `pip install` / `npm ci`** | CodeBuild is in the VPC but has no route to package registries. Add a NAT Gateway, or configure an internal artifact repository and set registry environment variables. See [Dependency Mirroring](./dependency-mirroring.md). |
-| **CodeBuild fails: `AccessDenied: kms:Decrypt`** | Artifact bucket is KMS-encrypted but `ArtifactsBucketKmsKeyArn` was not passed. Redeploy with the key ARN. |
-| **`UpdateDefaultConfig` custom resource fails: `NoSuchKey`** | Same as above — `ConfigurationCopyFunction` silently skipped due to missing `kms:Decrypt`. Pass `ArtifactsBucketKmsKeyArn`. |
+| **`ImageBootstrapPreflight` or `ImageBootstrap` times out** | The image bootstrap runs in the VPC and cannot reach S3, `ecr.api`, `cloudformation`, `lambda`, DynamoDB (on an update) or, with `CustomerManagedKmsKeyArn` set, `kms`. Create the missing endpoints (for example with `scripts/create_vpc_endpoints.sh`), or add a NAT route, then retry the deployment. See [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created). |
+| **`ImageBootstrap` or `WebUIDeployment` fails: `AccessDenied` / `kms:Decrypt`** | Artifact bucket is KMS-encrypted but `ArtifactsBucketKmsKeyArn` was not passed. Redeploy with the key ARN. |
+| **`UpdateDefaultConfigG2` custom resource fails: `NoSuchKey`** | Same as above — `ConfigurationCopyFunction` silently skipped due to missing `kms:Decrypt`. Pass `ArtifactsBucketKmsKeyArn`. |
 | **Mode B: change-set fails with `S3VpcEndpointDnsNameOverride is required when S3VpcEndpointIdOverride is set`** | Working as intended. Both override params must be supplied together. Set both, or clear both to use Mode A. |
 | **Browser UI/API fails: `ERR_NAME_NOT_RESOLVED` on `<api-id>.execute-api.<region>.amazonaws.com`** | Browser cannot resolve the regional REST API hostname. In cross-VPC/hybrid deployments, the execute-api VPC endpoint's `PrivateDnsEnabled` only works within the VPC that owns the endpoint. See "Private REST API DNS resolution" section above — create the API-ID-scoped Route 53 PHZ (`<api-id>.execute-api.<region>.amazonaws.com`), add an apex alias to the execute-api endpoint, and associate it with the VPC where DNS queries originate. |
 | **UI loads but data operations (`POST /op/{field}`) fail / time out** | (a) The execute-api endpoint SG is missing ingress 443 from the browser's source network (see SG matrix). (b) The API resource policy pins access to a different `ApiGatewayVpcEndpointId` than the endpoint the request arrived through. Confirm the request carries the pinned endpoint id in `x-amzn-vpce-id`. |
@@ -1392,7 +1412,7 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 - [ ] Stack status `CREATE_COMPLETE`
 - [ ] `ApplicationWebURL` output is the execute-api `/api/` URL and loads the UI from inside the VPC
 - [ ] (Mode B only) `S3_ENDPOINT_URL` env on `UploadResolverFunction` is `https://bucket.vpce-<id>-<random>.s3.<region>.vpce.amazonaws.com` — it is consumed **only** for presigned URLs handed to the browser; the resolvers' own S3 calls deliberately use the regular S3 endpoint (see the 504 row above)
-- [ ] (Custom domain only) the built bundle's API base is the vanity domain: `grep -o 'https://[^"]*/api' index-*.js` in `WebUIBucket` shows `https://<your-host>/api`, not the execute-api host
+- [ ] (Custom domain only) the UI's API base is the vanity domain: `aws s3 cp s3://<WebUIBucket>/runtime-config.json -` shows an `apiBaseUrl` of `https://<your-host>/api`, not the execute-api host
 - [ ] Lambda subnet route table has no `0.0.0.0/0` route (fully air-gapped) — or the expected NAT route for Mode A uploads
 - [ ] Browser DevTools → request to the `/api/` origin succeeds (execute-api endpoint id in `x-amzn-vpce-id`)
 - [ ] Login succeeds and live document status updates appear

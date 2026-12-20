@@ -39,6 +39,7 @@ The IDP Common library provides these main modules:
 - **[Utils](utils/README.md)**: Common utility functions
 - **[Metrics](metrics/README.md)**: Performance and token tracking
 - **[Config](config/README.md)**: Configuration loading, merging, validation, and typed models
+- **[CloudFormation custom resources](cfn/README.md)**: the contract every custom-resource handler follows (`custom_resource.run`): what a Delete does in each stack status, adopt-or-create, the physical id's companion record, and always answering; `cfn.testing` for handler suites
 - **[Hooks](hooks/README.md)**: Helpers for authoring pipeline-hook Lambdas (load / mutate / return a Document)
 - **[Monitoring](monitoring/README.md)**: Shared monitoring foundation (logs, X-Ray, Step Functions, stack discovery)
 - **Test-set drafting runs** (`testset_label_jobs.py`): which test runs drafted a Test Studio set's labels, read from its labeling-job records and `labelJobId` pointer. The test-set resolver (a set's configuration profile and confidence fingerprint) and the test-execution aggregation (whether a scoring run measures a configuration against labels it drafted) both use it, so they agree. A FAILED job labeled nothing and is not a drafting run; the run an older pointer named, when it has no job record, is one

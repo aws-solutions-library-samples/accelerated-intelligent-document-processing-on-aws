@@ -53,6 +53,35 @@ def _getatt_target(node: Any) -> str | None:
     return None
 
 
+def _sub_text(node: Any) -> str | None:
+    """The template string of a ``Fn::Sub``, in either of its two forms."""
+    if isinstance(node, dict) and "Fn::Sub" in node:
+        value = node["Fn::Sub"]
+        if isinstance(value, list) and value:
+            value = value[0]
+        return value if isinstance(value, str) else None
+    if isinstance(node, str):
+        return node
+    return None
+
+
+def _named_target(resources: dict, node: Any) -> str | None:
+    """The function an exported ARN names through its fixed ``FunctionName``.
+
+    The install hooks' exports are built from the function name rather than with
+    ``!GetAtt``, so that the value does not change when the function is replaced
+    (``…:function:${MainStackName}-fp-register-feature``)."""
+    text = _sub_text(node)
+    if not text or ":function:" not in text:
+        return None
+    name = text.rsplit(":function:", 1)[1]
+    for logical_id, body in resources.items():
+        props = (body or {}).get("Properties") or {}
+        if _sub_text(props.get("FunctionName")) == name:
+            return logical_id
+    return None
+
+
 def _ref(node: Any) -> str | None:
     if isinstance(node, dict):
         for key in ("Ref", "Fn::Ref"):
@@ -65,7 +94,7 @@ def _hooks(doc: dict) -> dict[str, str]:
     """{function: its log group} for every exported function with one."""
     resources = doc["Resources"]
     exported = {
-        _getatt_target(out.get("Value"))
+        _getatt_target(out.get("Value")) or _named_target(resources, out.get("Value"))
         for out in (doc.get("Outputs") or {}).values()
         if isinstance(out, dict) and out.get("Export")
     }

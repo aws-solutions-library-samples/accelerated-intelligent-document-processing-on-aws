@@ -8,8 +8,12 @@ description: "Use when writing Lambda handlers or idp_common Python code: thin h
 ## Stack & Runtime
 - **Python**: 3.12 (target: `>=3.12,<3.14`)
 - **Framework**: AWS SAM (`AWS::Serverless-2016-10-31`)
-- **Packaging**: Zip (utility Lambdas) or Container Image via ECR (processing Lambdas)
-- **Architecture**: `arm64` preferred
+- **Packaging**: every function is a container image that `idp-cli publish` builds
+  from its source directory (`Metadata.IdpImage` in the template) and its
+  `requirements.txt`; the stack copies the images into its own ECR repository. The only zip
+  function is the inline `ImageBootstrapFunction` that delivers the images, and there
+  are no Lambda layers
+- **Architecture**: `arm64` only (the publish builds `linux/arm64` images)
 - **Linting**: ruff (line-length 88, double quotes, isort, TID251 banned-api rules)
 - **Type Checking**: basedpyright (basic mode, Python 3.12, Linux platform)
 - **Testing**: pytest with `@pytest.mark.unit` / `@pytest.mark.integration` markers
@@ -19,7 +23,7 @@ Every Lambda function lives in its own directory under `src/lambda/`:
 ```
 src/lambda/<function_name>/
 ├── index.py            # ALWAYS named index.py
-├── requirements.txt    # Function-specific deps
+├── requirements.txt    # Function-specific deps; idp_common by path, with extras
 └── __pycache__/
 ```
 
@@ -59,7 +63,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 ```
 
 ## Key Patterns (MUST follow)
-1. **Handler**: Always `handler(event, context)` in `index.py` → SAM references as `Handler: index.handler`
+1. **Handler**: Always `handler(event, context)` in `index.py` → the image's default command, `index.handler` (a function's `ImageConfig.Command` overrides it)
 2. **Logging**: `logging.getLogger()` at module level; level from `LOG_LEVEL` env var
 3. **X-Ray**: Import and call `patch_all()` at module level
 4. **AWS clients**: Initialize at module level (outside handler) for connection reuse
@@ -124,7 +128,10 @@ Note: every tracked `.py` file is linted, including any file you add. What `ruff
 
 ## Adding a New Lambda to the SAM Template
 When adding a new Lambda to `patterns/unified/template.yaml`:
-1. Use `AWS::Serverless::Function` resource type
+1. Use `AWS::Serverless::Function` with `PackageType: Image`, `ImageUri`,
+   `Architectures: [arm64]` and `Metadata.IdpImage` naming the source directory and
+   recipe — the full pattern is "Lambda Resource Pattern" in
+   `.claude/skills/infrastructure/SKILL.md`
 2. Include `PermissionsBoundary` conditional: `!If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]`
 3. Add security suppression metadata for cfn-nag (W89, W92) and checkov (CKV_AWS_116, CKV_AWS_117, CKV_AWS_115)
 4. Create a dedicated `AWS::Logs::LogGroup` with KMS encryption and configurable retention

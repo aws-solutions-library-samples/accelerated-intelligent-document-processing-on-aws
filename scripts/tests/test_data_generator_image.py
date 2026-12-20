@@ -3,11 +3,13 @@
 
 """The Test Set Generator's AgentCore image installs what its README describes.
 
-``feature-platform/idp-data-generator/Dockerfile`` builds the runtime that runs
-SEED. Its README records SEED's per-agent tool inventory for one release, and the
-synthesis adapter's render policy needs an ``xhtml2pdf`` that has
-``ResourceAccessPolicy``. These tests read the Dockerfile as text, because the
-image itself is built only at install time by CodeBuild.
+``feature-platform/idp-data-generator/agent-source/Dockerfile`` builds the runtime
+that runs SEED. Its README records SEED's per-agent tool inventory for one release,
+and the synthesis adapter's render policy needs an ``xhtml2pdf`` that has
+``ResourceAccessPolicy``. These tests read the Dockerfile as text, because building
+the image takes the publish-time dockerfile recipe, an arm64 host or QEMU, and the
+network. The last tests here hold the recipe's inputs to the Dockerfile: the build
+context it copies from and the base image it is pinned to.
 """
 
 import ast
@@ -22,7 +24,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 EXT = ROOT / "feature-platform" / "idp-data-generator"
-DOCKERFILE = EXT / "Dockerfile"
+DOCKERFILE = EXT / "agent-source" / "Dockerfile"
 README = EXT / "README.md"
 RUNTIME_DIR = EXT / "agent-source" / "runtime"
 
@@ -153,3 +155,45 @@ def test_runtime_requirements_do_not_restate_the_pinned_packages():
     for name in ("seed-data", "xhtml2pdf"):
         hits = [ln for ln in lines if re.match(rf"^{name}(?![a-z0-9])", _normalise(ln))]
         assert not hits, hits
+
+
+DESCRIPTOR = DOCKERFILE.parent / "image.json"
+TEMPLATE = EXT / "template.yaml"
+
+
+def test_the_image_is_built_by_the_dockerfile_recipe_from_this_directory():
+    """The template's runtime names this directory, and the descriptor builds it."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    assert (
+        "IdpImage: {source: feature-platform/idp-data-generator/agent-source, "
+        "recipe: dockerfile}" in text
+    )
+    descriptor = json.loads(DESCRIPTOR.read_text(encoding="utf-8"))
+    assert descriptor["dockerfile"] == DOCKERFILE.name
+    assert descriptor["context"] == {"path": "."}
+
+
+def test_every_copy_source_is_in_a_context_the_recipe_sends():
+    """A COPY of a path the context does not hold fails the build at publish time."""
+    contexts = json.loads(DESCRIPTOR.read_text(encoding="utf-8")).get("contexts", {})
+    for keyword, rest in _instructions():
+        if keyword != "COPY":
+            continue
+        words = shlex.split(rest)
+        named = [w.split("=", 1)[1] for w in words if w.startswith("--from=")]
+        sources = [w for w in words if not w.startswith("--")][:-1]
+        if named:
+            assert named[0] in contexts, (rest, sorted(contexts))
+            assert (ROOT / contexts[named[0]]).is_dir(), contexts[named[0]]
+        else:
+            for source in sources:
+                matches = list(DOCKERFILE.parent.glob(source))
+                assert matches, (rest, source)
+
+
+def test_the_base_image_is_a_build_argument_the_descriptor_pins():
+    """Nothing pulls a moving tag: FROM takes the argument the build sets by digest."""
+    base = json.loads(DESCRIPTOR.read_text(encoding="utf-8"))["baseImage"]
+    froms = [rest for keyword, rest in _instructions() if keyword == "FROM"]
+    assert froms == ["${" + base["arg"] + "}"], froms
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", base["digest"]), base

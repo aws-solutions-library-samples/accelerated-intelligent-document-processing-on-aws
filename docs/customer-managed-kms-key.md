@@ -111,7 +111,7 @@ The S3 Vectors statement is needed whenever the document knowledge base is
 created with `KnowledgeBaseVectorStore` set to `S3_VECTORS`, which is the default.
 Without it the knowledge base's vector index cannot be created and the stack
 rolls back, with an `AccessDeniedException` from `CreateIndex` naming
-`indexing.s3vectors.amazonaws.com` on the `S3VectorBucketAndIndex` resource of the
+`indexing.s3vectors.amazonaws.com` on the `S3VectorBucketAndIndexG2` resource of the
 knowledge base's nested stack. You can leave it out only when the knowledge base
 is disabled or uses OpenSearch Serverless.
 
@@ -168,7 +168,7 @@ The key is chosen when the stack is created, and an update cannot change it. Dat
 already written stays encrypted with the key it was written with, so pointing the
 stack at another key would leave that data unreadable to the application, whose
 roles would lose their grant on the old key. A custom resource in the template,
-`CustomerManagedKmsKeyCheck`, refuses each of these updates, and CloudFormation
+`CustomerManagedKmsKeyCheckG2`, refuses each of these updates, and CloudFormation
 rolls the update back:
 
 | Update | What happens |
@@ -184,6 +184,12 @@ before anything is re-encrypted. Note that a CloudFormation update made outside
 rather than the previous one; on a stack created with a supplied key that is the
 "clearing" case above, and it is refused. Pass the parameter with
 `UsePreviousValue`, or use `idp-cli`, which does.
+
+The same refusals apply on the upgrade from 0.6.18 or earlier. There the check is a
+renamed resource that the update creates, so it has no previous value to compare with;
+on a stack created with a supplied key it reads the key the stack's tracking table is
+encrypted with (`dynamodb:DescribeTable`) and refuses an empty value or a different
+key, and if it cannot read that key it refuses the update too.
 
 `idp-cli deploy` refuses a changed value itself, before calling CloudFormation or
 Terraform, and says why.
@@ -239,12 +245,13 @@ main template gains a nested stack the gate does not cover.
 | Resource | Encryption | Why |
 |---|---|---|
 | `LoggingBucket` | S3-managed (`AES256`) | It receives the S3 server access logs of the stack's other buckets and the CloudFront standard logs. Amazon S3 requires a server access log destination bucket to use SSE-S3, and with SSE-KMS it might deliver log objects encrypted with a key you cannot access ([Enabling Amazon S3 server access logging](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html)). |
-| `StacknameCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function that checks the stack name's length. The deployment's key waits for that check, so that a stack name that is too long fails before the stack creates a key it would keep after the rollback, and a log group encrypted with the key would have to wait for the key in turn. At `LogLevel` `INFO` or `DEBUG` it logs the request type, the resource's logical id and the verdict, which names the stack name; at the default `WARN` it logs only a refusal and errors. It does not log the request event. |
-| `CustomerManagedKmsKeyCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function behind `CustomerManagedKmsKeyCheck` and `CustomerManagedKmsKeyCloudFrontGrantCheck`. The deployment's key waits for the first check for the same reason. At `LogLevel` `INFO` or `DEBUG` it logs the request type, the key and distribution ARNs and the verdict. At the default `WARN` it logs a refusal of either check, and every verdict of the CloudFront check with its reason, including a pass because the key policy could not be read or a statement's condition could not be evaluated; it does not log the request event. |
+| `ImageBootstrapLogGroup` | CloudWatch Logs default encryption | The log group of the stack's image bootstrap function, which also answers the stack-name check (`ImageBootstrapPreflight`) and the creation-time key check (`CustomerManagedKmsKeyCheckG2`). The deployment's key waits for both checks, so that a stack name that is too long, or a refused key change, fails before the stack creates a key it would keep after the rollback, and a log group encrypted with the key would have to wait for the key in turn. At `LogLevel` `INFO` or `DEBUG` it logs the request event without its `ResponseURL`, the verdict of each check (the stack name and the supplied key's ARN), the image digests copied and the names of stacks importing an export that changes; at the default `WARN` it logs a refused key change and errors. The CloudFront decrypt-grant check (`CustomerManagedKmsKeyCloudFrontGrantCheck`) runs on a function of its own, `CustomerManagedKmsKeyGrantCheckFunction`, whose log group uses the key. |
 
-The Feature Platform's installed-features table uses the AWS managed DynamoDB key.
-Installable feature stacks and the sample stacks own their own buckets and log
-groups; which of their log groups use the key is recorded per stack in
+The Feature Platform's installed-features table uses the deployment's key, as
+every other table of the deployment does; an upgrade re-encrypts it in place,
+keeping the table and its items. Installable feature stacks and the sample
+stacks own their own buckets, tables and log groups; which of their log groups
+use the key is recorded per stack in
 `scripts/tests/test_log_group_encryption.py`.
 
 ## Upgrading a stack created before the web UI bucket used the key
@@ -253,24 +260,26 @@ Updating an existing stack to a release that encrypts the web UI bucket and the
 remaining log groups with the deployment's key changes them in place; no resource
 is replaced and no data is re-encrypted.
 
-- The web UI bucket's default encryption changes to SSE-KMS. The update runs a UI
-  build, which overwrites the objects whose names it reuses, such as `index.html`,
-  with SSE-KMS copies. The earlier build's hashed assets under `assets/` (for
-  example `assets/index-<hash>.js`) have names the new build does not reuse, so
-  the build copies each one that is not under the deployment's key onto itself
+- The web UI bucket's default encryption changes to SSE-KMS. The update runs the
+  web UI deployment, which uploads the bundle the release published and so
+  overwrites the objects whose names it reuses, such as `index.html`, with SSE-KMS
+  copies. The earlier build's hashed assets under `assets/` (for example
+  `assets/index-<hash>.js`) have names the new bundle does not reuse, so the
+  deployment copies each one that is not under the deployment's key onto itself
   with the key. It deletes none of them, because a browser tab opened before the
-  update still loads them. Once a build has done this with every copy succeeding,
+  update still loads them. Once a deployment has done this with every copy
+  succeeding,
   it writes a marker object, `assets/.encrypted-` followed by the first 16
-  hexadecimal characters of the SHA-256 of the key ARN, and later builds skip the
-  check; delete the marker to make the next build check again. Each SSE-S3 original remains as a noncurrent version
+  hexadecimal characters of the SHA-256 of the key ARN, and later deployments skip
+  the check; delete the marker to make the next deployment check again. Each SSE-S3 original remains as a noncurrent version
   until the bucket's lifecycle rule expires it, 30 days after the update; delete
   those versions sooner if you need every stored version under the key.
   Extension bundles under `features/` keep S3-managed encryption, which stays
   readable, until each extension's next update rewrites its own. An object an
-  older build wrote at the root of the bucket that the current build no longer
-  produces also keeps it; list any with
+  older build wrote at the root of the bucket that the current bundle no longer
+  contains also keeps it; list any with
   `aws s3api list-objects-v2 --bucket <web UI bucket> --query "Contents[].Key"`
-  and compare against the current build's `index.html` and `assets/`.
+  and compare against the current bundle's `index.html` and `assets/`.
 - Functions that used Lambda's automatically created
   `/aws/lambda/<function name>` log group now log to a log group the stack creates,
   with the key and the stack's `LogRetentionDays`. Their earlier

@@ -50,7 +50,7 @@ _REAL_MODULES = {name: sys.modules.get(name, _ABSENT) for name in _STUBBABLE_MOD
 def restore_stubbed_top_level_modules():
     """Undo a test's wholesale replacement of `boto3` in `sys.modules`.
 
-    `test_webui_oauth_urls_handler.py` execs an inline CloudFormation handler
+    `test_webui_oauth_urls_handler.py` (now src/lambda/webui_client_oauth_urls/test_index.py) execed an inline CloudFormation handler
     outside Lambda, and to do that it assigns a `types.ModuleType` stub over
     `sys.modules["boto3"]` (and `["cfnresponse"]`) without restoring either. The
     stub has no `DEFAULT_SESSION`, which is precisely the attribute
@@ -233,3 +233,101 @@ def resolver_stack(monkeypatch, aws_credentials):
 def api_resolver(monkeypatch, resolver_stack):
     """The resolver function behind ``RESOLVER_FUNCTION_ARN``, answering in order."""
     return _ApiResolver(monkeypatch, RESOLVER_FUNCTION_ARN)
+
+
+# --------------------------------------------------------------------------- #
+# The root template as the transforms receive it
+# --------------------------------------------------------------------------- #
+
+
+def _stand_in(token: str) -> str:
+    """A lint-valid value for a publish token other than an image digest."""
+    return token.strip("<>").lower().replace("_", "-")
+
+
+def fake_image_digest(key: str) -> str:
+    """A distinct, well-formed manifest digest per image key."""
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(key.encode()).hexdigest()
+
+
+@pytest.fixture(scope="session")
+def stamped_main_template(tmp_path_factory):
+    """``template.yaml`` as ``idp-main.yaml`` reaches the transforms.
+
+    The publisher stamps every ``<IMAGE_DIGEST:key>`` with the image's digest and
+    substitutes every other publish token before the transforms run, and ``sam
+    package`` writes the intrinsics in long form, which is all the transforms'
+    ``yaml.safe_load`` can read. This writes the same thing: a fake digest per
+    image key (:func:`fake_image_digest`), a stand-in for every other token, long
+    form. Returns the file's path.
+    """
+    from pathlib import Path
+
+    import yaml
+
+    from idp_sdk._core import image_publish
+
+    cfnlint_decode = pytest.importorskip("cfnlint.decode.cfn_yaml")
+    repo = Path(__file__).resolve().parents[4]
+    text = (repo / "template.yaml").read_text(encoding="utf-8")
+    keys = set(image_publish.DIGEST_TOKEN.findall(text))
+    assert keys, "template.yaml names no image digest token"
+    text, _ = image_publish.stamp_image_digests(
+        text, {key: fake_image_digest(key) for key in keys}
+    )
+    text = image_publish.UNRESOLVED_TOKEN.sub(lambda m: _stand_in(m.group(0)), text)
+    assert image_publish.unresolved_tokens(text) == []
+
+    work = tmp_path_factory.mktemp("stamped-main")
+    short_form = work / "template.yaml"
+    short_form.write_text(text, encoding="utf-8")
+
+    def plain(node):
+        if isinstance(node, dict):
+            return {str(k): plain(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [plain(v) for v in node]
+        if isinstance(node, str):
+            return str(node)
+        return node
+
+    loaded = cfnlint_decode.load(str(short_form))
+    template = plain(loaded[0] if isinstance(loaded, tuple) else loaded)
+    long_form = work / "idp-main.yaml"
+    long_form.write_text(yaml.safe_dump(template), encoding="utf-8")
+    return long_form
+
+
+@pytest.fixture(scope="session")
+def transformed_variant(stamped_main_template, tmp_path_factory):
+    """``variant -> (output template, output text)``, made by each transformer's
+    file entry point (``transform``, what the publisher calls) from
+    :func:`stamped_main_template`. Each variant is made once per session."""
+    import yaml
+
+    from idp_sdk._core import template_transform as tt
+
+    made = {}
+    work = tmp_path_factory.mktemp("transformed")
+
+    def get(variant):
+        if variant not in made:
+            out = work / f"idp-{variant}.yaml"
+            if variant == "govcloud":
+                ok = tt.GovCloudTemplateTransformer().transform(
+                    str(stamped_main_template), str(out)
+                )
+            else:
+                ok = tt.HeadlessTemplateTransformer().transform(
+                    str(stamped_main_template),
+                    str(out),
+                    update_govcloud_config=variant == "headless-govcloud-config",
+                )
+            assert ok, f"the {variant} transform failed its own validation"
+            text = out.read_text(encoding="utf-8")
+            made[variant] = (yaml.safe_load(text), text)
+        return made[variant]
+
+    return get

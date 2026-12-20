@@ -555,6 +555,13 @@ def _write(repo: Path, files: dict[str, str]) -> None:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    # The Slack summary names the extensions from this checkout's feature.yaml files
+    # (edge_gate.feature_dirs, cached for the process), and listing them runs git in
+    # this checkout. Under GIT_CONFIG_GLOBAL=/dev/null that git refuses a checkout
+    # owned by another user, which only the global safe.directory admits, as in the
+    # CI container; so the list is read before the isolation, or a test that happens
+    # to be the first in its worker to need it fails there and nowhere else.
+    edge_sweep.slack.edge_gate.feature_dirs()
     for name, value in GIT_ISOLATION.items():
         monkeypatch.setenv(name, value)
     root = tmp_path / "repo"

@@ -37,12 +37,51 @@ python3 publish.py idp-1234567890 idp us-east-1 --verbose
 
 The build process:
 - Checks system dependencies — the publisher's prerequisite check requires `aws`,
-  `sam` and `uv` on the path, plus a minimum SAM and Python version. **Docker is not
-  required to publish**; container images are built during stack deployment by
-  CodeBuild (see "Container-image Lambdas" below)
-- Builds CloudFormation templates and assets using SAM
-- All pattern functions are built within the unified pattern directory
+  `sam` and `uv` on the path and a minimum SAM and Python version, and also **Docker
+  with a reachable daemon, the buildx plugin, a docker-container builder named
+  `idp-publish` running BuildKit 0.13 or later (created if missing, from
+  `BUILDKIT_IMAGE` when set), and Node 26 or later with npm**. A missing piece stops
+  the publish before any work starts. `make check-build-tools` reports Docker, buildx, the
+  builder, Node, npm and uv with the install command for the host; `make setup`, `make setup-venv` and
+  the strict `make setup-build-tools` install the buildx plugin for the user when it is
+  missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
+  starts it
+- The two `dockerfile`-recipe images (the Strands Decider, which does not build under
+  QEMU, and the Test Set Generator's container) run arm64 commands while they build.
+  On an x86_64 host the publish builds each one it cannot build locally in an **AWS
+  CodeBuild arm64 build in the publishing account** (the remote arm64 builder,
+  `lib/idp_sdk/idp_sdk/_core/images/remote.py` and `_core/remote_arm64_builder.py`),
+  which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there
+  (`iam-roles/publisher/IDP-Publisher-Role.yaml` is a least-privilege publisher role with no IAM write:
+  it creates the builder's service role itself, for `IDP_REMOTE_ARM64_ROLE_ARN`, and holds everything a publish
+  calls, tied to the code by `scripts/tests/test_publisher_role.py`);
+  `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
+  leaves them out. The project's release builds both (from an x86_64 host in the
+  remote builder, so the release account needs its permissions) unless
+  `IDP_SKIP_DOCKERFILE_IMAGES=1` is set; the CI publish and the transform deploy test
+  always set it, so no pipeline runs a decider build. Nothing is built in a deployed
+  stack. With `IDP_SKIP_DOCKERFILE_IMAGES=1` the extensions that use those two images
+  are left out of the publish and its catalog (`extensions_missing_images` in
+  `lib/idp_sdk/idp_sdk/_core/publish.py`), because their templates could not be
+  stamped. See `docs/deployment.md`
+- Builds every Lambda image (every function except the inline `ImageBootstrapFunction`
+  is one) into `.aws-sam/images/oci`, **before** the rebuild detection, because
+  `images.json` is a dependency of the main template, and only the images of templates
+  the publish uploads (the root closure and the bundled extensions)
+- Uploads that layout to `<prefix>/<version>/images/` of the artifacts bucket, blobs
+  first (a key already present with the same size is skipped) and `images.json` last
+  (rewritten only when it changed), before any template. With `--ecr-repository` it
+  pushes the images to that repository instead and uploads only `images.json` and the
+  manifests (`lib/idp_sdk/idp_sdk/_core/image_publish.py`)
+- Builds CloudFormation templates with SAM, and stamps each `<IMAGE_DIGEST:<key>>`
+  token with the image's digest in the main template, the nested copies `sam build`
+  made and every extension template (keys `<extension directory>/<key>`). An upload of
+  any template that still holds a publish token is refused, and the publish fails if it
+  built an image no uploaded template names. No Lambda layer is built
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`
+- A re-run with nothing changed builds no image, uploads no image data and reuses the
+  packaged templates; a publish to another Region reuses every image from the local
+  cache and publishes the same `images.json` (`scripts/release.py` compares them)
 
 ### Code Quality & Linting
 
@@ -253,8 +292,7 @@ is an opaque value GitHub mints verbatim in every partition, so `${AWS::URLSuffi
 would render an audience that is never issued. Everything else in those templates now is. `cfn-lint`
 exempts nothing at **path** scope: no template is skipped. It does exempt specific
 *rules*, which is a different axis — it runs with `--ignore-checks
-$(CFN_LINT_IGNORE)` (E3043 disabled repo-wide, see below) and E1161/E3031 are
-suppressed at resource scope on three layer resources in `template.yaml`. Both
+$(CFN_LINT_IGNORE)` (E3043 disabled repo-wide, see below). Both
 targets run from `lint`, `fastlint` **and** `lint-cicd`, so local and CI gate sets
 match.
 
@@ -265,10 +303,10 @@ them buried the one line that matters — so `make lint` shows a single per-rule
 tally (`W1030 x88, ...`) and `make cfn-lint-warnings` (or
 `CFN_LINT_SHOW_WARNINGS=1`) prints them in full. The rules stay enabled: a
 genuinely malformed hardcoded id or ARN is still detected, and every `E*` line is
-always printed. The six `<ARTIFACT_BUCKET_TOKEN>` findings are suppressed at
-**resource** scope via `Metadata: cfn-lint:` on the three layer resources in
-`template.yaml` — not by disabling E1161/E3031 repo-wide, which would have hidden
-a genuinely malformed name anywhere else. `publish.py` substitutes those tokens.
+always printed. A finding about a publish token (`<..._TOKEN>`, which `publish.py`
+substitutes) is suppressed at **resource** scope via `Metadata: cfn-lint:` on the
+resource that holds it, never by disabling the rule repo-wide, which would hide a
+genuinely malformed value anywhere else; no template needs one today.
 
 The linter is **pinned** (`CFN_LINT_VERSION` in the Makefile, mirrored in both CI
 configs and asserted by `scripts/tests/test_ci_gate_parity.py`). An unpinned
@@ -614,8 +652,10 @@ skipped them — the same class of gap as the SRT/dep-audit note below. Now on b
 `make check-coverage-debt-cicd`, the UI vitest suite,
 `scripts/check_first_party_deps.py`,
 `scripts/sdlc/validate_service_role_permissions.py`, `make srt-scan`,
-`scripts/security/dep_audit.py`, `make terraform-check` and `make dmn-engine-test`
-(the workflows DMN engine's Maven build and JUnit suite). The type gate is the
+`scripts/security/dep_audit.py`, `make terraform-check`, `make dmn-engine-test`
+(the workflows DMN engine's Maven build and JUnit suite) and `make images-smoke` (the
+publish-time image build with real Docker, run twice and compared; GitLab gives it a
+docker-in-docker service). The type gate is the
 whole-tree `make typecheck`; `make typecheck-pr` is a developer convenience and runs
 in neither CI.
 
@@ -759,14 +799,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-twelve of the fourteen shared gates live in `developer-tests.yml` (seven parallel jobs),
+thirteen of the fifteen shared gates live in `developer-tests.yml` (eight parallel jobs),
 the SRT scan in `security-checks.yml` (one), and the dependency audit in
 `dep-audit.yml`, which is path-filtered and so can never be required (see
-[Security Scanning](#security-scanning)). The fourteen shared gates therefore produce
-eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
-than it looks** — the test suites, the Terraform gate and the DMN engine build are their own contexts now, so all
-eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-eight so that
+[Security Scanning](#security-scanning)). The fifteen shared gates therefore produce
+nine requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+than it looks** — the test suites, the Terraform gate, the DMN engine build and the image build smoke test are their own contexts now, so all
+nine have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+nine so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -1009,11 +1049,13 @@ idp-cli download-results \
 
 ### Local Lambda Testing
 
-```bash
-cd patterns/unified/
-sam build
-sam local invoke OCRFunction -e ../../testing/OCRFunction-event.json --env-vars ../../testing/env.json
-```
+Every function is a container image whose template `ImageUri` is a digest in the
+stack's own ECR repository (see "Container-image Lambdas" below), and none has the
+Docker build metadata or code location SAM builds from, so `sam local invoke` has no
+image to run from the source templates. Test a handler with its unit tests
+(the suites `scripts/run_all_tests.py` registers, such as `src/lambda/<name>/tests/` and
+`patterns/unified/tests/`), and the image build with `make images-smoke`, which builds a
+handful of real images twice and compares them.
 
 ### Development Setup
 
@@ -1034,7 +1076,10 @@ The solution uses a modular architecture with the main template (`template.yaml`
 - DynamoDB Tables (Execution Tracking, Concurrency, Configuration)
 - Lambda Functions (Queue Processing, Queue Sending, Workflow Tracking, Document Status Lookup, Evaluation, UI Integration)
 - CloudWatch Alarms and Dashboard
-- Web UI Infrastructure (CloudFront, S3 for static assets, CodeBuild)
+- Web UI Infrastructure (CloudFront, S3 for static assets, and the `WebUIDeployment`
+  custom resource that copies the prebuilt UI there and writes `runtime-config.json`)
+- Container images (`ImageBootstrap`, which copies the release's images into the
+  stack's `ImageRepository`, and `UpgradeNeutraliser`, which runs last in an upgrade)
 - Authentication (Cognito User Pool, Identity Pool)
 - API Gateway REST API + dispatcher Lambda (for UI-backend communication)
 
@@ -1547,23 +1592,44 @@ and the reasoning is in each hook's header.
 
 ### Container-image Lambdas
 
-Some Lambda functions are deployed as container images rather than ZIP files, because
-their dependencies do not fit the ZIP limits. **This is not mode-specific**: the
-image-packaged functions in `patterns/unified/template.yaml` include the BDA-branch
-functions as well as the pipeline ones, and `nested/multi-doc-discovery/template.yaml`
-has its own. Grep `PackageType: Image` for the current set rather than assuming a
-split by mode.
+Every Lambda function is deployed as an arm64 container image, except
+`ImageBootstrapFunction`, the inline function that delivers the images.
+`scripts/image_inventory.py` derives the image set from `Metadata.IdpImage` across the
+templates; run it rather than assuming a list.
 
-⚠️ **The images are built during stack deployment, not during publishing, so you do
-not need Docker to publish.** One CodeBuild project (`DockerBuildProject` in
-`patterns/unified/template.yaml`) builds every image, keyed on a content hash of the
-packaged source, and the functions reference the resulting ECR image URIs through
-`ImageUri`. `publish.py` only uploads the source zip CodeBuild will read; it contains
-no `docker`, `ecr` or `image` reference at all, and the publisher's prerequisite check
-requires `aws`, `sam` and `uv` — Docker is not among them.
+The images are built at publish time, not during stack deployment, and nothing is
+built in a deployed stack: `idp_sdk/_core/images` builds each image for arm64 on the
+publishing host (dependencies installed by uv for `aarch64-manylinux_2_34`, wheels
+only; COPY-only Dockerfiles, so no emulation, except the two `dockerfile`-recipe
+images, which the remote arm64 builder builds in the publishing account from an
+x86_64 host, as "Building and Publishing" above describes; unchecked-hash
+bytecode) into one
+deduplicated OCI layout, `.aws-sam/images/oci`, whose `images.json` records every
+digest. The publish uploads it to `<prefix>/<version>/images/` and stamps the digests
+into the templates (see "Building and Publishing" above); at deployment the root
+stack's `ImageBootstrap` copies the images of the root and nested stacks into the
+stack's `ImageRepository` (or, with `ExternalImageRepositoryUri`, checks that they are
+in that repository), and every function pulls `${ImageRepositoryUri}@sha256:<digest>`.
+The base images the build pulls are pinned by digest in
+`images/base-images.lock.json`, and the publish's mirror flags are listed in
+`docs/dependency-mirroring.md`. `make images-smoke` builds a handful of real images
+twice and compares them.
 
-Docker *is* needed for local Lambda testing (`sam local invoke`, below) and for the
-containerised dry run of the MR UX test. Neither is part of publishing or deploying.
+Every function is arm64. `LambdaArchitecture` and `LambdaWebAdapterLayerArn` remain
+root parameters for one release so that existing parameter files keep working, and are
+ignored. An upgrade from a release whose functions were zip files is one stack update:
+custom resources whose function is replaced are renamed with a `G2` suffix
+(`terraform/translator/renames.yaml`), and the root template's `UpgradeNeutraliser`
+(`src/lambda/upgrade_neutraliser`), ordered after every other resource, shims the
+previous release's functions so that the old custom resources' Deletes do nothing;
+`idp_sdk/_core/upgrade.py` holds the pre-flight `idp-cli upgrade check` runs and
+`SUPPORTED_FROM`. The `--headless` and `--govcloud` transforms read only the template
+layout `Metadata.IdpTransformFormat` declares (`SUPPORTED_TRANSFORM_FORMAT` in
+`idp_sdk/_core/template_transform.py`); raise both together when a template change
+alters what a transform removes. See `docs/migration-v0618-to-v070.md`.
+
+Docker is also needed for `make images-smoke` and for the containerised dry run of the
+MR UX test.
 
 ### GovCloud Compatibility
 
@@ -1583,11 +1649,12 @@ the API Gateway REST API + dispatcher that the web UI calls (logical id
 `APIRESOLVERSTACK`). (This stack was historically named `nested/appsync` /
 `APPSYNCSTACK` when the UI used AWS AppSync, which has since been removed.)
 
-### Lambda Layer Dependencies
+### `idp_common` in function images
 
-Lambda functions reference the `idp_common_pkg` library:
+Lambda functions name the `idp_common_pkg` library in their `requirements.txt`, and the
+image build installs it into each function's image:
 - In `requirements.txt`: `../../lib/idp_common_pkg[extraction]`
-- Use modular installation to minimize package size
+- Use modular installation to minimize image size
 - The library path is relative from Lambda source directories
 
 ### UI Checksum Optimization
@@ -1623,6 +1690,9 @@ document to push through a stack.
 ## Validation Scripts
 
 - `scripts/sdlc/validate_buildspec.py` - Validates CodeBuild buildspec files
+  (`make validate-buildspec`). No stack builds anything, so the tree may track none;
+  the target then reports that, and a test still fails if a tracked buildspec escapes
+  its discovery glob
 - `scripts/sdlc/validate_service_role_permissions.py` - Verifies IAM service role permissions
 - `scripts/sdlc/typecheck_pr_changes.py` - Type checks only the files a branch
   changes (`make typecheck-pr`), for local latency. It is a developer command, not
@@ -1686,7 +1756,8 @@ for the current set rather than trusting this list. The stack-managed
   parameter takes a tracking-server ARN you already own). No template declares an
   `AWS::SageMaker::*` resource, so the solution deploys no SageMaker inference
   endpoint; the removed UDOP endpoint is not part of this architecture
-- AWS Lambda
+- AWS Lambda (every function an arm64 container image except the inline image bootstrap)
+- Amazon ECR (the stack's image repository)
 - AWS Step Functions
 - Amazon S3
 - Amazon SQS
@@ -1711,14 +1782,19 @@ python3 publish.py idp-1234567890 idp us-east-1 --verbose
 
 ### Container Image Build Issues
 
-Image builds happen inside the `DockerBuildProject` CodeBuild project during stack
-deployment, so a failure shows up as a stuck or failed CloudFormation resource rather
-than as a local error, and the evidence is in the CodeBuild build log. Check:
-- The CodeBuild project's log for the failing image
-- That the deployment role can push to the stack's ECR repository
-- That the unified-pattern source zip the publisher uploaded is the revision you
-  expect — the build is keyed on a content hash, so an unchanged hash reuses the
-  existing image rather than rebuilding
+Images are built by the publish, so a build failure is a local publish error
+(`.aws-sam/images/work/build.log` holds the tool output; the two `dockerfile`-recipe
+images may instead fail in the remote arm64 builder, whose log the publish prints).
+At deployment a failure to deliver them shows up at the root stack's `ImageBootstrap`
+resource (an extension stack has its own, copying only that extension's images),
+whose reason and log group (`ImageBootstrapLogGroup`) name the image or blob. Check:
+- That the publish uploaded `<prefix>/<version>/images/manifests/sha256-<hex>.json`,
+  the content-addressed image list the template's `ManifestKey` names, whose name and
+  bytes hash to the template's `ManifestSha256` (`images.json` beside it is the same
+  list, replaced by a re-publish; older templates name it instead)
+- With `ExternalImageRepositoryUri`, that the repository holds every digest (push with
+  `idp-cli publish --ecr-repository`)
+- A function's `ImageUri` digest against `images.json` for its key
 
 ### UI Build Issues
 

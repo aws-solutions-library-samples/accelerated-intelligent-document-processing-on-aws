@@ -2,18 +2,21 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 #
-# Entry point used by the AWS Lambda Web Adapter (LWA). The Lambda Handler is
-# set to "run.sh" and AWS_LAMBDA_EXEC_WRAPPER=/opt/bootstrap so LWA boots this
-# script, which launches the FastAPI app under uvicorn on the port LWA probes
-# (default 8080, overridable via AWS_LWA_PORT/PORT). LWA bridges the Lambda
-# Function URL RESPONSE_STREAM invocation to the app's streamed HTTP response.
+# The ENTRYPOINT of the chat-stream image (the python-lwa recipe). The AWS Lambda
+# Web Adapter runs as an extension from /opt/extensions and owns the Lambda Runtime
+# API; this script is the runtime process, and only has to serve HTTP on the port
+# the adapter probes (8080 unless AWS_LWA_PORT/PORT says otherwise). The adapter
+# bridges the Function URL's RESPONSE_STREAM invocation to the app's streamed
+# response.
+#
+# The image's code layer is this directory as it is in the repository, so the two
+# vendored processor modules are under vendored/. They are imported by their own
+# module names (chat_with_document_processor, agent_chat_processor), so that
+# directory goes on the path after the task root. idp_common and the third-party
+# packages are installed at the top of the task root.
 set -euo pipefail
+TASK_ROOT="${LAMBDA_TASK_ROOT:-/var/task}"
 PORT="${PORT:-8080}"
-# LWA execs this script as a child process; unlike the managed Python runtime's
-# handler process, it does NOT automatically get the Lambda layers' /opt/python
-# on sys.path. Without this, `import idp_common` (provided by the base/agents
-# layers, which extract to /opt/python) fails with ModuleNotFoundError and
-# uvicorn exits 1. Prepend the layer path and the task root (for the vendored
-# processor modules copied in at build time) to PYTHONPATH.
-export PYTHONPATH="/opt/python:${LAMBDA_TASK_ROOT:-/var/task}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="${TASK_ROOT}:${TASK_ROOT}/vendored${PYTHONPATH:+:${PYTHONPATH}}"
+cd "${TASK_ROOT}"
 exec python -m uvicorn app:app --host 0.0.0.0 --port "${PORT}" --no-access-log

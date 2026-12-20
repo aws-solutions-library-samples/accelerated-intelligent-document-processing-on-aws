@@ -1,0 +1,520 @@
+"""`FeaturePublisher.publish` for an extension whose functions are container images.
+
+`idp-feature-cli publish` builds the extension's images with the accelerator's image
+engine, uploads them as an OCI layout under `<extension base>/<version>/images/`,
+and stamps the digests and the image bootstrap into the template, through
+`idp_sdk._core.extension_images` (whose own tests pin each step). These tests pin
+what the publisher does with it:
+
+* the uploaded template holds no publish token, names the layout's digests, and
+  points its bootstrap at an image list that is in the bucket;
+* the layout reaches the bucket before the template that names it;
+* a template with a token left in it is not uploaded, with images or without;
+* `IDP_SKIP_DOCKERFILE_IMAGES` refuses an extension that uses such an image before
+  anything is built or uploaded;
+* the mirror settings reach the UI build's environment even with no image;
+* without `idp_sdk`, publish says how to install it.
+
+The checkout is a throwaway copy of the files the image build reads from one, the
+engine is replaced by one that writes a small, valid OCI layout, and `sam` is not
+run, so nothing here needs Docker or SAM.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from textwrap import dedent
+from types import SimpleNamespace
+
+import boto3
+import pytest
+
+from idp_feature_sdk.publisher import FeaturePublisher
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[3]
+FEATURE_DIR = "feature-platform/demo-feature"
+TEMPLATE = f"{FEATURE_DIR}/template.yaml"
+BASE = "extensions/demo-feature"
+VERSION = "1.2.3"
+
+_CHECKOUT_FILES = (
+    "scripts/image_inventory.py",
+    "images/base-images.lock.json",
+    "lib/idp_sdk/idp_sdk/_core/cfn_yaml.py",
+    "lib/idp_sdk/idp_sdk/_core/oci_ecr.py",
+    "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py",
+)
+
+
+def _template(recipe: str = "python", extra: str = "") -> str:
+    return (
+        dedent(f"""
+        AWSTemplateFormatVersion: '2010-09-09'
+        Transform: AWS::Serverless-2016-10-31
+        Description: demo feat v<FEATURE_VERSION_TOKEN>
+        Metadata:
+          ArtifactPrefix: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
+          LicenseMode: '<FEATURE_LICENSE_MODE_TOKEN>'
+        Parameters:
+          MainStackName:
+            Type: String
+          FeatureBucket:
+            Type: String
+            Default: <FEATURE_BUCKET_TOKEN>
+        Resources:
+          ImageRepository:
+            Type: AWS::ECR::Repository
+          ImageBootstrapFunction:
+            Type: AWS::Lambda::Function
+            Properties:
+              Runtime: python3.12
+              Handler: index.handler
+              Code:
+                ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
+          ImageBootstrap:
+            Type: Custom::IdpImageBootstrap
+            Properties:
+              ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+              SourceBucket: '<ARTIFACT_BUCKET_TOKEN>'
+              ManifestKey: '<IMAGES_MANIFEST_KEY_TOKEN>'
+              ManifestSha256: '<IMAGES_MANIFEST_SHA256_TOKEN>'
+              ReadGrant: '<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*'
+              Stacks:
+                - {TEMPLATE}
+          ApiFunction:
+            Type: AWS::Serverless::Function
+            Metadata:
+              IdpImage: {{source: {FEATURE_DIR}/api, recipe: {recipe}}}
+            Properties:
+              PackageType: Image
+              ImageUri: !Sub "${{ImageRepository.RepositoryUri}}@<IMAGE_DIGEST:api>"
+        """).strip()
+        + "\n"
+        + extra
+    )
+
+
+class _FakeEngine:
+    """Stands in for `idp_sdk._core.images.build_images`; writes a valid layout."""
+
+    def __init__(self):
+        self.calls = 0
+        self.modes: list[str] = []
+        self.stages: list[str] = []
+
+    def __call__(self, specs, options):
+        self.calls += 1
+        self.modes.append(options.remote_arm64_builder)
+        self.stages.append("images")
+        blobs = Path(options.store_dir) / "blobs" / "sha256"
+        blobs.mkdir(parents=True, exist_ok=True)
+
+        def put(data: bytes):
+            hex_digest = hashlib.sha256(data).hexdigest()
+            (blobs / hex_digest).write_bytes(data)
+            return f"sha256:{hex_digest}", len(data)
+
+        records = []
+        for spec in specs:
+            layer = put(f"layer of {spec.key}".encode())
+            config = put(json.dumps({"key": spec.key}).encode())
+            manifest = put(
+                json.dumps(
+                    {
+                        "schemaVersion": 2,
+                        "config": {"digest": config[0], "size": config[1]},
+                        "layers": [{"digest": layer[0], "size": layer[1]}],
+                    }
+                ).encode()
+            )
+            records.append(
+                {
+                    "key": spec.key,
+                    "digest": manifest[0],
+                    "size": manifest[1],
+                    "stacks": list(spec.stacks),
+                }
+            )
+        (Path(options.store_dir) / "images.json").write_text(
+            json.dumps({"schemaVersion": 1, "images": records})
+        )
+        return SimpleNamespace(
+            records=records, built=[s.key for s in specs], cached=[], store_bytes=1
+        )
+
+
+class _Recording:
+    """An S3 client that records the order of the objects written through it."""
+
+    def __init__(self, client):
+        self._client = client
+        self.written: list[str] = []
+
+    def upload_file(self, filename, bucket, key, **kwargs):
+        self.written.append(key)
+        return self._client.upload_file(filename, bucket, key, **kwargs)
+
+    def put_object(self, **kwargs):
+        self.written.append(kwargs["Key"])
+        return self._client.put_object(**kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def _checkout_project(tmp_path: Path, demo: Path, template_text: str) -> Path:
+    root = tmp_path / "checkout"
+    for relative in _CHECKOUT_FILES:
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / relative, target)
+    project = root / FEATURE_DIR
+    shutil.copytree(demo, project)
+    (project / "api").mkdir()
+    (project / "api" / "index.py").write_text("def handler(e, c): return e\n")
+    (project / "template.yaml").write_text(template_text)
+    return project
+
+
+@pytest.fixture
+def no_sam(monkeypatch):
+    """`sam build` and `sam package` skipped: the source template is the packaged one.
+
+    So these tests run in the offline gate, which has no SAM CLI. The returned list
+    records each stage that ran (`ui` and `sam`), because `sam package` uploads the
+    code zips and a refusal must come before it.
+    """
+    stages: list[str] = []
+
+    def sam(self, **_kw):
+        stages.append("sam")
+        return self.project_dir / "template.yaml"
+
+    real_build = FeaturePublisher.build
+
+    def build(self, manifest=None):
+        stages.append("ui")
+        return real_build(self, manifest)
+
+    monkeypatch.setattr(FeaturePublisher, "_sam_build_and_package", sam)
+    monkeypatch.setattr(FeaturePublisher, "build", build)
+    return stages
+
+
+@pytest.fixture
+def engine(monkeypatch, no_sam):
+    """The image engine replaced, sam skipped, and this checkout's idp_sdk allowed."""
+    fake = _FakeEngine()
+    fake.stages = no_sam  # records "images" in the same list as "ui" and "sam"
+    monkeypatch.setattr(FeaturePublisher, "image_engine", fake)
+    # The throwaway checkout's idp_sdk is this repository's, not its own copy.
+    monkeypatch.setenv("IDP_ALLOW_FOREIGN_FIRST_PARTY", "1")
+    monkeypatch.delenv("IDP_SKIP_DOCKERFILE_IMAGES", raising=False)
+    # The publish exports these; set them first so they are restored afterwards.
+    monkeypatch.setenv("BUILDKIT_IMAGE", "placeholder")
+    return fake
+
+
+def _objects(bucket: str) -> dict[str, bytes]:
+    s3 = boto3.client("s3", region_name="us-east-1")
+    listed = s3.list_objects_v2(Bucket=bucket).get("Contents", [])
+    return {
+        o["Key"]: s3.get_object(Bucket=bucket, Key=o["Key"])["Body"].read()
+        for o in listed
+    }
+
+
+def test_an_image_extension_is_published_with_its_layout_and_a_stamped_template(
+    tmp_path, demo_feature_project, feature_bucket, engine
+):
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    recording = _Recording(boto3.client("s3", region_name="us-east-1"))
+
+    FeaturePublisher(project, s3_client=recording).publish(
+        feature_bucket=feature_bucket, region="us-east-1"
+    )
+
+    objects = _objects(feature_bucket)
+    template = objects[f"{BASE}/template.yaml"].decode()
+    assert "_TOKEN>" not in template
+    assert "<IMAGE_DIGEST:" not in template
+    records = json.loads(objects[f"{BASE}/{VERSION}/images/images.json"])["images"]
+    (api,) = records
+    assert api["key"] == "demo-feature/api"
+    assert api["stacks"] == [TEMPLATE]
+    assert f"${{ImageRepository.RepositoryUri}}@{api['digest']}" in template
+    manifest_key = next(
+        line.split("'")[1] for line in template.splitlines() if "ManifestKey:" in line
+    )
+    assert manifest_key.startswith(f"{BASE}/{VERSION}/images/manifests/sha256-")
+    assert manifest_key in objects
+    assert f"ReadGrant: '{feature_bucket}/{BASE}/*/images/*'" in template
+    assert f"SourceBucket: '{feature_bucket}'" in template
+    assert 'ZipFile: "# Generated by idp-cli publish' in template
+    # The layout went up before the template that names it.
+    order = recording.written
+    assert order.index(manifest_key) < order.index(f"{BASE}/template.yaml")
+    assert engine.calls == 1
+    # The images are built before sam package uploads the code zips.
+    assert engine.stages == ["ui", "images", "sam"]
+
+
+def test_a_template_with_a_token_left_in_it_is_not_uploaded(
+    demo_feature_project, feature_bucket, no_sam
+):
+    # A template with no image at all is checked too.
+    template = demo_feature_project / "template.yaml"
+    template.write_text(
+        template.read_text() + "Outputs:\n  X:\n    Value: '<STRAY_TOKEN>'\n"
+    )
+
+    with pytest.raises(RuntimeError, match="<STRAY_TOKEN>"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert f"{BASE}/template.yaml" not in _objects(feature_bucket)
+    # Refused from the source template, before the UI build and `sam package`.
+    assert no_sam == []
+
+
+def test_an_image_extension_with_a_token_left_uploads_neither_layout_nor_template(
+    tmp_path, demo_feature_project, feature_bucket, engine, no_sam
+):
+    project = _checkout_project(
+        tmp_path,
+        demo_feature_project,
+        _template(extra="Outputs:\n  X:\n    Value: '<STRAY_TOKEN>'\n"),
+    )
+
+    with pytest.raises(RuntimeError, match="<STRAY_TOKEN>"):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert not [k for k in _objects(feature_bucket) if k.startswith(BASE)]
+    assert engine.calls == 0
+    assert no_sam == []
+
+
+def test_a_token_only_the_packaged_template_holds_is_refused_too(
+    demo_feature_project, feature_bucket, monkeypatch
+):
+    # The packaged template is what is uploaded, and it is not the source the
+    # pre-check read, so the template is checked again on the way out.
+    packaged = demo_feature_project / "packaged.yaml"
+    packaged.write_text(
+        (demo_feature_project / "template.yaml").read_text()
+        + "Outputs:\n  X:\n    Value: '<PACKAGED_ONLY_TOKEN>'\n"
+    )
+    monkeypatch.setattr(
+        FeaturePublisher, "_sam_build_and_package", lambda self, **_kw: packaged
+    )
+
+    with pytest.raises(RuntimeError, match="<PACKAGED_ONLY_TOKEN>"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert f"{BASE}/template.yaml" not in _objects(feature_bucket)
+
+
+#: Every extension in this repository, the scaffold included: the pre-check must
+#: accept each of them, as the real publish of its packaged template does.
+REPOSITORY_EXTENSIONS = sorted(
+    path.parent
+    for path in (REPO / "feature-platform").glob("*/feature.yaml")
+    if (path.parent / "template.yaml").is_file()
+)
+
+
+@pytest.mark.parametrize("project", REPOSITORY_EXTENSIONS, ids=lambda p: p.name)
+def test_the_precheck_accepts_every_extension_in_the_repository(project, monkeypatch):
+    # Several carry a token-shaped comment (the scaffold explains the
+    # `@<IMAGE_DIGEST:<key>>` form), which sam package drops and the check must not
+    # read.
+    monkeypatch.delenv("IDP_SKIP_DOCKERFILE_IMAGES", raising=False)
+    monkeypatch.setenv("BUILDKIT_IMAGE", "placeholder")
+    publisher = FeaturePublisher(project)
+    manifest = publisher.validate()
+    images = publisher._prepare_images(manifest, None)
+
+    publisher._precheck_template(
+        manifest, images, f"extensions/{manifest.featureId}", "bucket-us-east-1"
+    )
+
+    assert images is not None and images.specs
+
+
+def test_a_token_in_a_comment_is_not_refused(
+    demo_feature_project, feature_bucket, monkeypatch
+):
+    template = demo_feature_project / "template.yaml"
+    source = template.read_text()
+    template.write_text(source + "# The publisher fills <SOMETHING_TOKEN> in.\n")
+    # What sam package uploads: the same template without its comments.
+    packaged = demo_feature_project / "packaged.yaml"
+    packaged.write_text(source)
+    monkeypatch.setattr(
+        FeaturePublisher, "_sam_build_and_package", lambda self, **_kw: packaged
+    )
+
+    FeaturePublisher(demo_feature_project).publish(
+        feature_bucket=feature_bucket, region="us-east-1"
+    )
+    assert f"{BASE}/template.yaml" in _objects(feature_bucket)
+
+
+def test_a_digest_token_only_in_a_comment_names_no_image(
+    demo_feature_project, feature_bucket, monkeypatch
+):
+    # The demo project is outside any checkout: were the comment read as an
+    # image, the publish would be refused for that.
+    template = demo_feature_project / "template.yaml"
+    source = template.read_text()
+    template.write_text(
+        source + "# A function would pull ${Repo}@<IMAGE_DIGEST:api>.\n"
+    )
+    # What sam package uploads: the same template without its comments.
+    packaged = demo_feature_project / "packaged.yaml"
+    packaged.write_text(source)
+    monkeypatch.setattr(
+        FeaturePublisher, "_sam_build_and_package", lambda self, **_kw: packaged
+    )
+
+    FeaturePublisher(demo_feature_project).publish(
+        feature_bucket=feature_bucket, region="us-east-1"
+    )
+    assert f"{BASE}/template.yaml" in _objects(feature_bucket)
+    assert not [k for k in _objects(feature_bucket) if "/images/" in k]
+
+
+def test_a_template_that_is_not_yaml_is_refused_with_a_message(
+    demo_feature_project, no_sam
+):
+    template = demo_feature_project / "template.yaml"
+    template.write_text(template.read_text() + "Outputs: [unclosed\n")
+
+    with pytest.raises(RuntimeError, match="cannot read the template"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket="unused", region="us-east-1"
+        )
+    assert no_sam == []
+
+
+def test_a_pack_wrapper_with_a_token_left_in_it_is_not_uploaded(
+    demo_feature_project, feature_bucket, no_sam
+):
+    from test_pack import _make_pack
+
+    from idp_feature_sdk.pack import PackPublisher
+
+    _make_pack(demo_feature_project)
+    wrapper = demo_feature_project / "deploy.yaml"
+    wrapper.write_text(
+        wrapper.read_text() + "Outputs:\n  X:\n    Value: '<WRAPPER_ONLY_TOKEN>'\n"
+    )
+
+    with pytest.raises(RuntimeError, match="<WRAPPER_ONLY_TOKEN>"):
+        PackPublisher(demo_feature_project).publish(
+            artifacts_bucket=feature_bucket,
+            artifacts_prefix="",
+            host_template_url="https://example.com/host.yaml",
+            region="us-east-1",
+        )
+    # Refused before the feature itself is built or published.
+    assert _objects(feature_bucket) == {}
+    assert no_sam == []
+
+
+def test_a_digest_token_naming_no_planned_image_is_refused_before_any_build(
+    tmp_path, demo_feature_project, feature_bucket, engine, no_sam
+):
+    # Outside an ImageUri the inventory plans no image for it, so nothing could
+    # ever stamp it.
+    project = _checkout_project(
+        tmp_path,
+        demo_feature_project,
+        _template(
+            extra="Outputs:\n  X:\n    Value: 'repo@<IMAGE_DIGEST:not-planned>'\n"
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="demo-feature/not-planned"):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert engine.calls == 0
+    assert no_sam == []
+    assert _objects(feature_bucket) == {}
+
+
+def test_a_skipped_dockerfile_image_refuses_before_anything_is_built_or_uploaded(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    project = _checkout_project(
+        tmp_path, demo_feature_project, _template(recipe="dockerfile")
+    )
+    monkeypatch.setenv("IDP_SKIP_DOCKERFILE_IMAGES", "1")
+
+    with pytest.raises(RuntimeError, match="IDP_SKIP_DOCKERFILE_IMAGES"):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert engine.calls == 0
+    assert _objects(feature_bucket) == {}
+
+
+def test_the_remote_arm64_builder_flag_reaches_the_image_engine(
+    tmp_path, demo_feature_project, feature_bucket, engine
+):
+    project = _checkout_project(
+        tmp_path, demo_feature_project, _template(recipe="dockerfile")
+    )
+    FeaturePublisher(project).publish(
+        feature_bucket=feature_bucket,
+        region="us-east-1",
+        image_request={"mirror_flags": {}, "remote_arm64_builder": "never"},
+    )
+    assert engine.modes == ["never"]
+
+
+def test_the_mirror_settings_reach_the_ui_build_with_no_image(
+    demo_feature_project, monkeypatch
+):
+    # Set first, so that the value the publish exports is undone afterwards.
+    monkeypatch.setenv("npm_config_registry", "placeholder")
+    seen = {}
+
+    def build(self, manifest=None):
+        seen["registry"] = os.environ.get("npm_config_registry")
+        raise RuntimeError("stop after the UI build")
+
+    monkeypatch.setattr(FeaturePublisher, "build", build)
+    with pytest.raises(RuntimeError, match="stop after"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket="unused",
+            region="us-east-1",
+            image_request={
+                "mirror_flags": {"npm_registry": "https://npm.example.com/"},
+                "remote_arm64_builder": None,
+            },
+        )
+    assert seen["registry"] == "https://npm.example.com/"
+
+
+def test_without_idp_sdk_publish_says_how_to_install_it(
+    demo_feature_project, monkeypatch
+):
+    # A None entry makes `from idp_sdk import IDPClient` raise ImportError.
+    monkeypatch.setitem(sys.modules, "idp_sdk", None)
+    with pytest.raises(
+        RuntimeError, match="pip install -e lib/idp_common_pkg -e lib/idp_sdk"
+    ):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket="unused", region="us-east-1"
+        )

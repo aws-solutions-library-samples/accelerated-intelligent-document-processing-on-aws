@@ -125,6 +125,11 @@ SHARED_GATES = [
     # deployment, where a failure rolls the stack back. Its own job on both sides,
     # in a JDK 21 Maven image.
     "make dmn-engine-test",
+    # The publish-time image build with real tools: one arm64 image per recipe,
+    # built twice and compared byte for byte, and every Python image's bytecode
+    # read back. Its own job on both sides, because it needs a Docker daemon: the
+    # runner's on GitHub, a docker-in-docker service on GitLab.
+    "make images-smoke",
 ]
 
 #: ``Makefile`` section headings every one of whose targets is scanned, because the
@@ -382,6 +387,14 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "unprotected for as long as that is the repository's actual setting — "
         "which it is, and which nobody working in the tree can change. What would "
         "make it gateable is the SETTING changing, not any work in this repo."
+    ),
+    "check-build-tools": (
+        "Reports the publishing toolchain installed on the machine it runs on "
+        "(Docker, buildx, the idp-publish builder, Node, uv); it reads nothing in the "
+        "tree, so its answer describes the runner rather than the change. The check "
+        "that matters runs wherever a publish does: check_prerequisites in "
+        "lib/idp_sdk/idp_sdk/_core/publish.py makes the same checks before any build "
+        "starts, and fails that job if the runner lacks them."
     ),
     "srt-fix": (
         "SRT's INTERACTIVE fix mode: it prompts, and edits files. Neither is "
@@ -1844,7 +1857,8 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
     # Discovery returning nothing would make the assertion below vacuous, which
     # is how an absence check quietly stops checking anything.
     assert workflows, "no GitHub workflow discovered"
-    assert buildspecs, "no buildspec discovered"
+    # No buildspec is tracked any more (every CodeBuild build moved to publish
+    # time); one added later is read here without an edit.
     for named in (GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT):
         assert named in workflows, (
             f"{named.name} is not in the discovered workflow set, so discovery "

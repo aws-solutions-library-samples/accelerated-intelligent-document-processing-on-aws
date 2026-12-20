@@ -1,5 +1,21 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
+"""StartIngestionJobFunction: StartWebIngestionJobG2 and StartS3IngestionJobG2.
+
+Each resource starts an ingestion job for its knowledge base and data source. Under
+the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* Create is adopt-or-create: when a job is already running for the data source
+  (``ConflictException``), that job is adopted rather than failing the Create; the job
+  this Create starts is recorded in the physical id's companion record.
+* Delete stops every running job on a stack delete, because the data source cannot
+  be deleted while one runs. On a rollback it stops only the job this resource's own
+  Create started. A Delete when an update renamed the resource stops nothing (the
+  old code stopped the job a successor had just started);
+  one when an update removed it, or replaced it with another data source, stops the
+  running jobs as a stack delete does, so the data source can be deleted
+  (``update_cleanup`` is the contract's default, destroy unless renamed).
+"""
 
 import json
 import logging
@@ -7,7 +23,8 @@ import os
 import time
 
 import boto3
-import cfnresponse
+
+from idp_common.cfn import custom_resource
 
 log_level = os.environ.get('LOG_LEVEL', 'INFO')
 logger = logging.getLogger()
@@ -23,21 +40,40 @@ NON_TERMINAL_STATUSES = ("STARTING", "IN_PROGRESS", "STOPPING")
 TERMINAL_STATUSES = ("COMPLETE", "FAILED", "STOPPED")
 
 # Polling configuration for the Delete path. The Lambda's overall timeout
-# is set in the template (15 min); leave headroom for cfnresponse + cold
+# is set in the template (15 min); leave headroom for the response + cold
 # start by capping at 12 min here.
 POLL_INTERVAL_SECONDS = 10
 MAX_WAIT_SECONDS = 12 * 60
 
 
 def start_ingestion_job(knowledgeBaseId, dataSourceId):
+    """``(job id or None, whether a running job was adopted)``. Never raises: a job
+    that cannot be started is retried by hand from the Bedrock console."""
     try:
         response = CLIENT.start_ingestion_job(knowledgeBaseId=knowledgeBaseId,
                                               dataSourceId=dataSourceId, description="Autostart by CloudFormation")
         logger.info(f"start_ingestion_job response: {response}")
+        return (response.get('ingestionJob') or {}).get('ingestionJobId'), False
+    except CLIENT.exceptions.ConflictException as e:
+        logger.info(f"An ingestion job is already running; adopted: {e}")
+        return None, True
     except Exception as e:
         logger.warning(
             f"WARN: start_ingestion_job failed.. Retry manually from bedrock console: {e}")
-        pass
+        return None, False
+
+
+def stop_ingestion_job_by_id(knowledgeBaseId, dataSourceId, job_id):
+    """Stop the one job ``job_id`` if it is still running. Never raises."""
+    try:
+        CLIENT.stop_ingestion_job(
+            knowledgeBaseId=knowledgeBaseId,
+            dataSourceId=dataSourceId,
+            ingestionJobId=job_id,
+        )
+        logger.info(f"Stopped ingestion job {job_id}")
+    except Exception as e:
+        logger.info(f"Job {job_id} not stopped (already finished or gone): {e}")
 
 
 def _list_running_jobs(knowledgeBaseId, dataSourceId):
@@ -114,36 +150,62 @@ def stop_running_ingestion_jobs(knowledgeBaseId, dataSourceId):
         )
 
 
+def _ids(request):
+    """``(knowledge base id, data source id)`` from the properties, else the physical id."""
+    properties = request.properties
+    knowledgeBaseId = properties.get('knowledgeBaseId')
+    dataSourceId = properties.get('dataSourceId')
+    if not (knowledgeBaseId and dataSourceId) and '/' in request.physical_id:
+        knowledgeBaseId, dataSourceId = request.physical_id.split('/', 1)
+    return knowledgeBaseId, dataSourceId
+
+
+def start_job(request):
+    args = {k: v for k, v in request.properties.items() if k != 'ServiceToken'}
+    logger.info(f"Start datasource args: {json.dumps(args)}")
+    knowledgeBaseId = request.properties['knowledgeBaseId']
+    dataSourceId = request.properties['dataSourceId']
+    job_id, adopted = start_ingestion_job(knowledgeBaseId, dataSourceId)
+    return custom_resource.Created(
+        physical_id=f"{knowledgeBaseId}/{dataSourceId}",
+        adopted=adopted,
+        companion={'job': job_id} if job_id else {},
+        reason="Success",
+    )
+
+
+def start_job_again(request):
+    created = start_job(request)
+    if created.physical_id == request.physical_id:
+        return custom_resource.Updated(reason="Success")
+    # A new knowledge base or data source: a replacement.
+    return custom_resource.Updated(physical_id=created.physical_id, reason="Success")
+
+
+def stop_running_jobs(request):
+    knowledgeBaseId, dataSourceId = _ids(request)
+    if not (knowledgeBaseId and dataSourceId):
+        return "no kb/ds ids available, nothing to stop"
+    stop_running_ingestion_jobs(knowledgeBaseId, dataSourceId)
+    return f"stopped the running jobs of {knowledgeBaseId}/{dataSourceId}"
+
+
+def stop_created_job(request):
+    job_id = request.companion.get('job')
+    knowledgeBaseId, dataSourceId = _ids(request)
+    if not (job_id and knowledgeBaseId and dataSourceId):
+        return "this resource started no job; nothing to stop"
+    stop_ingestion_job_by_id(knowledgeBaseId, dataSourceId, job_id)
+    return f"stopped job {job_id}"
+
+
 def lambda_handler(event, context):
     logger.info(f"Event: {json.dumps(event)}")
-    status = cfnresponse.SUCCESS
-    physicalResourceId = event.get('PhysicalResourceId', None)
-    responseData = {}
-    reason = "Success"
-    create_update_args = event['ResourceProperties']
-    create_update_args.pop('ServiceToken', None)
-    if event['RequestType'] == 'Create' or event['RequestType'] == 'Update':
-        try:
-            logger.info(f"Start datasource args: {json.dumps(create_update_args)}")
-            knowledgeBaseId = event['ResourceProperties']['knowledgeBaseId']
-            dataSourceId = event['ResourceProperties']['dataSourceId']
-            physicalResourceId = f"{knowledgeBaseId}/{dataSourceId}"
-            start_ingestion_job(knowledgeBaseId, dataSourceId)
-        except Exception as e:
-            status = cfnresponse.FAILED
-            reason = f"Exception - {e}"
-    else:  # Delete
-        try:
-            knowledgeBaseId = event.get('ResourceProperties', {}).get('knowledgeBaseId')
-            dataSourceId = event.get('ResourceProperties', {}).get('dataSourceId')
-            if not (knowledgeBaseId and dataSourceId) and physicalResourceId and '/' in physicalResourceId:
-                knowledgeBaseId, dataSourceId = physicalResourceId.split('/', 1)
-            if knowledgeBaseId and dataSourceId:
-                stop_running_ingestion_jobs(knowledgeBaseId, dataSourceId)
-            else:
-                logger.info("Delete: no kb/ds ids available, nothing to stop")
-        except Exception as e:
-            logger.warning(f"Delete cleanup failed (continuing): {e}")
-    logger.info(f"Status: {status}, Reason: {reason}")
-    cfnresponse.send(event, context, status, responseData,
-                     physicalResourceId, reason=reason)
+    return custom_resource.run(
+        event,
+        context,
+        create=start_job,
+        update=start_job_again,
+        destroy=stop_running_jobs,
+        remove_created=stop_created_job,
+    )

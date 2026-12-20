@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 
 import botocore.session
 import handler
+import legacy_send
 import pytest
 from botocore.stub import Stubber
 
@@ -61,7 +62,7 @@ def s3vectors(monkeypatch):
     sleeps: list[float] = []
     monkeypatch.setattr("time.sleep", sleeps.append)
     send = MagicMock()
-    monkeypatch.setattr(handler.cfnresponse, "send", send)
+    legacy_send.capture(monkeypatch, send)
     with stubber, sts_stubber:
         yield SimpleNamespace(
             stubber=stubber, sts=sts_stubber, send=send, sleeps=sleeps, calls=calls
@@ -675,8 +676,9 @@ def test_index_deletes_stop_before_the_function_timeout(s3vectors):
     _delete_index(s3vectors.stubber, INDEX)
     _delete_index(s3vectors.stubber, "second")
 
+    # The first read is the contract's, which answers just before the deadline.
     handler.lambda_handler(
-        _event("Delete"), _Clock(margin + 100, margin + 1, margin - 1)
+        _event("Delete"), _Clock(margin + 100, margin + 100, margin + 1, margin - 1)
     )
 
     assert _status(s3vectors.send) == "FAILED"

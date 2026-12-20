@@ -30,6 +30,18 @@ class StackOperation:
     def __init__(self, client):
         self._client = client
 
+    def validate_ecr_repository(self, uri: str) -> str:
+        """Check ``uri`` as a stack's ``ExternalImageRepositoryUri`` and return it.
+
+        It must be an ECR repository URI with no tag or digest, in this client's
+        Region, on the standard ECR host (every function's ``ImageUri`` is built from
+        it). An empty string is returned as is. Raises ``ValueError`` naming the
+        problem; :meth:`deploy` applies the same check to ``ecr_repository``.
+        """
+        from idp_sdk._core.stack import external_image_repository_parameter
+
+        return external_image_repository_parameter(uri, self._client._region)
+
     def deploy(
         self,
         stack_name: Optional[str] = None,
@@ -46,6 +58,7 @@ class StackOperation:
         no_rollback: bool = False,
         role_arn: Optional[str] = None,
         tags: Optional[Dict[str, str]] = None,
+        ecr_repository: Optional[str] = None,
         **kwargs,
     ) -> StackDeploymentResult:
         """
@@ -71,6 +84,11 @@ class StackOperation:
             tags: Stack-level tags (dict) propagated to all taggable resources
                 and nested stacks. On update, omitting tags preserves existing
                 tags; providing them replaces the stack's tag set.
+            ecr_repository: An existing ECR repository in the stack's Region that
+                holds the release's images (fill it with ``publish.build(
+                ecr_repository=...)``). Sets ``ExternalImageRepositoryUri``, so the
+                stack creates no repository of its own and checks the images are
+                there. An empty string switches back to a stack-owned repository.
             **kwargs: Additional parameters
 
         Returns:
@@ -107,6 +125,7 @@ class StackOperation:
             additional_params=additional_params,
             region=self._client._region,
             stack_name=name,
+            ecr_repository=ecr_repository,
         )
 
         deployer = StackDeployer(region=self._client._region)
@@ -487,6 +506,10 @@ class StackOperation:
             except OSError as cleanup:
                 logger.warning("Could not clean up %s: %s", directory, cleanup)
             raise
+        # The module before an upgrade whose apply has not succeeded yet, recorded
+        # before the new module is installed (tf.PREVIOUS_MANIFEST_FILE).
+        tf.keep_previous_manifest(directory, previous_manifest, manifest)
+        before_upgrade = tf.read_previous_manifest(directory)
         tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
@@ -502,21 +525,46 @@ class StackOperation:
             values, manifest, defaults, previous_defaults
         ):
             logger.log(level, "%s", line)
-        protected = tf.protected_addresses(manifest, previous_manifest)
+        protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
-        # An upgrade from a module that created resources through awscc adopts
-        # them as hashicorp/aws ones: removed from state, imported at their new
-        # addresses by the plan below (terraform_adopt).
-        imports = tf.prepare_adoption(
-            runner,
-            directory,
-            manifest,
-            region=region,
-            assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
-        )
+        # The state as it was before this deploy changes it, put back if the deploy
+        # stops before its apply starts (tf.StateBeforePlan).
+        before_plan = tf.StateBeforePlan.capture(runner, directory)
+        before_plan.track(runner)
         plan_path = directory / tf.PLAN_FILE
+        applying = False
         try:
-            runner.plan(tf.PLAN_FILE)
+            # An upgrade from a module that created resources through awscc adopts
+            # them as hashicorp/aws ones: removed from state, imported at their new
+            # addresses by the plan below (terraform_adopt).
+            imports = tf.prepare_adoption(
+                runner,
+                directory,
+                manifest,
+                region=region,
+                assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
+            )
+            # A plan refused for a cycle that the state's recorded dependencies make
+            # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
+            if runner.plan_or_cycle(tf.PLAN_FILE):
+                if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
+                    runner, directory
+                ):
+                    raise IDPStackError(
+                        "`terraform plan` was refused with Error: Cycle"
+                        + (
+                            ", and no recorded dependency was found to rewrite"
+                            if operation == "UPDATE"
+                            else " on a first deploy, which has no recorded "
+                            "dependency to rewrite"
+                        )
+                        + "; see docs/terraform.md"
+                    )
+                logger.warning(
+                    "The plan was refused with Error: Cycle; planning again with the "
+                    "rewritten dependencies"
+                )
+                runner.plan(tf.PLAN_FILE)
             plan_json = runner.show_plan(tf.PLAN_FILE)
             tf.refuse_incomplete_adoption(plan_json, imports, directory)
             blocked = tf.protected_deletions(plan_json, protected)
@@ -526,15 +574,42 @@ class StackOperation:
                 logger.warning(
                     "Deleting protected resource %s (allow_replace_stateful)", address
                 )
+            applying = True
             runner.apply_plan(tf.PLAN_FILE)
+        except BaseException:
+            if not applying:
+                try:
+                    before_plan.restore(
+                        runner,
+                        directory,
+                        awscc_provider=tf.awscc_provider_block(
+                            manifest, region, tf.check_assume_role_arn(assume_role_arn)
+                        ),
+                    )
+                except Exception as restore_error:  # noqa: BLE001 - the cause first
+                    from idp_sdk._core import terraform_adopt as adopt
+
+                    logger.error(
+                        "Could not put the state back as it was before this deploy "
+                        "(%s). Run the deploy again before any delete: until a "
+                        "deploy succeeds, resources the adoption took out of state "
+                        "(listed in %s) are not in it, and a delete leaves them "
+                        "standing.",
+                        restore_error,
+                        directory / adopt.ADOPTION_FILE,
+                    )
+            raise
         finally:
             plan_path.unlink(missing_ok=True)
+        tf.clear_previous_manifest(directory)
         tf.finish_adoption(directory, imports)
         tf.record_effective_parameters(directory, manifest, values, defaults)
-        if tf.crosses_role_policy_rename(previous_manifest, manifest):
+        # The module before the upgrade, not the one a refused attempt installed.
+        upgraded_from = before_upgrade or previous_manifest
+        if tf.crosses_role_policy_rename(upgraded_from, manifest):
             tf.check_role_policies_converged(runner, directory)
         elif operation == "UPDATE" and tf.role_policy_check_undecided(
-            previous_manifest, manifest
+            upgraded_from, manifest
         ):
             tf.warn_role_policy_check_undecided(directory)
 
@@ -630,14 +705,27 @@ class StackOperation:
         runner.init()
         manifest = tf.read_manifest_from_dir(directory)
         state = runner.show_state()
-        remove, absent = tf.retained_state_addresses(
-            manifest.get("retainedAddresses") or [], runner.state_list()
-        )
+        listed = runner.state_list()
+        retained = manifest.get("retainedAddresses") or []
+        # When an upgrade has not applied yet (its plan failed, or it was refused),
+        # the state is the earlier module's: what that module retained is retained
+        # too (its record, tf.PREVIOUS_MANIFEST_FILE, stays until an apply
+        # succeeds), and a retained resource the new module adopts may still be in
+        # state under its earlier awscc address.
+        earlier = tf.read_previous_manifest(directory).get("retainedAddresses") or []
+        wanted = tf.retained_with_adopted_sources([*retained, *earlier], manifest)
+        remove, _ = tf.retained_state_addresses(wanted, listed)
+        kept = {tf.strip_instance_keys(a) for a in remove}
+        _, absent = tf.retained_state_addresses(retained, listed)
         for addr in absent:
-            # Usually a resource the deployment's conditions did not create; a
-            # mistyped address in a plug-in's ModuleCall.retained reads the same,
-            # and then the bucket it meant is emptied and destroyed below.
-            logger.warning("Retained address not in state, skipped: %s", addr)
+            forms = tf.retained_with_adopted_sources(
+                [addr.removeprefix(tf.MODULE_PREFIX)], manifest
+            )
+            if not any(tf.MODULE_PREFIX + form in kept for form in forms):
+                # Usually a resource the deployment's conditions did not create; a
+                # mistyped address in a plug-in's ModuleCall.retained reads the
+                # same, and then the bucket it meant is emptied and destroyed below.
+                logger.warning("Retained address not in state, skipped: %s", addr)
 
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:

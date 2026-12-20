@@ -18,7 +18,7 @@ until it finishes, then the extraction result read from S3. Measured on a
 single-page lending-package image in us-east-1, a job takes about 10 seconds.
 
 The project is stack-scoped and created at deploy time by the
-``TextractInsightsOCRProject`` custom resource, which passes its ARN to the OCR
+``TextractInsightsOCRProjectG2`` custom resource, which passes its ARN to the OCR
 function as ``TEXTRACT_INSIGHTS_OCR_PROJECT_ARN``. In a Region or account where
 Textract Insights is not available the custom resource creates nothing and the
 variable is empty, and selecting this backend fails with a message saying so.

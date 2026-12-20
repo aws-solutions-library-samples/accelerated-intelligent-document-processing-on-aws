@@ -1865,7 +1865,7 @@ class ExtractionConfig(RegionalModelDefaults):
         ``on`` as ``True``; the DynamoDB layer keeps booleans as booleans. Without
         this the documented value failed validation everywhere it is loaded —
         ``idp-cli config-validate``, the extraction Lambda and the deploy-time
-        UpdateDefaultConfig custom resource. Unknown strings still fail on the
+        UpdateDefaultConfigG2 custom resource. Unknown strings still fail on the
         Literal.
         """
         if isinstance(v, bool):

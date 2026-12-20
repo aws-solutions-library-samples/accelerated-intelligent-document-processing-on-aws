@@ -15475,6 +15475,46 @@
     "message": "OCR (début)",
     "sourceHash": "5775f84bc08a7a92"
   },
+  "runtimeConfig.error.missing": {
+    "message": "Le fichier de configuration {file} ne fournit aucune valeur pour {field}.",
+    "sourceHash": "5219e309b4ae5747"
+  },
+  "runtimeConfig.error.notJson": {
+    "message": "Le fichier de configuration {file} n’est pas du JSON valide.",
+    "sourceHash": "57a6d9cbb1db64e7"
+  },
+  "runtimeConfig.error.notObject": {
+    "message": "Le fichier de configuration {file} ne contient pas d’objet JSON.",
+    "sourceHash": "38c30a35bd1fbe7e"
+  },
+  "runtimeConfig.error.reload": {
+    "message": "Recharger",
+    "sourceHash": "bdc090ec61e3fcfc"
+  },
+  "runtimeConfig.error.remedy": {
+    "message": "Si la pile a été déployée ou mise à jour au cours des dernières minutes, rechargez la page. Si le problème persiste, demandez à votre administrateur de vérifier le déploiement de l’interface Web de la pile.",
+    "sourceHash": "cb7d0354c150b700"
+  },
+  "runtimeConfig.error.schemaVersion": {
+    "message": "Le fichier de configuration {file} utilise la version de schéma {found}, mais cette version de l’interface Web ne lit que la version de schéma {expected}.",
+    "sourceHash": "501e52893426292e"
+  },
+  "runtimeConfig.error.title": {
+    "message": "L’interface Web n’a pas pu charger sa configuration",
+    "sourceHash": "dda9488a9ebc3341"
+  },
+  "runtimeConfig.error.unreachable": {
+    "message": "Le fichier de configuration {file} n’a pas pu être téléchargé.",
+    "sourceHash": "1d9f99ae105f1968"
+  },
+  "runtimeConfig.error.unreachableStatus": {
+    "message": "Le fichier de configuration {file} n’a pas pu être téléchargé (code d’état HTTP {status}).",
+    "sourceHash": "556250082141cfa6"
+  },
+  "runtimeConfig.error.wrongType": {
+    "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
+    "sourceHash": "b4eaee8bd346f9dd"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"

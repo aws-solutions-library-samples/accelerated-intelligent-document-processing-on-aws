@@ -2839,7 +2839,7 @@ mcp_clients:
   # Every Cognito client the gateway authorizer admits through the template, and
   # how the interceptor resolves a token from it: `user` (a signed-in user, named
   # in the interceptor's MCP_USER_CLIENT_IDS) or `registry` (a row in the MCP
-  # credential registry, which McpDefaultCredential writes for the stack-created
+  # credential registry, which McpDefaultCredentialG2 writes for the stack-created
   # client). The scan fails if the template admits a client this list does not
   # declare, or wires one in a way its kind does not match. Clients an Admin
   # creates are added to the gateway at run time and are registry rows by

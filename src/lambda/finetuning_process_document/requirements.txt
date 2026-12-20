@@ -1,5 +1,4 @@
-# idp_common provided by Lambda Layer 1 (base)
-# Layer 1 includes: core + docs_service + image
+../../../lib/idp_common_pkg[dmn,docs_service,image]
 # model_finetuning module is part of idp_common
 
 # PDF to image conversion for fine-tuning data generation

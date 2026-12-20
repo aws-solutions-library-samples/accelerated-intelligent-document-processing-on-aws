@@ -37,7 +37,7 @@ User receives streaming response
 ```
 
 There is a second, non-streaming delivery path for environments where Lambda
-Function URLs are unavailable (notably AWS GovCloud, where `VITE_STREAM_URL` is
+Function URLs are unavailable (notably AWS GovCloud, where `streamUrl` in the UI's `runtime-config.json` is
 empty). In that case the UI calls the `sendAgentChatMessage` field on the API
 Gateway REST API, which routes through the dispatcher to `AgentChatResolver`;
 that Lambda stores the user message in `ChatMessagesTable` and async-invokes
@@ -174,7 +174,7 @@ check against `ChatSessionOwnersTable` below.
 #### ChatSessionOwnersTable (DynamoDB)
 Records which signed-in user each chat session id belongs to. Written and read by
 `idp_common.chat_session_owner` (vendored verbatim into the chat resolvers, which
-ship without the layer).
+do not include `idp_common` in their images).
 
 **Schema**:
 - **PK**: `sessionId`
@@ -983,8 +983,8 @@ Look for:
 ### Streaming Not Working
 
 **Check the streaming Function URL**:
-- Verify the UI has `VITE_STREAM_URL` set to the `ChatStreamProcessorUrl` Function
-  URL. When it is empty the UI silently falls back to the non-streaming polling
+- Verify that `streamUrl` in the deployed `runtime-config.json` (the stack's
+  `WebUIRuntimeConfigUrl` output) is the `ChatStreamProcessorUrl` Function URL. When it is empty the UI silently falls back to the non-streaming polling
   path, which looks like "streaming is broken" but is working as designed.
 - Check that the authenticated Cognito role grants **`lambda:InvokeFunction`** on
   `ChatStreamProcessorFunction`. A Function URL invocation requires

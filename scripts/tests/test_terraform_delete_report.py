@@ -226,8 +226,10 @@ def test_every_lambda_default_log_group_is_reported(module_dir):
         if kind == "aws_lambda_function":
             assert entry["physical_id"] == f"/aws/lambda/{module}-{label}"
 
-    # Every CodeBuild project names a declared group, which destroy deletes.
-    assert any(
+    # Nothing builds in the account any more (the images and the web UI are built
+    # at publish time), so the module has no CodeBuild project whose log group a
+    # destroy would leave behind.
+    assert not any(
         r["type"] == "aws_codebuild_project"
         for r in state["values"]["root_module"]["resources"]
     )

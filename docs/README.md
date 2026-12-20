@@ -185,6 +185,7 @@ Maintainer records of how each release is measured and validated. For help choos
 ## Migration
 
 - [Migration v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) - Classification settings nested by model call (config format 0.9)
+- [Migration v0.6.18 to v0.7.0](./migration-v0618-to-v070.md) - Every function a container image built at publish: the upgrade order with extensions, the pre-flight refusals and their remedies, publishing from source, the deployment service role, and Terraform
 - [Migration v0.6.17 to v0.6.18](./migration-v0617-to-v0618.md) - The narrowed upload, discovery, revision label, Test Studio, PII Anonymizer and Jobs API behaviour, and what to do about each
 - [Migration v0.6.16 to v0.6.17](./migration-v0616-to-v0617.md) - The renamed review operations, fields and actions, and the conditional action items of the release
 - [Migration v0.6.15 to v0.6.16](./migration-v0615-to-v0616.md) - Review routing and run plans (workflow state names, hooks, the review status object, API and SDK changes, rollback), and the other behaviour changes an upgrade brings

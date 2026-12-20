@@ -202,7 +202,7 @@ measured `P(correct | confidence)` curve rather than a fixed heuristic.
 
 **Import-safety note.** Both modules depend only on the standard library and
 boto3 — deliberately, because the Lambdas that use them (the test-set resolver,
-the HITL review function) run on the shared base layer, which excludes the
+the HITL review function) install `idp_common` without the
 `[evaluation]` extra and its ~50MB of Stickler dependencies. For the same reason
 `evaluation/__init__.py` resolves `EvaluationService`, `SticklerConfigMapper` and
 `LLMComparator` **lazily** via a module-level `__getattr__`; importing them

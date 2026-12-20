@@ -14,7 +14,6 @@ import copy
 import importlib
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -30,7 +29,6 @@ ARN = "arn:aws:bedrock:us-west-2:123456789012:custom-model-deployment/abc123"
 
 @pytest.fixture
 def update_config_module(monkeypatch):
-    monkeypatch.setitem(sys.modules, "cfnresponse", MagicMock())
     monkeypatch.syspath_prepend(str(_LAMBDA_DIR))
     sys.modules.pop("index", None)
     module = importlib.import_module("index")

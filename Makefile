@@ -160,6 +160,11 @@ setup: lock-constraints ## Install all packages into current Python environment 
 	@# visible warning otherwise. Deploy-only users need no Node, so this never fails
 	@# the target. `make setup-node` is the strict form.
 	@scripts/setup_node.sh auto
+	@# The publish toolchain (Docker, buildx, the idp-publish builder, Node, uv):
+	@# installs the user-level buildx plugin and creates the builder, and otherwise
+	@# prints the install command. Deploy-only users need none of it, so this never
+	@# fails the target either. `make setup-build-tools` is the strict form.
+	@scripts/setup_build_tools.sh auto
 
 setup-venv: lock-constraints ## Create .venv and install all packages into it, constrained to uv.lock
 	@echo "Creating virtual environment in $(VENV_DIR)..."
@@ -213,8 +218,10 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 	@# document a setup sequence that fails with `ruff: No such file or directory`.
 	@# The Node step runs before the activation reminder, so the reminder is the
 	@# last thing printed: printed first, it scrolled away under the npm output.
-	@# setup_node.sh exits 0 in auto mode even when the install fails.
+	@# setup_node.sh and setup_build_tools.sh exit 0 in auto mode even when
+	@# something is missing.
 	@scripts/setup_node.sh auto
+	@scripts/setup_build_tools.sh auto
 	@echo ""
 	@echo -e "$(YELLOW)   'make' targets that go through \$$(PYTHON)/\$$(PIP) will use $(VENV_DIR)/bin automatically.$(NC)"
 	@echo -e "$(YELLOW)   The lint gates call 'ruff' and 'cfn-lint' as bare commands, so they need$(NC)"
@@ -223,6 +230,12 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 
 setup-node: ## Install src/ui and docs-site npm dependencies from their lockfiles, plus basedpyright (needs Node 26+; fails on any error)
 	@scripts/setup_node.sh required
+
+setup-build-tools: ## Check the publish toolchain (Docker, buildx, BuildKit 0.13+, Node 26+, uv), install the buildx plugin for this user and create the idp-publish builder; fails if anything is missing
+	@scripts/setup_build_tools.sh required
+
+check-build-tools: ## Report the publish toolchain and its versions without installing or creating anything; fails if anything is missing
+	@scripts/setup_build_tools.sh check
 
 ##@ Code Quality
 lint: ruff-lint format check-lint-debt check-arn-partitions check-account-ids check-filtered-scans check-data-plane-tags check-retired-services check-threat-model-currency check-markdown-links solution-profile-check validate-buildspec cfn-lint ui-lint check-ui-i18n-catalog check-ui-string-debt codegen-check ## Run all linting (ruff, format, ARN checks, account-id scan, filtered scans, retired-service docs, threat-model currency, Markdown links, buildspec, UI, then the UI message catalog and string debt, codegen). Use FORCE=1 to force UI lint re-run despite checksum match.
@@ -551,8 +564,8 @@ solution-profile-check: ## Validate solution-profile/ against its contract and c
 # Discovered from `git ls-files` rather than listed. The previous
 # `patterns/*/buildspec.yml` glob read ONE of the four buildspec files in the tree,
 # and of the three it skipped, two (`buildspec-bda.yml`, `buildspec-pipeline.yml`)
-# carried the #1310 defect while `feature-platform/idp-data-generator/buildspec.yml`
-# has no loop at all. Note the glob DID read the file #1310 was filed against, so
+# carried the #1310 defect while the data generator's former in-account buildspec
+# had no loop at all. Note the glob DID read the file #1310 was filed against, so
 # widening discovery is not the diagnosis for #1310 -- the absence of a rule was.
 # What it buys is that the next buildspec is covered without being listed.
 #
@@ -571,13 +584,18 @@ BUILDSPEC_FILES = $(shell git ls-files | grep -E '(^|/)buildspec[^/]*\.ya?ml$$')
 
 validate-buildspec: ## Validate AWS CodeBuild buildspec files (all of them, discovered)
 	@echo "Validating buildspec files..."
+	@# Every CodeBuild build is gone (images and the web UI are built at publish
+	@# time), so the tree may track no buildspec at all. An empty set is reported
+	@# rather than refused; scripts/sdlc/tests/test_validate_buildspec_fail_fast.py
+	@# still fails if any tracked file is a buildspec by content and this glob
+	@# misses it, which is the discovery failure the refusal guarded against.
 	@if [ -z "$(BUILDSPEC_FILES)" ]; then \
-		echo -e "$(RED)ERROR: buildspec discovery found no files — the gate would pass vacuously$(NC)"; \
-		exit 1; \
+		echo "No buildspec file is tracked; nothing to validate."; \
+	else \
+		$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
+			(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1); \
+		echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"; \
 	fi
-	@$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
-		(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1)
-	@echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"
 
 # Lines the ARN-partition gate does NOT flag, each with its reason. Entries are
 # `<path>:<line-pattern>`, the same shape scripts/sdlc/retired_services.json uses,
@@ -807,15 +825,19 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # so offline on fixtures with local state holding only terraform_data resources
 # and the module's own variables and rules. See scripts/terraform_check.py.
 #
-# Pinned for the reason CFN_LINT_VERSION is. The floor is the oldest release the
-# generated versions.tf admits (`required_version = ">= 1.7.0"`), the other is the
-# latest stable when last bumped; both CI configs pass the same four versions and
+# Pinned for the reason CFN_LINT_VERSION is. Each floor is the oldest release the
+# module supports: for Terraform what the generated versions.tf admits
+# (`required_version = ">= 1.7.0"`); for OpenTofu 1.10, the first release that
+# parses `removed { lifecycle { destroy = false } }` (a renamed custom resource's
+# block), which idp-cli enforces (OPENTOFU_MIN_VERSION in
+# lib/idp_sdk/idp_sdk/_core/terraform_deploy.py). The other pin is the latest
+# stable when last bumped; both CI configs pass the same four versions and
 # scripts/tests/test_ci_gate_parity.py fails if any of them drift. A new version
 # also needs its archive hashes in scripts/terraform_binaries.lock.json:
 #   python3 scripts/terraform_check.py --update-lock terraform@<v>
 TERRAFORM_FLOOR_VERSION := 1.7.5
 TERRAFORM_LATEST_VERSION := 1.17.1
-OPENTOFU_FLOOR_VERSION := 1.7.10
+OPENTOFU_FLOOR_VERSION := 1.10.10
 OPENTOFU_LATEST_VERSION := 1.13.9
 TERRAFORM_CHECK_BINARIES ?= terraform@$(TERRAFORM_FLOOR_VERSION) terraform@$(TERRAFORM_LATEST_VERSION) tofu@$(OPENTOFU_FLOOR_VERSION) tofu@$(OPENTOFU_LATEST_VERSION)
 # Provider versions are pinned in scripts/terraform_binaries.lock.json, beside the
@@ -842,10 +864,15 @@ terraform-check: ## Translate template.yaml to Terraform offline, then init + va
 # quietly emptying the suite. Whole files rather than selected tests, so a new
 # binary test added to one of them is covered without being listed. The cache path
 # is passed absolute because the translator suite runs from its own directory.
+# tests/test_forget_old.py applies a translated custom-resource rename with every
+# binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
-	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py
-TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py
+	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
+	tests/test_forget_old.py
+TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
+    scripts/tests/test_terraform_stale_dependency_cycle.py
 TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
+	TERRAFORM_CHECK_BINARIES="$(TERRAFORM_CHECK_BINARIES)" \
 	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \
 	IDP_TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))"
 
@@ -1098,7 +1125,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# DockerBuildRun's ECR image verification: the bounded scan wait (#1336) and
+	@# The CodeBuild-run handler's ECR image verification (only the root's UI build
+	@# calls it now): the bounded scan wait (#1336) and
 	@# the presence poll (#1310). `crhelper` is a Lambda-layer dependency and not a
 	@# test dependency here, so the suite stubs it in sys.modules before importing
 	@# index.py -- which also means this needs no region pin, as every boto3 client
@@ -1109,10 +1137,34 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# (#1731). The toolkit is stubbed in sys.modules; the logs client is a real
 	@# botocore client behind a Stubber with an explicit region.
 	cd src/lambda/agentcore_gateway_manager && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# CustomerManagedKmsKeyArn check (#2016): a change on update is refused in either
-	@# direction, a supplied key is checked on create. Real botocore clients behind
-	@# Stubbers with an explicit region.
-	cd src/lambda/customer_managed_kms_key_check && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# The handlers that were inline code in template.yaml, moved to their own
+	@# directories when every function became an image.
+	cd src/lambda/cognito_email_domain_verify && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/configuration_copy && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/data_mart_migration_dispatcher && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/get_domain && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# Custom-resource handlers under the contract (idp_common.cfn): the Delete
+	@# in each row of its table, and adopt-or-create.
+	cd src/lambda/backfill_gsi_attributes && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/dashboard_merger && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/initialize_counter && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/read_previous_idp_pattern && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/update_settings && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd nested/bedrockkb/src/opensearch_index_custom_resource/tests && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd feature-platform/idp-data-generator/agentcore_runtime_lambda && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/resolve_oidc_client_secret && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/test_set_bucket_auto_delete && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/test_set_bucket_notification && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/webui_client_oauth_urls && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# The upgrade neutraliser: shimming the previous release's functions, the
+	@# exact undo on rollback, and the fail-closed checks (model-validated fakes).
+	cd src/lambda/upgrade_neutraliser && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# The prebuilt web UI's deployer: cache classes, two-generation cleanup, features/,
+	@# re-encryption, invalidation, and the rollback Delete (moto S3, versioned bucket).
+	cd src/lambda/webui_deployer && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# The supplied key's CloudFront decrypt-grant check: verdicts against the key
+	@# policy, and the custom-resource contract's Delete table (botocore Stubber).
+	cd src/lambda/customer_managed_kms_key_grant_check && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@# MCP caller interceptor (token -> role and scope, signed caller block, listing
 	@# filters) and the custom resource that attaches it to the gateway. moto for
 	@# Cognito, DynamoDB and Secrets Manager; the gateway is a model-validated fake.
@@ -1205,9 +1257,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# CI; the other modules in it run unconditionally.
 	cd feature-platform/confbench-testset && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/idp-data-generator/docker_build_lambda && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/decision-model-decider/image-build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/bedrockkb/src/get_adjusted_stack_name && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/bedrockkb/src/get_seed_urls && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
@@ -1288,6 +1339,20 @@ dmn-engine-test: ## Build and test the workflows DMN engine (Maven + JDK 21, or 
 	else \
 		$(MAKE) --no-print-directory -C nested/workflows dmn-engine; \
 	fi
+
+# The publish-time image build (idp_sdk/_core/images) with the real tools: Docker
+# and the idp-publish BuildKit builder, uv, a CPython 3.12 and the pinned Maven
+# container. It builds one image per recipe (python with and without the shared
+# idp_common layer, python-lwa, java) twice into different directories, the second
+# with every cache bypassed, and fails unless the two images.json files are
+# byte-identical, every Python image carries unchecked-hash bytecode for every .py,
+# no layer holds a path of this machine, every locked pin is installed, and no file
+# is left owned by another user. Needs network access for the base
+# images and the package index. Without Docker it prints SKIPPED and exits 0, unless
+# IMAGES_SMOKE_REQUIRE_DOCKER=1, which both CIs set. See scripts/images_smoke.py.
+.PHONY: images-smoke
+images-smoke: ## Build a handful of real arm64 Lambda images twice and compare them (needs Docker)
+	$(PYTHON) scripts/images_smoke.py
 
 # api-test-static is the OFFLINE half (tier 1, CI-safe) — it stays in this
 # pytest group. The full api-test (tier 3, needs a live stack) lives in the
@@ -1658,7 +1723,7 @@ stacktest-benchmark: benchmark-release ## Release benchmark audit (alias: benchm
 stacktest-upgrade: ## Show how to run the in-place upgrade test (see test-upgrade skill)
 	@echo "Upgrade testing is documented in .claude/skills/test-upgrade/SKILL.md"
 	@echo "It deploys a FROM release, update-stacks to a TO release, and watches"
-	@echo "the UpdateDefaultConfig custom resource. Follow that skill's steps."
+	@echo "the UpdateDefaultConfigG2 custom resource. Follow that skill's steps."
 
 # In-place migration of an awslabs/genai-idp-terraform deployment onto this
 # repository's Terraform module: deploys the pinned upstream tag as OLD_NAME, seeds
@@ -1917,7 +1982,7 @@ ui-build: ## Build UI for production (runs lint + typecheck + vite build)
 
 ui-build-only: ## Vite production build ONLY (no lint/typecheck) — for CI, where ui-lint already ran them
 	@echo "Building UI (vite only; lint+typecheck already done by ui-lint)"
-	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:only'
+	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:checked'
 
 # $(NPM_CI), not a hardcoded `npm ci`. The literal here was not a decision: this
 # target landed ten days before NPM_CI existed, and the commit that introduced the
@@ -2142,7 +2207,7 @@ fastcommit: fastlint ## Fast lint only, auto-generate commit message, commit, an
 # See scripts/release.py and .claude/skills/release/SKILL.md. PHASE=publish needs
 # the publishing account's credentials in the environment (RELEASE_ACCOUNT_ID optional).
 .PHONY: release
-release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z)
+release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z; IDP_SKIP_DOCKERFILE_IMAGES=1 in the environment leaves out the decider and generator images)
 	@$(PYTHON) scripts/release.py --phase $(or $(PHASE),all) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
 
 ##@ Version Management

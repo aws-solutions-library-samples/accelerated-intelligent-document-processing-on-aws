@@ -84,7 +84,8 @@ for most resources, but have not been tried.
 
 You need:
 
-- Terraform 1.7 or later (or OpenTofu), and `idp-cli` from this repository (see
+- Terraform 1.7 or later (or OpenTofu 1.10 or later), and `idp-cli` from this
+  repository (see
   [IDP CLI](./idp-cli.md#installation)).
 - Credentials that can read and change both deployments' resources in the account,
   and access to the old deployment's Terraform directory and state. If Terraform
@@ -736,15 +737,18 @@ deployment needs more from it than upstream's did:
 - **Endpoints.** Upstream created only the endpoints its own functions used. Compare
   the list from step 2 with [the endpoints VPC Secured Mode
   requires](./vpc-secured-mode.md#required-vpc-endpoints): upstream's set does not
-  include `ecr.api`, `ecr.dkr` or `glue`, and `bedrock-data-automation-runtime` is
+  include `ecr.api` or `glue`, and `bedrock-data-automation-runtime` is
   needed for Blueprint mode. Create the missing ones before `apply`, for example with
   `scripts/create_vpc_endpoints.sh`, which skips the endpoints that exist.
-- **Outbound internet access.** This repository's container images are built by
-  CodeBuild inside the VPC during the deployment, which needs to reach public
-  container registries and PyPI through a NAT gateway, or internal mirrors (see
-  [VPC Secured Mode](./vpc-secured-mode.md#prerequisites)). The
-  `bedrock-llm-processor-vpc` example's network is fully isolated, with no internet
-  gateway and no NAT, so it cannot build the images as it stands.
+- **The image bootstrap's endpoints.** The deployment builds nothing: every
+  function's container image is built when the release is published, and the image
+  bootstrap copies the images from the artifacts bucket into the deployment's ECR
+  repository. With `DeployInVPC=true` that function runs in `PrivateSubnetIds` and
+  calls S3, `ecr.api` and `lambda` (under Terraform it makes no CloudFormation call),
+  and `kms` when `CustomerManagedKmsKeyArn` is set, so a fully isolated network,
+  such as the `bedrock-llm-processor-vpc` example's (no internet gateway and no NAT),
+  needs those endpoints before `apply` (see
+  [VPC Secured Mode](./vpc-secured-mode.md#environments-without-internet-access)).
 
 After the migration the network is managed by neither deployment. To manage it with
 Terraform again, import it into a root configuration of your own with `import` blocks,
@@ -757,7 +761,7 @@ endpoints, and it would try to create a second set.
 Checked without AWS: that the old state's VPC resources are what `plan` refuses, and
 that once they are removed `plan` maps the rest of the state as it does for a
 deployment without a private network. Not measured: a live migration of an old
-deployment in a VPC, the endpoint gap, or the CodeBuild build inside it.
+deployment in a VPC, the endpoint gap, or the image bootstrap inside it.
 
 ### MCP
 

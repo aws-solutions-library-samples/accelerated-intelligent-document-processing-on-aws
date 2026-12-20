@@ -894,8 +894,16 @@ _TERRAFORM_MAIN_MODULE_HEADING = "🧱 Terraform module source:"
 
 def build_publish_command(bucket_basename, prefix, region, iac=None):
     """`idp-cli publish`, with `--terraform` on a Terraform run so the same build
-    also translates and uploads the module the deploy will use."""
+    also translates and uploads the module the deploy will use.
+
+    The dockerfile-recipe images (the decision-model decider and the Test Set
+    Generator's container) are left out: no CI suite deploys the extensions that use
+    them, and from this x86_64 runner the publish would otherwise build the decider
+    in an AWS CodeBuild arm64 build in the CI account on every pipeline (about 8
+    minutes and 2.7 GB). The project's release does build them
+    (scripts/aws-release.sh); only CI leaves them out."""
     cmd = (
+        "IDP_SKIP_DOCKERFILE_IMAGES=1 "
         f"idp-cli publish --source-dir . --bucket-basename {bucket_basename} "
         f"--prefix {prefix} --region {region}"
     )
@@ -3744,7 +3752,7 @@ def test_step15_config_prefix_mappings(stack_name):
 # exist on a real stack:
 #
 #   * the real dispatcher Lambda reading a hook out of a real config version,
-#   * `UpdateSchemaConfig` actually publishing the hook config sections, so the
+#   * `UpdateSchemaConfigG2` actually publishing the hook config sections, so the
 #     fields an admin edits exist in the deployed schema,
 #   * a hook Lambda cleared by the dispatcher's tag/name IAM condition,
 #   * a hook's `updatedDocument` surviving into the PERSISTED document (the
@@ -6495,7 +6503,9 @@ def judge_terraform_parity(report):
         f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
         f"{len(report.policy_unread)} queue(s) compared without their policy, "
         f"{len(report.through_target)} per-target polic(y/ies) compared through "
-        "their targets"
+        "their targets, "
+        f"{len(getattr(report, 'by_translation', []))} resource(s) on one side "
+        "because the translation drops or adds them"
     )
     if report.ok:
         return {"status": "same", "detail": f"{tally}; {context}", "findings": []}
@@ -6870,7 +6880,10 @@ def _terraform_retained_resources(terraform):
     manifest = tf.read_manifest_from_dir(Path(terraform.directory))
     state = runner.show_state()
     remove, _absent = tf.retained_state_addresses(
-        manifest.get("retainedAddresses") or [], runner.state_list()
+        tf.retained_with_adopted_sources(
+            manifest.get("retainedAddresses") or [], manifest
+        ),
+        runner.state_list(),
     )
     return tf.retained_report(state, remove)
 
@@ -11536,7 +11549,8 @@ def validate_apigw_global_hosting(stack_name):
             "success": False,
             "error": (
                 f"GET {web_url} returned no Content-Security-Policy header; "
-                "the WebUIRootMethod integration response should set one"
+                "the WebUIProxyMethod integration response that serves index.html "
+                "should set one"
             ),
         }
     if csp.startswith("'"):
@@ -11783,9 +11797,9 @@ def validate_ocr_projects_disabled(stack_name):
 
 #: The pattern-stack resources the two OCR project switches leave out.
 OCR_PROJECT_RESOURCES = (
-    "BDAOCRProject",
+    "BDAOCRProjectG2",
     "BDAOCRProjectFunction",
-    "TextractInsightsOCRProject",
+    "TextractInsightsOCRProjectG2",
     "TextractInsightsOCRProjectFunction",
 )
 OCR_PROJECT_ARN_VARIABLES = ("BDA_OCR_PROJECT_ARN", "TEXTRACT_INSIGHTS_OCR_PROJECT_ARN")

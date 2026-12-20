@@ -408,7 +408,7 @@ shows up as a missing field in the UI, not as a schema error.
   `idp_common.stored_pages.expand_stored_pages`, which returns it with the list
   in **Pages** (and the item unchanged when it was stored inline), or through
   `expand_stored_item`, which also expands the review history (below). The
-  `listDocumentsByDateRange` resolver, which has no `idp_common` layer, carries a
+  `listDocumentsByDateRange` resolver, whose image has no `idp_common`, carries a
   verbatim copy of the module, checked by
   `tests/unit/test_stored_pages_vendored.py`
 - **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri

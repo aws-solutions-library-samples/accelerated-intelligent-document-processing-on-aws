@@ -15475,6 +15475,46 @@
     "defaultMessage": "OCR (beginning)",
     "description": "Start step option for a document processed in Pipeline mode: the run starts at OCR, the first step."
   },
+  "runtimeConfig.error.missing": {
+    "defaultMessage": "The configuration file {file} has no value for {field}.",
+    "description": "Shown under the heading when a required setting is absent or empty. {file} is the file name; {field} is the setting name as written in the file, for example userPoolId (not translated)."
+  },
+  "runtimeConfig.error.notJson": {
+    "defaultMessage": "The configuration file {file} is not valid JSON.",
+    "description": "Shown under the heading when the file downloaded but cannot be parsed. {file} is the file name, runtime-config.json."
+  },
+  "runtimeConfig.error.notObject": {
+    "defaultMessage": "The configuration file {file} does not contain a JSON object.",
+    "description": "Shown under the heading when the file parses but is not an object (for example a list). {file} is the file name."
+  },
+  "runtimeConfig.error.reload": {
+    "defaultMessage": "Reload",
+    "description": "Button on the configuration error page that reloads the browser page."
+  },
+  "runtimeConfig.error.remedy": {
+    "defaultMessage": "If the stack was deployed or updated in the last few minutes, reload the page. If the problem continues, ask your administrator to check the web UI deployment of the stack.",
+    "description": "Advice under the reason on the configuration error page."
+  },
+  "runtimeConfig.error.schemaVersion": {
+    "defaultMessage": "The configuration file {file} has schema version {found}, but this version of the web UI reads only schema version {expected}.",
+    "description": "Shown under the heading when the file was written for another version of the web UI. {file} is the file name; {found} is the version found in the file as written there (for example 2, or \"undefined\"); {expected} is the number this UI reads."
+  },
+  "runtimeConfig.error.title": {
+    "defaultMessage": "The web UI could not load its configuration",
+    "description": "Heading of the page shown instead of the web UI when the deployment configuration file the UI reads at start-up is missing or invalid."
+  },
+  "runtimeConfig.error.unreachable": {
+    "defaultMessage": "The configuration file {file} could not be fetched.",
+    "description": "Shown under the heading when the browser could not download the file (network error). {file} is the file name, runtime-config.json."
+  },
+  "runtimeConfig.error.unreachableStatus": {
+    "defaultMessage": "The configuration file {file} could not be fetched (HTTP status {status}).",
+    "description": "Shown under the heading when the server answered the download of the file with an error. {file} is the file name, runtime-config.json; {status} is the HTTP status code, for example 403."
+  },
+  "runtimeConfig.error.wrongType": {
+    "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
+    "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."

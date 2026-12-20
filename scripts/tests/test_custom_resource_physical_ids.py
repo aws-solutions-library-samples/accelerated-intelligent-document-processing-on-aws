@@ -15,7 +15,9 @@ already stable (tested in ``nested/bedrockkb/src/s3_vectors_manager/tests``). An
 inline function cannot: CloudFormation's own module is the one it imports. So
 every inline function that imports ``cfnresponse`` must pass a physical id on every
 ``send``, which this file asserts over every template discovery finds by content,
-and the ``physical_id`` helper each of them carries is run here on real events.
+and the ``physical_id`` helper each of them carries is run here on real events. The
+handlers that moved out of ``template.yaml``'s inline code into ``src/lambda/`` when
+every function became an image kept that helper, and are held to the same rules.
 
 Handlers built on ``crhelper`` choose their id differently, through the value their
 create, update or poll function returns, and are covered at the end of this file.
@@ -28,6 +30,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import idp_common_carriers
 import pytest
 from gate_premises import load_template
 
@@ -54,8 +57,49 @@ def _inline_code(props: dict[str, Any]) -> Any:
     return code
 
 
+def _packaged_helper_source(template: str, res: dict[str, Any]) -> str | None:
+    """The handler module of a packaged function that carries the inline helper.
+
+    The custom-resource functions that were inline in ``template.yaml`` moved to
+    ``src/lambda/<name>/`` when every function became an image, and took their
+    ``physical_id`` helper with them. They now import the vendored ``cfnresponse``,
+    whose default is stable, but the helper is still what their every ``send``
+    passes, so it is held to the same rules here.
+    """
+    directory = idp_common_carriers.function_code_dir(template, res)
+    module = _handler_module(res)
+    if directory is None or not module:
+        return None
+    path = directory / (module.replace(".", "/") + ".py")
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    helper = any(
+        isinstance(n, ast.FunctionDef) and n.name == "physical_id" for n in tree.body
+    )
+    imports = any(
+        (isinstance(n, ast.Import) and any(a.name == "cfnresponse" for a in n.names))
+        or (isinstance(n, ast.ImportFrom) and n.module == "cfnresponse")
+        for n in ast.walk(tree)
+    )
+    return text if helper and imports else None
+
+
+def _handler_module(res: dict[str, Any]) -> str:
+    """The handler's module: ``Handler``, else the image's ``ImageConfig.Command``
+    or the python recipe's default ``index.handler``."""
+    props = res.get("Properties") or {}
+    handler = props.get("Handler")
+    if not isinstance(handler, str):
+        command = (props.get("ImageConfig") or {}).get("Command") or []
+        handler = command[0] if command else "index.handler"
+    return str(handler).rpartition(".")[0]
+
+
 def _inline_functions() -> list[tuple[str, str, str]]:
-    """(template, logical id, source) of each inline function importing cfnresponse."""
+    """(template, logical id, source) of each function importing cfnresponse whose
+    code is inline, or packaged with the inline ``physical_id`` helper."""
     found = []
     for template in _templates():
         resources = load_template(template).get("Resources") or {}
@@ -65,9 +109,15 @@ def _inline_functions() -> list[tuple[str, str, str]]:
             code = _inline_code(res.get("Properties") or {})
             if isinstance(code, str) and "cfnresponse" in code:
                 found.append((template, lid, code))
+                continue
+            if res.get("Type") in FUNCTION_TYPES:
+                packaged = _packaged_helper_source(template, res)
+                if packaged is not None:
+                    found.append((template, lid, packaged))
     return found
 
 
+FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
 INLINE = _inline_functions()
 
 
@@ -96,9 +146,25 @@ def _send_calls(tree: ast.AST) -> list[ast.Call]:
 
 
 def test_the_derivation_finds_the_inline_custom_resource_functions():
-    """Non-vacuity: an empty list would make every test below collect nothing."""
-    names = {lid for _t, lid, _c in INLINE}
-    assert {"TestSetBucketAutoDeleteFunction", "ConfigurationCopyFunction"} <= names
+    """The derivation is closed: every function whose inline code imports
+    ``cfnresponse`` is found. The packaged handlers no longer import it: they answer
+    through ``idp_common.cfn.custom_resource``, whose Update keeps the incoming id
+    (``lib/idp_common_pkg/tests/unit/cfn/test_custom_resource.py``), and
+    ``test_custom_resource_contract.py`` holds every one of them to it. So this list
+    holds only inline code, and it is empty once the last inline handler is moved into
+    a source directory."""
+    expected = set()
+    for template in _templates():
+        for lid, res in (load_template(template).get("Resources") or {}).items():
+            if isinstance(res, dict):
+                code = _inline_code(res.get("Properties") or {})
+                if isinstance(code, str) and "cfnresponse" in code:
+                    expected.add((template, lid))
+    assert {(t, lid) for t, lid, _c in INLINE} == expected
+    assert not any(
+        lid in {"TestSetBucketAutoDeleteFunction", "ConfigurationCopyFunction"}
+        for _t, lid, _c in INLINE
+    ), "a packaged handler imports cfnresponse again instead of the contract"
 
 
 @pytest.mark.parametrize(
@@ -300,9 +366,14 @@ def test_the_rule_accepts_an_id_or_poll_again(source):
 
 
 def test_the_derivation_finds_the_crhelper_handlers():
-    """Non-vacuity: the handler this rule was written for is among them."""
+    """Non-vacuity: the handler this rule was written for is among them.
+
+    Three of the four it found went with the in-account builds whose images are now
+    built at publish time: the decider's image-build handler, the data generator's
+    build-run handler and the workflows stack's DMN engine build handler.
+    """
     assert "src/lambda/start_codebuild/index.py" in CRHELPER
-    assert len(CRHELPER) >= 4
+    assert len(CRHELPER) >= 1
 
 
 @pytest.mark.parametrize("rel", CRHELPER)

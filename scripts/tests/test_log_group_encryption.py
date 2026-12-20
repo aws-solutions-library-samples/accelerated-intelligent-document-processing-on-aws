@@ -176,8 +176,8 @@ MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES = [
 # Being custom-resource-only is no longer enough on its own (#2626): the issue's
 # requirement is that every log group the stack owns uses the deployment's key,
 # with any exception documented, so a custom-resource handler the key does not
-# wait for gets its own encrypted group like every other function. These two are
-# the only ones the key waits for, and both are listed with their reason in
+# wait for gets its own encrypted group like every other function. The bootstrap's
+# group is the only one the key waits for, and it is listed with its reason in
 # docs/customer-managed-kms-key.md.
 #
 # Checked rather than trusted, three ways:
@@ -189,21 +189,19 @@ MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES = [
 # has to be encrypted instead.
 CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, dict[str, str]] = {
     "template.yaml": {
-        # Custom::StacknameCheck handler. Logs the stack name length verdict. The
-        # key depends on IsStacknameLengthOK so that a stack name that is too long
-        # fails before the stack creates a key it retains on rollback.
-        "StacknameCheckFunctionLogGroup": (
-            "the deployment key depends on IsStacknameLengthOK, which this "
-            "function serves, so the group cannot wait for that key"
-        ),
-        # Custom::CustomerManagedKmsKeyCheck handler (and the CloudFront grant
-        # check, which uses the same function). Logs the request type, the
-        # CustomerManagedKmsKeyArn value, the distribution ARN and the verdict. The
-        # key depends on the check so that a refused change fails before a key is
-        # created. See src/lambda/customer_managed_kms_key_check/index.py.
-        "CustomerManagedKmsKeyCheckFunctionLogGroup": (
-            "the deployment key depends on CustomerManagedKmsKeyCheck, which this "
-            "function serves, so the group cannot wait for that key"
+        # Custom::IdpImageBootstrap handler (the stack-name and export-import
+        # preflight, the CustomerManagedKmsKeyArn check, and the image copy). Logs
+        # the request type and verdict of each check, the supplied key's ARN, image
+        # digests, blob counts and the names of importing stacks. The key depends on
+        # the preflight so that a stack name that is too long fails before the stack
+        # creates a key it retains on rollback, and on the kms-key-check so that a
+        # refused change fails before a key is created; both are served by the
+        # function that writes to this group. The CloudFront grant check has its own
+        # function and an encrypted group. See idp_sdk/_core/image_bootstrap_handler.py.
+        "ImageBootstrapLogGroup": (
+            "the deployment key depends on ImageBootstrapPreflight and "
+            "CustomerManagedKmsKeyCheckG2, which this function serves, so the group "
+            "cannot wait for that key"
         ),
     },
 }

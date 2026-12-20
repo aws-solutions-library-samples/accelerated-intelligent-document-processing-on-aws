@@ -44,6 +44,18 @@ WITH_OWN_HELPER = sorted(
     if d.is_dir() and any((d / f"{h}.py").is_file() for h in PER_LAMBDA_HELPERS)
 )
 
+#: For each helper, the lambda directories that ship a copy of THAT helper. Not every
+#: lambda ships every helper, so the per-helper assertions below range over these.
+SHIPPERS = {
+    helper: [
+        name
+        for name in WITH_OWN_HELPER
+        if (LAMBDAS_DIR / name / f"{helper}.py").is_file()
+    ]
+    for helper in PER_LAMBDA_HELPERS
+}
+SHIPPED_PAIRS = [(name, helper) for helper, names in SHIPPERS.items() for name in names]
+
 
 #: Every environment variable any lambda here reads at **module** level, with a value
 #: that merely has to exist.
@@ -119,18 +131,18 @@ def test_the_import_time_env_derivation_still_finds_something() -> None:
 
 
 @pytest.mark.unit
-def test_the_helper_is_shipped_by_more_than_one_lambda() -> None:
+@pytest.mark.parametrize("helper", PER_LAMBDA_HELPERS)
+def test_the_helper_is_shipped_by_more_than_one_lambda(helper: str) -> None:
     """Non-vacuity. With one copy there is nothing to shadow and every assertion below
     would pass over a loader that evicts nothing."""
-    assert len(WITH_OWN_HELPER) > 1, (
-        f"only {WITH_OWN_HELPER} ships a per-lambda helper, so the shadowing this "
+    assert len(SHIPPERS[helper]) > 1, (
+        f"only {SHIPPERS[helper]} ships {helper}, so the shadowing this "
         f"module is about cannot arise and these tests prove nothing"
     )
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("lambda_name", WITH_OWN_HELPER)
-@pytest.mark.parametrize("helper", PER_LAMBDA_HELPERS)
+@pytest.mark.parametrize(("lambda_name", "helper"), SHIPPED_PAIRS)
 def test_each_lambda_resolves_the_helper_beside_it(
     lambda_name: str, helper: str, load_lambda
 ) -> None:
@@ -169,13 +181,13 @@ def test_loading_every_lambda_in_one_process_executes_every_copy(
     report from depending on how the suite was partitioned across workers.
     """
     seen = set()
-    for lambda_name in WITH_OWN_HELPER:
+    for lambda_name in SHIPPERS[helper]:
         load_lambda(lambda_name)
         loaded = sys.modules.get(helper)
         if loaded is not None:
             seen.add(Path(loaded.__file__).resolve())
     expected = {
-        (LAMBDAS_DIR / name / f"{helper}.py").resolve() for name in WITH_OWN_HELPER
+        (LAMBDAS_DIR / name / f"{helper}.py").resolve() for name in SHIPPERS[helper]
     }
     assert seen == expected, (
         f"{len(seen)} of {len(expected)} {helper} copies were executed. The missing "

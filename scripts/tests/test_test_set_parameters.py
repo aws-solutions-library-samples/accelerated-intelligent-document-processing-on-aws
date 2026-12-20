@@ -5,7 +5,7 @@
 A pre-deployed test set is two things: a dataset deployer in ``template.yaml``
 (a ``Custom::*Deployer`` resource, its function and the function's log group),
 and the managed configuration profile Test Studio selects for it, which the
-pattern stack's ``UpdateDefaultConfig`` loads from ``config_library/managed_config/``.
+pattern stack's ``UpdateDefaultConfigG2`` loads from ``config_library/managed_config/``.
 A stack parameter ``EnableTestSet<Name>`` in the "Test Sets (Test Studio)" group
 turns both off together.
 
@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -84,14 +85,16 @@ def _function_of(deployer: str) -> str:
 def _profiles_of(deployer: str) -> set[str]:
     """The profile names a deployer's Lambda source assigns."""
     function = PARENT_T["Resources"][_function_of(deployer)]
-    source = REPO_ROOT / function["Properties"]["CodeUri"] / "index.py"
+    directory = idp_common_carriers.function_code_dir("template.yaml", function)
+    assert directory is not None, f"{deployer}'s function has no code directory"
+    source = directory / "index.py"
     names = set(_PROFILE_NAME.findall(source.read_text()))
     profiles = _managed_profiles()
     return {n for n in names if n in profiles}
 
 
 def _managed_profiles() -> dict[str, Any]:
-    props = PATTERN_T["Resources"]["UpdateDefaultConfig"]["Properties"]
+    props = PATTERN_T["Resources"]["UpdateDefaultConfigG2"]["Properties"]
     return {k: v for k, v in props.items() if "managed_config/" in str(v)}
 
 
@@ -140,7 +143,7 @@ def test_each_deployers_profile_is_switched_by_the_same_parameter(deployer):
     profiles = _profiles_of(deployer)
     assert profiles, (
         f"{deployer}'s Lambda names no managed profile (TEST_SET_ID or "
-        f"CONFIG_PROFILE matching an UpdateDefaultConfig property)"
+        f"CONFIG_PROFILE matching an UpdateDefaultConfigG2 property)"
     )
     param = _deployer_param(deployer)
     passed = PARENT_T["Resources"]["PATTERNSTACK"]["Properties"]["Parameters"]

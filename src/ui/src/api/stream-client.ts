@@ -68,7 +68,7 @@ const getIdToken = async (): Promise<string> => {
 
 const getStreamEndpoint = (): URL => {
   if (!streamUrl) {
-    throw new Error('streamClient: VITE_STREAM_URL is not configured');
+    throw new Error('streamClient: streamUrl is not set in runtime-config.json');
   }
   return new URL(streamUrl);
 };

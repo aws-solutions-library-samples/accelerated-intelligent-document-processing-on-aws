@@ -65,15 +65,15 @@ failure in this repo turns out to be.
    env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default \
      bash -l scratch/run-publish.sh > scratch/publish.log 2>&1
    ```
-   Nothing else needs to be on `PATH` beyond `aws`, `sam` and `uv`. The publisher
+   Nothing else needs to be on `PATH` beyond `aws`, `sam`, `uv`, `docker` (with
+   buildx and a reachable daemon), `node` and `npm`; `make check-build-tools`
+   reports them. The publisher
    runs the ruff and cfn-lint versions the `Makefile` pins (`RUFF_VERSION`,
    `CFN_LINT_VERSION`): the copy on `PATH` when its version matches, otherwise
    through `uv tool run`, which needs network access the first time. A newer ruff
    in `~/.local/bin` is therefore not used, and a linter it cannot run at the
    pinned version fails the publish with a message naming both versions, rather
-   than being skipped. It also exports its own interpreter as `PYTHON` for the
-   `BuildMethod: makefile` components, whose recipes run `$(PYTHON) -m pip`, so a
-   missing `python` or a pip-less `python3` on `PATH` no longer breaks the build.
+   than being skipped.
    Check the log for the `Using ruff …`, `Using cfn-lint …` and `Makefile builds
    use PYTHON=…` lines: they say what actually ran.
 
@@ -391,7 +391,10 @@ text` — rather than carrying it in this file; the expected account is recorded
 the `idpagentic-deploy-target` memory.
 Use `AWS_PROFILE=default` for all AWS calls (see `.claude/skills/live-eval-and-cost/SKILL.md`
 and the deploy-target memory). Build (clean env, above) → `aws cloudformation
-update-stack` with `--parameters UsePreviousValue` → wait. Container-image Lambda
-updates rebuild via CodeBuild, so a stack update commonly runs ~15-20 min; the
-CLI `wait` may hit its 590s ceiling — re-issue it. PATTERNSTACK reaching
+update-stack` with `--parameters UsePreviousValue` → wait. The stack builds
+nothing: the publish built the images, and the update's `ImageBootstrap` copies
+only the image blobs the stack's repository does not have yet. The CLI `wait` may
+still hit its 590s ceiling — re-issue it. If the stack is still on a release whose
+functions were zip files, run `idp-cli upgrade check` against the new template
+first and follow `.claude/skills/test-upgrade/SKILL.md`. PATTERNSTACK reaching
 `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` means the function code is already live.

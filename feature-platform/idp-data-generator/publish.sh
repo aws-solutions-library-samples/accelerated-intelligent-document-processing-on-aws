@@ -2,9 +2,9 @@
 # Publish the IDP Data Generator extension end-to-end, then print the Launch URL.
 #
 # Wraps `idp-feature-cli publish` (the public Feature Platform SDK). That command
-# already: validates feature.yaml, runs the UI buildCommand, runs the agentSource
-# packageCommand (package_agent_source.sh), runs `sam build`/`sam package` on
-# template.yaml, uploads all artifacts, and prints a Launch Stack URL.
+# already: validates feature.yaml, runs the UI build, runs `sam build`/`sam package`
+# on template.yaml, uploads all artifacts, and prints a Launch Stack URL. The
+# function and AgentCore images are built by the accelerator's image build.
 #
 # This wrapper just enforces the prerequisites and gives one command to run.
 #
@@ -25,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # --- Prerequisites -----------------------------------------------------------
 command -v idp-feature-cli >/dev/null 2>&1 || {
   echo "ERROR: idp-feature-cli not found. Install the SDK from the local checkout:" >&2
-  echo "         pip install -e lib/idp_feature_sdk      # from the repo root" >&2
+  echo "         pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk   # from the repo root" >&2
   echo "       (or:  pip install -e '.[extension]'  from the repo root)" >&2
   echo "       Do NOT 'pip install idp-feature-sdk' — first-party packages are" >&2
   echo "       not published to PyPI. See docs/dependency-confusion.md." >&2

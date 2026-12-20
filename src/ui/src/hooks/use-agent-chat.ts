@@ -66,7 +66,7 @@ const uiMessages = defineMessages<{
 });
 const client = generateClient();
 // Chat responses are delivered by streaming from the Lambda Function URL when
-// one is configured (VITE_STREAM_URL). When it is absent — e.g. AWS GovCloud,
+// one is configured (runtime config streamUrl). When it is absent — e.g. AWS GovCloud,
 // where Lambda Function URLs do not exist — we fall back to sending the message
 // over the REST API and POLLING getChatMessages for the final answer (no live
 // streaming; see api/chat-poll.ts). Auto-detected so commercial keeps streaming
