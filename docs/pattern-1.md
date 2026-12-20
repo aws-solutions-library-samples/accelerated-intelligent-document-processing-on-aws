@@ -174,13 +174,23 @@ When running in **Blueprint mode** (`use_aws_blueprints: true`), discovery provi
 
 ### Automated Blueprint Creation
 
-When discovery completes in Blueprint mode, the system automatically:
+Blueprints are not created when discovery completes, and not when a configuration is
+saved. Discovery adds the classes it found to the configuration profile; a **sync** then
+turns the profile's classes into blueprints. A sync runs when one of these starts it:
 
-1. **Analyzes Discovery Results**: Processes the discovery output
-2. **Converts to BDA Schema**: Transforms field definitions to BDA-compatible format
-3. **Creates/Updates Blueprints**: Manages blueprint lifecycle in the BDA project
-4. **Versions Blueprints**: Automatically creates new versions when changes are detected
-5. **Integrates with Project**: Ensures blueprints are available for document processing
+- **Sync blueprints…** on the Configuration page, which calls the Sync BDA/IDP resolver
+- `idp-cli config-sync-blueprints`, or the SDK's `sync_blueprints`
+- Activating a Blueprint-mode profile, which runs an `idp_to_bda` sync in replace mode
+  before it activates the profile: on the Configuration Profiles page once you confirm,
+  and with `idp-cli config-activate` or the SDK's `activate`
+
+The only Blueprint-mode step discovery starts by itself is
+[Blueprint Optimization](#blueprint-optimization), and only when it is enabled. A sync:
+
+1. **Converts to BDA Schema**: Transforms field definitions to BDA-compatible format
+2. **Creates/Updates Blueprints**: Manages blueprint lifecycle in the profile's BDA project
+3. **Versions Blueprints**: Creates new versions when changes are detected
+4. **Integrates with Project**: Ensures blueprints are available for document processing
 
 **Blueprint Naming Convention:**
 ```
@@ -188,12 +198,12 @@ When discovery completes in Blueprint mode, the system automatically:
 Example: IDP-W4Form-a1b2c3d4
 ```
 
-**BDA Blueprint Automation Flow:**
+**BDA Blueprint Sync Flow:**
 ```mermaid
 graph TD
-    A[View/Edit Configuration UI] --> B[Save Changes]
-    B --> C[Configuration Update Event]
-    C --> D[BDA Discovery Lambda — Blueprint Service]
+    A[Configuration page] --> B[Sync blueprints]
+    B --> C[Sync BDA/IDP Resolver]
+    C --> D[Blueprint Service]
     D --> E{Blueprint Exists?}
     E -->|Yes| F[Check for Changes]
     E -->|No| G[Create New Blueprint]
@@ -313,9 +323,12 @@ Discovery field types are automatically converted to BDA-compatible formats:
 5. **Project Sync**: Ensures project references latest version
 
 **Project Association:**
-- Blueprints are automatically associated with the configured BDA project
-- Project ARN is specified during stack deployment
-- Multiple document classes can share the same BDA project
+- Blueprints are associated with the BDA project linked to the configuration profile
+- The project is not a stack parameter. Each profile has its own linked project, and a
+  sync that sends classes to BDA (`idp_to_bda` or `bidirectional`) for a profile that
+  has none creates one and records its ARN on the profile (see
+  [Configuration](#configuration))
+- All document classes of a profile share that profile's project
 - Projects always reference the latest blueprint version
 
 **Required Permissions:**

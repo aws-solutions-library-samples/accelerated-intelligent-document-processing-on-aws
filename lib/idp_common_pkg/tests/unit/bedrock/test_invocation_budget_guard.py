@@ -881,9 +881,9 @@ def _guard_tests(block: list[ast.stmt]) -> list[ast.If]:
 #: Counts as audited. Count pinning: a new retry site inside an already-covered
 #: module fails here rather than inheriting the verdict, and a LOST site fails too —
 #: which is a different remedy, so the messages say which direction moved.
-AUDITED_SLEEP_SITES = 13
+AUDITED_SLEEP_SITES = 15
 AUDITED_RAISING_GATES = 10
-AUDITED_RETURNING_GATES = 1
+AUDITED_RETURNING_GATES = 2
 
 #: The exact metric names a refusal may emit, per ladder. Matched exactly rather than
 #: by suffix: a rename is invisible to an ``endswith`` check, which accepted
@@ -1055,9 +1055,11 @@ def test_every_refusal_is_observable_and_ends_its_ladder():
 
     **The sites come in two kinds and the rule differs, so both are enumerated and
     neither is allowed to be absent.** The eight in ``bedrock/client.py`` and
-    ``openai_responses.py`` raise, and those record a metric; the one in
-    ``utils/bedrock_utils._backoff_or_none`` returns ``None``, which its two callers
-    turn into a raise, and the decorator has no metric surface of its own. A site in
+    ``openai_responses.py`` raise, and those record a metric; the ones in
+    ``utils/bedrock_utils._backoff_or_none`` and
+    ``ocr/textract_insights_ocr._pause_within_invocation`` return ``None``, which
+    their callers turn into a raise, and neither has a metric surface of its own. A
+    site in
     neither category fails here rather than being read as compliant.
     """
     sites = _guard_sites()
@@ -1222,8 +1224,9 @@ def test_the_attempt_timer_is_bound_before_the_try_that_reads_it():
             "only inside the try, so an early failure raises UnboundLocalError "
             "instead of the error the caller has to classify"
         )
-    # bedrock/client.py's three ladders and decision_model/invoker.py's one.
-    assert len(functions_needing_it) == 4, functions_needing_it
+    # bedrock/client.py's three ladders, decision_model/invoker.py's one, and the
+    # Textract Insights OCR backend's wait for a job slot (ocr/textract_insights_ocr.py).
+    assert len(functions_needing_it) == 5, functions_needing_it
 
 
 @pytest.mark.unit

@@ -504,7 +504,7 @@ For production use, please define an explicit configuration. Generated 4 propert
 The dynamic schema generation uses:
 - **genson library**: Industry-standard, production-ready JSON Schema generator
 - **Automatic type detection**: Handles strings, numbers, booleans, nested objects, arrays
-- **Union type support**: Correctly handles mixed-type fields (e.g., `["string", "integer"]`)
+- **Union type support**: A field whose baseline values have more than one type keeps a type list. genson's `integer` is rewritten to `number` and `null` is dropped, so a list holding both numbers and text gets `["number", "string"]`
 - **Robust edge case handling**: Empty arrays, null values, deeply nested structures
 
 
