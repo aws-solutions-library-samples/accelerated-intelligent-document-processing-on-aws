@@ -2687,6 +2687,15 @@ async def structured_output_async(
             max_retries=max_retries,
         )
     else:
+        # A hook-only profile (model_routing.require_lambda_hook) makes no direct
+        # Bedrock call: its model settings are refused on save unless they are
+        # LambdaHook, and a profile stored without that check is refused here,
+        # before the model is built (#2739).
+        from idp_common.config.hook_only import (
+            refuse_direct_agent_model_for_hook_only_profile,
+        )
+
+        refuse_direct_agent_model_for_hook_only_profile(config, model_id)
         model_config = _build_model_config(
             model_id=model_id,
             max_tokens=max_tokens,

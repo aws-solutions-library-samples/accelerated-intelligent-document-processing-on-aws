@@ -797,6 +797,23 @@ def physical_names(state: Dict[str, Any]) -> Dict[str, List[str]]:
     return {k: sorted(set(v)) for k, v in names.items()}
 
 
+#: The Terraform resource types a Glue crawler is declared with, here and upstream.
+GLUE_CRAWLER_TYPES = ("aws_glue_crawler", "awscc_glue_crawler")
+
+
+def state_crawlers(state: Dict[str, Any]) -> List[str]:
+    """The names of the Glue crawlers in a Terraform state (``terraform state pull``
+    shape), which a destroy cannot delete while they run (issue #2742)."""
+    return sorted(
+        {
+            str(inst["attributes"]["name"])
+            for inst in state_instances(state)
+            if inst["type"] in GLUE_CRAWLER_TYPES
+            and (inst.get("attributes") or {}).get("name")
+        }
+    )
+
+
 def _plain_name(value: Any) -> str:
     """``value`` when it is a usable resource name, else ``""``: a name holding a
     ``/``, ``:`` or whitespace would make a derived log-group name ambiguous."""
@@ -1538,6 +1555,22 @@ class Run:
                 config=Config(retries={"max_attempts": 10, "mode": "adaptive"}),
             )
         return self._boto_cache[service]
+
+    def stop_crawlers(self, state: Dict[str, Any], name: str) -> List[str]:
+        """Stop the state's running Glue crawlers before its destroy (issue #2742).
+
+        ``teardown_sweeps.stop_crawlers``: bounded, never raises, and what it could
+        not stop is printed, so the destroy is attempted regardless.
+        """
+        crawlers = state_crawlers(state)
+        if not crawlers:
+            return []
+        try:
+            glue = self.boto("glue")
+        except Exception as e:  # noqa: BLE001 - printed; the destroy still runs
+            print(f"  ⚠ Glue crawlers not stopped before the destroy: {e}")
+            return [f"Glue crawlers not stopped: {e}"]
+        return teardown_sweeps.stop_crawlers(glue, crawlers, name)
 
     def env(self) -> Dict[str, str]:
         env = dict(os.environ)
@@ -3055,9 +3088,11 @@ class Run:
         )
 
     def phase_old_destroy(self) -> str:
+        old_state = self.old_state()
         self.ctx["oldNames"] = merge_names(
-            self.ctx.get("oldNames") or {}, physical_names(self.old_state())
+            self.ctx.get("oldNames") or {}, physical_names(old_state)
         )
+        self.stop_crawlers(old_state, self.s.old_name)
         if "apiGatewayRoleBeforeOldDestroy" not in self.ctx:
             # Once: a resumed destroy compares against the setting before the first
             # attempt, not against what a partial destroy left. None when it cannot
@@ -3135,6 +3170,7 @@ class Run:
             self.ctx.get("newNames") or {}, physical_names(state)
         )
         self.save()
+        self.stop_crawlers(state, self.s.new_name)
         args = [
             "delete",
             "--terraform",

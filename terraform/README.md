@@ -232,6 +232,18 @@ on the first call, while its own role propagates. And it signs the response URL 
 the regional S3 endpoint, because the global endpoint answers a new bucket outside
 `us-east-1` with a 307, which `urllib` does not follow on `PUT`.
 
+With `DeployInVPC=true` the bridge is in the VPC like every other function. Its
+`vpc_config` is the one the module's own functions most often carry, rendered the same
+way, so it attaches under the same condition to the same subnets and security group,
+and its role is given AWS's managed `AWSLambdaVPCAccessExecutionRole` policy under
+that condition, as the template's roles get it (under `DeployInVPC`, or from SAM for a
+function with no explicit `Role`). In the pattern stack that
+shape also carries the functions' second branch, `LambdaSubnetIds` when
+`ApiGatewayVisibility=PRIVATE` without `DeployInVPC`, which the template's rules
+refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is
+true. With `DeployInVPC=false` it has neither the attachment nor the policy. A module
+whose own functions have no `VpcConfig` gives its bridge none.
+
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
 image build, took under two minutes.
@@ -1006,8 +1018,16 @@ between the two runs.
 `govcloud` variants (the translator's `TEMPLATE_VARIANTS`) and runs `init` and
 `validate` on each under every Terraform and OpenTofu release it pins
 (`TERRAFORM_CHECK_BINARIES` in the `Makefile`: the oldest release `versions.tf` admits
-and a recent one, of each). Nothing it runs reaches AWS: the generated module is
-never planned or applied. It then runs, in
+and a recent one, of each). With each Terraform release it then plans every variant
+offline with `terraform test`, `command = plan` and mock providers, under the
+defaults, under every `"true"`/`"false"` parameter inverted, and under a probe a
+template rule must refuse; that evaluates the `count`s, lookups, validations and
+rules `validate` leaves unknown. A real `terraform plan` is not possible offline,
+because `aws_caller_identity` and `aws_secretsmanager_random_password` call AWS
+during plan, and OpenTofu is not planned, because its mocks fill computed attributes
+with random strings that the provider's validators reject;
+`scripts/terraform_check.py` has the detail. Nothing it runs reaches AWS: the
+generated module is never applied. It then runs, in
 order, `make terraform-binary-tests` (the tests that need a real Terraform binary,
 which fail rather than skip when the cache lacks a pinned binary or provider; they
 run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS),
@@ -1125,10 +1145,9 @@ translator leaves that one `DependsOn` out of the key, because the root module's
 and says so in the translation report. A key that waits on any other custom resource
 is not used. The bridge's remaining baselined checks are on its Lambda function:
 `CKV_AWS_115` (no reserved concurrency), `CKV_AWS_116` (no dead-letter queue, as
-Terraform invokes it synchronously), `CKV_AWS_117` (not in a VPC), `CKV_AWS_173`
-(its environment is not encrypted with a customer key; it holds only its bucket's
-name), and its bucket's `CKV_AWS_21` (no versioning, as every object is regenerated
-or consumed once). The baseline gives each reason in full.
+Terraform invokes it synchronously), `CKV_AWS_173` (its environment is not encrypted
+with a customer key; it holds only its bucket's name), and its bucket's `CKV_AWS_21`
+(no versioning, as every object is regenerated or consumed once). The baseline gives each reason in full.
 
 The two softer entries are `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole` and
 on `PATTERNSTACK/TextractInsightsOCRProjectFunctionRole`. Neither is a translation difference: checkov evaluates the CloudFormation policy's

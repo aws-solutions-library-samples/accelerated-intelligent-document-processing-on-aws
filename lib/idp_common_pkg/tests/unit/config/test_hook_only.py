@@ -770,6 +770,35 @@ def test_without_a_configuration_table_nothing_is_refused(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# An agent built for a known profile (#2739)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", [True, "true"])
+def test_an_agent_on_bedrock_for_a_hook_only_profile_is_refused(flag, monkeypatch):
+    # The active profile is not read: there is no configuration table at all.
+    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    cfg = _compliant()
+    _set(cfg, "model_routing.require_lambda_hook", flag)
+    for config in (cfg, IDPConfig.model_validate(cfg)):
+        with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+            hook_only.refuse_direct_agent_model_for_hook_only_profile(config, BEDROCK)
+        assert str(excinfo.value) == hook_only.DIRECT_AGENT_MODEL_MESSAGE.format(
+            model_id=BEDROCK
+        )
+        assert isinstance(excinfo.value, ValueError)
+        # On the hook it is allowed.
+        hook_only.refuse_direct_agent_model_for_hook_only_profile(
+            config, LAMBDA_HOOK_MODEL
+        )
+
+
+def test_an_agent_on_bedrock_for_a_profile_that_is_not_hook_only_is_allowed():
+    for config in (_defaults(require=False), merge_config_with_defaults({}), None):
+        hook_only.refuse_direct_agent_model_for_hook_only_profile(config, BEDROCK)
+
+
+# ---------------------------------------------------------------------------
 # Review round 1
 # ---------------------------------------------------------------------------
 

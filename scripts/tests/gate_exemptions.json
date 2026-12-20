@@ -2501,7 +2501,7 @@
     },
     "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY": {
       "kind": "exemption",
-      "turnsOff": "the dedicated-log-group and retention rules for the listed log groups",
+      "turnsOff": "the dedicated-log-group and retention rules for the listed log groups, and rule 5's CreateLogGroup deny, whose universe-closure test accepts a function with no declared group only when it is listed here",
       "premise": [
         "JUDGEMENT"
       ],
@@ -3368,6 +3368,18 @@
       "ratchetEvidence": "terraform/translator/tests/test_upgrade_safety.py",
       "reason": "Each entry says why that property's value legitimately does not appear in the HCL: it is encoded in an attribute name (DynamoDB KeyType becomes hash_key/range_key), it is the only value the mapper accepts and is the provider default (S3 AccessControl Private, DynamoDB SSEType KMS, each refused by the mapper otherwise), or it is written to a file instead (inline Lambda ZipFile). Why JUDGEMENT: whether a value is represented elsewhere is a reading of the mapper, not a property of the member. An entry that matches nothing in the standard template is reported stale by tree_checks, and test_no_declaration_is_stale_for_the_standard_template fails on it."
     },
+    "scripts/terraform_check.py::PLAN_EXCLUDED_TOOLS": {
+      "kind": "exemption",
+      "memberKind": "a Terraform-compatible tool named in TERRAFORM_CHECK_BINARIES",
+      "turnsOff": "make terraform-check's offline plan step (terraform test with mock providers) for every pinned release of one tool; init, validate and fmt -check still run with it",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_terraform_plan_check.py",
+      "reason": "One member, tofu. OpenTofu's test framework fills a mocked resource's computed attributes with random strings during plan, where Terraform leaves them unknown, and has no option to leave them unknown; the AWS provider's validators and the generated module's own expressions then reject values no real plan holds (a random string where an ARN, a Cognito user-pool id or a custom resource's JSON result is expected). Measured on the standard module under OpenTofu 1.10.10 when the step was written, with the figures in scripts/terraform_check.py's docstring. Why JUDGEMENT: whether a tool's mock semantics make a plan meaningful is a reading of that tool's behaviour, not a property of this tree. test_the_opentofu_exclusion_still_shields_a_pinned_binary fails if the Makefile stops pinning an excluded tool, because the exclusion then shields nothing.",
+      "ratchetGap": "Nothing re-measures OpenTofu's mock behaviour: if a later OpenTofu release leaves computed attributes unknown at plan time, the exclusion stays in force until someone re-runs the plan under it."
+    },
     "scripts/terraform_scan_baseline.json::terraform_scan_baseline.json": {
       "kind": "exemption",
       "memberKind": "a (checkov check id, resource) pair, plus one pinned count",
@@ -3733,6 +3745,20 @@
       "issues": [
         2626
       ]
+    },
+    "scripts/tests/test_review_queue_sweeper_cognito_grants.py::PINNED_COGNITO_CALLS": {
+      "kind": "enforced-universe",
+      "memberKind": "an (IAM action, module path) pair for a Cognito call in ReviewQueueSweeperFunction's import closure",
+      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the Cognito calls the scan derives from the sweeper's import closure, so a call added anywhere in that closure, or one removed, fails test_no_cognito_call_is_added_to_the_sweeper_without_a_decision.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_review_queue_sweeper_cognito_grants.py",
+      "issues": [
+        2740
+      ],
+      "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
     }
   }
 }

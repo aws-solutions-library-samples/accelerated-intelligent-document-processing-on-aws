@@ -202,6 +202,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BedrockProxyFunctionLogGroup}"
+                - !GetAtt BedrockProxyFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref BedrockProxyFunctionLogGroup
 
@@ -256,6 +264,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BedrockEmbeddingsProxyFunctionLogGroup}"
+                - !GetAtt BedrockEmbeddingsProxyFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref BedrockEmbeddingsProxyFunctionLogGroup
 
@@ -311,6 +327,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BedrockConverseV2ProxyFunctionLogGroup}"
+                - !GetAtt BedrockConverseV2ProxyFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref BedrockConverseV2ProxyFunctionLogGroup
 
@@ -358,6 +382,14 @@ Resources:
                 - sagemaker:InvokeEndpoint
               Resource:
                 - !Sub "arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SageMakerHookFunctionLogGroup}"
+                - !GetAtt SageMakerHookFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref SageMakerHookFunctionLogGroup
 
@@ -404,6 +436,14 @@ Resources:
                 - s3:GetObject
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ChandraOcrHookFunctionLogGroup}"
+                - !GetAtt ChandraOcrHookFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref ChandraOcrHookFunctionLogGroup
 
@@ -450,6 +490,14 @@ Resources:
                 - s3:GetObject
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${MistralOcrHookFunctionLogGroup}"
+                - !GetAtt MistralOcrHookFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref MistralOcrHookFunctionLogGroup
 
@@ -502,6 +550,14 @@ Resources:
                 - s3:GetObject
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CohereParseHookFunctionLogGroup}"
+                - !GetAtt CohereParseHookFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref CohereParseHookFunctionLogGroup
 

@@ -13492,7 +13492,13 @@ class TestRegroupWhileALabelingJobRuns:
             },
         )
 
-        written = self._regroup()
+        # The check harvests within QUEUE_HARVEST_TIME_BUDGET_SECONDS of real time.
+        # This test is about the harvest having finished, not about the budget, so
+        # lift it: on a slow runner the moto-backed pass can exceed 4s, stop early,
+        # and leave the job looking in flight, which is a refusal this test does not
+        # mean to measure.
+        with patch.object(test_set_index, "QUEUE_HARVEST_TIME_BUDGET_SECONDS", 3600):
+            written = self._regroup()
 
         assert [s["sectionId"] for s in written["sections"]] == ["1", "2"]
         job = table.get_item(

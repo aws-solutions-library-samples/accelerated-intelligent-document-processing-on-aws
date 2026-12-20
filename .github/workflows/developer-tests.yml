@@ -460,10 +460,19 @@ jobs:
 
   # The Terraform offline gate: translate template.yaml with terraform/translator,
   # then `init -backend=false` and `validate` the generated module with every pinned
-  # Terraform and OpenTofu release. It deploys nothing and needs no AWS credentials;
-  # it does need network access, for the binaries (verified against the published
-  # SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
-  # the providers. See scripts/terraform_check.py for what it does and does not prove.
+  # Terraform and OpenTofu release, then plan it offline with each Terraform release
+  # (`terraform test` against mock providers). It deploys nothing and needs no AWS
+  # credentials; it does need network access, for the binaries (verified against the
+  # published SHA256SUMS and the hashes committed in
+  # scripts/terraform_binaries.lock.json) and the providers. See
+  # scripts/terraform_check.py for what it does and does not prove. The job's name
+  # does not mention the plan step because it is a status-check context name,
+  # listed among the contexts the branch-protection checker expects; renaming it
+  # means changing that list and any branch protection that requires the context.
+  #
+  # The timeout leaves room for the offline plan, which runs one plan per pinned
+  # Terraform release and template variant, four at a time; the gate prints the
+  # plan step's wall time on its "== offline plan:" line.
   #
   # This is also the only job with those binaries, so `make terraform-check` runs the
   # tests that need a real Terraform here (`make terraform-binary-tests`), with a
@@ -475,7 +484,7 @@ jobs:
   terraform_checks:
     name: Terraform Checks (offline translate + validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     permissions:
       contents: read
@@ -518,7 +527,7 @@ jobs:
           path: .cache/idp-terraform-check
           key: terraform-check-${{ runner.arch }}-${{ hashFiles('scripts/terraform_binaries.lock.json', 'terraform/translator/schemas/awscc.json') }}
 
-      - name: Translate offline, then init and validate with each binary
+      - name: Translate offline, then init, validate and mock-plan with each binary
         run: make terraform-check
 
   # The workflows DMN engine (Java): compile, run its JUnit suite and build the jar,

@@ -221,6 +221,14 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:GetItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DiscoveryTrackingTableName}"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${MultiDocDiscoveryEmbedFunctionLogGroup}"
+                - !GetAtt MultiDocDiscoveryEmbedFunctionLogGroup.Arn
 
   MultiDocDiscoveryEmbedFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -293,6 +301,14 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:GetItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DiscoveryTrackingTableName}"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${MultiDocDiscoveryClusterFunctionLogGroup}"
+                - !GetAtt MultiDocDiscoveryClusterFunctionLogGroup.Arn
 
   MultiDocDiscoveryClusterFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -390,6 +406,14 @@ Resources:
             - Effect: Allow
               Action: [cloudwatch:PutMetricData]
               Resource: "*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${MultiDocDiscoveryAnalyzeFunctionLogGroup}"
+                - !GetAtt MultiDocDiscoveryAnalyzeFunctionLogGroup.Arn
 
   MultiDocDiscoveryAnalyzeFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -528,6 +552,14 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:GetItem
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DiscoveryTrackingTableName}"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${MultiDocDiscoverySaveFunctionLogGroup}"
+                - !GetAtt MultiDocDiscoverySaveFunctionLogGroup.Arn
 
   MultiDocDiscoverySaveFunctionLogGroup:
     Type: AWS::Logs::LogGroup

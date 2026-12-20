@@ -518,6 +518,15 @@ Resources:
                 Action:
                   - lambda:ListFunctions
                 Resource: '*'
+              # Glue: the teardown stops a stack's running crawler before the
+              # delete, since CloudFormation cannot delete a running crawler
+              # (teardown_sweeps.stop_crawlers). Read and stop only, on the
+              # crawlers of idp- stacks (named <stack>-document-sections-crawler).
+              - Effect: Allow
+                Action:
+                  - glue:GetCrawler
+                  - glue:StopCrawler
+                Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/idp-*'
               # DynamoDB
               - Effect: Allow
                 Action:

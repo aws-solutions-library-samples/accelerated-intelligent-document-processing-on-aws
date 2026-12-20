@@ -819,11 +819,22 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # Terraform offline gate: translate template.yaml with terraform/translator, then
 # `init -backend=false` and `validate` the generated module under each binary in
 # TERRAFORM_CHECK_BINARIES. It proves the generated HCL loads and type-checks
-# against the provider schemas. Nothing it runs reaches AWS, so AWS-side
-# rejections are out of its reach: the generated module is never planned or
-# applied, and the one step that plans and applies, terraform-binary-tests, does
-# so offline on fixtures with local state holding only terraform_data resources
-# and the module's own variables and rules. See scripts/terraform_check.py.
+# against the provider schemas. With each Terraform (not OpenTofu) binary it then
+# plans every variant offline: `terraform test`, `command = plan` runs and
+# mock_provider blocks, under the defaults, every true/false parameter inverted,
+# and a probe a template rule must refuse. That evaluates what validate leaves
+# unknown: count/for_each, parameter-keyed lookups, variable validations and the
+# template's rules (rules.tf). A real `terraform plan` cannot run offline, because
+# the module's aws_caller_identity and aws_secretsmanager_random_password data
+# sources call AWS even with -refresh=false and every skip_* provider setting; a
+# mock plan does not run the real provider's own plan logic. OpenTofu is not
+# planned because its mocks fill computed attributes with random strings at plan
+# time, which the provider's validators reject. Nothing it runs reaches AWS, so
+# AWS-side rejections are out of its reach: the generated module is never applied,
+# and the plan runs with no credentials and a proxy on a closed local port.
+# terraform-binary-tests plans and applies offline on fixtures with local state
+# holding only terraform_data resources and the module's own variables and rules.
+# See scripts/terraform_check.py for the reasoning and the measurements.
 #
 # Pinned for the reason CFN_LINT_VERSION is. Each floor is the oldest release the
 # module supports: for Terraform what the generated versions.tf admits
@@ -847,7 +858,7 @@ TERRAFORM_CHECK_BINARIES ?= terraform@$(TERRAFORM_FLOOR_VERSION) terraform@$(TER
 # CI points it at a cached directory.
 TERRAFORM_CHECK_CACHE ?= $(HOME)/.cache/idp-terraform-check
 
-terraform-check: ## Translate template.yaml to Terraform offline, then init + validate it with each pinned Terraform/OpenTofu, then diff a static scan of both (needs network for binaries, providers and checkov)
+terraform-check: ## Translate template.yaml to Terraform offline, init + validate it with each pinned Terraform/OpenTofu, mock-plan it with each Terraform, then diff a static scan of both (needs network for binaries, providers and checkov)
 	@$(PYTHON) scripts/terraform_check.py \
 		--binaries "$(TERRAFORM_CHECK_BINARIES)" \
 		--cache-dir "$(TERRAFORM_CHECK_CACHE)"
@@ -870,7 +881,8 @@ TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
 	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
 	tests/test_forget_old.py
 TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
-    scripts/tests/test_terraform_stale_dependency_cycle.py
+    scripts/tests/test_terraform_stale_dependency_cycle.py \
+    scripts/tests/test_terraform_plan_check.py
 TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
 	TERRAFORM_CHECK_BINARIES="$(TERRAFORM_CHECK_BINARIES)" \
 	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \
