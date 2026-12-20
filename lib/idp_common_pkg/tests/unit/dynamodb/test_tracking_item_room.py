@@ -30,7 +30,7 @@ from moto.dynamodb.models import dynamo_type
 from idp_common.dynamodb import service as service_module
 from idp_common.dynamodb.client import DynamoDBClient, DynamoDBError
 from idp_common.dynamodb.service import DocumentDynamoDBService
-from idp_common.models import Document, Status
+from idp_common.models import Document, Page, Section, Status
 from idp_common.stored_pages import (
     PAGES_ATTRIBUTE,
     PAGES_COMPRESSED_ATTRIBUTE,
@@ -154,6 +154,13 @@ def _grow_sections_to(
     item = table.get_item(Key=ITEM_KEY, ConsistentRead=True)["Item"]
     assert ceiling - free_bytes - 8 <= _item_size(item) <= ceiling - free_bytes
     return item
+
+
+def _bare_page_document():
+    """One page carrying nothing but its id: its list compresses to more bytes."""
+    document = Document(id=KEY, input_key=KEY, status=Status.CLASSIFYING)
+    document.pages["1"] = Page(page_id="1")
+    return document
 
 
 def _raw(table):
@@ -313,6 +320,24 @@ class TestTheTrackersFailedRunWrite:
         assert _raw(table) == before
 
 
+class TestTheStatusWrite:
+    def test_lands_on_an_item_at_the_ceiling(self, service, table):
+        # The tracker's last resort when a completion write cannot fit.
+        document, extracted = _classified(service)
+        _grow_sections_to(table, document, extracted, free_bytes=10, but_last=False)
+
+        service.update_document_status(
+            KEY,
+            Status.COMPLETED,
+            extra_attributes={"CompletionTime": "2026-12-09T10:05:00+00:00"},
+        )
+
+        item = _raw(table)
+        assert item["ObjectStatus"] == "COMPLETED"
+        assert item["CompletionTime"] == "2026-12-09T10:05:00+00:00"
+        _assert_every_page_kept(item)
+
+
 class TestAWholeDocumentWrite:
     def test_carrying_pages_lands_beside_sections_it_does_not_write(
         self, service, table
@@ -384,6 +409,86 @@ class TestTheRefitWrite:
             service._refit_stored_pages(ITEM_KEY, _raw(table), pending_bytes=1_000)
             is False
         )
+
+    def test_a_list_with_no_smaller_form_is_left_alone(self, service, table, limited):
+        # One bare page inline: compressing it only makes it larger, so nothing
+        # is written and the caller raises the refusal.
+        service.create_document(
+            Document(id=KEY, input_key=KEY, queued_time="2026-12-09T10:00:00Z")
+        )
+        service.update_document(_bare_page_document())
+        before = _raw(table)
+        assert PAGES_ATTRIBUTE in before
+        count = len(limited.updates)
+        made = service._refit_stored_pages(ITEM_KEY, before, pending_bytes=500_000)
+        assert made is False
+        assert len(limited.updates) == count
+        assert _raw(table) == before
+
+    def test_a_page_write_that_cannot_shrink_is_not_made_again(
+        self, service, table, limited
+    ):
+        # The item is full of sections the write does not set, and the page list
+        # it carries is already as small as it goes: the refusal is raised after
+        # one attempt rather than a second identical one.
+        document = _bare_page_document()
+        document.sections = [
+            Section(section_id="1", classification="W2", page_ids=["1"])
+        ]
+        service.create_document(
+            Document(id=KEY, input_key=KEY, queued_time="2026-12-09T10:00:00Z")
+        )
+        service.update_document(document)
+        item = _raw(table)
+        assert PAGES_ATTRIBUTE in item
+        sections = item["Sections"]
+        sections[0]["OutputJSONUri"] += "x" * (ITEM_LIMIT - 10 - _item_size(item))
+        table.update_item(
+            Key=ITEM_KEY,
+            UpdateExpression="SET Sections = :s",
+            ExpressionAttributeValues={":s": sections},
+        )
+        update = _bare_page_document()
+        update.start_time = "2026-12-09T10:01:00Z"
+        count = len(limited.updates)
+        with pytest.raises(DynamoDBError) as refused:
+            service.update_document(update)
+        assert SIZE_REFUSAL in str(refused.value)
+        assert len(limited.updates) == count + 1
+
+    def test_a_section_write_refused_for_another_reason_is_not_retried(
+        self, service, table, limited, monkeypatch
+    ):
+        document, extracted = _classified(service)
+        reads = []
+        real_get = service.client.get_item
+        monkeypatch.setattr(
+            service.client,
+            "get_item",
+            lambda *a, **k: reads.append(a) or real_get(*a, **k),
+        )
+        real_update = limited.update_item
+
+        def throttled(**kwargs):
+            limited.updates.append(kwargs["UpdateExpression"])
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ProvisionedThroughputExceededException",
+                        "Message": "Rate exceeded",
+                    }
+                },
+                "UpdateItem",
+            )
+
+        monkeypatch.setattr(limited, "update_item", throttled)
+        count = len(limited.updates)
+        with pytest.raises(DynamoDBError) as refused:
+            service.update_document_section(KEY, 0, document.sections[0])
+        assert refused.value.error_code == "ProvisionedThroughputExceededException"
+        assert len(limited.updates) == count + 1
+        assert reads == []
+        assert real_update
 
     def test_another_error_is_not_retried(self, service, limited):
         _classified(service)

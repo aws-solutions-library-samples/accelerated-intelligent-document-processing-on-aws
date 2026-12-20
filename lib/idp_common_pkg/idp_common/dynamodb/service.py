@@ -1972,7 +1972,8 @@ class DocumentDynamoDBService:
     ) -> Dict[str, Any]:
         """``update_item(key, **write)``, made again once after making room.
 
-        For a write that does not store the page list (a single section). When
+        For a write that does not store the page list (a single section, a
+        status). When
         DynamoDB refuses it for the item's size, the stored page list is stored
         smaller (``_refit_stored_pages``) to leave ``pending_bytes`` and the write
         is made once more. Any other error, and a second refusal, propagate.
@@ -2708,13 +2709,19 @@ class DocumentDynamoDBService:
                     f"registered here: {sorted(expression_names)}"
                 )
 
-        response = self.client.update_item(
-            key=key,
-            update_expression=update_expression,
-            expression_attribute_names=expression_names,
-            expression_attribute_values=expression_values,
-            return_values="ALL_NEW",
-            condition_expression=condition_expression,
+        # A status write the item has no room for is made after storing the page
+        # list smaller (#2499): the workflow tracker's last-resort write of a
+        # finished document's status comes here.
+        response = self._update_making_room(
+            key,
+            {
+                "update_expression": update_expression,
+                "expression_attribute_names": expression_names,
+                "expression_attribute_values": expression_values,
+                "return_values": "ALL_NEW",
+                "condition_expression": condition_expression,
+            },
+            pending_bytes=updated_attributes_size(expression_values),
         )
 
         logger.info(f"Updated document status: {document_id} -> {status.value}")

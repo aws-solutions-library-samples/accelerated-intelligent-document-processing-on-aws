@@ -390,11 +390,15 @@ shows up as a missing field in the UI, not as a schema error.
   with the list sized against what the item actually holds beside it (one
   consistent read), and any other write — a section, or the workflow tracker's
   status for a failed run — first re-stores the stored list smaller, leaving the
-  refused write's bytes and the reserve free. That re-store is conditional on the
-  stored list being the one read, and it never drops a page; only reasons are
+  refused write's bytes and the reserve free. `update_document_status` makes room
+  the same way. The re-store is conditional on the stored list being the one
+  read: a compressed list must be unchanged, and an inline list must hold as many
+  pages, so a concurrent write of an inline list with the same page count is not
+  detected. It never drops a page; only reasons are
   shortened, as above. A second refusal raises. A **Sections** list that alone
   approaches the limit still fails the write, and the workflow tracker then
-  writes the terminal status and completion time alone, so the document does not
+  writes the terminal status and completion time alone (through
+  `update_document_status`, which makes room as above), so the document does not
   read as running. `update_document` removes the
   form it did not write. An item carries both only if a writer from before this
   form existed rewrote **Pages**, and then readers take **Pages**, the newer copy.
