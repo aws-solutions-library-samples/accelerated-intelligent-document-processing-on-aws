@@ -2557,9 +2557,13 @@ class TestAReplyWhoseEverySegmentIsRejected:
 
 
 #: Replies that parse as JSON but are not an object holding a ``segments``
-#: array, or whose segment carries a ``type`` that is not a string. Each used to
+#: array, or whose segment carries a ``type`` that is not a string. Most used to
 #: raise from the parse (``AttributeError`` or ``TypeError``) and fail the window
-#: with no re-prompt.
+#: with no re-prompt; an unfenced array and an object with other keys failed it
+#: as "no segments". Two are here to pin the shared re-prompt rather than a
+#: crash: ``segments`` as an object was already re-prompted (its keys iterate as
+#: rejected segments), and a numeric ``type`` was kept and left to class
+#: validation.
 _WRONG_SHAPE = {
     "a fenced array of segments": (
         "```json\n"
@@ -2569,6 +2573,17 @@ _WRONG_SHAPE = {
         + "\n```"
     ),
     "a bare empty array": "[]",
+    "an unfenced array after prose": "Here are the segments: "
+    + json.dumps(
+        [
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": "invoice"},
+            {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": "receipt"},
+        ]
+    ),
+    "an object with another key": json.dumps(
+        {"documents": [{"ordinal_start_page": 1, "ordinal_end_page": 4}]}
+    ),
+    "null": "null",
     "a string": json.dumps("invoice"),
     "a number": "4",
     "segments is a number": json.dumps({"segments": 4}),
@@ -2583,6 +2598,17 @@ _WRONG_SHAPE = {
     ),
     "a type that is a number": _segments_text(
         {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": 7}
+    ),
+    "a type that is a boolean": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": True}
+    ),
+    "an infinite page number": (
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": Infinity,'
+        ' "type": "invoice"}]}'
+    ),
+    "an overflowing page number": (
+        '{"segments": [{"ordinal_start_page": 1e400, "ordinal_end_page": 4,'
+        ' "type": "invoice"}]}'
     ),
 }
 

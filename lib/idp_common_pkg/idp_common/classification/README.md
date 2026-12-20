@@ -234,9 +234,10 @@ given `fallback_class`.
 A packet call's reply that is not JSON — combined, or the splitting call at packet
 granularity — is re-prompted once on the same loop: the request is re-sent with a
 line asking for the JSON only, whatever the validation settings. A reply that is JSON
-but not an object holding a `segments` array (a bare array, a string, a number), or
+but not an object holding a `segments` array (a bare array, a string, a number, an
+object carrying other keys), or
 whose every segment `_parse_model_segments` rejected (not an object, a required key
-missing, unreadable or reversed ordinals, a `type` that is not a string, or no page of
+missing, unreadable, reversed or infinite ordinals, a `type` that is not a string, or no page of
 the document covered), raises `UnusableSegments` and is re-prompted on the same budget, with a line naming
 the required keys (no `type` for the splitting call) and the number of pages shown
 (#2695). The budget is one re-prompt per window for either slip, so a second reply
@@ -245,10 +246,14 @@ naming the document, and a one-window document fails with it. The warning for a
 segment missing a key names the missing keys and the key names the segment carried,
 cut to 40 characters and at most 20 of them; values are never logged, because a
 reply can quote document text. The same bound applies to a class name outside the
-vocabulary, in the parse warning and in the validation re-prompt's warning, and a
+vocabulary in this module's two warnings (the parse warning and the validation
+re-prompt's warning), and a
 segment with unreadable ordinals is logged with their types rather than their values.
-The splitting call drops a `type` that is not a string and keeps the range. A reply
-whose `segments` array is empty, absent or null is not re-prompted. A reply cut off at
+The splitting call drops a `type` that is not a string and keeps the range. An unfenced
+bare array reaches this check as an object without `segments` (the JSON extractor
+returns its first element), and is re-prompted the same way. A reply whose `segments`
+value is empty or falsy (`[]`, `{}`, `null`, `0`, `""`), and an empty object, are not
+re-prompted. A reply cut off at
 `max_tokens` is not re-prompted, because the re-prompt would be cut off too: the
 window fails with an error saying so. A reply to a class re-prompt that cannot be
 used (not JSON, no segments, or no usable segment) keeps the answer already

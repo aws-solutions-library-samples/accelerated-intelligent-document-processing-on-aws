@@ -5835,7 +5835,8 @@ class ClassificationService:
             try:
                 start_ordinal = int(segment["ordinal_start_page"])
                 end_ordinal = int(segment["ordinal_end_page"])
-            except (TypeError, ValueError):
+            # OverflowError: JSON's Infinity, or 1e400, is a float int() refuses.
+            except (TypeError, ValueError, OverflowError):
                 # By type only: the values are the model's text.
                 logger.warning(
                     f"Segment {i} has unreadable page ordinals "
@@ -7237,9 +7238,8 @@ class ClassificationService:
                     raise utils.attach_failure_metering(e, window_metering)
                 parse_retries -= 1
                 logger.warning(
-                    "Packet window %s: every segment in the model's reply for "
-                    "document %s was unusable; re-prompting with the required "
-                    "keys.",
+                    "Packet window %s: the model's reply for document %s held "
+                    "no usable segment; re-prompting with the required keys.",
                     window_label,
                     document.id,
                 )
@@ -7410,11 +7410,17 @@ class ClassificationService:
         # JSON that is not an object holding a `segments` array (a bare array
         # in a code fence, a string, a number) used to raise AttributeError or
         # TypeError here and fail the window. It is the same slip as a reply
-        # whose every segment is rejected, so it gets the same re-prompt.
+        # whose every segment is rejected, so it gets the same re-prompt. So is
+        # an object with other keys and no `segments`: an unfenced bare array
+        # arrives here as its first element, because extract_json_from_text
+        # returns the first balanced `{...}` in the text.
         if isinstance(classification_data, dict):
             raw_segments = classification_data.get("segments")
-            # A falsy value (absent, null, empty) is "no segments", below.
-            wrong_shape = bool(raw_segments) and not isinstance(raw_segments, list)
+            # A falsy value (null, [], {}, "", 0) or an empty object is "no
+            # segments", below.
+            wrong_shape = (
+                bool(raw_segments) and not isinstance(raw_segments, list)
+            ) or ("segments" not in classification_data and bool(classification_data))
         else:
             raw_segments, wrong_shape = None, True
         if wrong_shape:
