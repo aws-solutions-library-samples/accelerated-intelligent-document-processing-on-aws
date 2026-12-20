@@ -246,9 +246,12 @@ def test_every_image_function_waits_for_the_bootstrap(standard):
     assert not late
 
 
-#: A function's ``dynamic "vpc_config"`` blocks, each whole (guard, subnets and
-#: security groups), as the translator lays them out at two spaces in.
-VPC_BLOCK = re.compile(r'^  dynamic "vpc_config" \{\n.*?^  \}$', re.M | re.S)
+#: A function's ``vpc_config`` blocks, each whole (guard, subnets and security
+#: groups), as the translator lays them out at two spaces in: one ``dynamic`` per
+#: ``Fn::If`` branch, or one plain block for an unconditional ``VpcConfig``.
+VPC_BLOCK = re.compile(
+    r'^  (?:dynamic "vpc_config"|vpc_config) \{\n.*?^  \}$', re.M | re.S
+)
 VPC_GUARD = re.compile(r"for_each = \((.*)\) \? \[1\] : \[\]")
 
 
@@ -287,20 +290,20 @@ def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
                 assert f"{label}_vpc" not in grants, where
                 continue
             shape = tuple(VPC_BLOCK.findall(body))
-            assert shape in shapes, (where, shape)
-            guard = [VPC_GUARD.search(b) for b in shape]
-            assert all(guard), (where, shape)
-            want = " || ".join(f"({g.group(1)})" for g in guard if g)
-            if len(guard) == 1:
-                want = want[1:-1]
+            assert shape and shape in shapes, (where, shape)
             grant = grants.get(f"{label}_vpc", "")
-            assert re.search(
-                rf"^\s*count\s+= \({re.escape(want)}\) \? 1 : 0$", grant, re.M
-            ), (
-                where,
-                grant,
-            )
             assert "AWSLambdaVPCAccessExecutionRole" in grant, where
+            if shape[0].startswith("  vpc_config {"):
+                # Unconditional: always in the VPC, so the grant is uncounted.
+                assert len(shape) == 1 and "count" not in grant, (where, grant)
+            else:
+                guard = [VPC_GUARD.search(b) for b in shape]
+                assert all(guard), (where, shape)
+                want = " || ".join(f"({g.group(1)})" for g in guard if g)
+                if len(guard) == 1:
+                    want = want[1:-1]
+                count = rf"^\s*count\s+= \({re.escape(want)}\) \? 1 : 0$"
+                assert re.search(count, grant, re.M), (where, grant)
             generated_attached.append(where)
     # Non-vacuity: the image bootstrap, the UI deployer and most pipeline
     # functions are attached when DeployInVPC is true, and so is the bridge of

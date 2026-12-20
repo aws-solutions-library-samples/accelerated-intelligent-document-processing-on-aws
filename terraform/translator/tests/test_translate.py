@@ -688,6 +688,49 @@ def test_the_bridge_takes_the_most_common_unconditional_vpc_config(vendored):
     assert "s9" not in vpc[0]
 
 
+def test_an_unconditional_vpc_config_gives_an_unconditional_bridge(vendored):
+    """A function always in the VPC: the bridge's block is a plain one and its
+    grant has no count."""
+    from idp_tf.static_files import bridge_tf
+
+    t = _vpc_bridge_template()
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = _VPC["Fn::If"][1]
+    tr = Translator(t, vendored)
+    tr.render()
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None and vpc[1] == "true"
+    assert vpc[0].startswith("vpc_config {") and "dynamic" not in vpc[0]
+    bridge = bridge_tf(None, vpc=vpc)
+    grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
+    assert "count" not in grant
+    fn = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert re.search(r"^  vpc_config \{$", fn, re.M)
+
+
+def test_a_vpc_config_the_bridge_cannot_use_is_reported(vendored):
+    """A VpcConfig naming something that waits for a custom resource would be a
+    cycle: the bridge stays out of the VPC, and the report says so."""
+    t = _vpc_bridge_template()
+    t["Resources"]["Sg"] = {
+        "Type": "AWS::EC2::SecurityGroup",
+        "DependsOn": "Other",
+        "Properties": {"GroupDescription": "g", "VpcId": "vpc-1"},
+    }
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = {
+        "SubnetIds": {"Ref": "PrivateSubnetIds"},
+        "SecurityGroupIds": [{"Fn::GetAtt": ["Sg", "GroupId"]}],
+    }
+    tr = Translator(t, vendored)
+    tr.render()
+    assert tr.bridge_vpc_config() is None
+    assert tr.bridge_vpc_config() is None
+    notes = [w for w in tr.report.warnings if "bridge is not in the VPC" in w]
+    assert notes == [
+        "1 function(s) set a VpcConfig the custom-resource bridge cannot use "
+        "without waiting for a custom resource, so the bridge is not in the VPC"
+    ]
+
+
 def test_a_template_with_no_function_in_a_vpc_gives_a_bridge_outside_it(vendored):
     from idp_tf.static_files import bridge_tf
 

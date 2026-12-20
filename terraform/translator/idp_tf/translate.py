@@ -2038,7 +2038,9 @@ class Translator:
         bridge role is granted the Lambda VPC access policy under it. A value the
         bridge cannot wait for (``_bridge_usable``) is ignored, and so is one
         whose use would need a ``DependsOn`` edge dropped. Ties go to the first in
-        template order. None when no function of this template sets one.
+        template order. None when no function of this template sets one, and
+        None with a report warning when functions set one but the bridge can use
+        none of them: the bridge then stays outside the VPC its module is in.
         """
         if hasattr(self, "_bridge_vpc"):
             return self._bridge_vpc
@@ -2046,16 +2048,28 @@ class Translator:
 
         counts: dict[str, int] = {}
         values: dict[str, Any] = {}
+        unusable = 0
         for res in self.t.get("Resources", {}).values():
             if res.get("Type") != "AWS::Lambda::Function" or res.get("Condition"):
                 continue
             v = res.get("Properties", {}).get("VpcConfig")
-            if v is None or v == NO_VALUE or self._bridge_usable(v) != set():
+            if v is None or v == NO_VALUE:
+                continue
+            if self._bridge_usable(v) != set():
+                unusable += 1
                 continue
             key = json.dumps(v, sort_keys=True, default=str)
             counts[key] = counts.get(key, 0) + 1
             values.setdefault(key, v)
         self._bridge_vpc: tuple[str, str] | None = None
+        if not counts and unusable:
+            note = (
+                f"{unusable} function(s) set a VpcConfig the custom-resource bridge "
+                "cannot use without waiting for a custom resource, so the bridge "
+                "is not in the VPC"
+            )
+            if note not in self.report.warnings:
+                self.report.warn(note)
         if counts:
             v = values[max(counts, key=lambda k: counts[k])]
             # Rendering records references; they belong to no resource's plan.

@@ -1136,10 +1136,9 @@ translator leaves that one `DependsOn` out of the key, because the root module's
 and says so in the translation report. A key that waits on any other custom resource
 is not used. The bridge's remaining baselined checks are on its Lambda function:
 `CKV_AWS_115` (no reserved concurrency), `CKV_AWS_116` (no dead-letter queue, as
-Terraform invokes it synchronously), `CKV_AWS_173`
-(its environment is not encrypted with a customer key; it holds only its bucket's
-name), and its bucket's `CKV_AWS_21` (no versioning, as every object is regenerated
-or consumed once). The baseline gives each reason in full.
+Terraform invokes it synchronously), `CKV_AWS_173` (its environment is not encrypted
+with a customer key; it holds only its bucket's name), and its bucket's `CKV_AWS_21`
+(no versioning, as every object is regenerated or consumed once). The baseline gives each reason in full.
 
 The two softer entries are `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole` and
 on `PATTERNSTACK/TextractInsightsOCRProjectFunctionRole`. Neither is a translation difference: checkov evaluates the CloudFormation policy's
