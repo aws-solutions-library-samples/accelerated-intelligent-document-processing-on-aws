@@ -204,7 +204,9 @@ def _access_points(
     declared = cfn.validate_template(TemplateBody=template).get("Parameters") or []
     if declared:
         raise RuntimeError(f"generated template unexpectedly declares {declared}")
-    cfn.create_stack(StackName=ap_stack, TemplateBody=template)
+    cfn.create_stack(
+        StackName=ap_stack, TemplateBody=template, **service_role(cfn, stack)
+    )
     cleanup.append(lambda: _delete_stack(cfn, ap_stack))
     cfn.get_waiter("stack_create_complete").wait(
         StackName=ap_stack, WaiterConfig={"Delay": 10, "MaxAttempts": 60}
@@ -318,6 +320,19 @@ def _delete_role(iam, name: str) -> None:
     for policy in iam.list_role_policies(RoleName=name).get("PolicyNames", []):
         iam.delete_role_policy(RoleName=name, PolicyName=policy)
     iam.delete_role(RoleName=name)
+
+
+def service_role(cfn, stack: str) -> dict:
+    """``{"RoleARN": ...}`` for the host stack's CloudFormation service role, or
+    ``{}`` when it was deployed without one.
+
+    The access-point stack is created the way the host was. CI deploys every host
+    with a service role (``idp-cli deploy --role-arn``), and the CodeBuild role
+    running this harness may not call ``s3:CreateAccessPoint`` itself, so creating
+    the stack with the caller's own permissions failed every access point.
+    """
+    role = cfn.describe_stacks(StackName=stack)["Stacks"][0].get("RoleARN")
+    return {"RoleARN": role} if role else {}
 
 
 def _delete_stack(cfn, name: str) -> None:

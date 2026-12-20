@@ -1312,3 +1312,25 @@ def test_a_nested_stacks_delete_is_not_taken_for_the_cause() -> None:
     ]
     reason = _first_failure_reason(_ScriptedCfn([], events=events), _ARN)
     assert reason and "failed to update: [Fn]" in reason
+
+
+@pytest.mark.parametrize("existing", [None, "UPDATE_COMPLETE"])
+def test_a_service_role_is_passed_on_create_and_update(aws_env, existing) -> None:
+    cfn = _ScriptedCfn([existing, "CREATE_COMPLETE", "UPDATE_COMPLETE"])
+    create_or_update_stack(
+        cfn=cfn,
+        stack_name="s",
+        template_url="https://b/t.yaml",
+        parameters=[],
+        role_arn="arn:aws:iam::123456789012:role/service",
+    )
+    call = (cfn.updated if existing else cfn.created)[0]
+    assert call["RoleARN"] == "arn:aws:iam::123456789012:role/service"
+
+
+def test_no_service_role_is_sent_when_none_is_given(aws_env) -> None:
+    cfn = _ScriptedCfn([None, "CREATE_COMPLETE"])
+    create_or_update_stack(
+        cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
+    )
+    assert "RoleARN" not in cfn.created[0]

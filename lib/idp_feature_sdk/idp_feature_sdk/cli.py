@@ -656,6 +656,14 @@ def deploy_pack_cmd(
     help="Override the PermissionsBoundaryArn parameter.",
 )
 @click.option(
+    "--role-arn",
+    default=None,
+    help="CloudFormation service role the feature stack is created and updated "
+    "with (matches `idp-cli deploy --role-arn`). Use the host stack's service "
+    "role where the deploying identity cannot create the feature's resources "
+    "itself; pass --permissions-boundary-arn too if that role requires one.",
+)
+@click.option(
     "--public",
     "make_public",
     is_flag=True,
@@ -682,6 +690,7 @@ def deploy_cmd(
     feature_display_name: Optional[str],
     log_level: Optional[str],
     permissions_boundary_arn: Optional[str],
+    role_arn: Optional[str],
     make_public: bool,
     wait: bool,
 ) -> None:
@@ -856,6 +865,7 @@ def deploy_cmd(
             parameters=params,
             wait=wait,
             console=console,
+            role_arn=role_arn,
         )
     except RuntimeError as exc:
         console.print(f"[red]✗ {exc}[/red]")
