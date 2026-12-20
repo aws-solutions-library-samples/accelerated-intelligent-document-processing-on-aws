@@ -262,7 +262,7 @@ def test_a_scoped_author_reaches_their_own_run(env, monkeypatch):
         _ev({"testRunId": "run-a"}, st.claims(st.SCOPED_EMAIL, "Author"), "getTestRun"),
         None,
     )
-    reached.assert_called_once_with("run-a")
+    reached.assert_called_once_with("run-a", include_config=False)
 
 
 @pytest.mark.unit

@@ -357,11 +357,21 @@ def handler(event, context):
             if scope_allows(scope, (run or {}).get("configVersion"))
         ]
     elif field_name == "getTestRun":
-        test_run_id = event["arguments"]["testRunId"]
-        logger.info(f"Processing getTestRun request for test run: {test_run_id}")
+        args = event["arguments"]
+        test_run_id = args["testRunId"]
+        # The captured configuration is returned only when asked for (#2701): on a
+        # profile with one class per document it is most of the reply, and the
+        # reply's budget is what bounds how much per-field detail fits. Only a
+        # literal ``true`` counts, so a direct invoke passing the string "false"
+        # is not read as a request for it.
+        include_config = args.get("includeConfig") is True
+        logger.info(
+            f"Processing getTestRun request for test run: {test_run_id} "
+            f"(includeConfig={include_config})"
+        )
         _assert_runs_in_scope(scope, [test_run_id])
-        result = get_test_results(test_run_id)
-        _fit_test_run_reply(result)
+        result = get_test_results(test_run_id, include_config=include_config)
+        _fit_test_run_reply(result, include_config=include_config)
         return result
     elif field_name == "getTestRunStatus":
         test_run_id = event["arguments"]["testRunId"]
@@ -1322,7 +1332,8 @@ def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     the comparison returns the differences between the configurations separately,
     and no reader of its ``metrics`` uses the copy, which is about 1.9 MB per run
     on a profile with one class per document. ``getTestRun`` passes
-    ``keep_config``, because the results page exports and re-runs from it. Then,
+    ``keep_config`` only when its ``includeConfig`` argument asked for the
+    configuration, which the results page does when it exports it. Then,
     while the runs are over ``budget``, the largest remaining map of each
     ``_COMPARE_SHEDDABLE_KEYS`` in turn is emptied and its name added to that
     run's ``omittedDetail``, so the reply names what it is missing instead of being
@@ -1378,10 +1389,15 @@ def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     return size
 
 
-def _fit_test_run_reply(result):
+def _fit_test_run_reply(result, *, include_config=False):
     """Fit ``result`` to the ``getTestRun`` reply, which is what a run's results
     page reads. One response, bounded like a comparison; see
     ``_fit_comparison_to_budget``. Mutates ``result``.
+
+    The reply carries the run's captured ``config`` only for ``includeConfig:
+    true`` (#2701), and the results page loads without it, fetching it only for
+    its export. So the default here, ``include_config=False``, removes ``config``
+    before measuring, which is the reply the results page reads.
 
     ``compare_test_runs`` relies on this being exactly how ``getTestRun`` fits its
     reply: it calls it on a copy of each run whose detail it left out, and tells
@@ -1389,7 +1405,7 @@ def _fit_test_run_reply(result):
     change to how ``getTestRun`` shapes or bounds its reply belongs in here, or the
     comparison's notice states something false about the results page (#2713)."""
     _fit_comparison_to_budget(
-        [result], _TEST_RUN_RESPONSE_BUDGET_BYTES, keep_config=True
+        [result], _TEST_RUN_RESPONSE_BUDGET_BYTES, keep_config=include_config
     )
 
 
@@ -1407,8 +1423,9 @@ def compare_test_runs(test_run_ids):
     results = []
     configs = []
     runs_methods: dict = {}
-    # Each run's ``config`` as ``get_test_results`` returned it, which is what that
-    # run's ``getTestRun`` reply carries (#2713).
+    # Each run's ``config`` as ``get_test_results`` returned it. The prediction below
+    # hands it to ``_fit_test_run_reply``, which drops it as the results page's own
+    # ``getTestRun`` reply does (#2701, #2713).
     reply_configs: dict = {}
 
     # Fan out the sample-attribute-methods reads across runs in parallel.
@@ -1658,8 +1675,14 @@ def _count_completed_documents(table, test_run_id, files):
     return completed_count
 
 
-def get_test_results(test_run_id, *, unreadable_count_as_none=False):
+def get_test_results(
+    test_run_id, *, unreadable_count_as_none=False, include_config=True
+):
     """Get detailed test results for a specific test run.
+
+    With ``include_config`` false the result carries no ``config`` key and the
+    run's captured configuration is not read: ``getTestRun`` returns it only when
+    its ``includeConfig`` argument asks for it (#2701).
 
     For an aborted run whose completed-document count has not been taken yet,
     a count that cannot read every document raises by default, and nothing is
@@ -1793,7 +1816,7 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
         # Use cached metrics but get dynamic fields from current metadata.
         # Keys absent from an older cache default to {} / 0, which every
         # consumer already treats as "no data for this panel".
-        return {
+        result = {
             "testRunId": test_run_id,
             "testSetId": metadata.get("TestSetId"),
             "testSetName": metadata.get("TestSetName"),
@@ -1835,8 +1858,10 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             "configRevision": _as_int(metadata.get("ConfigRevision")),
             "testSetVersion": metadata.get("TestSetVersion"),
             "testSetDraftVersion": _as_int(metadata.get("TestSetDraftVersion")),
-            "config": _get_test_run_config(test_run_id),
         }
+        if include_config:
+            result["config"] = _get_test_run_config(test_run_id)
+        return result
     else:
         # No aggregate metrics have been cached yet. This happens when all
         # files finished processing but the evaluation aggregation step hasn't
