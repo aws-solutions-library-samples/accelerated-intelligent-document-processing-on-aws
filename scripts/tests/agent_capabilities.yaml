@@ -871,9 +871,10 @@ entries:
       falling back. It applies the guardrail named by
       GUARDRAIL_ID_AND_VERSION when one is configured. While the active
       configuration profile is hook-only (model_routing.require_lambda_hook) it
-      refuses before building the model, so no agent above sends a prompt to
+      refuses before building the model, so none of the agents above sends a prompt to
       Bedrock then (config/hook_only.py,
-      refuse_direct_agent_if_active_profile_is_hook_only);
+      refuse_direct_agent_if_active_profile_is_hook_only; a failed read of the
+      active profile counts as not hook-only);
       scripts/tests/test_strands_agents_hook_only.py fails on a Strands agent whose
       model is not built here or on the hook.
     reads: [nothing]

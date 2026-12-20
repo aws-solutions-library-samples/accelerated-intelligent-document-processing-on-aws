@@ -21,12 +21,26 @@ profile?" comes down to two properties, both checked here:
    or a model id string, gets Strands' default ``BedrockModel``, which no builder
    built, and fails here; so does a model this scan cannot trace.
 
+Names are resolved through each module's imports, so an alias (``from strands
+import agent as m``, ``strands.models.bedrock.BedrockModel``), a relative import
+and an in-tree subclass reached through a module attribute are the same class. An
+Agent or model class used as a value rather than called (``cls = Agent``,
+``functools.partial(Agent, ...)``) fails too, because where it is built could not
+then be seen.
+
 What this does not establish, so a green run is not over-read:
 
-* The trace is local to the function that builds the agent. A model passed in as
-  a parameter, read from an attribute or returned by a helper that is not a
-  builder is reported as untraceable rather than followed, so the honest remedy
-  for such a failure is to build the model with a builder.
+* The trace is local to the function that builds the agent, and follows plain
+  assignments only. A model passed in as a parameter, read from an attribute,
+  returned by a helper that is not a builder, or rebound any other way
+  (unpacking, a walrus, a loop, a kwargs dict changed with ``update``) is reported
+  as untraceable rather than followed, so the honest remedy for such a failure is
+  to build the model with a builder. Assigning ``agent.model`` after construction
+  is not looked at; a model built for that assignment is still a construction
+  site this scan checks.
+* Every tracked ``.py`` file is scanned except tests (a ``tests`` directory,
+  ``test_*.py``, ``conftest.py``), which build fake agents on purpose. Notebooks
+  are not scanned; none is deployed.
 * Strands' own internals are not scanned: an agent that builds a summarization
   sub-agent with its own default model would not be seen. The summarizing
   manager this tree uses refuses a ``summarization_agent`` and reuses the
@@ -93,6 +107,16 @@ def scanned_files() -> list[str]:
 # The scan
 # ---------------------------------------------------------------------------
 
+#: The fully qualified names of Strands' Agent class.
+STRANDS_AGENT = frozenset(
+    {"strands.Agent", "strands.agent.Agent", "strands.agent.agent.Agent"}
+)
+
+#: Calls that may name a class without building it.
+CLASS_INSPECTORS = frozenset({"isinstance", "issubclass", "cast", "type"})
+
+WRAPPED_MODEL = "<the wrapped agent's model>"
+
 
 @dataclass(frozen=True)
 class AgentSite:
@@ -104,97 +128,92 @@ class AgentSite:
     problem: str = ""
 
 
+def _module_dotted(path: str) -> str:
+    return path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+
+
 @dataclass
 class Module:
     path: str
+    dotted: str
     tree: ast.Module
-    #: Local names bound to strands' Agent class, and to the ``strands`` module.
-    agent_names: set[str]
-    strands_modules: set[str]
-    #: Local names bound to a class from ``strands.models``.
-    model_names: set[str]
+    #: Local name -> the fully qualified name an import binds it to.
+    aliases: dict[str, str]
+    #: Names defined at module level (functions and classes).
+    defined: set[str]
+    parents: dict[int, ast.AST]
+    #: ids of every node inside an annotation, where naming a class builds nothing.
+    in_annotation: set[int]
+
+
+def _resolve_relative(path: str, module: str | None, level: int) -> str:
+    package = _module_dotted(path).split(".")[:-1]
+    if path.endswith("/__init__.py"):
+        package = _module_dotted(path).split(".")
+    base = package[: len(package) - (level - 1)] if level > 1 else package
+    return ".".join([*base, *([module] if module else [])])
 
 
 def _parse(path: str, source: str) -> Module:
     tree = ast.parse(source, filename=path)
-    agent_names: set[str] = set()
-    strands_modules: set[str] = set()
-    model_names: set[str] = set()
+    aliases: dict[str, str] = {}
+    parents: dict[int, ast.AST] = {}
+    in_annotation: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            mod = node.module
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+        if isinstance(node, ast.Import):
             for alias in node.names:
-                local = alias.asname or alias.name
-                if mod in ("strands", "strands.agent", "strands.agent.agent") and (
-                    alias.name == "Agent"
-                ):
-                    agent_names.add(local)
-                elif mod == "strands.models" or mod.startswith("strands.models."):
-                    if alias.name[:1].isupper():
-                        model_names.add(local)
-        elif isinstance(node, ast.Import):
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    head = alias.name.split(".")[0]
+                    aliases[head] = head
+        elif isinstance(node, ast.ImportFrom):
+            module = (
+                _resolve_relative(path, node.module, node.level)
+                if node.level
+                else node.module or ""
+            )
             for alias in node.names:
-                if alias.name == "strands" or alias.name.startswith("strands."):
-                    strands_modules.add((alias.asname or alias.name).split(".")[0])
-    return Module(path, tree, agent_names, strands_modules, model_names)
+                aliases[alias.asname or alias.name] = f"{module}.{alias.name}"
+        annotations: list[ast.AST | None] = []
+        if isinstance(node, ast.AnnAssign):
+            annotations.append(node.annotation)
+        elif isinstance(node, ast.arg):
+            annotations.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotations.append(node.returns)
+        for annotation in annotations:
+            if annotation is not None:
+                in_annotation.update(id(n) for n in ast.walk(annotation))
+    defined = {
+        n.name
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    }
+    return Module(
+        path, _module_dotted(path), tree, aliases, defined, parents, in_annotation
+    )
 
 
-def _dotted(node: ast.AST) -> str:
+def _qualified(mod: Module, node: ast.AST) -> str | None:
+    """The fully qualified name ``node`` refers to, when imports or the module say."""
     if isinstance(node, ast.Name):
-        return node.id
+        if node.id in mod.aliases:
+            return mod.aliases[node.id]
+        if node.id in mod.defined:
+            return f"{mod.dotted}.{node.id}"
+        return None
     if isinstance(node, ast.Attribute):
-        return f"{_dotted(node.value)}.{node.attr}"
-    return ""
+        head = _qualified(mod, node.value)
+        return f"{head}.{node.attr}" if head else None
+    return None
 
 
-def _is_agent_class(mod: Module, node: ast.AST, agent_subclasses: set[str]) -> bool:
-    name = _dotted(node)
-    if name in mod.agent_names or name in agent_subclasses:
-        return True
-    head, _, tail = name.partition(".")
-    return head in mod.strands_modules and tail in ("Agent", "agent.Agent")
-
-
-def _is_model_class(mod: Module, node: ast.AST, model_subclasses: set[str]) -> bool:
-    name = _dotted(node)
-    if name in mod.model_names or name in model_subclasses:
-        return True
-    head, _, tail = name.partition(".")
-    return head in mod.strands_modules and tail.startswith("models.")
-
-
-def _subclasses(modules: list[Module]) -> tuple[set[str], set[str], set[str]]:
-    """Names of classes in the tree that subclass a Strands Agent or model.
-
-    Returns (agent subclasses, agent subclasses that define __init__, model
-    subclasses). Iterated to a fixed point so a subclass of a subclass counts.
-    """
-    agents: set[str] = set()
-    with_init: set[str] = set()
-    models: set[str] = set()
-    changed = True
-    while changed:
-        changed = False
-        for mod in modules:
-            for node in ast.walk(mod.tree):
-                if not isinstance(node, ast.ClassDef):
-                    continue
-                if node.name not in agents and any(
-                    _is_agent_class(mod, b, agents) for b in node.bases
-                ):
-                    agents.add(node.name)
-                    changed = True
-                    if any(
-                        isinstance(s, ast.FunctionDef) and s.name == "__init__"
-                        for s in node.body
-                    ):
-                        with_init.add(node.name)
-                if node.name not in models and any(
-                    _is_model_class(mod, b, models) for b in node.bases
-                ):
-                    models.add(node.name)
-                    changed = True
-    return agents, with_init, models
+def _same(qualified: str, known: str) -> bool:
+    """Whether ``qualified`` names ``known``, an import path or a path-derived name."""
+    return qualified == known or known.endswith("." + qualified)
 
 
 def _own_nodes(fn: ast.AST):
@@ -208,15 +227,80 @@ def _own_nodes(fn: ast.AST):
         stack.extend(ast.iter_child_nodes(node))
 
 
+class _Untraceable(Exception):
+    pass
+
+
 class _Scanner:
     def __init__(self, modules: list[Module]):
         self.modules = modules
-        self.agent_subclasses, self.agent_with_init, self.model_subclasses = (
-            _subclasses(modules)
-        )
+        #: Qualified names of in-tree subclasses of a Strands Agent and model.
+        self.agent_classes: set[str] = set()
+        self.agent_classes_with_init: set[str] = set()
+        self.model_classes: set[str] = set()
+        self._find_subclasses()
+        self.factories = {
+            f"{_module_dotted(path)}.{qualname}"
+            for path, qualname in MODEL_BUILDERS
+            if qualname in MODEL_FACTORIES
+        }
         self.agent_sites: list[AgentSite] = []
         #: (path, qualname, line) of every Strands model construction.
         self.model_sites: list[tuple[str, str, int]] = []
+        #: (path, qualname, line, what) of every other use of an Agent or model
+        #: class as a value (aliased, passed, partially applied).
+        self.value_uses: list[tuple[str, str, int, str]] = []
+
+    # -- classes ------------------------------------------------------------
+
+    def is_agent(self, qualified: str | None) -> bool:
+        return bool(qualified) and (
+            qualified in STRANDS_AGENT
+            or any(_same(qualified, k) for k in self.agent_classes)
+        )
+
+    def is_model(self, qualified: str | None) -> bool:
+        if not qualified:
+            return False
+        last = qualified.rsplit(".", 1)[-1]
+        if qualified.startswith("strands.models."):
+            # A class, not an attribute of one (BedrockModel.BedrockConfig).
+            parts = qualified.split(".")[2:]
+            if last[:1].isupper() and not any(x[:1].isupper() for x in parts[:-1]):
+                return True
+        return any(_same(qualified, k) for k in self.model_classes)
+
+    def _has_own_init(self, qualified: str) -> bool:
+        return any(_same(qualified, k) for k in self.agent_classes_with_init)
+
+    def _find_subclasses(self) -> None:
+        changed = True
+        while changed:
+            changed = False
+            for mod in self.modules:
+                for node in ast.walk(mod.tree):
+                    if not isinstance(node, ast.ClassDef):
+                        continue
+                    name = f"{mod.dotted}.{node.name}"
+                    bases = [_qualified(mod, b) for b in node.bases]
+                    if name not in self.agent_classes and any(
+                        self.is_agent(b) for b in bases
+                    ):
+                        self.agent_classes.add(name)
+                        changed = True
+                        if any(
+                            isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))
+                            and s.name == "__init__"
+                            for s in node.body
+                        ):
+                            self.agent_classes_with_init.add(name)
+                    if name not in self.model_classes and any(
+                        self.is_model(b) for b in bases
+                    ):
+                        self.model_classes.add(name)
+                        changed = True
+
+    # -- the walk -----------------------------------------------------------
 
     def scan(self) -> "_Scanner":
         for mod in self.modules:
@@ -225,61 +309,101 @@ class _Scanner:
 
     def _scan_module(self, mod: Module) -> None:
         scanner = self
+        scope: list[ast.AST] = []
 
         class Visitor(ast.NodeVisitor):
-            def __init__(self) -> None:
-                self.scope: list[ast.AST] = []
-                self.names: list[str] = []
-
             def _scoped(self, node: Any) -> None:
-                self.scope.append(node)
-                self.names.append(node.name)
+                scope.append(node)
                 self.generic_visit(node)
-                self.scope.pop()
-                self.names.pop()
+                scope.pop()
 
             visit_FunctionDef = _scoped
             visit_AsyncFunctionDef = _scoped
             visit_ClassDef = _scoped
 
+            def visit_Name(self, node: ast.Name) -> None:
+                scanner._class_reference(mod, node, scope)
+
+            def visit_Attribute(self, node: ast.Attribute) -> None:
+                if not scanner._class_reference(mod, node, scope):
+                    self.generic_visit(node)
+
             def visit_Call(self, node: ast.Call) -> None:
-                qualname = ".".join(self.names) or "<module>"
-                if _is_model_class(mod, node.func, scanner.model_subclasses):
-                    scanner.model_sites.append((mod.path, qualname, node.lineno))
-                elif scanner._constructs_agent(mod, node, self.scope):
-                    scanner.agent_sites.append(
-                        scanner._agent_site(mod, node, self.scope, qualname)
-                    )
+                if scanner._is_super_init(mod, node, scope):
+                    scanner._agent_construction(mod, node, scope, skip_self=False)
                 self.generic_visit(node)
 
         Visitor().visit(mod.tree)
 
-    def _constructs_agent(
-        self, mod: Module, call: ast.Call, scope: list[ast.AST]
+    def _class_reference(
+        self, mod: Module, node: ast.AST, scope: list[ast.AST]
     ) -> bool:
-        func = call.func
-        name = _dotted(func)
-        if name in self.agent_with_init:
-            # Checked at its own super().__init__ instead.
+        """Classify one reference to an Agent or model class; True when it was one."""
+        if not isinstance(getattr(node, "ctx", None), ast.Load):
             return False
-        if _is_agent_class(mod, func, self.agent_subclasses):
+        qualified = _qualified(mod, node)
+        agent, model = self.is_agent(qualified), self.is_model(qualified)
+        if not (agent or model):
+            return False
+        qualname = _scope_name(scope)
+        parent = mod.parents.get(id(node))
+        built: ast.Call | None = None
+        skip_self = False
+        if isinstance(parent, ast.Call) and parent.func is node:
+            built = parent
+        elif isinstance(parent, ast.Attribute) and parent.attr == "__init__":
+            grand = mod.parents.get(id(parent))
+            if isinstance(grand, ast.Call) and grand.func is parent:
+                built, skip_self = grand, True
+        if built is not None:
+            if model:
+                self.model_sites.append((mod.path, qualname, built.lineno))
+            elif not (qualified and self._has_own_init(qualified) and not skip_self):
+                # A subclass with its own __init__ is checked at its super().__init__.
+                self._agent_construction(mod, built, scope, skip_self=skip_self)
             return True
-        # super().__init__(...) inside a class that subclasses Agent.
         if (
+            id(node) in mod.in_annotation
+            or isinstance(parent, ast.ClassDef)
+            or isinstance(parent, ast.Attribute)
+            or (
+                isinstance(parent, ast.Call)
+                and _qualified_name(parent.func) in CLASS_INSPECTORS
+            )
+            or isinstance(parent, (ast.Compare, ast.Subscript))
+        ):
+            # Naming the class, not building it: an annotation, a base class,
+            # attribute access (BedrockModel.BedrockConfig), isinstance, `is`.
+            return True
+        self.value_uses.append(
+            (
+                mod.path,
+                qualname,
+                getattr(node, "lineno", 0),
+                ast.unparse(parent or node),
+            )
+        )
+        return True
+
+    def _is_super_init(self, mod: Module, call: ast.Call, scope: list[ast.AST]) -> bool:
+        func = call.func
+        if not (
             isinstance(func, ast.Attribute)
             and func.attr == "__init__"
             and isinstance(func.value, ast.Call)
-            and _dotted(func.value.func) == "super"
+            and isinstance(func.value.func, ast.Name)
+            and func.value.func.id == "super"
         ):
-            cls = next(
-                (s for s in reversed(scope) if isinstance(s, ast.ClassDef)), None
-            )
-            return cls is not None and cls.name in self.agent_subclasses
-        return False
+            return False
+        cls = next((s for s in reversed(scope) if isinstance(s, ast.ClassDef)), None)
+        return cls is not None and self.is_agent(f"{mod.dotted}.{cls.name}")
 
-    def _agent_site(
-        self, mod: Module, call: ast.Call, scope: list[ast.AST], qualname: str
-    ) -> AgentSite:
+    # -- tracing an agent's model --------------------------------------------
+
+    def _agent_construction(
+        self, mod: Module, call: ast.Call, scope: list[ast.AST], *, skip_self: bool
+    ) -> None:
+        qualname = _scope_name(scope)
         fn = next(
             (
                 s
@@ -289,26 +413,54 @@ class _Scanner:
             None,
         )
         cls = next((s for s in reversed(scope) if isinstance(s, ast.ClassDef)), None)
-        model: ast.AST | None = next(
-            (k.value for k in call.keywords if k.arg == "model"), None
-        )
-        if model is None:
-            for k in call.keywords:
-                if k.arg is None and isinstance(k.value, ast.Name) and fn is not None:
-                    model = _dict_model(fn, k.value.id)
-        if model is None:
-            return AgentSite(
-                mod.path,
-                qualname,
-                call.lineno,
-                None,
-                "no model is given, so Strands builds a default BedrockModel",
+
+        def site(sources: set[str] | None, problem: str = "") -> None:
+            self.agent_sites.append(
+                AgentSite(
+                    mod.path,
+                    qualname,
+                    call.lineno,
+                    tuple(sorted(sources)) if sources is not None else None,
+                    problem,
+                )
             )
+
         try:
-            sources = self._trace(mod, model, fn, cls, qualname, depth=0)
+            models = self._model_arguments(call, fn, skip_self)
+            if not models:
+                site(
+                    None, "no model is given, so Strands builds a default BedrockModel"
+                )
+                return
+            sources: set[str] = set()
+            for model in models:
+                sources |= self._trace(mod, model, fn, cls, qualname, depth=0)
+            site(sources)
         except _Untraceable as e:
-            return AgentSite(mod.path, qualname, call.lineno, None, str(e))
-        return AgentSite(mod.path, qualname, call.lineno, tuple(sorted(sources)))
+            site(None, str(e))
+
+    def _model_arguments(
+        self, call: ast.Call, fn: ast.AST | None, skip_self: bool
+    ) -> list[ast.AST]:
+        args = call.args[1:] if skip_self else call.args
+        if any(isinstance(a, ast.Starred) for a in args):
+            raise _Untraceable("*args may carry the model, which is not followed")
+        if args:
+            # Agent's first parameter is model.
+            return [args[0]]
+        explicit = [k.value for k in call.keywords if k.arg == "model"]
+        if explicit:
+            return explicit
+        found: list[ast.AST] = []
+        for k in call.keywords:
+            if k.arg is None:
+                if not (isinstance(k.value, ast.Name) and fn is not None):
+                    raise _Untraceable(
+                        f"**{ast.unparse(k.value)} may carry the model, which is not "
+                        "followed"
+                    )
+                found += _dict_models(fn, k.value.id)
+        return found
 
     def _trace(
         self,
@@ -326,25 +478,22 @@ class _Scanner:
                 f"model={expr.value!r}: Strands builds a default BedrockModel for it"
             )
         if isinstance(expr, ast.Call):
-            callee = _dotted(expr.func).rsplit(".", 1)[-1]
-            if callee in MODEL_FACTORIES:
-                return {callee}
-            if _is_model_class(mod, expr.func, self.model_subclasses):
+            callee = _qualified(mod, expr.func)
+            if callee and any(_same(callee, f) for f in self.factories):
+                return {callee.rsplit(".", 1)[-1]}
+            if self.is_model(callee):
                 if (mod.path, qualname) in MODEL_BUILDERS:
                     return {qualname}
                 raise _Untraceable(
-                    f"{callee}(...) is built here, which is not one of MODEL_BUILDERS"
+                    f"{ast.unparse(expr.func)}(...) is built here, which is not one of "
+                    "MODEL_BUILDERS"
                 )
-            raise _Untraceable(f"the model comes from {callee}(), not a model builder")
+            raise _Untraceable(
+                f"the model comes from {ast.unparse(expr.func)}(), not a model builder"
+            )
         if isinstance(expr, ast.Name) and fn is not None:
-            values = _assigned(fn, expr.id)
-            if not values:
-                raise _Untraceable(
-                    f"'{expr.id}' is not assigned in this function, so where its "
-                    "model is built cannot be traced"
-                )
             found: set[str] = set()
-            for value in values:
+            for value in _simple_bindings(fn, expr.id):
                 found |= self._trace(mod, value, fn, cls, qualname, depth + 1)
             return found
         if (
@@ -352,42 +501,122 @@ class _Scanner:
             and expr.attr == "model"
             and isinstance(expr.value, ast.Name)
             and cls is not None
-            and cls.name in self.agent_subclasses
+            and self.is_agent(f"{mod.dotted}.{cls.name}")
             and isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
             and fn.name == "__init__"
-            and any(a.arg == expr.value.id for a in fn.args.args)
         ):
-            # A wrapper subclass reusing the model of the agent it wraps; that
-            # agent's own construction is a site of its own in this scan.
-            return {"<the wrapped agent's model>"}
+            param = next((a for a in fn.args.args if a.arg == expr.value.id), None)
+            if param is not None and self.is_agent(
+                _qualified(mod, param.annotation) if param.annotation else None
+            ):
+                # A wrapper subclass reusing the model of the Agent it is given;
+                # that agent's own construction is a site of its own in this scan.
+                return {WRAPPED_MODEL}
         raise _Untraceable(
             f"model={ast.unparse(expr)} cannot be traced to a model builder"
         )
 
 
-class _Untraceable(Exception):
-    pass
+def _scope_name(scope: list[ast.AST]) -> str:
+    return ".".join(getattr(s, "name", "?") for s in scope) or "<module>"
 
 
-def _assigned(fn: ast.AST, name: str) -> list[ast.AST]:
+def _stores(target: ast.AST, name: str) -> bool:
+    """Whether assigning to ``target`` binds ``name``."""
+    return any(
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+        for n in ast.walk(target)
+    )
+
+
+def _qualified_name(node: ast.AST) -> str:
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def _simple_bindings(fn: ast.AST, name: str) -> list[ast.AST]:
+    """The values ``name`` is bound to in ``fn``, all by plain assignment.
+
+    Raises when ``name`` is a parameter, is never bound, or is bound any other way
+    (unpacking, a walrus, a loop, ``with ... as``, an augmented assignment), since
+    then where its value comes from is not followed.
+    """
+    args = getattr(fn, "args", None)
+    if args is not None and name in {
+        a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    }:
+        raise _Untraceable(f"'{name}' is a parameter, so its model is built elsewhere")
     values: list[ast.AST] = []
     for node in _own_nodes(fn):
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == name for t in node.targets
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == name:
+                    values.append(node.value)
+                elif _stores(target, name):
+                    raise _Untraceable(f"'{name}' is bound by unpacking, not followed")
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == name:
+                if node.value is not None:
+                    values.append(node.value)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)) and name in node.names:
+            raise _Untraceable(
+                f"'{name}' is {type(node).__name__.lower()}, not followed"
+            )
+    # Any store of the name that is not a plain assignment target.
+    for node in _own_nodes(fn):
+        if isinstance(
+            node,
+            (
+                ast.NamedExpr,
+                ast.AugAssign,
+                ast.For,
+                ast.AsyncFor,
+                ast.withitem,
+                ast.comprehension,
+            ),
         ):
-            values.append(node.value)
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == name
-            and node.value is not None
-        ):
-            values.append(node.value)
+            target = (
+                node.target
+                if not isinstance(node, ast.withitem)
+                else node.optional_vars
+            )
+            if target is not None and _stores(target, name):
+                raise _Untraceable(
+                    f"'{name}' is bound by {type(node).__name__}, not followed"
+                )
+    if not values:
+        raise _Untraceable(
+            f"'{name}' is not assigned in this function, so where its model is built "
+            "cannot be traced"
+        )
     return values
 
 
-def _dict_model(fn: ast.AST, name: str) -> ast.AST | None:
-    """The value given to ``name["model"]``, or to "model" in a dict literal bound to name."""
+#: Methods that change a dict without assigning one of its keys by name.
+_DICT_MUTATORS = frozenset(
+    {"update", "pop", "popitem", "setdefault", "clear", "__setitem__"}
+)
+
+
+def _dict_models(fn: ast.AST, name: str) -> list[ast.AST]:
+    """Every value given to ``"model"`` in the kwargs dict ``name``.
+
+    Raises when the dict is changed in a way not followed (``update``, ``pop``,
+    ``|=``, a non-literal key, a ``**`` merge, a binding that is not a dict
+    literal), since the model could then come from anywhere.
+    """
+    found: list[ast.AST] = []
+    for value in _simple_bindings(fn, name):
+        if not isinstance(value, ast.Dict):
+            raise _Untraceable(
+                f"'{name}' is not built from a dict literal, not followed"
+            )
+        for k, v in zip(value.keys, value.values):
+            if k is None:
+                raise _Untraceable(
+                    f"'{name}' merges another mapping with **, not followed"
+                )
+            if isinstance(k, ast.Constant) and k.value == "model":
+                found.append(v)
     for node in _own_nodes(fn):
         if isinstance(node, ast.Assign):
             for target in node.targets:
@@ -395,28 +624,24 @@ def _dict_model(fn: ast.AST, name: str) -> ast.AST | None:
                     isinstance(target, ast.Subscript)
                     and isinstance(target.value, ast.Name)
                     and target.value.id == name
-                    and isinstance(target.slice, ast.Constant)
-                    and target.slice.value == "model"
                 ):
-                    return node.value
-                if (
-                    isinstance(target, ast.Name)
-                    and target.id == name
-                    and isinstance(node.value, ast.Dict)
-                ):
-                    for k, v in zip(node.value.keys, node.value.values):
-                        if isinstance(k, ast.Constant) and k.value == "model":
-                            return v
+                    if not isinstance(target.slice, ast.Constant):
+                        raise _Untraceable(
+                            f"'{name}' is given a computed key, not followed"
+                        )
+                    if target.slice.value == "model":
+                        found.append(node.value)
         elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == name
-            and isinstance(node.value, ast.Dict)
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == name
+            and node.func.attr in _DICT_MUTATORS
         ):
-            for k, v in zip(node.value.keys, node.value.values):
-                if isinstance(k, ast.Constant) and k.value == "model":
-                    return v
-    return None
+            raise _Untraceable(
+                f"'{name}' is changed with .{node.func.attr}(), not followed"
+            )
+    return found
 
 
 def scan_sources(sources: dict[str, str]) -> _Scanner:
@@ -451,6 +676,10 @@ def _untraced(scan: _Scanner) -> list[str]:
     )
 
 
+def _value_uses(scan: _Scanner) -> list[str]:
+    return sorted(f"{p}:{line} ({q}): {what}" for p, q, line, what in scan.value_uses)
+
+
 # ---------------------------------------------------------------------------
 # 1. Where models are built
 # ---------------------------------------------------------------------------
@@ -475,6 +704,16 @@ def test_no_builder_is_stale():
     assert not stale, f"listed in MODEL_BUILDERS but no model is built there: {stale}"
 
 
+@pytest.mark.unit
+def test_no_agent_or_model_class_is_used_as_a_value():
+    """An alias, a partial or a class passed around builds out of this scan's sight."""
+    uses = _value_uses(tree_scan())
+    assert not uses, (
+        "These places use a Strands Agent or model class as a value, so where it is "
+        f"built cannot be checked. Call it directly: {uses}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 2. Where each agent's model comes from
 # ---------------------------------------------------------------------------
@@ -487,6 +726,7 @@ def test_the_scan_finds_agents_on_each_builder():
     traced = {src for s in sites if s.sources for src in s.sources}
     assert {"create_strands_bedrock_model", "_lambda_hook_agent_model"} <= traced
     assert "structured_output_async" in traced
+    assert WRAPPED_MODEL in traced
     assert any(s.path.endswith("discovery/discovery_agent.py") for s in sites), (
         "an agent built from a kwargs dict is found"
     )
@@ -503,12 +743,16 @@ def test_every_strands_agent_takes_its_model_from_a_builder():
     )
 
 
-_PROBE = {
-    "lib/probe.py": """
+_FACTORY_MODULE = "idp_common.agents.common.strands_bedrock_model"
+
+#: Each probe module builds its agent or model one way; a name ending in ``_ok``
+#: must trace to a builder, any other must be reported.
+_PROBES = {
+    "lib/probe/plain.py": f"""
 import strands
 from strands import Agent
 from strands.models import BedrockModel
-from idp_common.agents.common.strands_bedrock_model import create_strands_bedrock_model
+from {_FACTORY_MODULE} import create_strands_bedrock_model
 
 
 def no_model():
@@ -517,6 +761,10 @@ def no_model():
 
 def model_id_string():
     return strands.Agent(model="us.anthropic.claude-sonnet-4-6")
+
+
+def positional_id():
+    return Agent("us.anthropic.claude-sonnet-4-6")
 
 
 def direct_bedrock():
@@ -528,56 +776,180 @@ def from_a_parameter(model):
     return Agent(model=model)
 
 
-def good():
+def rebound_by_unpacking():
+    model = create_strands_bedrock_model("x")
+    model, _ = "us.anthropic.claude-sonnet-4-6", 1
+    return Agent(model=model)
+
+
+def rebound_by_walrus():
+    model = create_strands_bedrock_model("x")
+    if (model := "us.anthropic.claude-sonnet-4-6"):
+        pass
+    return Agent(model=model)
+
+
+def rebound_by_loop():
+    model = create_strands_bedrock_model("x")
+    for model in ["us.anthropic.claude-sonnet-4-6"]:
+        pass
+    return Agent(model=model)
+
+
+def kwargs_updated():
+    kwargs = {{"model": create_strands_bedrock_model("x")}}
+    kwargs.update(model="us.anthropic.claude-sonnet-4-6")
+    return Agent(**kwargs)
+
+
+def kwargs_popped():
+    kwargs = {{"model": create_strands_bedrock_model("x")}}
+    kwargs.pop("model")
+    return Agent(**kwargs)
+
+
+def good_ok():
     model = create_strands_bedrock_model("x")
     return Agent(model=model)
 
 
-def good_kwargs():
-    kwargs = {"tools": []}
+def good_kwargs_ok():
+    kwargs = {{"tools": []}}
     kwargs["model"] = create_strands_bedrock_model("x")
     return Agent(**kwargs)
 
 
 class Wrapper(Agent):
-    def __init__(self, agent):
+    def __init__(self, agent: Agent):
         super().__init__(model=agent.model)
+
+
+class WrapperOfAnything(Agent):
+    def __init__(self, cfg):
+        super().__init__(model=cfg.model)
 
 
 class Bare(Agent):
     def __init__(self):
         super().__init__(model=None)
+
+
+class Explicit(Agent):
+    def __init__(self):
+        Agent.__init__(self, tools=[])
+
+
+class NoInit(Agent):
+    pass
+""",
+    "lib/probe/aliased.py": """
+import functools
+
+from strands import agent as agent_module
+from strands import models
+from strands.agent import agent as inner
+from strands.models import bedrock
+from strands import Agent
+
+from lib.probe import plain
+
+
+def submodule_agent():
+    return agent_module.Agent(tools=[])
+
+
+def inner_module_agent():
+    return inner.Agent(tools=[])
+
+
+def submodule_model():
+    return bedrock.BedrockModel(model_id="x")
+
+
+def package_model():
+    return models.BedrockModel(model_id="x")
+
+
+def subclass_through_module():
+    return plain.NoInit(tools=[])
+
+
+def class_as_value():
+    cls = Agent
+    return cls(tools=[])
+
+
+def partial_agent():
+    return functools.partial(Agent, tools=[])()
+""",
+    "lib/probe/impostor.py": """
+from strands import Agent
+
+
+def create_strands_bedrock_model(model_id):
+    return model_id
+
+
+def same_name_impostor():
+    return Agent(model=create_strands_bedrock_model("us.anthropic.claude-sonnet-4-6"))
 """,
 }
 
 
 @pytest.mark.unit
 def test_the_checks_fail_on_each_unsafe_shape():
-    scan = scan_sources(_PROBE)
-    by_fn = {s.qualname: s for s in scan.agent_sites}
-    assert set(by_fn) == {
-        "no_model",
-        "model_id_string",
-        "direct_bedrock",
-        "from_a_parameter",
-        "good",
-        "good_kwargs",
-        "Wrapper.__init__",
-        "Bare.__init__",
-    }
-    for bad in (
-        "no_model",
-        "model_id_string",
-        "direct_bedrock",
-        "from_a_parameter",
-        "Bare.__init__",
-    ):
-        assert by_fn[bad].sources is None, bad
-    assert by_fn["good"].sources == ("create_strands_bedrock_model",)
-    assert by_fn["good_kwargs"].sources == ("create_strands_bedrock_model",)
-    assert by_fn["Wrapper.__init__"].sources == ("<the wrapped agent's model>",)
-    assert [q for _, q, _ in scan.model_sites] == ["direct_bedrock"]
-    assert len(_unbuilt(scan)) == 1
+    scan = scan_sources(_PROBES)
+    by_fn = {(s.path.rsplit("/", 1)[-1], s.qualname): s for s in scan.agent_sites}
+    expected_agents = (
+        {
+            ("plain.py", q)
+            for q in (
+                "no_model",
+                "model_id_string",
+                "positional_id",
+                "direct_bedrock",
+                "from_a_parameter",
+                "rebound_by_unpacking",
+                "rebound_by_walrus",
+                "rebound_by_loop",
+                "kwargs_updated",
+                "kwargs_popped",
+                "good_ok",
+                "good_kwargs_ok",
+                "Wrapper.__init__",
+                "WrapperOfAnything.__init__",
+                "Bare.__init__",
+                "Explicit.__init__",
+            )
+        }
+        | {
+            ("aliased.py", q)
+            for q in (
+                "submodule_agent",
+                "inner_module_agent",
+                "subclass_through_module",
+            )
+        }
+        | {("impostor.py", "same_name_impostor")}
+    )
+    assert set(by_fn) == expected_agents
+    for key, site in by_fn.items():
+        if key[1].endswith("_ok"):
+            assert site.sources == ("create_strands_bedrock_model",), key
+        elif key[1] == "Wrapper.__init__":
+            assert site.sources == (WRAPPED_MODEL,), key
+        else:
+            assert site.sources is None, key
+    assert sorted((p.rsplit("/", 1)[-1], q) for p, q, _ in scan.model_sites) == [
+        ("aliased.py", "package_model"),
+        ("aliased.py", "submodule_model"),
+        ("plain.py", "direct_bedrock"),
+    ]
+    assert len(_unbuilt(scan)) == 3
+    assert sorted(q for _, q, _, _ in scan.value_uses) == [
+        "class_as_value",
+        "partial_agent",
+    ]
 
 
 # ---------------------------------------------------------------------------
