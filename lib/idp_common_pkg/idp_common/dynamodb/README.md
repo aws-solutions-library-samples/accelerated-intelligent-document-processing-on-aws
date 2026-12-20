@@ -382,8 +382,24 @@ shows up as a missing field in the UI, not as a schema error.
   gzip-compressed and base64-encoded into a string. If even that does not fit,
   each page's `ClassReason` is shortened from the middle to the largest cap in
   `_CLASS_REASON_STORAGE_CAPS` that fits, and keeps the `… [N bytes elided] …`
-  marker in its text; nothing else on a page changes. A **Sections** list that
-  alone approaches the limit still fails the write. `update_document` removes the
+  marker in its text; nothing else on a page changes. The per-section writes
+  (`update_document_section`) grow **Sections** after the page list was sized, so
+  an item can reach the limit with no single write too large. When DynamoDB
+  refuses a write for the item's size, the service makes room in the page list
+  and makes the write once more: a write that carries the page list is rebuilt
+  with the list sized against what the item actually holds beside it (one
+  consistent read), and any other write — a section, or the workflow tracker's
+  status for a failed run — first re-stores the stored list smaller, leaving the
+  refused write's bytes and the reserve free. `update_document_status` makes room
+  the same way. The re-store is conditional on the stored list being the one
+  read: a compressed list must be unchanged, and an inline list must hold as many
+  pages, so a concurrent write of an inline list with the same page count is not
+  detected. It never drops a page; only reasons are
+  shortened, as above. A second refusal raises. A **Sections** list that alone
+  approaches the limit still fails the write, and the workflow tracker then
+  writes the terminal status and completion time alone (through
+  `update_document_status`, which makes room as above), so the document does not
+  read as running. `update_document` removes the
   form it did not write. An item carries both only if a writer from before this
   form existed rewrote **Pages**, and then readers take **Pages**, the newer copy.
   Run items (`create_document_run`) are stored the same way. `get_document`,
