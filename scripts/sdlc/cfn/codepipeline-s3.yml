@@ -86,6 +86,14 @@ Parameters:
       standing cost (~US$32/mo + data) - this is the deliberate trade for
       quota-safe, fully-parallel VPC probes.
 
+  BuildKitImage:
+    Type: String
+    Default: ''
+    Description: >-
+      BuildKit image the deployment's publish creates its idp-publish builder from,
+      as <ref>@sha256:<digest>. Empty uses the pin in images/base-images.lock.json,
+      which is on Docker Hub; point it at a copy in this account's ECR (or a
+      pull-through cache) to avoid Docker Hub's anonymous pull limits.
   TestVpcCidr:
     Type: String
     Default: 10.30.0.0/16
@@ -992,6 +1000,10 @@ Resources:
           # without a code change.
           - Name: IDP_FAILURE_AGENT
             Value: '1'
+          # The BuildKit image the publish's docker-container builder runs (see the
+          # BuildKitImage parameter). Empty: the pinned one from Docker Hub.
+          - Name: BUILDKIT_IMAGE
+            Value: !Ref BuildKitImage
           # Read-only credentials the agent runs on. Built by convention from
           # the IAM stack's role name rather than imported, because that stack
           # (scripts/sdlc/cfn/sdlc-iam-role.yml) exports nothing and is deployed

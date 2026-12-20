@@ -1,7 +1,7 @@
+# The custom-resource contract (idp_common.cfn), installed by path from this checkout.
+../../../lib/idp_common_pkg[cfn]
 # Lightweight HuggingFace file download (no heavy datasets library)
 huggingface-hub==0.20.0
 
 # For image handling
 Pillow==13.0.0
-
-# cfnresponse is vendored as cfnresponse.py beside index.py, not installed.

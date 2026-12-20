@@ -7,7 +7,7 @@ GovCloud-safety guards for the NESTED unified pattern template.
 The `--govcloud` transform (and its cfn-lint gate) only ever ran against the
 MAIN template — `patterns/unified/template.yaml` is uploaded verbatim as a
 nested stack and was never checked. Issue #676 is exactly what that blind spot
-allowed through: `BDAOCRProject` was created unconditionally, GovCloud refused
+allowed through: `BDAOCRProjectG2` was created unconditionally, GovCloud refused
 the project shape with
 
     ValidationException: Sync project does not support video/audio/document
@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 PATTERN_TEMPLATE = Path("patterns/unified/template.yaml")
 BDA_OCR_RESOURCES = (
-    "BDAOCRProject",
+    "BDAOCRProjectG2",
     "BDAOCRProjectFunction",
     "BDAOCRProjectFunctionLogGroup",
 )
@@ -66,7 +66,7 @@ def test_bda_ocr_project_is_gated_on_the_commercial_partition():
     template = _load_pattern_template()
     condition = template.get("Conditions", {}).get(GATE_CONDITION)
     assert condition is not None, (
-        f"{GATE_CONDITION} is missing — without it BDAOCRProject is created "
+        f"{GATE_CONDITION} is missing — without it BDAOCRProjectG2 is created "
         "unconditionally and every GovCloud deployment rolls back (issue #676)."
     )
     # Fn::Equals[AWS::Partition, "aws"], on its own or as a term of an Fn::And
@@ -93,7 +93,7 @@ def test_every_bda_ocr_resource_carries_the_gate():
 def test_bda_project_arn_env_var_is_conditional():
     """BDA_OCR_PROJECT_ARN must not GetAtt the gated resource unconditionally.
 
-    A bare `!GetAtt BDAOCRProject.ProjectArn` on a conditional resource is an
+    A bare `!GetAtt BDAOCRProjectG2.ProjectArn` on a conditional resource is an
     unresolvable reference when the condition is false, so the env var has to sit
     behind the same condition and fall back to "" — which the OCR service already
     handles (the `bda` backend then errors clearly instead of the stack failing).
@@ -107,7 +107,7 @@ def test_bda_project_arn_env_var_is_conditional():
     )
     branches = arn["Fn::If"]
     assert branches[0] == GATE_CONDITION
-    assert branches[1] == {"Fn::GetAtt": ["BDAOCRProject", "ProjectArn"]}
+    assert branches[1] == {"Fn::GetAtt": ["BDAOCRProjectG2", "ProjectArn"]}
     assert branches[2] == ""
 
 

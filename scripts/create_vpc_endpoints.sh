@@ -2,6 +2,12 @@
 # Creates the VPC endpoints for a GenAI IDP VPC-only deployment (pipeline mode: Textract + Bedrock).
 # Usage: ./create_vpc_endpoints.sh --vpc-id vpc-xxx --subnet-ids subnet-a,subnet-b --security-group-id sg-xxx --region us-gov-west-1
 #
+# It needs no IDP stack, so it is the tool that creates, before the stack, the
+# endpoints the image bootstrap calls during the stack's create and every update:
+# s3 (gateway), ecr.api, cloudformation, lambda and kms. The bootstrap's calls are
+# read from its source and checked against these lists by
+# scripts/tests/test_vpc_endpoint_parameter_coverage.py.
+#
 # The endpoint lists below are checked against scripts/vpc_endpoint_inventory.yaml,
 # the maintained list of every service the function code calls, by
 # scripts/tests/test_vpc_endpoint_inventory.py. Add a service there first.
@@ -26,9 +32,12 @@ INTERFACE_ENDPOINTS=(
   "bedrock-runtime"
   "textract"
   "events"
-  "codebuild"
+  # The image bootstrap writes the release's images into the stack's ECR
+  # repository through ECR's layer-upload API. ecr.dkr is not used, and Lambda
+  # pulls each function's image outside the VPC.
   "ecr.api"
-  "ecr.dkr"
+  # The image bootstrap's preflight reads the stack status and ListImports.
+  "cloudformation"
   "glue"
 )
 
@@ -43,7 +52,6 @@ OPTIONAL_INTERFACE_ENDPOINTS=(
   "athena"
   "sns"
   "servicequotas"
-  "cloudformation"
   "tagging"
   "bedrock-data-automation"
   "bedrock-data-automation-runtime"
@@ -132,7 +140,7 @@ EXISTING=$(aws ec2 describe-vpc-endpoints \
 ROUTE_TABLES=$(aws ec2 describe-route-tables \
   --filters "Name=vpc-id,Values=$VPC_ID" \
   --query 'RouteTables[].RouteTableId' \
-  --output text --region "$REGION" | tr '\t' ',')
+  --output text --region "$REGION" | tr '\t' ' ')
 
 created=0 skipped=0 failed=0
 
@@ -202,3 +210,5 @@ done
 
 echo ""
 echo "Done: $created created, $skipped skipped (already exist), $failed failed"
+# A failed endpoint is the one the stack will time out on later, so say so now.
+[[ $failed -eq 0 ]] || exit 1

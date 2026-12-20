@@ -8,53 +8,82 @@ only, and refuse while the pointer is absent rather than scan the table. A stack
 deployed before the pointer existed gets one here, from the profile marked
 IsActive. ``ensure_active_pointer`` itself is tested in
 ``lib/idp_common_pkg/tests/unit/config/test_hook_only.py``; this pins that the
-deployment calls it on the Create and Update path before reporting success.
+deployment calls it on every path that saves configuration, under the
+custom-resource contract: a Create of a new stack, a Create during an update of
+the stack (how an upgrade that renames the resource reaches the handler) and an
+Update, and that a failing backfill never fails the deployment. A Delete saves
+nothing and backfills nothing.
 """
 
 from __future__ import annotations
 
-import ast
-from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from test_model_mappings import index
+
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
+pytestmark = pytest.mark.unit
+
+DEFAULT = {"Default": {"notes": "the stack's preset"}}
+PHYSICAL_ID = f"{testing.STACK_ID}/UpdateDefaultConfig/configuration"
 
 
-def _handler() -> ast.FunctionDef:
-    tree = ast.parse((Path(__file__).resolve().parent / "index.py").read_text())
-    return next(
-        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "handler"
+@pytest.fixture
+def deploy(monkeypatch):
+    manager = MagicMock()
+    monkeypatch.setattr(index, "get_current_region", lambda: "us-east-1")
+    monkeypatch.setattr(index, "ConfigurationManager", MagicMock(return_value=manager))
+    monkeypatch.setattr(
+        index, "detect_and_migrate_legacy_format", MagicMock(return_value=False)
     )
 
+    def run(status, request_type, physical_id=None):
+        harness = testing.Harness(monkeypatch, status)
+        event = testing.event(
+            request_type,
+            {"ServiceToken": "t", **DEFAULT},
+            physical_id=physical_id,
+            logical_id="UpdateDefaultConfig",
+        )
+        return harness.invoke(index.handler, event)
 
-def _calls(node: ast.AST, name: str) -> list[ast.Call]:
-    return [
-        n
-        for n in ast.walk(node)
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == name
-    ]
+    return run, manager
 
 
-def test_the_create_and_update_path_backfills_the_pointer_before_success():
-    handler = _handler()
-    create_update = next(
-        n
-        for n in ast.walk(handler)
-        if isinstance(n, ast.If)
-        and "Create" in ast.unparse(n.test)
-        and "Update" in ast.unparse(n.test)
-    )
-    backfills = _calls(create_update, "ensure_active_pointer")
-    assert len(backfills) == 1
-    successes = [
-        c
-        for c in _calls(handler, "send")
-        if any(isinstance(a, ast.Attribute) and a.attr == "SUCCESS" for a in c.args)
-    ]
-    assert successes and backfills[0].lineno < min(c.lineno for c in successes)
-    # Never fails the deployment: it sits in a try whose handler only logs.
-    guarded = [
-        t
-        for t in ast.walk(create_update)
-        if isinstance(t, ast.Try) and _calls(t, "ensure_active_pointer")
-    ]
-    assert guarded and all(h.type is not None for h in guarded[0].handlers)
+@pytest.mark.parametrize(
+    ("status", "request_type", "physical_id"),
+    [
+        ("CREATE_IN_PROGRESS", "Create", None),
+        ("UPDATE_IN_PROGRESS", "Create", None),
+        ("UPDATE_IN_PROGRESS", "Update", PHYSICAL_ID),
+    ],
+    ids=["create-new-stack", "create-during-update", "update"],
+)
+def test_every_saving_path_backfills_the_pointer(
+    deploy, status, request_type, physical_id
+):
+    run, manager = deploy
+    response = run(status, request_type, physical_id)
+    assert response.status == cr.SUCCESS, response.reason
+    manager.ensure_active_pointer.assert_called_once_with()
+
+
+def test_a_failing_backfill_does_not_fail_the_deployment(deploy):
+    run, manager = deploy
+    manager.ensure_active_pointer.side_effect = RuntimeError("throttled")
+    response = run("UPDATE_IN_PROGRESS", "Create")
+    assert response.status == cr.SUCCESS, response.reason
+    manager.ensure_active_pointer.assert_called_once_with()
+
+
+def test_the_backfill_runs_after_the_new_stack_activates_its_version(deploy):
+    """The pointer is backfilled from the profile marked IsActive, so on a new
+    stack it must run after ``activate_version`` has marked one."""
+    run, manager = deploy
+    run("CREATE_IN_PROGRESS", "Create")
+    names = [c[0] for c in manager.mock_calls]
+    assert "activate_version" in names
+    assert names.index("activate_version") < names.index("ensure_active_pointer")

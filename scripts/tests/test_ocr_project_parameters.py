@@ -25,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SWITCHES = {
     "EnableBDAOCRProject": (
         "ShouldCreateBDAOCRProject",
-        ("BDAOCRProjectFunction", "BDAOCRProjectFunctionLogGroup", "BDAOCRProject"),
+        ("BDAOCRProjectFunction", "BDAOCRProjectFunctionLogGroup", "BDAOCRProjectG2"),
         "BDA_OCR_PROJECT_ARN",
     ),
     "EnableTextractInsightsOCRProject": (
@@ -33,7 +33,7 @@ SWITCHES = {
         (
             "TextractInsightsOCRProjectFunction",
             "TextractInsightsOCRProjectFunctionLogGroup",
-            "TextractInsightsOCRProject",
+            "TextractInsightsOCRProjectG2",
         ),
         "TEXTRACT_INSIGHTS_OCR_PROJECT_ARN",
     ),

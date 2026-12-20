@@ -32,7 +32,6 @@ TEMPLATE = PATTERN / "template.yaml"
 SERVICES = re.compile(
     r"\b(ClassificationService|AssessmentService|ExtractionService)\b"
 )
-IMAGE_TAG = re.compile(r":([a-z0-9-]+)-\$\{ImageVersion\}")
 GRANT_RESOURCE = "function:GENAIIDP-*"
 
 
@@ -52,28 +51,26 @@ _CfnLoader.add_multi_constructor("!", _any_tag)
 
 
 def _functions():
+    """``{logical id: (properties, metadata)}`` for every function in the template."""
     resources = yaml.load(TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)[
         "Resources"
     ]
     return {
-        name: body.get("Properties", {})
+        name: (body.get("Properties", {}), body.get("Metadata") or {})
         for name, body in resources.items()
         if body.get("Type") == "AWS::Serverless::Function"
     }
 
 
-def _source_dir(props) -> Path | None:
+def _source_dir(props, metadata) -> Path | None:
+    """A zip function's ``CodeUri``, or an image function's ``IdpImage.source``."""
     if props.get("CodeUri"):
         return (PATTERN / str(props["CodeUri"])).resolve()
-    match = IMAGE_TAG.search(str(props.get("ImageUri", "")))
-    if not match:
+    source = (metadata.get("IdpImage") or {}).get("source")
+    if not isinstance(source, str):
         return None
-    tag = match.group(1)
-    for name in (tag.replace("-", "_"), tag):
-        candidate = PATTERN / "src" / name
-        if candidate.is_dir():
-            return candidate
-    return None
+    candidate = REPO / source
+    return candidate if candidate.is_dir() else None
 
 
 def _uses_services(source: Path) -> bool:
@@ -104,8 +101,8 @@ def _has_grant(props) -> bool:
 
 def _reaching() -> dict:
     out = {}
-    for name, props in _functions().items():
-        source = _source_dir(props)
+    for name, (props, metadata) in _functions().items():
+        source = _source_dir(props, metadata)
         if source is not None and _uses_services(source):
             out[name] = props
     return out

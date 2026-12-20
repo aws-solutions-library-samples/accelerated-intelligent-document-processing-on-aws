@@ -718,6 +718,128 @@ def not_reachable_by_a_package_walk(member: str, root: str) -> Verdict:
     )
 
 
+IMAGE_BOOTSTRAP_TYPE = "Custom::IdpImageBootstrap"
+IMAGE_BOOTSTRAP_CODE_TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
+
+
+def _service_token_target(body: object) -> str | None:
+    """The logical id a custom resource's ``ServiceToken`` names by ``GetAtt``."""
+    if not isinstance(body, dict):
+        return None
+    token = (body.get("Properties") or {}).get("ServiceToken")
+    if isinstance(token, dict) and "Fn::GetAtt" in token:
+        target = token["Fn::GetAtt"]
+        target = target if isinstance(target, str) else target[0]
+        return target.split(".")[0]
+    return None
+
+
+def is_image_bootstrap(member: str) -> Verdict:
+    """``<template>#<LogicalId>`` is that stack's image bootstrap function.
+
+    The one function the every-function-is-an-image rule allows, because it fills the
+    repository the images come from. True when the function is inline code that is
+    exactly the publisher's bootstrap token (so its body is the stdlib-and-boto3
+    sources ``idp_sdk/_core/image_bootstrap_inline.py`` builds and tests), it serves
+    every ``Custom::IdpImageBootstrap`` in its template, and it serves nothing else.
+    """
+    template, _, logical_id = member.partition("#")
+    resources = load_template(template).get("Resources") or {}
+    body = resources.get(logical_id)
+    if not isinstance(body, dict):
+        return (False, f"{template} declares no {logical_id}")
+    if body.get("Type") != "AWS::Lambda::Function":
+        return (
+            False,
+            f"{member} is a {body.get('Type')}, not an AWS::Lambda::Function",
+        )
+    code = (body.get("Properties") or {}).get("Code")
+    if code != {"ZipFile": IMAGE_BOOTSTRAP_CODE_TOKEN}:
+        return (
+            False,
+            f"{member}'s Code is {code!r}, not the publisher's "
+            f"{IMAGE_BOOTSTRAP_CODE_TOKEN}, so its body is not the bootstrap source",
+        )
+    served = {
+        name: other.get("Type")
+        for name, other in resources.items()
+        if _service_token_target(other) == logical_id
+    }
+    bootstraps = sorted(n for n, t in served.items() if t == IMAGE_BOOTSTRAP_TYPE)
+    foreign = sorted(n for n, t in served.items() if t != IMAGE_BOOTSTRAP_TYPE)
+    unserved = sorted(
+        name
+        for name, other in resources.items()
+        if isinstance(other, dict)
+        and other.get("Type") == IMAGE_BOOTSTRAP_TYPE
+        and name not in served
+    )
+    if not bootstraps:
+        return (False, f"{member} serves no {IMAGE_BOOTSTRAP_TYPE}")
+    if foreign:
+        return (False, f"{member} also serves {foreign}, which are not the bootstrap")
+    if unserved:
+        return (False, f"{unserved} in {template} are served by another function")
+    # The type alone is a label any resource can carry, so each one must also ask for
+    # a mode the handler implements: a new duty has to be written into the handler's
+    # MODES, where a reviewer sees it, before it can shelter under this exemption.
+    modes = image_bootstrap_modes()
+    unknown = sorted(
+        f"{name} (Mode {mode!r})"
+        for name in bootstraps
+        for mode in _mode_values((resources[name].get("Properties") or {}).get("Mode"))
+        if mode not in modes
+    )
+    if unknown:
+        return (
+            False,
+            f"{unknown} ask {member} for a mode image_bootstrap_handler.MODES "
+            f"({', '.join(modes)}) does not implement",
+        )
+    return (
+        True,
+        f"{member} is the bootstrap token's inline code and serves exactly "
+        f"{bootstraps}, each in a mode its handler implements",
+    )
+
+
+IMAGE_BOOTSTRAP_HANDLER = (
+    REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "image_bootstrap_handler.py"
+)
+
+
+@functools.lru_cache(maxsize=1)
+def image_bootstrap_modes() -> tuple[str, ...]:
+    """``MODES`` from the bootstrap handler's source, read without importing it."""
+    import ast  # noqa: PLC0415 - only this predicate needs it
+
+    tree = ast.parse(IMAGE_BOOTSTRAP_HANDLER.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "MODES"
+        ):
+            value = ast.literal_eval(node.value)
+            if isinstance(value, tuple) and all(isinstance(m, str) for m in value):
+                return value
+    raise ValueError(f"{IMAGE_BOOTSTRAP_HANDLER} declares no MODES tuple of strings")
+
+
+def _mode_values(mode: object) -> list[object]:
+    """The values a ``Mode`` property can take: a literal, or each ``Fn::If`` branch."""
+    if isinstance(mode, dict) and len(mode) == 1:
+        ((tag, argument),) = mode.items()
+        if (
+            tag in ("Fn::If", "!If")
+            and isinstance(argument, list)
+            and len(argument) == 3
+        ):
+            return _mode_values(argument[1]) + _mode_values(argument[2])
+    return [mode]
+
+
 #: Predicates a registry entry may name, by the exact string it names them with.
 #: ``JUDGEMENT`` is deliberately absent: it is not a predicate, it is the recorded
 #: admission that there is no predicate, and the registry treats it separately.
@@ -736,6 +858,7 @@ PREDICATES = {
     "installer_manifest_pins_parameter": installer_manifest_pins_parameter,
     "collects_zero_tests": collects_zero_tests,
     "not_reachable_by_a_package_walk": not_reachable_by_a_package_walk,
+    "is_image_bootstrap": is_image_bootstrap,
 }
 
 #: The marker an entry uses instead of a predicate when its premise genuinely

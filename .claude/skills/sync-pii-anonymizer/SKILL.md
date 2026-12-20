@@ -44,7 +44,8 @@ in `feature-platform/pii-anonymizer/hook/vendor/PROVENANCE.md`. **Read it first.
      `from processors...`). A new import may pull in a module we don't yet
      vendor — the closure has grown. Add the new file(s) and re-check transitively.
    - Changes that reintroduce excluded deps (audio, xray, infra) — do NOT vendor those.
-   - New external pip deps — update `hook/requirements.txt` / the layer.
+   - New external pip deps — update `hook/requirements.txt`; the publish
+     installs it into the hook function's container image.
 
 3. **Re-copy the closure** (same file list as PROVENANCE.md). The helper script
    does exactly this and preserves the excluded-module exclusions:
@@ -95,7 +96,7 @@ in `feature-platform/pii-anonymizer/hook/vendor/PROVENANCE.md`. **Read it first.
 - **Closure can grow.** A new upstream import inside a vendored file may
   reference a module we don't have yet. Step 2's import scan catches this;
   add the transitive file(s) and update PROVENANCE.md's file list.
-- **Never vendor audio/ffmpeg.** Out of scope; it bloats the Lambda layer.
+- **Never vendor audio/ffmpeg.** Out of scope; it bloats the hook's Lambda image.
 - **Config is a dict.** Upstream reads config via `config[...]`; the hook passes
   a plain dict built from the active config version's `preprocessing` block.
   A re-sync must not reintroduce a hard dependency on `config_loader` /

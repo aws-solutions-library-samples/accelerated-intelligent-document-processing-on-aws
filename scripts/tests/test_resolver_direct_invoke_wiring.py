@@ -170,4 +170,5 @@ def test_the_integration_step_names_the_abort_resolver_the_templates_declare():
     assert "api-resolvers" in str(parent[stack]["Properties"]["TemplateURL"])
     resource = gate_premises.load_template(NESTED)["Resources"][function]
     assert resource["Type"] == "AWS::Serverless::Function"
-    assert "abort_workflow_resolver" in str(resource["Properties"]["CodeUri"])
+    # A container image: its code is Metadata.IdpImage.source.
+    assert "abort_workflow_resolver" in str(resource["Metadata"]["IdpImage"]["source"])

@@ -66,6 +66,9 @@ classifiers = [
 # Core utilities only - minimal dependencies
 core = []
 
+# The custom-resource handler contract (idp_common.cfn) - boto3 is a base dependency
+cfn = []
+
 # Inbox notifications (idp_common.notifications) - boto3 is a base dependency
 notifications = []
 

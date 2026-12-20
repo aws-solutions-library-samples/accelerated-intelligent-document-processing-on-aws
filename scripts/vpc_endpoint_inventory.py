@@ -411,7 +411,7 @@ def _egress_attachment_lines(entries: list[Entry]) -> list[str]:
     lines = [
         "",
         "With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these "
-        "functions and CodeBuild projects are attached to the egress subnets and every "
+        "functions are attached to the egress subnets and every "
         "other one stays on the Lambda subnets. The list is resolved from the table "
         "above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in "
         "the VPC, so a resource is marked *outside the VPC* only if a test that "

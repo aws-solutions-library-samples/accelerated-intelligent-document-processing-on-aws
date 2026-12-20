@@ -278,10 +278,22 @@ Test standard build and publish:
 idp-cli publish --source-dir . --region us-east-1
 ```
 
-The container-packaged Lambda functions are built and pushed in CodeBuild during
-stack deployment, not on this machine, so publishing needs no local Docker daemon
-and no ECR permissions of your own. Docker is needed here only for local Lambda
-testing with `sam local invoke`.
+Publishing checks for Docker with a running daemon and the buildx plugin (Docker
+Desktop, from step 8, includes buildx), a docker-container builder named
+`idp-publish` running BuildKit 0.13 or later (it creates the builder if there is
+none), and Node.js 26 or later, and stops naming the first one missing. Launch
+Docker.app before you publish. To see the whole toolchain, run:
+
+```bash
+make check-build-tools
+```
+
+The publish builds every Lambda function's container image on your Mac, for arm64.
+On an Apple silicon Mac that includes the two optional images whose build steps need
+native arm64. On an Intel Mac those two are built in an AWS CodeBuild build in your
+account instead, which needs the permissions listed in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+(or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`).
 
 **Troubleshooting Build Issues:**
 If the build fails, use the `--verbose` flag to see detailed error messages:

@@ -19,8 +19,10 @@ This file asserts three things:
 - the sender ``ResolveOIDCClientSecretFunction`` carries, run on real events with
   stdout and every log record captured, sends the expected response and writes
   neither the value nor the body anywhere;
-- the vendored ``cfnresponse.py`` the packaged functions carry (and the Terraform
-  bridge supplies to inline code) logs neither the ``Data`` values nor the body.
+- the shared sender every packaged custom-resource handler answers through
+  (``idp_common.cfn.custom_resource.send``), and the vendored ``cfnresponse.py``
+  the remaining packaged functions carry (and the Terraform
+  bridge supplies to inline code) log neither the ``Data`` values nor the body.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ from gate_premises import load_template
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
-VENDORED = REPO / "nested/bedrockkb/src/s3_vectors_manager/cfnresponse.py"
+VENDORED = REPO / "src/lambda/ipset_updater/cfnresponse.py"
 
 SENSITIVE_KEY = re.compile(
     r"secret|password|passwd|token|credential|private_?key|api_?key", re.I
@@ -181,9 +183,14 @@ def _carries_a_value_not_to_print(code: str) -> list[str]:
 
 
 def test_the_discovery_finds_the_inline_functions():
-    """Non-vacuity: an empty list would make the parametrised test collect nothing."""
+    """Non-vacuity: an empty list would make the parametrised test collect nothing.
+
+    The main deployment's handlers are container images, and each stack's one
+    inline function (the image bootstrap) carries a publish-time token rather than
+    Python, so the inline functions left are those of the other templates, such as
+    the live checks' throwaway OIDC provider."""
     names = {lid for _t, lid, _c in INLINE}
-    assert {"ResolveOIDCClientSecretFunction", "GetDomainLambda"} <= names
+    assert "IdpFunction" in names, names
 
 
 @pytest.mark.parametrize(
@@ -226,20 +233,22 @@ def test_no_inline_function_prints_a_value_through_cfnresponse(template, lid, co
         f"{template}:{lid} imports cfnresponse and {', '.join(why)}. CloudFormation's "
         "module prints the whole response body, Data included, to the function's "
         "log; send the response with a sender that does not, as "
-        "ResolveOIDCClientSecretFunction in template.yaml does"
+        "idp_common.cfn.custom_resource.send does"
     )
 
 
 # --------------------------------------------------------------------------- #
-# ResolveOIDCClientSecretFunction, run on real events
+# ResolveOIDCClientSecretFunction (src/lambda/resolve_oidc_client_secret),
+# run on real events
 # --------------------------------------------------------------------------- #
 
 
+RESOLVE_SOURCE = REPO / "src/lambda/resolve_oidc_client_secret/index.py"
+
+
 def _resolve_code() -> str:
-    for template, lid, code in INLINE:
-        if template == "template.yaml" and lid == "ResolveOIDCClientSecretFunction":
-            return code
-    raise AssertionError("ResolveOIDCClientSecretFunction not found in template.yaml")
+    """The image source of ResolveOIDCClientSecretFunction."""
+    return RESOLVE_SOURCE.read_text()
 
 
 class _Response:
@@ -281,7 +290,7 @@ def resolve(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
 
     module = types.ModuleType("resolve_oidc_client_secret")
-    exec(compile(_resolve_code(), "<inline>", "exec"), module.__dict__)  # noqa: S102  # nosec B102 - the repository's own template code
+    exec(compile(_resolve_code(), str(RESOLVE_SOURCE), "exec"), module.__dict__)  # noqa: S102  # nosec B102 - the repository's own template code
     return module, sent
 
 
@@ -377,7 +386,7 @@ def test_only_an_https_url_is_opened(resolve, caplog):
     module, sent = resolve
     module.handler(_event("Create", ResponseURL="file:///etc/passwd"), CONTEXT)
     assert not sent
-    assert "not an https URL" in caplog.text
+    assert "not https" in caplog.text
 
 
 # --------------------------------------------------------------------------- #
@@ -408,3 +417,56 @@ def test_the_vendored_module_logs_no_data_value_and_no_body(
     assert json.loads(sent[0].data)["Data"] == {"Value": SENTINEL}
     assert SENTINEL not in written
     assert '"Data"' not in written
+
+
+def test_the_shared_sender_logs_no_data_value_and_no_body(monkeypatch, capsys, caplog):
+    """``idp_common.cfn.custom_resource.send``, the sender every packaged
+    custom-resource handler answers through, writes neither a ``Data`` value nor
+    the body to the log, whatever the level."""
+    from idp_common.cfn import custom_resource
+
+    sent: list[urllib.request.Request] = []
+
+    def urlopen(request, timeout=None):
+        sent.append(request)
+        return _Response()
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    caplog.set_level(logging.DEBUG)
+    custom_resource.send(
+        _event("Create"),
+        custom_resource.Response(
+            status="SUCCESS",
+            physical_id="pid",
+            reason="ok",
+            data={"Value": SENTINEL},
+            no_echo=True,
+        ),
+        CONTEXT,
+    )
+    out, err = capsys.readouterr()
+    written = out + err + caplog.text
+    assert json.loads(sent[0].data)["Data"] == {"Value": SENTINEL}
+    assert SENTINEL not in written
+    assert '"Data"' not in written
+
+
+def test_the_shared_sender_without_a_url_logs_no_data_value(capsys, caplog):
+    """A request with no ``ResponseURL`` (a direct invocation) is answered in the
+    log only, and that line names the ``Data`` keys, never their values."""
+    from idp_common.cfn import custom_resource
+
+    caplog.set_level(logging.DEBUG)
+    event = _event("Create")
+    event.pop("ResponseURL")
+    custom_resource.send(
+        event,
+        custom_resource.Response(
+            status="SUCCESS", physical_id="pid", data={"Value": SENTINEL}, no_echo=True
+        ),
+        CONTEXT,
+    )
+    out, err = capsys.readouterr()
+    written = out + err + caplog.text
+    assert "Value" in written
+    assert SENTINEL not in written

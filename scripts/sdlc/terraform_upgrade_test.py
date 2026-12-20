@@ -189,8 +189,8 @@ class UpgradeRewrite:
 #: appearance during the upgrade is what shows the pass ran.
 WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
 
-#: The files the web UI build copies verbatim from ``src/ui/public`` to the top of
-#: its output under fixed names, apart from the entry page, which has its own rule.
+#: The files the web UI bundle carries verbatim from ``src/ui/public`` at the top of
+#: the bucket under fixed names, apart from the entry page, which has its own rule.
 #: Read from the source tree, so a file added there is covered without an edit.
 WEB_UI_STATIC_FILES = frozenset(
     str(path.relative_to(REPO_ROOT / "src" / "ui" / "public"))
@@ -205,12 +205,19 @@ WEB_UI_STATIC_FILES = frozenset(
 #: (``src/lambda/start_codebuild``) keeps its id on an Update, and the random id
 #: crhelper generated for them before that is accounted for by
 #: :func:`defaulted_physical_id_keys`, so an upgrade to a release that still
-#: rotates it is not reported while a stable id is held to.
+#: rotates it is not reported while a stable id is held to. Each is listed by its
+#: logical id before and after 0.7.0 renamed it (``G2``): an upgrade from an earlier
+#: release forgets the old record, which then stays as it was, and creates the new
+#: one, which is an added object and not judged; an upgrade from 0.7.0 on rewrites
+#: the ``G2`` record.
 BRIDGE_PER_RUN_PHYSICAL_IDS = frozenset(
     (
         "CopyConfigurationFiles",
         "CopySampleFiles",
         "UpdateSettingsValues",
+        "CopyConfigurationFilesG2",
+        "CopySampleFilesG2",
+        "UpdateSettingsValuesG2",
     )
 )
 
@@ -261,7 +268,7 @@ UPGRADE_REWRITES = (
         "configuration_bucket",
         "changed",
         re.compile(r"config_library/.+"),
-        "CopyConfigurationFiles copies the release's configuration library over "
+        "CopyConfigurationFilesG2 copies the release's configuration library over "
         "the previous release's copy",
     ),
     UpgradeRewrite(
@@ -269,7 +276,7 @@ UPGRADE_REWRITES = (
         "configuration_bucket",
         "changed",
         re.compile(r"samples/.+"),
-        "CopySampleFiles copies the release's sample documents over the previous "
+        "CopySampleFilesG2 copies the release's sample documents over the previous "
         "release's copy",
     ),
     UpgradeRewrite(
@@ -299,11 +306,11 @@ UPGRADE_REWRITES = (
         re.compile(
             "|".join(re.escape(name) for name in sorted(WEB_UI_STATIC_FILES)) or r"(?!)"
         ),
-        "the web UI build uploads its whole output on every build (`aws s3 cp "
-        "--recursive build`), so the files src/ui/public copies verbatim under "
-        "fixed names are written again, and an object stored under SSE-KMS gets a "
-        "new ETag on every upload even when its bytes are the same; they are build "
-        "output, like the entry page, not user data",
+        "every web UI deployment uploads the whole bundle (and an earlier "
+        "release's UI build uploaded its whole output), so the files src/ui/public "
+        "copies verbatim under fixed names are written again, and an object stored "
+        "under SSE-KMS gets a new ETag on every upload even when its bytes are the "
+        "same; they are build output, like the entry page, not user data",
     ),
 )
 
@@ -436,6 +443,62 @@ def compare_bucket(
         cmp[kind] = unexplained
     cmp["expectedRewrites"] = expected
     return cmp
+
+
+def retired_bridge_buckets(
+    buckets: Sequence[str],
+    roles: Dict[str, str],
+    modules: Dict[str, str],
+    state: Dict[str, Any],
+) -> List[str]:
+    """The snapshotted custom-resource bridge buckets the upgraded state no longer
+    holds. A nested module keeps a bridge only while it has a custom resource, so
+    a release that removes a module's last one (the multi-document stack's image
+    build, on the image release) removes that module's bridge and its bucket,
+    which holds nothing but the bridge's records of those custom resources. Any
+    other bucket that is gone is still a finding, the root module's bridge
+    bucket included: ``modules`` (recorded before the upgrade) must place the
+    bucket in a nested module that has no bridge bucket after the upgrade, so a
+    replaced bridge bucket is reported."""
+    present = set(bucket_roles(state))
+    after_roles = bucket_roles(state)
+    bridged = {
+        module
+        for bucket, module in bucket_modules(state).items()
+        if after_roles.get(bucket) == "cfn_bridge"
+    }
+    return [
+        b
+        for b in buckets
+        if roles.get(b) == "cfn_bridge"
+        and b not in present
+        and modules.get(b, MODULE_PREFIX.rstrip(".")).count("module.") > 1
+        and modules[b] not in bridged
+    ]
+
+
+def buckets_to_read_after(
+    buckets: Sequence[str], retired: Sequence[str], state: Dict[str, Any]
+) -> List[str]:
+    """The snapshotted buckets to read again after the upgrade: every one the
+    upgraded state still holds, less the retired bridge buckets. A bucket the
+    upgrade deleted is not read (its listing would fail with NoSuchBucket and end
+    the verify before it reported anything); it is reported by the identity check
+    and, its objects missing, by the data comparison."""
+    present = set(bucket_roles(state))
+    return [b for b in buckets if b not in set(retired) and b in present]
+
+
+def bucket_modules(state: Dict[str, Any]) -> Dict[str, str]:
+    """Physical bucket name -> the module path that holds it."""
+    out = {}
+    for inst in tmt.state_instances(state):
+        if inst["type"] not in ("aws_s3_bucket", "awscc_s3_bucket"):
+            continue
+        name = inst["attributes"].get("bucket") or inst["attributes"].get("bucket_name")
+        if name:
+            out[name] = inst.get("module") or ""
+    return out
 
 
 def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
@@ -609,8 +672,14 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$")
 _MODULE_URL_RE = re.compile(
     r"idp-terraform-(?:(?P<variant>headless|govcloud)-)?(?P<version>[^/]+?)\.zip$"
 )
+#: A plan's summary line. It leads with ``N to import, `` when the plan imports
+#: (every upgrade that adopts awscc resources does) and ends with ``, N to forget``
+#: when it forgets (every upgrade through a ``removed`` block does), under both
+#: Terraform and OpenTofu.
 _PLAN_LINE_RE = re.compile(
-    r"^Plan: (?P<add>\d+) to add, (?P<change>\d+) to change, (?P<destroy>\d+) to destroy",
+    r"^Plan: (?:(?P<import>\d+) to import, )?(?P<add>\d+) to add, "
+    r"(?P<change>\d+) to change, (?P<destroy>\d+) to destroy"
+    r"(?:, (?P<forget>\d+) to forget)?",
     re.MULTILINE,
 )
 _REFUSED_RE = re.compile(r"^\s+- (?P<address>module\.idp\.\S+)", re.MULTILINE)
@@ -711,8 +780,14 @@ def plain_text(text: Optional[str]) -> str:
     return tmt._ANSI.sub("", text or "")
 
 
+#: The counts a plan line can carry, in the order Terraform prints them. ``import``
+#: and ``forget`` are present only when the plan line has them.
+PLAN_COUNTS = ("import", "add", "change", "destroy", "forget")
+
+
 def plan_summary(text: str) -> Optional[Dict[str, int]]:
-    """The last ``Plan: N to add, M to change, K to destroy`` of a deploy log.
+    """The last ``Plan: N to add, M to change, K to destroy`` of a deploy log,
+    with its import and forget counts when the line has them.
 
     The last one, not the first: ``idp-cli deploy --terraform`` plans once, and a
     log that holds an earlier plan too (a resumed work directory's log is appended
@@ -722,11 +797,10 @@ def plan_summary(text: str) -> Optional[Dict[str, int]]:
     if not matches:
         return None
     last = matches[-1]
-    return {
-        "add": int(last.group("add")),
-        "change": int(last.group("change")),
-        "destroy": int(last.group("destroy")),
+    summary = {
+        key: int(last.group(key)) for key in PLAN_COUNTS if last.group(key) is not None
     }
+    return summary
 
 
 def refused_addresses(text: str) -> List[str]:
@@ -828,8 +902,8 @@ def summarise(result: Dict[str, Any]) -> str:
     if result.get("upgradePlan"):
         p = result["upgradePlan"]
         lines.append(
-            f"\nUpgrade plan: {p['add']} to add, {p['change']} to change, "
-            f"{p['destroy']} to destroy"
+            "\nUpgrade plan: "
+            + ", ".join(f"{p[k]} to {k}" for k in PLAN_COUNTS if k in p)
         )
     removed = result.get("upgradeDestructive") or {}
     for key, label in (("replace", "Replaced"), ("destroy", "Destroyed")):
@@ -1392,6 +1466,7 @@ class Run(tmt.Run):
         state = self.state()
         self.ctx["tableKinds"] = table_kinds(state)
         self.ctx["bucketRoles"] = bucket_roles(state)
+        self.ctx["bucketModules"] = bucket_modules(state)
         self.ctx["bridgeRecordIds"] = self.bridge_record_ids(snap)
         objects = sum(len(v) for v in snap["buckets"].values())
         items = sum(len(v) for v in snap["tables"].values())
@@ -1492,6 +1567,16 @@ class Run(tmt.Run):
                     f"{before_handles[key]!r}"
                 )
 
+        # A bridge bucket the release removes with the last custom resource of its
+        # module (retired_bridge_buckets) is not a loss.
+        roles = self.ctx["bucketRoles"]
+        retired = retired_bridge_buckets(
+            self.snapshot_targets()["buckets"],
+            roles,
+            self.ctx.get("bucketModules") or {},
+            self.state(),
+        )
+
         # Every data-holding resource still has the identity it had before.
         after_identity = {
             k: v
@@ -1500,6 +1585,7 @@ class Run(tmt.Run):
         }
         self.ctx["identityAfter"] = after_identity
         losses = identity_losses(self.ctx.get("identityBefore") or {}, after_identity)
+        losses = [x for x in losses if x not in {f"bucket {b}" for b in retired}]
         if losses:
             findings.append(
                 f"{len(losses)} data-holding resource(s) were replaced or deleted: "
@@ -1518,12 +1604,20 @@ class Run(tmt.Run):
 
         # The data itself.
         before = json.loads((self.work / "snapshot-before.json").read_text())
-        after = self.snapshot("after")
+        targets = self.ctx["snapshotTargets"]
+        kept = buckets_to_read_after(targets["buckets"], retired, self.state())
+        self.ctx["snapshotTargets"] = dict(targets, buckets=kept)
+        try:
+            after = self.snapshot("after")
+        finally:
+            self.ctx["snapshotTargets"] = targets
         kinds = self.ctx.get("tableKinds") or {}
-        roles = self.ctx["bucketRoles"]
         report: Dict[str, Any] = {"buckets": {}, "tables": {}}
+        report["retiredBridgeBuckets"] = sorted(retired)
         defaulted = self.defaulted_record_ids(before, after)
         for bucket, objects in before["buckets"].items():
+            if bucket in retired:
+                continue
             cmp = compare_bucket(
                 roles.get(bucket, "unknown"),
                 objects,

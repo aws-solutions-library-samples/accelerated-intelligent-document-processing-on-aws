@@ -474,7 +474,7 @@ cannot verify. Check, in order:
 - **A service credential.** It must be active and unexpired, its role must admit
   the tool, and it sees only its own configuration profiles. Under `Strict`, an
   Admin credential is refused and an unscoped one sees nothing.
-- **The function's `idp_common` layer.** Without it the handler cannot verify the
+- **The `idp_common` package in the function's image.** Without it the handler cannot verify the
   caller and refuses every tool, saying the caller could not be verified.
 
 ## Hardening in your own environment

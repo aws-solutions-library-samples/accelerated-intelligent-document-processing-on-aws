@@ -453,11 +453,16 @@ What fails the row is the tool's own verdict against
 
 A difference the baseline should explain is fixed by adding one entry to the
 baseline, with its reason, which `scripts/tests/gate_exemptions.json` already
-registers; a real difference is fixed in the translator. ⚠️ The baseline was measured
-on one nested stack of the prototype. The normaliser now covers the representation
-differences a full-stack comparison of 0.6.16 showed (generated queue names, key ARNs,
-empty `VpcConfig`, CloudFormation's own tags), but that run also showed differences
-nobody has triaged yet, so expect the first parity runs to fail on some.
+registers; a real difference is fixed in the translator, or in the template when the
+provider cannot write CloudFormation's value. A full-stack comparison of a fresh
+deployment pair (December 2026) measured every remaining difference, each decided on
+its own: queue size, group precedence and the
+XSS header's `ModeBlock` now match; a Cognito client is compared by its token
+lifetimes (`token_lifetimes`); a gateway response is read by `<api>:<type>` on both
+sides; and the resources the translation drops or adds by design (the upgrade
+neutraliser, the OAuth URL writer) are listed as one-sided by translation without
+failing the row. The next comparison after those fixes found no unexplained
+difference. A later template change can add one, which the row then reports.
 
 The findings name a resource and a property path, never a value. The tool's
 per-property text carries both sides' values, and some resources return a secret
@@ -1221,10 +1226,10 @@ gate).
 
 GitHub can only require job-level contexts — never individual steps — so the
 mapping from gates to contexts is decided by how the jobs are arranged.
-Twelve of the fourteen shared gates live in `developer-tests.yml` (seven jobs), the
+Thirteen of the fifteen shared gates live in `developer-tests.yml` (eight jobs), the
 SRT scan in `security-checks.yml` (one job), and the dependency audit in the
 path-filtered `dep-audit.yml`, whose context can never be required. That is how
-fourteen gates produce eight
+fifteen gates produce nine
 requireable contexts.
 
 Splitting `developer-tests.yml` into parallel jobs **improved** this. It used
@@ -1235,9 +1240,9 @@ mark names the part of the work that broke.
 
 ⚠️ **One consequence to act on if branch protection is ever enabled:** requiring
 only the lint context is now strictly weaker than requiring the old single job was,
-because the test suites are no longer inside it. All eight contexts below have to be
+because the test suites are no longer inside it. All nine contexts below have to be
 required. `scripts/tests/test_check_branch_protection.py`'s `MUST_BE_REQUIRED`
-names all eight for that reason.
+names all nine for that reason.
 
 | Check context | Workflow / job | Covers |
 |---|---|---|
@@ -1247,6 +1252,7 @@ names all eight for that reason.
 | `Scripts Coverage (gate suites)` | `developer-tests.yml` / `scripts_coverage` | `coverage-all-cicd --only scripts`, then `check-coverage-debt --require-tree scripts` |
 | `UI Unit Tests` | `developer-tests.yml` / `ui_tests` | `npx vitest run` |
 | `DMN Engine Build and Tests` | `developer-tests.yml` / `dmn_engine_checks` | `dmn-engine-test` (the workflows DMN engine's Maven build and JUnit suite) |
+| `Image Build Smoke` | `developer-tests.yml` / `images_smoke` | `images-smoke` (one arm64 image per recipe built twice with real Docker, uv and Maven; byte-identical `images.json` and unchecked-hash bytecode required) |
 | `SRT Security Review` | `security-checks.yml` / `srt_security_review` | `srt-setup`, `srt-scan` |
 
 Four further contexts must **not** be required, because none of them reports on
@@ -2257,7 +2263,7 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 | `EDGE_SWEEP_SLACK_WEBHOOK_URL` | `edge_sweep`, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `edge-sweep`, which only `edge_sweep` declares, and protect that environment where `develop` is a protected branch. The job also runs the model, so the script removes the variable from its own environment before any review starts and no review session inherits it. It is neither `SLACK_WEBHOOK_URL`, which reaches every job and whose workflow names the integration deploy, nor the stories' webhook, which is scoped to the digest |
 
 Notes:
-- **Every push runs fast_checks** (all eight jobs but `dep_audit`), so
+- **Every push runs fast_checks** (all nine jobs but `dep_audit`), so
   lint/typecheck/unit and SRT feedback is immediate on any branch — **including
   doc-only commits** (those jobs have no changes: filter). `dep_audit` alone has
   one: it runs when the push touches a dependency file, the allowlist, the audit's
@@ -2640,7 +2646,7 @@ a post-step point (`ocr.postHook`).
 - **Why it exists**: before this step, **none of the seven hook points had any
   end-to-end coverage.** Unit tests exercise the dispatcher with fakes, but four
   things only exist on a real stack: the dispatcher reading a hook out of a real
-  config version, `UpdateSchemaConfig` publishing the hook config sections (so
+  config version, `UpdateSchemaConfigG2` publishing the hook config sections (so
   the fields an admin edits exist on the deployed stack), a hook Lambda clearing
   the dispatcher's tag/name IAM condition, and a hook's `updatedDocument`
   surviving into the **persisted** document. The gap mattered because a hook that

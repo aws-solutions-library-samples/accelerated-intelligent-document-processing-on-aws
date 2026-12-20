@@ -17,6 +17,7 @@ they document the substitution itself):
 | `my-feature`     | <feature_id>         | feature.yaml, template.yaml, package.json (`name`), handler.py, README.md |
 | `My Feature`     | <display_name>       | feature.yaml, template.yaml, App.tsx, README.md |
 | `0.1.0`          | <version> (def 0.1.0)| feature.yaml, package.json (`version`), README.md |
+| `Metadata.IdpImage.source` prefix | the project's path (see `_retarget_image_sources`) | template.yaml |
 
 `entry.tsx` is NOT in this table: featureId / displayName / version are
 read from `feature.yaml` at build time by `vite.config.ts` and injected
@@ -117,6 +118,53 @@ def _substitute_in_file(
     path.write_text(text, encoding="utf-8")
 
 
+#: How the scaffold's own template.yaml names its image sources.
+_SCAFFOLD_SOURCE_PREFIX = "feature-platform/feature-template/"
+
+
+def _checkout_root(template_dir: Path) -> Path:
+    """The repository root the template was found in (above ``feature-platform/``)."""
+    for parent in template_dir.parents:
+        if parent.name == "feature-platform":
+            above = parent.parent
+            return above.parent if above.name == "subscription-features" else above
+    return template_dir.parent
+
+
+def _retarget_image_sources(
+    template_yaml: Path, template_dir: Path, project_dir: Path
+) -> None:
+    """Point the copied template's image sources and bootstrap at the new project.
+
+    The scaffold's functions are container images, and an image source is named
+    relative to the repository root (``feature-platform/feature-template/feature-api``),
+    so a copy that kept it would build the scaffold's code instead of the project's.
+    ``ImageBootstrap``'s ``Stacks`` names the template the same way, and selects
+    the images to copy by it, so it moves too. A project inside the checkout gets
+    its own repository-relative paths, which ``idp-feature-cli publish`` builds
+    from. One outside it gets paths relative to the project directory, which no
+    build reads: ``idp-feature-cli publish`` builds images only for a project
+    inside a checkout, and refuses one outside it.
+    """
+    if not template_yaml.is_file():
+        return
+    root = _checkout_root(template_dir)
+    # The prefix the scaffold's template is written with, whichever layout it was
+    # found in: its sources name the open-source path.
+    old = _SCAFFOLD_SOURCE_PREFIX
+    try:
+        new = project_dir.relative_to(root.resolve()).as_posix() + "/"
+    except ValueError:
+        new = ""
+    text = template_yaml.read_text(encoding="utf-8")
+    # ImageBootstrap copies the images whose images.json `stacks` name this
+    # template's repository-relative path, so its Stacks entry moves with it.
+    text = text.replace(f"- {old}template.yaml", f"- {new}template.yaml")
+    template_yaml.write_text(
+        text.replace(f"source: {old}", f"source: {new}"), encoding="utf-8"
+    )
+
+
 def _iter_text_files(project_dir: Path) -> Iterable[Path]:
     for relative in _TEXT_FILES_RELATIVE:
         path = project_dir / relative
@@ -152,6 +200,7 @@ def scaffold_feature(options: ScaffoldOptions) -> Path:
         return {n for n in names if n in ("node_modules", "dist", "__pycache__")}
 
     shutil.copytree(template_dir, project_dir, ignore=_ignore)
+    _retarget_image_sources(project_dir / "template.yaml", template_dir, project_dir)
 
     for path in _iter_text_files(project_dir):
         _substitute_in_file(

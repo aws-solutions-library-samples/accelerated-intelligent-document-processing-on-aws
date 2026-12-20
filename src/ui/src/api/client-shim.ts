@@ -9,7 +9,7 @@
 //   const client = generateClient();
 //   await client.graphql({ query, variables });
 //
-// `graphql()` POSTs queries/mutations to ${VITE_API_BASE_URL}/op/<field>;
+// `graphql()` POSTs queries/mutations to ${apiBaseUrl}/op/<field>;
 // subscriptions are replaced by polling (see use-polling.ts) and the streaming
 // chat client (stream-client.ts). Amplify is still used for Cognito auth only.
 import { createRestClient } from './rest-client';

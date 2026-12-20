@@ -1387,6 +1387,11 @@ settings, bucket names, feature flags) beyond the ones shown above.
 4. Start the development server: `npm run start`
 5. Open [http://localhost:3000](http://localhost:3000) in your browser
 
+A deployed UI reads these values from `runtime-config.json` (see below) rather than
+from `.env`. The development server has no such file, so the UI falls back to
+`.env`; that fallback exists only in development, and a production build contains
+no value from `.env` or from its build environment (`make ui-build-only` checks this).
+
 ## Configuration Options
 
 The following parameters are configured during stack deployment:
@@ -1394,12 +1399,19 @@ The following parameters are configured during stack deployment:
 - `AdminEmail`: Email address for the admin user
 - `AllowedSignUpEmailDomain`: Optional comma-separated list of allowed email domains for self-service signup
 
-### Parameters baked into the UI at build time
+### Runtime configuration (`runtime-config.json`)
 
-Some CloudFormation parameters are read by the UI as build-time constants
-(`import.meta.env.VITE_*`), which Vite substitutes into the JavaScript bundle
-when CodeBuild runs `npm run build`. Changing one of these therefore requires the
-UI to be rebuilt before it takes effect in the browser:
+The UI bundle contains no value from your stack. When the page loads, the UI
+first fetches `runtime-config.json` from beside `index.html` (`/runtime-config.json`
+with CloudFront hosting, `/api/runtime-config.json` with API Gateway hosting) and
+reads the user pool, identity pool, API and streaming URLs, Region, settings
+parameter and sign-in options from it. The bundle itself is built once, when the
+release is published, and is the same for every stack; the stack's
+`WebUIDeployment` custom resource copies it into the Web UI bucket and writes the
+file from the stack's values. If the file is missing or invalid, the UI shows an
+error page naming the problem instead of a blank screen.
+
+Some CloudFormation parameters change the contents of that file:
 
 | Parameter | Affects |
 |-----------|---------|
@@ -1407,37 +1419,19 @@ UI to be rebuilt before it takes effect in the browser:
 | `ExternalIdPType` / `ExternalIdPName` | The federated "Sign in with …" button and Amplify's OAuth configuration |
 | `ExternalIdPAutoLogin` | Automatic redirect to the external IdP |
 | `EnableQuickStartWidget` | The Quick Start entry points in the UI. The chat routes read it at run time as well, and refuse Quick Start without a rebuild |
-| `WebUIHosting` | The SPA's asset base path (`/` vs `/api/`) and the OAuth redirect origin |
+| `WebUIHosting` | The OAuth redirect origin, and whether the deployment invalidates the CloudFront cache |
 | `CustomDomainUrl` | The OAuth redirect origin |
 
-Changing any of these on an existing stack triggers the UI rebuild
-automatically, so no manual step is needed. (Before v0.6.3 it did not — see the
-note below.) Everything else the UI shows is resolved at runtime and takes
-effect on the next page load without a rebuild.
+Each of these is a value in the stack's `WebUIDeployment` resource, so
+changing one on an existing stack rewrites `runtime-config.json` (and, under
+CloudFront hosting, invalidates it) during that update; no manual step is
+needed, and nothing is rebuilt: the UI is built once when the release is
+published, and the deployment only copies it and writes that file. Everything
+else the UI shows is resolved at runtime and takes effect on the next page load.
 
-If a UI-affecting parameter change ever appears not to have taken effect, you
-can rebuild manually:
-
-```bash
-STACK=<your-stack-name>
-aws codebuild start-build --project-name ${STACK}-webui-build
-# After the build succeeds, invalidate the CDN cache (CloudFront hosting only):
-DIST=$(aws cloudformation describe-stack-resources --stack-name "$STACK" \
-  --logical-resource-id CloudFrontDistribution \
-  --query 'StackResources[0].PhysicalResourceId' --output text)
-aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
-```
-
-Then hard-reload the page.
-
-> **Note for stacks updated before v0.6.3:** changing one of these parameters on
-> an existing stack used to leave the previously-built bundle in place, so the
-> change silently had no effect in the UI. Most visibly, adding
-> `AllowedSignUpEmailDomain` correctly enabled self-service signup in Cognito
-> while the login page went on hiding the **Sign Up** tab. No manual step is
-> needed to recover: upgrading to a new release changes the UI source location,
-> which rebuilds the bundle with your current parameter values. The manual
-> rebuild above is only needed if you want to fix it without upgrading.
+To see the values a stack's UI is using, open the `WebUIRuntimeConfigUrl` stack
+output in a browser. If a parameter change ever appears not to have taken
+effect, compare that file with the parameter, then hard-reload the page.
 
 ## Security Considerations
 

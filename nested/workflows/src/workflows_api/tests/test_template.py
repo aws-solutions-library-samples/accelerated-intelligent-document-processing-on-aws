@@ -17,21 +17,21 @@ class _Loader(yaml.SafeLoader):
 _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
 
 
-def test_a_function_with_the_base_layer_takes_the_default_architecture():
-    """The base layer has no CompatibleArchitectures and is built for x86_64; on
+def test_every_function_is_an_arm64_image_with_no_layer():
+    """The functions are images built for arm64 with idp_common inside them. A layer
+    added back would be x86_64 code (the solution's layers were built for it), and on
     arm64 its compiled pydantic_core fails to import and every call is a 500."""
     resources = yaml.load(TEMPLATE.read_text(), Loader=_Loader)["Resources"]  # noqa: S506 - SafeLoader subclass
-    carriers = {
+    functions = {
         name: body["Properties"]
         for name, body in resources.items()
         if body.get("Type") in ("AWS::Serverless::Function", "AWS::Lambda::Function")
-        and (body.get("Properties") or {}).get("Layers")
     }
-    assert carriers, "expected at least one function carrying the base layer"
-    for name, props in carriers.items():
-        assert "Architectures" not in props, (
-            f"{name} sets Architectures but carries the x86_64 base layer"
-        )
+    assert len(functions) >= 5, functions
+    for name, props in functions.items():
+        assert props.get("PackageType") == "Image", name
+        assert props.get("Architectures") == ["arm64"], name
+        assert "Layers" not in props, f"{name} carries a layer"
 
 
 class _TagLoader(yaml.SafeLoader):

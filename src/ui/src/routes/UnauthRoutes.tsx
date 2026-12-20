@@ -11,6 +11,7 @@ import { signInWithRedirect } from 'aws-amplify/auth';
 import Button from '@cloudscape-design/components/button';
 
 import { LOGIN_PATH, LOGOUT_PATH, REDIRECT_URL_PARAM } from './constants';
+import { getRuntimeConfig } from '../runtime-config';
 
 /** The app's own sign-in strings; the form itself is Amplify's, with Amplify's own dictionaries. */
 const messages = defineMessages<{
@@ -49,10 +50,8 @@ const messages = defineMessages<{
   },
 });
 
-// this is set at build time depending on the AllowedSignUpEmailDomain CloudFormation parameter
-const VITE_SHOULD_HIDE_SIGN_UP = import.meta.env.VITE_SHOULD_HIDE_SIGN_UP ?? 'true';
-const VITE_EXTERNAL_IDP_NAME = import.meta.env.VITE_EXTERNAL_IDP_NAME ?? '';
-const VITE_EXTERNAL_IDP_AUTO_LOGIN = import.meta.env.VITE_EXTERNAL_IDP_AUTO_LOGIN ?? 'false';
+// From runtime-config.json; shouldHideSignUp follows the AllowedSignUpEmailDomain parameter.
+const { shouldHideSignUp, externalIdpName, externalIdpAutoLogin } = getRuntimeConfig();
 
 // Track whether auto-login redirect has been attempted to prevent loops.
 // Uses sessionStorage (not a module-level variable) so it survives page refreshes
@@ -67,12 +66,12 @@ const AuthHeader = (): React.JSX.Element => (
 );
 
 const FederatedSignInButton = (): React.JSX.Element | null => {
-  if (!VITE_EXTERNAL_IDP_NAME) return null;
+  if (!externalIdpName) return null;
 
   return (
     <div style={{ textAlign: 'center', margin: '1rem 0' }}>
-      <Button variant="primary" fullWidth onClick={() => signInWithRedirect({ provider: { custom: VITE_EXTERNAL_IDP_NAME } })}>
-        <FormattedMessage {...messages.federatedSignIn} values={{ provider: VITE_EXTERNAL_IDP_NAME }} />
+      <Button variant="primary" fullWidth onClick={() => signInWithRedirect({ provider: { custom: externalIdpName } })}>
+        <FormattedMessage {...messages.federatedSignIn} values={{ provider: externalIdpName }} />
       </Button>
       <div style={{ margin: '1rem 0', color: '#666', fontSize: '0.875rem' }}>
         <FormattedMessage {...messages.orUsername} />
@@ -95,13 +94,11 @@ const AutoLoginOrAuthenticator = (): React.JSX.Element => {
   const userSignedOut = sessionStorage.getItem('idp_signed_out') === 'true';
 
   // Auto-redirect to external IdP if configured, not already attempted, no error, and user didn't just sign out
-  if (VITE_EXTERNAL_IDP_NAME && VITE_EXTERNAL_IDP_AUTO_LOGIN === 'true' && !getAutoLoginAttempted() && !hasError && !userSignedOut) {
+  if (externalIdpName && externalIdpAutoLogin && !getAutoLoginAttempted() && !hasError && !userSignedOut) {
     setAutoLoginAttempted();
-    signInWithRedirect({ provider: { custom: VITE_EXTERNAL_IDP_NAME } });
+    signInWithRedirect({ provider: { custom: externalIdpName } });
     return (
-      <div style={{ textAlign: 'center', margin: '4rem 0' }}>
-        {intl.formatMessage(messages.redirecting, { provider: VITE_EXTERNAL_IDP_NAME })}
-      </div>
+      <div style={{ textAlign: 'center', margin: '4rem 0' }}>{intl.formatMessage(messages.redirecting, { provider: externalIdpName })}</div>
     );
   }
 
@@ -132,7 +129,7 @@ const AutoLoginOrAuthenticator = (): React.JSX.Element => {
         },
       }}
       signUpAttributes={['email']}
-      hideSignUp={VITE_SHOULD_HIDE_SIGN_UP === 'true'}
+      hideSignUp={shouldHideSignUp}
     >
       {/* Amplify renders these children once authStatus is 'authenticated', so an
           <Authenticator /> with NO children renders nothing at all in exactly

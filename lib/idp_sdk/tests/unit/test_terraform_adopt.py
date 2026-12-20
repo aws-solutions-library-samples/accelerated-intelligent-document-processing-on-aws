@@ -431,3 +431,195 @@ class TestAdoptAwsccOperation:
         assert not [c for c in cmds if c[:2] == ["state", "rm"]]
         assert (root / adopt.ADOPTION_FILE).exists()
         assert not result.applied
+
+
+URL = "module.idp.aws_lambda_function_url.chat_url"
+FN = "module.idp.aws_lambda_function.chat"
+URL_IMPORT = [adopt.Import(to=URL, id="idp-Chat-1")]
+
+
+def _scoped(address, rtype, paths, function="idp-Chat-1", importing=True):
+    change = _change(address, ["delete", "create"], importing=importing)
+    change["type"] = rtype
+    change["change"]["before"] = {"function_name": function}
+    if paths is not None:
+        change["change"]["replace_paths"] = paths
+    return change
+
+
+def _function_deleted(name="idp-Chat-1"):
+    return {
+        "address": FN,
+        "type": "aws_lambda_function",
+        "change": {"actions": ["create", "delete"], "before": {"function_name": name}},
+    }
+
+
+def test_a_function_scoped_resource_follows_its_replaced_function():
+    """The upgrade to the image release replaces every function under a new name,
+    so a function URL or asynchronous-invoke configuration adopted from awscc is
+    replaced along with its function, and only because ``function_name`` changed."""
+    plan = {
+        "resource_changes": [
+            _function_deleted(),
+            _scoped(URL, "aws_lambda_function_url", [["function_name"]]),
+        ]
+    }
+    assert adopt.adoption_findings(plan, URL_IMPORT) == []
+
+
+def test_an_alias_follows_its_replaced_function():
+    """The workflows stack's DMN engine alias is adopted from awscc and replaced
+    with its function on the upgrade from 0.6.17, forced by ``function_name``."""
+    alias = "module.idp.module.workflowsstack[0].aws_lambda_alias.dmn_alias"
+    plan = {
+        "resource_changes": [
+            _function_deleted(),
+            _scoped(alias, "aws_lambda_alias", [["function_name"]]),
+        ]
+    }
+    assert (
+        adopt.adoption_findings(plan, [adopt.Import(to=alias, id="idp-Chat-1/live")])
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "rtype,paths,function,deleted",
+    [
+        (
+            "aws_lambda_function_url",
+            [["function_name"], ["qualifier"]],
+            "idp-Chat-1",
+            True,
+        ),
+        ("aws_lambda_function_url", [["authorization_type"]], "idp-Chat-1", True),
+        ("aws_lambda_function_url", [], "idp-Chat-1", True),
+        ("aws_lambda_function_url", None, "idp-Chat-1", True),
+        ("aws_lambda_function_url", [["function_name"]], "idp-Chat-1", False),
+        ("aws_lambda_function_url", [["function_name"]], "idp-Other-1", True),
+        ("aws_cloudwatch_log_group", [["function_name"]], "idp-Chat-1", True),
+    ],
+    ids=[
+        "another-path-too",
+        "another-path",
+        "no-paths",
+        "paths-absent",
+        "function-kept",
+        "another-function-deleted",
+        "not-function-scoped",
+    ],
+)
+def test_any_other_replacement_of_an_adopted_resource_is_refused(
+    rtype, paths, function, deleted
+):
+    changes = [_scoped(URL, rtype, paths, function)]
+    if deleted:
+        changes.append(_function_deleted())
+    findings = adopt.adoption_findings({"resource_changes": changes}, URL_IMPORT)
+    assert any("must not recreate it" in f for f in findings), findings
+
+
+def _prior(**ids):
+    return {
+        "values": {
+            "root_module": {
+                "child_modules": [
+                    {
+                        "address": "module.idp",
+                        "resources": [
+                            {"address": a, "values": {"id": i}} for a, i in ids.items()
+                        ],
+                    }
+                ]
+            }
+        }
+    }
+
+
+QUEUE = "module.idp.aws_sqs_queue.a"
+
+
+def test_an_import_an_earlier_failed_apply_made_is_not_asked_again():
+    """The adoption file outlives an apply that failed after importing, so the next
+    deploy plans those resources as already in state. The object in state under the
+    import id is the adoption done."""
+    plan = {
+        "prior_state": _prior(**{QUEUE: "u1"}),
+        "resource_changes": [_change(QUEUE, ["no-op"], importing=False)],
+    }
+    assert adopt.adoption_findings(plan, IMPORTS) == []
+
+
+def test_another_object_at_the_address_is_not_the_adoption():
+    plan = {
+        "prior_state": _prior(**{QUEUE: "u-other"}),
+        "resource_changes": [_change(QUEUE, ["no-op"], importing=False)],
+    }
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any("not as the object the import names" in f for f in findings), findings
+
+
+def test_a_resource_in_state_is_still_refused_a_replacement():
+    plan = {
+        "prior_state": _prior(**{QUEUE: "u1"}),
+        "resource_changes": [_change(QUEUE, ["delete", "create"], importing=False)],
+    }
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any("must not recreate it" in f for f in findings), findings
+    assert not any("not as an import" in f for f in findings), findings
+
+
+def test_a_resource_not_in_state_and_not_imported_is_still_refused():
+    plan = {
+        "prior_state": _prior(**{"module.idp.aws_sqs_queue.other": "u1"}),
+        "resource_changes": [_change(QUEUE, ["create"], importing=False)],
+    }
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any("not as an import" in f for f in findings), findings
+
+
+def test_a_url_whose_function_is_only_updated_is_refused_its_replacement():
+    updated = _function_deleted()
+    updated["change"]["actions"] = ["update"]
+    plan = {
+        "resource_changes": [
+            updated,
+            _scoped(URL, "aws_lambda_function_url", [["function_name"]]),
+        ]
+    }
+    findings = adopt.adoption_findings(plan, URL_IMPORT)
+    assert any("must not recreate it" in f for f in findings), findings
+
+
+@pytest.mark.parametrize(
+    "state_id,import_id",
+    [
+        ("u1", "u1"),
+        ("3abc", "us-west-2_POOL/3abc"),
+        ("agm-rest1-res1-POST", "rest1/res1/POST"),
+        ("aggr-rest1-DEFAULT_4XX", "rest1/DEFAULT_4XX"),
+        ("fn-1:$LATEST", "fn-1:$LATEST"),
+    ],
+    ids=["equal", "user-pool-client", "api-method", "gateway-response", "qualified"],
+)
+def test_the_provider_s_id_shapes_are_the_object_the_import_names(state_id, import_id):
+    """Shapes the provider stores for adopted types (measured on a 0.6.18
+    deployment's adoption, where every import matched and plain equality missed
+    15)."""
+    assert adopt.same_object(state_id, import_id)
+
+
+@pytest.mark.parametrize(
+    "state_id,import_id",
+    [
+        ("u-other", "u1"),
+        ("3xyz", "us-west-2_POOL/3abc"),
+        ("agm-rest1-res2-POST", "rest1/res1/POST"),
+        (None, "u1"),
+        ("", "u1"),
+    ],
+    ids=["other", "other-client", "other-resource", "no-id", "empty-id"],
+)
+def test_another_object_is_not_the_one_the_import_names(state_id, import_id):
+    assert not adopt.same_object(state_id, import_id)

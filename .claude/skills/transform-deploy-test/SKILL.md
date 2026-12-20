@@ -68,8 +68,14 @@ per-variant parameter differences itself — notably that the headless template 
 
 ## Cost and duration — tell the user before starting
 
-Each run is a **full publish + deploy**: SAM build (Docker images, UI bundle) then
-a complete IDP stack, then teardown. **Budget 1–2 hours per variant**, and real
+Each run is a **full publish + deploy**: the publish builds every container image
+and the UI bundle on this host, so it needs Docker with buildx and Node.js (`make
+check-build-tools` lists what is missing). The test always sets
+`IDP_SKIP_DOCKERFILE_IMAGES=1` (`scripts/sdlc/transform_deploy_test.py`), so the two
+`dockerfile`-recipe extension images and their extensions are left out and the
+remote arm64 builder is never used,
+then a complete IDP stack, whose `ImageBootstrap` copies the images into the
+stack's repository and which builds nothing itself, then teardown. **Budget 1–2 hours per variant**, and real
 spend for that window — Bedrock/Textract calls for the sample document plus every
 resource in the stack.
 

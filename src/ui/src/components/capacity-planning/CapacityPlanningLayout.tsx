@@ -41,6 +41,7 @@ import { chooseOpeningProfile, isProfileReadable } from '../../utils/readable-pr
 import { classificationModelOf } from '../../utils/classification-config';
 import { useFormatters } from '../../i18n/format';
 import { countLlmComparisons, escalationModelOf, evaluationModelOf } from './demand-lines';
+import { getRuntimeConfig, UI_CONSTANTS } from '../../runtime-config';
 
 // The split-then-classify strategy meters its halves as Splitting and
 // SectionClassification instead of Classification; all three are the
@@ -99,7 +100,6 @@ interface ProcessingConfig {
   // Percent of documents assumed to escalate when metering cannot measure it;
   // empty means the planner's stated default.
   escalationRate?: string;
-  missingConfig?: string;
 }
 
 interface CapacityMetric {
@@ -394,20 +394,10 @@ const CapacityPlanningLayout = () => {
 
   const [_configurationError, _setConfigurationError] = useState<string | null>(null);
 
-  const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => {
-    const defaultMaxLatency = import.meta.env.VITE_DEFAULT_MAX_LATENCY;
-    if (!defaultMaxLatency) {
-      return {
-        timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }],
-        maxLatency: '7', // Temporary fallback for initialization
-        missingConfig: 'VITE_DEFAULT_MAX_LATENCY',
-      };
-    }
-    return {
-      timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }], // Start with 9 AM
-      maxLatency: defaultMaxLatency,
-    };
-  });
+  const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => ({
+    timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }], // Start with 9 AM
+    maxLatency: UI_CONSTANTS.defaultMaxLatency,
+  }));
 
   const [loading, setLoading] = useState(false);
   // Populate reads documents in rounds, so it takes long enough to need its own state.
@@ -489,43 +479,8 @@ const CapacityPlanningLayout = () => {
     const estimateRequestsFromTokens = (tokens: number, stepType: string) => {
       if (!tokens || tokens === 0) return 0;
 
-      // Get max tokens per request from environment or use defaults
-      const maxTokensConfig = import.meta.env.VITE_MAX_TOKENS_PER_REQUEST;
-      let maxTokensPerRequest;
-
-      if (maxTokensConfig) {
-        try {
-          const config = JSON.parse(maxTokensConfig);
-          maxTokensPerRequest = config[stepType] || config.default || parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
-        } catch (e) {
-          maxTokensPerRequest = parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
-        }
-      } else {
-        // Get default max tokens per request by step type from environment - required for capacity planning
-        const defaultTokensConfig = import.meta.env.VITE_DEFAULT_TOKENS_BY_STEP;
-        if (!defaultTokensConfig) {
-          logger.warn('VITE_DEFAULT_TOKENS_BY_STEP environment variable is not configured');
-          return 1; // Return minimal value when config missing
-        }
-
-        let defaults;
-        try {
-          defaults = JSON.parse(defaultTokensConfig);
-        } catch (e) {
-          logger.error('VITE_DEFAULT_TOKENS_BY_STEP contains invalid JSON');
-          return 1;
-        }
-
-        maxTokensPerRequest = defaults[stepType];
-        if (!maxTokensPerRequest) {
-          const defaultMaxTokens = import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST;
-          if (!defaultMaxTokens) {
-            logger.warn(`No token configuration found for step type: ${stepType}`);
-            return 1;
-          }
-          maxTokensPerRequest = parseInt(defaultMaxTokens, 10);
-        }
-      }
+      // Per-step request size the planner assumes; a step with no entry uses the default.
+      const maxTokensPerRequest = UI_CONSTANTS.defaultTokensByStep[stepType] ?? UI_CONSTANTS.defaultMaxTokensPerRequest;
 
       // Estimate requests based on token chunking
       return Math.max(1, Math.ceil(tokens / maxTokensPerRequest));
@@ -588,17 +543,7 @@ const CapacityPlanningLayout = () => {
           // Extract page count from Blueprint-mode metering (either service)
           data.avgPages = Math.max(data.avgPages, pages);
           logger.debug(`📄 Extracted page count from Blueprint-mode ${key}: ${pages} pages`);
-          const tokensPerPageConfig = import.meta.env.VITE_BDA_TOKENS_PER_PAGE;
-          if (!tokensPerPageConfig) {
-            logger.warn('VITE_BDA_TOKENS_PER_PAGE environment variable is not configured for BDA-mode documents');
-            return; // Skip this entry in forEach
-          }
-          const estimatedTokensPerPage = parseInt(tokensPerPageConfig, 10);
-          if (Number.isNaN(estimatedTokensPerPage)) {
-            logger.error('VITE_BDA_TOKENS_PER_PAGE must be a valid number');
-            return; // Skip this entry in forEach
-          }
-          const totalTokens = pages * estimatedTokensPerPage;
+          const totalTokens = pages * UI_CONSTANTS.bdaTokensPerPage;
           data.summarizationTokens += totalTokens;
           data.summarizationRequests += estimateRequestsFromTokens(totalTokens, 'Summarization');
         }
@@ -3268,7 +3213,7 @@ const CapacityPlanningLayout = () => {
                     }
 
                     // Open AWS Service Quotas console for Bedrock service using current region
-                    const region = import.meta.env.VITE_AWS_REGION;
+                    const region = getRuntimeConfig().region;
 
                     if (region) {
                       // User has AWS region - direct to Service Quotas console

@@ -123,8 +123,6 @@ RUN_ROOTS = [
     "feature-platform/confbench-testset/tests",
     "feature-platform/feature-template/feature-api/tests",
     "feature-platform/idp-data-generator/feature-api/tests",
-    "feature-platform/idp-data-generator/docker_build_lambda/tests",
-    "feature-platform/decision-model-decider/image-build/tests",
     "feature-platform/decision-model-decider/ui-deployer/tests",
     "feature-platform/pii-anonymizer/feature-api/tests",
     "feature-platform/pii-anonymizer/hook/tests",
@@ -154,7 +152,8 @@ RUN_ROOTS = [
     # a region and placeholder credentials, which is what makes the handler
     # importable outside Lambda.
     "nested/bedrockkb/src/s3_vectors_manager",
-    "nested/workflows/src/engine_build/tests",
+    "nested/bedrockkb/src/get_adjusted_stack_name/tests",
+    "nested/bedrockkb/src/get_seed_urls/tests",
     "nested/workflows/src/workflows_api/tests",
     "nested/workflows/src/workflow_steps/tests",
     "nested/workflows/src/document_signal/tests",
@@ -226,6 +225,26 @@ RUN_ROOTS = [
     # (the configuration validates, every class is a JSON Schema) must stay green
     # on every release, or the starter ships broken.
     "solution-profile/skills/idp-build/starter/tests",
+    # The handlers that were inline code in template.yaml, moved to their own
+    # directories when every function became an image.
+    "src/lambda/cognito_email_domain_verify",
+    "src/lambda/configuration_copy",
+    "src/lambda/data_mart_migration_dispatcher",
+    "src/lambda/get_domain",
+    "src/lambda/backfill_gsi_attributes",
+    "src/lambda/dashboard_merger",
+    "src/lambda/initialize_counter",
+    "src/lambda/read_previous_idp_pattern",
+    "src/lambda/update_settings",
+    "src/lambda/resolve_oidc_client_secret",
+    "src/lambda/test_set_bucket_auto_delete",
+    "src/lambda/upgrade_neutraliser",
+    "src/lambda/test_set_bucket_notification",
+    "src/lambda/webui_client_oauth_urls",
+    # The prebuilt web UI's deployer (WebUIDeployment).
+    "src/lambda/webui_deployer",
+    # The supplied key's CloudFront decrypt-grant check.
+    "src/lambda/customer_managed_kms_key_grant_check",
     "src/lambda/agentcore_gateway_manager",
     "src/lambda/api_handler",
     "src/lambda/batch_pre_processor",
@@ -235,7 +254,6 @@ RUN_ROOTS = [
     "src/lambda/chat_with_document_processor/tests",
     "src/lambda/circuit_breaker_manager",
     "src/lambda/complete_section_review",
-    "src/lambda/customer_managed_kms_key_check",
     # ExtractBench Pro deployer: the stratified sample and the never-fail-the-stack
     # handler paths.
     "src/lambda/extractbenchpro_dataset_deployer",
@@ -259,12 +277,15 @@ RUN_ROOTS = [
     # it shares with the read resolver. The derivation it calls is tested in
     # idp_common; this suite pins that a sweep which does nothing fails (#1620).
     "src/lambda/test_run_sweeper",
-    # DockerBuildRun's ECR image verification: the bounded image-scan wait and the
-    # presence poll. An unbounded wait here fails the stack at CloudFormation's
+    # The CodeBuild-run handler (today only the root's UI build calls it), whose ECR
+    # image verification is the bounded image-scan wait and the presence poll. An unbounded wait here fails the stack at CloudFormation's
     # one-hour custom-resource limit with an error that names the cfn-response
     # path instead of image scanning (#1336, same terminal state as #1310).
     # `crhelper` is a Lambda-layer dependency and is stubbed by the suite.
     "src/lambda/start_codebuild",
+    # Custom-resource handlers under the contract (idp_common.cfn).
+    "nested/bedrockkb/src/opensearch_index_custom_resource/tests",
+    "feature-platform/idp-data-generator/agentcore_runtime_lambda",
     "src/lambda/test_file_copier",
     "src/lambda/textract_insights_ocr_project/tests",
     # The US<->EU model swap table. Its reverse direction decides which model a

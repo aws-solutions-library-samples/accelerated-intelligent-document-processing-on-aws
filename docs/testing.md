@@ -28,7 +28,7 @@ record of its last run.
 | Layer | Needs AWS? | Runs in CI? | Entry point |
 |---|---|---|---|
 | [1. Offline test suites](#1-offline-test-suites) | no | ✅ both CIs, but through two other targets — see below | `make test` |
-| [2. Static gates](#2-static-gates-lint-types-and-hand-written-scanners) | no | ✅ both CIs | `make lint-cicd` · `make typecheck` · `make terraform-check` |
+| [2. Static gates](#2-static-gates-lint-types-and-hand-written-scanners) | no | ✅ both CIs | `make lint-cicd` · `make typecheck` · `make terraform-check` · `make images-smoke` |
 | [3. Web UI unit tests](#3-web-ui-unit-tests) | no | ✅ both CIs | `make ui-test` |
 | [4. Security scanning](#4-security-scanning-sast-and-sca) | no | ✅ both CIs (`dep-audit` nightly and when a dependency file changes) | `make srt-scan` · `make dep-audit` |
 | [5. Integration smoke suite](#5-integration-smoke-suite-ci-only) | **yes** | ⚠️ GitLab **scheduled** (primary suite nightly) + manual button — not a merge gate | pipeline `integration_tests` |
@@ -284,7 +284,7 @@ hand-written scanners for classes of defect that have each shipped at least once
 | `make check-filtered-scans` | DynamoDB `Scan` with a filter expression that cannot see all matches |
 | `make check-data-plane-tags` | the `idp:plane=data` tag on the Lambdas that must carry it |
 | `make check-markdown-links` | a relative Markdown link that resolves to nothing, an `#anchor` naming a heading that has since been retitled, a **published** `docs/` page linking relatively to one `docs-site/setup.sh` does not symlink (resolves on GitHub, 404s on the site), and a code fence that swallows content, which would otherwise leave this gate blind to the rest of the file. Every tracked `.md` file, from `git ls-files`. Anchors are slugified by `github-slugger`'s rule, which `scripts/tests/test_markdown_links.py` verifies against the real package over every heading in the tree. External `http(s)` URLs are **not** fetched, so a green result says nothing about them ([#1068](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1068)) |
-| `make validate-buildspec` | malformed CodeBuild buildspecs, and a loop in a multi-line command that cannot report its own failure — otherwise a deploy-time failure |
+| `make validate-buildspec` | a malformed CodeBuild buildspec file added to the tree, and a loop in a multi-line command that cannot report its own failure. The solution builds nothing in CodeBuild at deploy time, so the tree tracks no buildspec file and the target reports that there is nothing to validate |
 | `make codegen-check` | generated GraphQL types drifting from the schema |
 | `make typecheck` | `basedpyright` over every tracked `.py` file — this is what both CIs run. `make typecheck-pr` narrows it to the files a branch changes, for local latency, and is a gate in neither |
 | `make api-test-static` | an API operation added without authorization, and drift between the dispatcher's generated required-groups manifest and `scripts/api_rbac_expectations.yaml` — see [layer 6](#6-live-stack-tiers-manual-plus-the-weekly-probe-schedule) for the live half |
@@ -376,6 +376,44 @@ offline: refusing an archive that matches neither hash, failing on an error whil
 passing on warnings, and keeping the provider pins inside the module's declared
 ranges.
 
+### The image build smoke test
+
+`make images-smoke` runs the publish-time container image build
+(`lib/idp_sdk/idp_sdk/_core/images`) with the real tools: Docker with the
+`idp-publish` BuildKit builder, uv, a CPython 3.12 and the pinned Maven container. It
+builds one image per recipe from directories in today's tree (a Python function with
+the shared `idp_common` layer, one with code only, the chat-stream function on the
+Lambda Web Adapter recipe, and the DMN engine on the java recipe), all for
+`linux/arm64` with no emulation. It builds them twice into different directories, the
+second time with BuildKit's cache and the build's own caches bypassed, and fails
+unless:
+
+- the two `images.json` files are byte-identical, so the digests depend on the
+  build's inputs (the source, the resolved pins, the pinned base images and the
+  tool versions) and not on where or when the build ran;
+- every `.py` under `/var/task` in every Python image has a CPython 3.12 `.pyc` in
+  unchecked-hash mode, which is what spares a cold start from compiling every module
+  it imports;
+- no file under either build directory belongs to another user (the Maven stage runs
+  as the host user);
+- neither `images.json` nor any file of a layer the build added holds a path of the
+  machine that built it (the checkout, the build directory, the interpreter);
+- every hashed row of every `.dist-info/RECORD` in a Python image matches the file it
+  names. The build rewrites each console script's interpreter line to the runtime's
+  after installing it, and a row left as the installer wrote it holds a hash of the
+  build machine's interpreter path, which neither the path check nor a comparison of
+  two builds from the same checkout can see;
+- every pin in every Python image's lock is installed in that image.
+
+It needs network access for the base images and the package index, and no AWS. Each CI
+runs it as its own job, `images_smoke`: on GitHub on the runner's Docker, on GitLab
+with a docker-in-docker service. Without a Docker daemon it prints `SKIPPED` and exits
+0, except where `IMAGES_SMOKE_REQUIRE_DOCKER=1` is set, as both CIs do, so a job that
+cannot reach Docker fails rather than passing having checked nothing. The engine's
+logic beyond these properties (build options, digests by content, cache keys,
+mirror settings reaching `uv` and `npm`) is unit-tested against stand-in tools in
+`lib/idp_sdk/tests/unit/test_images_*.py` and `test_publish_image_stage.py`.
+
 ### Whether any of this actually blocks a merge
 
 Parity means both CIs *run* a gate. Whether a red gate can *stop* a merge is a
@@ -401,13 +439,13 @@ workflows are path-filtered, and `Test Results` is a check run an action creates
 so none of them reports on every PR and requiring one would leave a check pending
 forever and block every merge.
 
-Three details are worth knowing about what it reads. Twelve of the fourteen shared gates
+Three details are worth knowing about what it reads. Thirteen of the fifteen shared gates
 live in `developer-tests.yml`, the SRT scan in `security-checks.yml`, and the
 dependency audit in the path-filtered `dep-audit.yml`, whose context can never be
-required; because a context is a *job*, and the first two workflows hold seven jobs
-and one, the fourteen gates produce eight requireable contexts. ⚠️ **Requiring only
+required; because a context is a *job*, and the first two workflows hold eight jobs
+and one, the fifteen gates produce nine requireable contexts. ⚠️ **Requiring only
 the lint context is therefore weaker than it looks**: the test suites are their own
-contexts, so all eight have to be required
+contexts, so all nine have to be required
 for a red test run to block a merge. It reads **both** enforcement mechanisms,
 classic branch protection and
 rulesets, because a branch can be fully governed by a ruleset while the classic

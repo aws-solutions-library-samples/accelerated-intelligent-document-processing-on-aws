@@ -240,13 +240,13 @@ dates (`2026-10-30 17 h 40 min 05 s` against `10/30/2026, 5:40:05 PM`) shows onl
   touch src/ui/.pseudo-locale && idp-cli deploy --stack-name <name> --region <region> --from-code . --wait; rm src/ui/.pseudo-locale
   ```
 
-  Why a marker file and not an environment variable: the deployed UI is built by CodeBuild
-  ([`template.yaml`](../../../../template.yaml), `UICodeBuildProject`) from a source zip that
-  [`publish.py`](../../../../lib/idp_sdk/idp_sdk/_core/publish.py) makes from `src/ui`, excluding
-  `node_modules`, `build` and every `.env*` file. That build's environment is template-authored
-  and `vite.config.js` reads none of it, so a variable cannot reach it without a template change.
-  The empty, gitignored `src/ui/.pseudo-locale` is not an `.env*` name, so it travels in the zip,
-  and it changes the zip's content hash, so the stack rebuilds its UI.
+  Why a marker file and not an environment variable: the deployed UI is built once per release
+  by the publisher's bundle stage
+  ([`webui_bundle.py`](../../../../lib/idp_sdk/idp_sdk/_core/webui_bundle.py)), which removes
+  `IDP_UI_PSEUDO_LOCALE` from the build's environment, so the variable cannot flag a published
+  build. The empty, gitignored `src/ui/.pseudo-locale` can: the publisher announces it, and it
+  changes the source checksum the bundle is cached under, so the flagged publish builds a new
+  bundle and the stack deploys it.
   [`test_ui_pseudo_locale_marker.py`](../../../../scripts/tests/test_ui_pseudo_locale_marker.py)
   asserts the marker is never tracked and does travel.
 - **Production builds contain nothing of it**: an unflagged build emits no `en-XA` chunk and its
@@ -274,7 +274,10 @@ question, not this one's.
   `en-XA` needs a flagged build (above: the `src/ui/.pseudo-locale` marker for a deployed stack,
   `IDP_UI_PSEUDO_LOCALE=1` for a local build). Point the review at a test stack deployed that way
   (its web URL is the default, or `WEB_URL=`), or at a local build made with the stack's
-  `.env.production.local`, as `BUILD_DIR=`, which is served at `http://localhost:3000`. A locale
+  `.env.production.local`, as `BUILD_DIR=`, which is served at `http://localhost:3000`. Such a
+  build needs the stack's `runtime-config.json` beside its `index.html`: after
+  `npm run build:only`, run `npm run runtime-config:local -- build/runtime-config.json` in
+  `src/ui`, which writes it from the same `.env.production.local`. A locale
   the build lacks fails alone, saying so, and the next one still runs.
 - **How it runs.** In the UX runner's Docker image, each locale in its own confined, signed-in
   Chrome, as the MR UX test runs. The harness switches the language as the UI records a user's

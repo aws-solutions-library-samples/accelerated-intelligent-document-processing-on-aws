@@ -15,7 +15,7 @@ The Schema module provides utilities for dynamically generating Pydantic v2 mode
 > ⚠️ **This package's re-exports are LAZY** (PEP 562 `__getattr__` in
 > `__init__.py`), and must stay that way. `pydantic_generator` imports
 > `datamodel_code_generator`, which is an extraction-only dependency absent from
-> most Lambda layers — so an eager re-export made
+> most Lambda images — so an eager re-export made
 > `from idp_common.schema.multi_instance import …` drag the whole code generator in
 > with it, and `config/models.py` (imported by *every* Lambda) needs that helper.
 > The result was `UpdateDefaultConfig` failing a live stack update with

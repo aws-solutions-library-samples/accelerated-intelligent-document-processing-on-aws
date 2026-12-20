@@ -1,0 +1,3 @@
+# idp_common, with the extras this function needs (the image installs it from
+# this checkout; never by name).
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

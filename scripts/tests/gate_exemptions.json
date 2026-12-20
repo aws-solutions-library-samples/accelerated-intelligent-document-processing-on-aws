@@ -259,50 +259,6 @@
       ],
       "reason": "rule_validation and postprocessing build their issues through document_failure.record_section_failure from handlers in patterns/unified/src/, after extraction and assessment have written the section result.json, and nothing rewrites that file afterwards. So a stage in this list is one the harness is structurally blind to, and the whole point of registering it is that the blindness is written down instead of discovered again -- #1378 is itself an instance of a check firing into a field nobody read. The closure is an equality with no authored inventory on either side: the left-hand set is every stage whose only ProcessingIssue construction is the document_failure pass-through, derived by AST, and the right is this list, so a sixth stage lands in the left and fails rather than being silently unread. What a reviewer should check is that the equality is real -- add a *_STAGE constant to document_failure.py and watch test_every_declared_stage_is_either_covered_or_a_named_boundary fail. The reason this is not an exemption is that there is no gate here for it to excuse: nothing in this repository asserts the harness sees every stage, because measurement says it does not, and an assertion to the contrary is the defect rather than the fix."
     },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_DIRS": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, for directories not shipped",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Layer size reduction, not a gate.",
-      "ratchetGap": "Not a gate; an over-broad prune shows up as an ImportError at runtime."
-    },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, for files not shipped",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Layer size reduction, not a gate.",
-      "ratchetGap": "Not a gate; same as PRUNE_DIRS."
-    },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS_FLIGHT": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, an extra in-flight prune set",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Layer size reduction, not a gate.",
-      "ratchetGap": "Not a gate; same as PRUNE_DIRS."
-    },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS_S3": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, for pyarrow's S3 filesystem",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "non-vacuity",
-      "ratchetEvidence": "feature-platform/confbench-testset/shared/prune_layer.py",
-      "reason": "Layer size reduction, not a gate. The build fails if either glob matched nothing or if a surviving object links libarrow_s3, and tests/test_prune_layer.py fails if a function that mounts the layer names pyarrow.fs, S3FileSystem or an s3:// URI in a pyarrow call."
-    },
     "feature-platform/seller-entitlement-service/tests/test_payload_robustness.py::_ALLOWED": {
       "kind": "enforced-universe",
       "memberKind": "response shape",
@@ -715,28 +671,6 @@
       "ratchet": "none",
       "reason": "An enforced universe whose comment records the exact failure this registry exists for: an entry 'was omitted at first and the suite passed anyway, giving false assurance'. Hand-maintained rather than derived, which is the remaining weakness.",
       "ratchetGap": "The list is hand-written, not derived from the nested-stack graph or the publisher, so a new deployed template is absent by default and the suite passes -- the omission its own comment describes."
-    },
-    "lib/idp_sdk/tests/unit/test_webui_rebuild_triggers.py::_EXEMPT": {
-      "kind": "exemption",
-      "memberKind": "path",
-      "turnsOff": "the 'a UI input triggers a rebuild' check",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Inputs deliberately outside the rebuild trigger set.",
-      "ratchetGap": "No staleness check on the listed paths."
-    },
-    "lib/idp_sdk/tests/unit/test_webui_rebuild_triggers.py::_NON_VITE_BUILD_AFFECTING": {
-      "kind": "enforced-universe",
-      "turnsOff": "nothing; it ADDS a CodeBuild env var to the set the gate requires to force a UI rebuild, for one that affects the built artifact without being named VITE_*",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "WEB_UI_HOSTING selects the CloudFront-invalidation branch of the buildspec, so it changes the artifact although its name carries no VITE_ prefix. This widens enforcement rather than narrowing it.",
-      "ratchetGap": "No closure check that every non-VITE_ env var affecting the artifact is listed; one that is not simply goes unasserted, so the gate is quieter rather than wrong.",
-      "memberKind": "CodeBuild environment variable name"
     },
     "notebooks/_validate_notebooks.py::KNOWN_DEPRECATED": {
       "kind": "exemption",
@@ -2922,7 +2856,7 @@
       "premise": [
         "vcs_ignored_build_output"
       ],
-      "reason": "Two trees under feature-platform/idp-data-generator, each a copy of lib/idp_common_pkg that the feature's packaging step stages beside a build context: one at the AgentCore image root, one inside the bootstrap-processor Lambda's CodeUri. They are two entries and not one spanning pattern because each has its own ignore rule and its own reason to exist, and the one-pattern spelling would also pre-exempt whatever third copy the build stages next. basedpyright discovers files by walking the filesystem and has no ignore-file support at all -- no config key, no CLI option, and the string occurs in none of the 5,032 files the 1.32.1 npm package ships -- so an exclude entry is the only mechanism available; ruff needs no equivalent because respect-gitignore defaults to true and it never sees these trees. Excluding them costs no coverage: the library they copy is read at its tracked location, lib/idp_common_pkg.",
+      "reason": "Two trees under feature-platform/idp-data-generator, each a copy of lib/idp_common_pkg that the feature's former in-account image build staged beside a build context: one at the AgentCore image root, one inside the bootstrap-processor Lambda's code directory. Nothing stages them now; a copy left on a developer's tree from an earlier build stays ignored and excluded. They are two entries and not one spanning pattern because each has its own ignore rule and its own reason to exist, and the one-pattern spelling would also pre-exempt whatever third copy the build stages next. basedpyright discovers files by walking the filesystem and has no ignore-file support at all -- no config key, no CLI option, and the string occurs in none of the 5,032 files the 1.32.1 npm package ships -- so an exclude entry is the only mechanism available; ruff needs no equivalent because respect-gitignore defaults to true and it never sees these trees. Excluding them costs no coverage: the library they copy is read at its tracked location, lib/idp_common_pkg.",
       "memberKind": "path",
       "ratchet": "staleness",
       "ratchetEvidence": [
@@ -3654,7 +3588,7 @@
       ],
       "ratchet": "count-pinned",
       "ratchetEvidence": "terraform/translator/tests/test_upgrade_safety.py",
-      "reason": "Each member has its own reason. Field members (PINNED_IGNORE_CHANGES in test_upgrade_safety.py): (1) AWS::Cognito::UserPool username_configuration: Cognito fixes UsernameConfiguration at creation (a CreateUserPool member, not an UpdateUserPool one, and CloudFormation never updates it), so a difference can only replace the pool and every user and password; ignoring it is what lets an existing pool be adopted with an import block. (2) AWS::Cognito::UserPoolUser attributes, desired_delivery_mediums and message_action: every UserPoolUser property is create-only under CloudFormation, and Cognito adds attributes of its own (sub, email_verified); reading those as drift would strip them from an adopted user. It differs from CloudFormation in one case, recorded in terraform/README.md: CloudFormation replaces a user whose attributes change and Terraform leaves it, which the shipped template cannot produce. (3) AWS::Cognito::UserPoolClient generate_secret: Cognito does not return GenerateSecret, so an imported client reads it as null and the provider would replace the client, losing its id and secret; GenerateSecret is create-only under CloudFormation too. (4) AWS::Cognito::UserPoolIdentityProvider: the provider_details keys Cognito adds to an OIDC or SAML provider (authorize_url, token_url, attributes_url, jwks_uri, attributes_url_add_attributes, ActiveEncryptionCertificate, SLORedirectBindingURI, SSORedirectBindingURI) and attribute_mapping username, which the template does not set and which would otherwise read as removals on every plan. (5) AWS::Bedrock::KnowledgeBase embedding_model_configuration and supplemental_data_storage_configuration: force-new in the provider and unset by the template, so a value Bedrock fills in on read would replace the knowledge base. (6) AWS::Glue::SecurityConfiguration cloudwatch_encryption and job_bookmarks_encryption: the provider requires both blocks, which the template leaves unset (DISABLED), and reads a section Glue omits as empty, a force-new difference. Inline members (INLINE_IGNORE_CHANGES in the same file): (7) aws_sqs_queue max_message_size when the template leaves MaximumMessageSize unset, because the provider would send its own default where CloudFormation leaves the service default the queue was created with. (8) aws_secretsmanager_secret_version secret_string and version_stages for a generated secret or one administrators own after creation: the value is set once and kept, as CloudFormation's GenerateSecretString is. (9) name on aws_glue_catalog_database and the two OpenSearch Serverless policy types, only when it is built from Custom::GetLowercase of the stack name, whose output is unknown at plan and would otherwise replace the database (and every table and the crawler through it) or the policy. Why JUDGEMENT: whether a service can change or owns an argument after creation is a reading of its API, not something the translator can compute. Both sets are pinned: test_the_mappers_that_ignore_changes_are_pinned reads every mapper's field, and test_every_ignore_changes_the_translator_emits_is_declared scans the generated HCL of the standard template, so an inline lifecycle block also fails until it is audited and registered here. Names the translator generates (GENERATED_NAME_KEPT) and translate.py's LIFECYCLE_OVERRIDES and STABLE_CUSTOM_OUTPUTS are accounted for separately in that scan, not as members of this entry."
+      "reason": "Each member has its own reason. Field members (PINNED_IGNORE_CHANGES in test_upgrade_safety.py): (1) AWS::Cognito::UserPool username_configuration: Cognito fixes UsernameConfiguration at creation (a CreateUserPool member, not an UpdateUserPool one, and CloudFormation never updates it), so a difference can only replace the pool and every user and password; ignoring it is what lets an existing pool be adopted with an import block. (2) AWS::Cognito::UserPoolUser attributes, desired_delivery_mediums and message_action: every UserPoolUser property is create-only under CloudFormation, and Cognito adds attributes of its own (sub, email_verified); reading those as drift would strip them from an adopted user. It differs from CloudFormation in one case, recorded in terraform/README.md: CloudFormation replaces a user whose attributes change and Terraform leaves it, which the shipped template cannot produce. (3) AWS::Cognito::UserPoolClient generate_secret: Cognito does not return GenerateSecret, so an imported client reads it as null and the provider would replace the client, losing its id and secret; GenerateSecret is create-only under CloudFormation too. (4) AWS::Cognito::UserPoolIdentityProvider: the provider_details keys Cognito adds to an OIDC or SAML provider (authorize_url, token_url, attributes_url, jwks_uri, attributes_url_add_attributes, ActiveEncryptionCertificate, SLORedirectBindingURI, SSORedirectBindingURI) and attribute_mapping username, which the template does not set and which would otherwise read as removals on every plan. (5) AWS::Bedrock::KnowledgeBase embedding_model_configuration and supplemental_data_storage_configuration: force-new in the provider and unset by the template, so a value Bedrock fills in on read would replace the knowledge base. (6) AWS::Glue::SecurityConfiguration cloudwatch_encryption and job_bookmarks_encryption: the provider requires both blocks, which the template leaves unset (DISABLED), and reads a section Glue omits as empty, a force-new difference. Inline members (INLINE_IGNORE_CHANGES in the same file): (7) aws_sqs_queue max_message_size when the template leaves MaximumMessageSize unset, because the provider would send its own default where CloudFormation leaves the service default the queue was created with. (8) aws_secretsmanager_secret_version secret_string and version_stages for a generated secret or one administrators own after creation: the value is set once and kept, as CloudFormation's GenerateSecretString is. (9) name on aws_glue_catalog_database and the two OpenSearch Serverless policy types, only when it is built from Custom::GetLowercase of the stack name, whose output is unknown at plan and would otherwise replace the database (and every table and the crawler through it) or the policy. Field members added for the image release: (10) AWS::Cognito::UserPoolDomain domain: create-only, and for UserPoolDomain the result of the GetDomainG2 custom resource, which Terraform cannot know at plan on the upgrade that renamed it; replacing the domain would delete it before GetDomainG2 runs, which would then mint a new prefix and change the hosted-UI and token URLs, where CloudFormation sees GetDomainG2 return the pool's existing prefix and changes nothing. A new user pool still replaces the domain through user_pool_id. ApiUserPoolDomain, the other user of the mapping, is made from the stack name and the account id and cannot change. (11) AWS::IAM::ManagedPolicy description: it forces a new policy, and the module keeps the policy's name for its life, so the new policy could only be created with the name the old one still holds and fails with EntityAlreadyExists; the description is documentation, and a deployed policy keeps the one it was created with. CloudFormation, which generates a new name on replacement, replaces the policy instead. Why JUDGEMENT: whether a service can change or owns an argument after creation is a reading of its API, not something the translator can compute. Both sets are pinned: test_the_mappers_that_ignore_changes_are_pinned reads every mapper's field, and test_every_ignore_changes_the_translator_emits_is_declared scans the generated HCL of the standard template, so an inline lifecycle block also fails until it is audited and registered here. Names the translator generates (GENERATED_NAME_KEPT) and translate.py's LIFECYCLE_OVERRIDES and STABLE_CUSTOM_OUTPUTS are accounted for separately in that scan, not as members of this entry."
     },
     "scripts/sdlc/terraform_migration_test.py::GUIDE_ACCEPTED_CHANGES": {
       "kind": "exemption",
@@ -3714,6 +3648,74 @@
       "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
       "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
       "crossReferences": []
+    },
+    "scripts/tests/test_image_inventory.py::PENDING_IMAGE_CONVERSION": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a Lambda function that is still zip or inline packaged",
+      "turnsOff": "test_every_function_is_an_image's requirement that the function is a container image, per member; that test is a strict xfail while any member remains. test_the_non_image_functions_are_exactly_the_pending_conversions still requires every member to exist and still be zip or inline packaged, and test_the_pending_list_is_pinned_to_its_ceiling pins how many there are.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is one function the prebuilt-image design either converts to a container image or, where it only builds images at deploy time today (the CodeBuild triggers and build-run handlers), removes, and that has not been converted or removed yet: an acknowledged backlog, generated from scripts/image_inventory.py when the gate was written. Why JUDGEMENT: whether a function ought to have been converted by now is a matter of work-package order, not of anything the tree records. What the tree does record, that the member exists and is still zip or inline packaged, is checked per member by the gate's stale direction.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
+    },
+    "scripts/tests/test_image_inventory.py::TEMPLATES_NOT_IN_PUBLISH": {
+      "kind": "exemption",
+      "memberKind": "deployable path (a CloudFormation template declaring Lambda functions)",
+      "turnsOff": "the image-packaging gate, for every function the template declares",
+      "premise": [
+        "not_a_nested_stack_of_parent",
+        "built_separately_from_main_stack"
+      ],
+      "reason": "No published artifact contains these templates, so how their functions are packaged is outside the published-image rule. Each member carries its own reason in the constant, and both premises are computed per member by test_a_template_outside_the_publish_is_neither_nested_nor_built.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py"
+    },
+    "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY": {
+      "kind": "capability",
+      "turnsOff": "nothing in any gate. It names the third-party modules the AWS Lambda python3.12 managed runtime provides (boto3 and botocore), which oci_ecr.py may import beside the standard library because its text is inlined into a ZipFile function with no other packages. Every other import fails the check.",
+      "memberKind": "top-level Python module name",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py",
+      "reason": "A capability, not an exemption: the set is what the managed runtime ships, which is a fact about AWS Lambda rather than about this tree, so it cannot be computed here. Discovered by name (ALLOW is in the discovery vocabulary) and registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. The non-vacuity ratchet is that each member must actually be imported by oci_ecr.py, so a module the code stopped using cannot stay permitted.",
+      "crossReferences": [
+        "lib/idp_sdk/tests/unit/test_image_bootstrap_inline.py::ALLOWED_THIRD_PARTY"
+      ]
+    },
+    "lib/idp_sdk/tests/unit/test_image_bootstrap_inline.py::ALLOWED_THIRD_PARTY": {
+      "kind": "capability",
+      "turnsOff": "nothing in any gate. It names the third-party modules the AWS Lambda python3.12 managed runtime provides (boto3 and botocore), which image_bootstrap_handler.py may import beside the standard library because its text is inlined into a ZipFile function with no other packages. Every other import fails the check.",
+      "memberKind": "top-level Python module name",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "lib/idp_sdk/tests/unit/test_image_bootstrap_inline.py",
+      "reason": "A capability, not an exemption: the set is what the managed runtime ships, which is a fact about AWS Lambda rather than about this tree, so it cannot be computed here. Discovered by name (ALLOW is in the discovery vocabulary) and registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. The non-vacuity ratchet is that each member must actually be imported by image_bootstrap_handler.py, so a module the code stopped using cannot stay permitted.",
+      "crossReferences": [
+        "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY"
+      ]
+    },
+    "scripts/tests/test_image_inventory.py::IMAGE_BOOTSTRAP_EXEMPT": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a stack's image bootstrap function",
+      "turnsOff": "test_every_function_is_an_image's requirement that the function is a container image, and its place in PENDING_IMAGE_CONVERSION, for that one function per image-owning stack",
+      "premise": [
+        "is_image_bootstrap"
+      ],
+      "reason": "The image bootstrap fills the repository every other function's image comes from, so it cannot be one of those images; it is inline code built from idp_sdk/_core/oci_ecr.py and image_bootstrap_handler.py, which import only the standard library and boto3. In the root stack the same inline code also answers CustomerManagedKmsKeyCheckG2 (its kms-key-check mode), because ImageRepository is encrypted with the key that check answers for, so an image function serving the check would wait on the repository that waits on the check; the check is typed Custom::IdpImageBootstrap, and the premise still holds that the function serves nothing else. The premise is computed per member by test_each_image_bootstrap_exemption_is_a_bootstrap, and the count is pinned at one per template declaring a Custom::IdpImageBootstrap by test_one_image_bootstrap_is_exempt_per_image_owning_stack.",
+      "ratchet": "count-pinned",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
     },
     "scripts/tests/test_bucket_encryption.py::BUCKET_KMS_EXEMPT": {
       "kind": "exemption",

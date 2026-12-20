@@ -29,7 +29,8 @@ Contains pattern-agnostic resources:
 - DynamoDB Tables (Execution Tracking, Concurrency, Configuration)
 - Lambda Functions (Queue Processing, Queue Sending, Workflow Tracking, etc.)
 - CloudWatch Alarms + Dashboard
-- Web UI (CloudFront, S3 static hosting, CodeBuild)
+- Web UI (CloudFront, S3 static hosting; the publish builds the UI once and the
+  `WebUIDeployment` custom resource copies it into the Web UI bucket)
 - Authentication (Cognito User Pool + Identity Pool)
 - API Gateway REST API + dispatcher Lambda (UI ↔ backend communication) — these
   live in the `nested/api-resolvers/` stack (logical id `APIRESOLVERSTACK`),
@@ -122,10 +123,26 @@ configuration schema in `patterns/unified/template.yaml` is one of those.
   belongs in the UI's message catalogue (see `.claude/skills/ui-i18n/SKILL.md`).
 
 ## Lambda Resource Pattern
+
+Every function is an arm64 container image that `idp-cli publish` builds, except the
+inline `ImageBootstrapFunction` that delivers the images. A function names its source
+directory and image recipe in `Metadata.IdpImage` (`scripts/image_inventory.py` derives
+the image set from it); its `requirements.txt` names `idp_common` by path when the
+function needs it, and the publish installs it into the image. The publish replaces
+`<IMAGE_DIGEST:<key>>` with the image's digest. A function carries no `Runtime`,
+`Handler`, `CodeUri` or `Layers` (`scripts/tests/test_converted_image_templates.py`
+fails on any of them); the handler is the recipe's default `index.handler` or the
+function's `ImageConfig.Command`. In the root template a function also needs
+`DependsOn: ImageBootstrap`; a nested stack's functions are covered by the root's
+`AWS::CloudFormation::Stack` depending on it.
+
 ```yaml
 MyFunction:
   Type: AWS::Serverless::Function
   Metadata:
+    IdpImage:
+      source: src/lambda/my_function
+      recipe: python
     cfn_nag:
       rules_to_suppress:
         - id: W89
@@ -138,9 +155,8 @@ MyFunction:
         - id: CKV_AWS_117
         - id: CKV_AWS_115
   Properties:
-    Runtime: python3.12
-    Handler: index.handler
-    CodeUri: ../../src/lambda/my_function
+    PackageType: Image
+    ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:my-function>"
     Architectures: [arm64]
     Timeout: 60
     MemorySize: 128
@@ -303,9 +319,39 @@ custom-resource Lambdas introduced by an upgrade, where that is exactly the
 scenario (this is why `MeteringHourMigrationFunctionLogGroup` in the parent
 template is deliberately unnamed).
 
+## Custom resources: a replaced function means a renamed resource
+
+CloudFormation refuses to change a custom resource's `ServiceToken` ("Modifying
+service token is not allowed"), and the token changes whenever the function behind
+it is replaced: a new `PackageType`, a new `FunctionName`, or another function. So
+a change that replaces a custom resource's function also renames the custom
+resource, in the same change:
+
+- **Append `G2` to the logical id** (`MergedDashboard` to `MergedDashboardG2`; the
+  next generation replaces the suffix, `MergedDashboardG3`), and update every
+  `Ref`, `GetAtt`, `DependsOn` and `${...}` that names it. For a resource of the
+  generic type `AWS::CloudFormation::CustomResource` the new id must extend the old
+  one or differ from it only in that suffix, because that is how the handler
+  contract recognises the rename (`lib/idp_common_pkg/idp_common/cfn/README.md`).
+- **List it in `terraform/translator/renames.yaml`**: under `neutralise`, in every
+  template including the feature stacks, because the update sends the old
+  resource's Delete to the old function, which runs the previous release's code,
+  and the upgrade neutraliser is what stops it; and, in the main template's tree,
+  under `renames` with `forget_old: true`, so Terraform forgets the old invocation
+  rather than destroying it.
+- **The new handler adopts.** Its Create finds the state the old resource managed
+  and adopts it (`Created(adopted=True)`), so a rollback of the upgrade keeps it.
+- **Never rename a nested stack.** Its parent's update removes the old stack, whose
+  handlers then read their Deletes as a stack delete. The contract does not tell
+  that apart, so `scripts/tests/test_custom_resource_renames.py` fails on a renamed
+  nested stack, and on any custom resource that is neither renamed and listed nor
+  new in the release.
+
 ## Build & Deploy
 ```bash
-# Build and publish artifacts to S3
+# Build and publish artifacts to S3. The publish builds every container image and
+# the web UI, so it needs Docker with buildx and Node.js; make check-build-tools
+# lists what is missing. Deploying a published template needs none of them.
 make publish REGION=us-east-1
 # With custom bucket
 make publish REGION=us-east-1 BUCKET_BASENAME=my-bucket PREFIX=v1

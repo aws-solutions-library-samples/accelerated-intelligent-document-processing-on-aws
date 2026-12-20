@@ -55,7 +55,7 @@ export const FORM_FIELDS = {
 export interface DeploymentContext {
   /** settings.Version (e.g. "0.6.0.dev25"). */
   version?: string;
-  /** VITE_AWS_REGION (e.g. "us-west-2"). */
+  /** Runtime config region (e.g. "us-west-2"). */
   region?: string;
   /** settings.StackName. */
   stackName?: string;

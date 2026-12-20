@@ -28,52 +28,15 @@ You need an existing VPC with:
 - VPC endpoints for required AWS services (see below)
 - Security groups for lambda and VPC endpoints (see below)
 
-> **Why a NAT Gateway?** When configured in `VPC Secured Mode`, AWS CodeBuild runs in the configured private subnets of your VPC to build Docker images and needs internet access to pull base images and Python dependencies. The NAT Gateway provides outbound internet access from private subnets without exposing inbound access.
+> **Why a NAT Gateway?** The deployed stack builds nothing: every Lambda function's container image and the web UI are built by `idp-cli publish` on the publishing machine, and the stack contains no CodeBuild project. The NAT Gateway gives the functions in the private subnets a route to any AWS service for which your VPC has no endpoint, such as the `bedrock-data-automation` calls described below, and to the services and hosts that have no usable endpoint at all (listed in the [endpoint inventory](#endpoint-inventory)). With an endpoint for every service the functions call, and those features turned off, the private subnets need no route to the internet.
 >
-> **NAT only on separate subnets.** If the Lambda subnets must have no `0.0.0.0/0` route, put the NAT route on separate subnets and pass them as the optional `EgressSubnetIds` parameter. Only the functions and builds that must reach a public endpoint (Cognito user pool calls such as review notifications, the Hugging Face test-set downloads, and the Web UI and container image builds) then attach to those subnets; every other function stays on `PrivateSubnetIds`. The optional `EgressSecurityGroupId` gives them their own security group. The list is generated from the endpoint inventory below; see [Egress subnets](./deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint).
+> **NAT only on separate subnets.** If the Lambda subnets must have no `0.0.0.0/0` route, put the NAT route on separate subnets and pass them as the optional `EgressSubnetIds` parameter. Only the functions that must reach a public endpoint (Cognito user pool calls such as review notifications, and the Hugging Face test-set downloads) then attach to those subnets; every other function stays on `PrivateSubnetIds`. The optional `EgressSecurityGroupId` gives them their own security group. The list is generated from the endpoint inventory below; see [Egress subnets](./deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint).
 
 #### Environments Without Internet Access
 
-The solution above assumes a NAT Gateway with an Internet Gateway is available. If your environment does not permit outbound internet access (e.g. air-gapped or fully isolated VPCs), you must make the following external dependencies available internally:
+A stack in a VPC with no outbound internet access downloads no package, base image or build tool: it needs only the VPC endpoints below. Its functions' images are copied at deployment from the artifacts bucket into the stack's own ECR repository by the image bootstrap (`ImageBootstrapFunction`, which runs in `PrivateSubnetIds`), using S3, `ecr.api`, `cloudformation`, `lambda` and, with `CustomerManagedKmsKeyArn` set, `kms`; the Lambda service then pulls each function's image from that repository itself. The prebuilt web UI is copied into the Web UI bucket by `WebUIDeployerFunction`, which also runs in `PrivateSubnetIds` and uses S3; under CloudFront hosting it also asks CloudFront to invalidate the UI, and CloudFront has no VPC endpoint, so without a NAT route that call fails once its retries time out, which the deployer logs as a warning without failing the deployment.
 
-Dependencies to mirror:
-
-| Dependency Type | Source | Used By | Build setting |
-|-----------------|--------|---------|---------------|
-| Container image | public.ecr.aws/lambda/python:3.12-arm64 (or `-x86_64`, to match `LambdaArchitecture`) | `Dockerfile.optimized` (unified pattern base image) | build argument `BASE_IMAGE` |
-| Container image | ghcr.io/astral-sh/uv:0.9.6 | `Dockerfile.optimized` (build stage) | build argument `UV_IMAGE` |
-| Container image | moby/buildkit:buildx-stable-1 | `docker buildx` builder in `patterns/unified/buildspec.yml` (pulled implicitly) | environment variable `BUILDKIT_IMAGE` |
-| Container image | public.ecr.aws/lambda/python:3.12 | `nested/multi-doc-discovery/Dockerfile` | build argument `BASE_IMAGE` |
-| Container image | public.ecr.aws/docker/library/python:3.12-slim-bookworm (linux/arm64) | `feature-platform/idp-data-generator/Dockerfile`, only for the Test Set Generator extension | build argument `BASE_IMAGE` |
-| Python packages | pypi.org | `uv pip install` and `pip install` during the Docker builds | none |
-
-Options for providing these dependencies:
-
-1. Private registry — Mirror the images to your internal container registry
-   (e.g., private ECR, Artifactory, Nexus). Every `FROM` in the Dockerfiles above
-   comes from a build argument whose default is the public image, so a build passes
-   a mirrored reference with `--build-arg`, for example
-   `--build-arg BASE_IMAGE=123456789012.dkr.ecr.us-east-1.amazonaws.com/mirror/lambda/python:3.12-arm64`,
-   and needs no edit to the Dockerfile. A build that passes none of them builds what
-   it always has. Pass an argument only with a value: an empty `--build-arg
-   BASE_IMAGE=` replaces the default with nothing and the build fails. The unified
-   buildspec passes `--driver-opt image=$BUILDKIT_IMAGE` to `docker buildx create`
-   when `BUILDKIT_IMAGE` is set in the build's environment.
-
-   ⚠️ A deployment cannot set these values yet. The images are built during stack
-   deployment by CodeBuild projects that pass none of them, and there is no stack
-   parameter for them. A setting is planned for the publish-time image build, which
-   will pass the same values. Until then, the build arguments are what a build of
-   these Dockerfiles outside the stack can use, and a stack deployment still needs
-   the DNS approach below or a changed default in the Dockerfile.
-
-   Python packages are not covered by these settings. To use an internal PyPI mirror
-   (e.g. AWS CodeArtifact), set `UV_INDEX_URL` (and `PIP_INDEX_URL` for the `pip`
-   installs) in the Dockerfiles.
-
-2. Private DNS overrides — Configure your VPC's private hosted zone to resolve public registry domains (ghcr.io, public.ecr.aws, pypi.org) to internal 
-endpoints that serve mirrored content. This approach requires no code changes but requires DNS infrastructure and internal mirrors that respond at those 
-domains.
+The package registries, base images and BuildKit image are needed only on the machine that runs `idp-cli publish`. To publish from an environment without internet access, point the publish at your internal mirrors with its mirror flags; see [Dependency Mirroring](./dependency-mirroring.md).
 
 ### Required VPC Endpoints
 
@@ -117,7 +80,7 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `execute-api` | Interface | The private REST API (and the Web UI when WebUIHosting=APIGateway), reached by browsers in the VPC | Browsers and other clients inside the VPC; no function calls it through boto3. | `CreateExecuteApiEndpoint` (on by default) | `--with execute-api` |
 | `sqs` | Interface | Document queue, review queues and test-run queues | `src/lambda/queue_sender`, `src/lambda/queue_processor`, `lib/idp_common_pkg/idp_common/review_queues` | `CreateSqsEndpoint` (on by default) | created by default |
 | `states` | Interface | Starting, inspecting and stopping Step Functions workflows | `src/lambda/queue_processor`, `nested/api-resolvers/src/lambda/abort_workflow_resolver`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateStatesEndpoint` (on by default) | created by default |
-| `kms` | Interface | Customer managed key checks and signed pagination tokens | `src/lambda/customer_managed_kms_key_check`, `lib/idp_common_pkg/idp_common/page_tokens.py`. Every call to a KMS-encrypted S3 object, table or queue also needs it. | `CreateKmsEndpoint` (on by default) | created by default |
+| `kms` | Interface | Customer managed key checks (the image bootstrap's key check, the CloudFront decrypt-grant check) and signed pagination tokens | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `src/lambda/customer_managed_kms_key_grant_check`, `lib/idp_common_pkg/idp_common/page_tokens.py`. Every call to a KMS-encrypted S3 object, table or queue also needs it. | `CreateKmsEndpoint` (on by default) | created by default |
 | `logs` | Interface | CloudWatch Logs API calls (error analysis log search, AgentCore gateway log groups) | `src/lambda/agentcore_gateway_manager`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateLogsEndpoint` (on by default) | created by default |
 | `bedrock-runtime` | Interface | Model invocation for classification, extraction, assessment, summarization, evaluation, rule validation and chat | `lib/idp_common_pkg/idp_common/bedrock`, `src/lambda/chat_stream_processor`, `src/lambda/chat_with_document_processor` | `CreateBedrockRuntimeEndpoint` (on by default) | created by default |
 | `ssm` | Interface | Parameter Store settings lookups | `src/lambda/update_settings`, `lib/idp_common_pkg/idp_common/utils` | `CreateSsmEndpoint` (on by default) | created by default |
@@ -130,13 +93,11 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `textract` | Interface | Textract OCR, Textract Insights blueprints and its deploy-time OCR project | `lib/idp_common_pkg/idp_common/ocr`, `lib/idp_common_pkg/idp_common/blueprints`, `src/lambda/textract_insights_ocr_project` | `CreateTextractEndpoint` (on by default) | created by default |
 | `sts` | Interface | Role assumption (cross-account Bedrock, Blueprint mode) and caller identity | `lib/idp_common_pkg/idp_common/bedrock`, `lib/idp_common_pkg/idp_common/blueprints`, `nested/bedrockkb/src/s3_vectors_manager` | `CreateStsEndpoint` (on by default) | created by default |
 | `monitoring` | Interface | CloudWatch metrics and the deploy-time dashboard merge | `src/lambda/workflow_tracker`, `src/lambda/dashboard_merger`, `lib/idp_common_pkg/idp_common/metrics` | `CreateMonitoringEndpoint` (on by default) | created by default |
-| `codebuild` | Interface | Deploy-time container image builds; a stack update or rollback waits on them | `src/lambda/start_codebuild`, `nested/workflows/src/engine_build` | `CreateCodeBuildEndpoint` (off by default) | created by default |
-| `ecr.api` | Interface | Checking for built container images at deploy time; CodeBuild registry login | `src/lambda/start_codebuild` | `CreateEcrApiEndpoint` (off by default) | created by default |
-| `ecr.dkr` | Interface | Image pushes and pulls by CodeBuild running in the VPC | CodeBuild builds in the VPC; no function calls it through boto3. | `CreateEcrDkrEndpoint` (off by default) | created by default |
+| `ecr.api` | Interface | The image bootstrap writing the release's images into the stack's ECR repository through ECR's layer-upload API, on every create and update | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `lib/idp_sdk/idp_sdk/_core/oci_ecr.py` | `CreateEcrApiEndpoint` (on by default) | created by default |
+| `cloudformation` | Interface | The image bootstrap's preflight (stack status, importers of changing exports) and key check, custom-resource stack-status reads, stack lookups, data-mart rollup, feature registration | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `src/lambda/customer_managed_kms_key_grant_check`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (on by default) | created by default |
 | `glue` | Interface | Reporting catalog partitions and data-mart rollup | `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
 | `sns` | Interface | Alert notifications (workflow failures, queue alarms, circuit breaker) | `src/lambda/workflow_tracker`, `src/lambda/queue_sender`, `src/lambda/circuit_breaker_manager` | `CreateSnsEndpoint` (off by default) | `--with sns` |
 | `servicequotas` | Interface | The capacity view and its alerts | `src/lambda/calculate_capacity` | `CreateServiceQuotasEndpoint` (off by default) | `--with servicequotas` |
-| `cloudformation` | Interface | Pre-deployment key check, deploy-time image builds, stack lookups, data-mart rollup, feature registration | `src/lambda/customer_managed_kms_key_check`, `src/lambda/start_codebuild`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (off by default) | `--with cloudformation` |
 | `tagging` | Interface | Resource discovery by tag in the data-mart rollup | `src/lambda/data_mart_rollup` | `CreateTaggingEndpoint` (off by default) | `--with tagging` |
 | `bedrock-data-automation` | Interface | The deploy-time Bedrock Data Automation OCR project and Blueprint mode project management. Without it (and without egress) set EnableBDAOCRProject=false, or the deployment fails creating the OCR project. | `src/lambda/bda_ocr_project`, `lib/idp_common_pkg/idp_common/blueprints`, `lib/idp_common_pkg/idp_common/ocr` | `CreateBedrockDataAutomationEndpoint` (off by default) | `--with bedrock-data-automation` |
 | `bedrock-data-automation-runtime` | Interface | Blueprint mode on Bedrock Data Automation and the bda OCR backend | `lib/idp_common_pkg/idp_common/blueprints`, `lib/idp_common_pkg/idp_common/ocr`, `patterns/unified/src/bda_processresults_function` | `CreateBedrockDataAutomationRuntimeEndpoint` (off by default) | `--with bedrock-data-automation-runtime` |
@@ -156,12 +117,15 @@ Services with an endpoint that neither tool creates:
 | Endpoint | Used for | Called from | Why neither tool creates it |
 |---|---|---|---|
 | `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
+| `codebuild` | Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish | No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys. | No function this release deploys calls CodeBuild. |
+| `ecr.dkr` | Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC | — | Nothing in the VPC pulls or pushes images through the registry endpoint. |
 
 Services and hosts an in-VPC function cannot reach through an endpoint. A function that calls one of these needs a NAT or proxy route, or the feature in its row has to be turned off:
 
 | Service or host | Used for | Called from | Why there is no usable endpoint |
 |---|---|---|---|
-| `cognito-idp` | User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens) | `src/lambda/user_management`, `src/lambda/user_sync`, `src/lambda/external_idp_group_mapping`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `lib/idp_common_pkg/idp_common/notifications/recipients.py`, `lib/idp_common_pkg/idp_common/review_queues/annotators.py`, `lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py`, `src/lambda/workflow_tracker`, `nested/api-resolvers/src/lambda/bulk_review_worker`, `nested/api-resolvers/src/lambda/review_queues_resolver`, `nested/api-resolvers/src/lambda/test_set_resolver`, `nested/api-resolvers/src/lambda/bulk_review_resolver`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`, `template.yaml#WebUIClientOAuthUrlsFunction`. The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway. | The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured"). |
+| `cognito-idp` | User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens) | `src/lambda/user_management`, `src/lambda/user_sync`, `src/lambda/external_idp_group_mapping`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `lib/idp_common_pkg/idp_common/notifications/recipients.py`, `lib/idp_common_pkg/idp_common/review_queues/annotators.py`, `lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py`, `src/lambda/workflow_tracker`, `nested/api-resolvers/src/lambda/bulk_review_worker`, `nested/api-resolvers/src/lambda/review_queues_resolver`, `nested/api-resolvers/src/lambda/test_set_resolver`, `nested/api-resolvers/src/lambda/bulk_review_resolver`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`, `src/lambda/webui_client_oauth_urls`, `src/lambda/get_domain`. The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. src/lambda/webui_client_oauth_urls (WebUIClientOAuthUrlsFunction) runs at deploy time when the Web UI is hosted on API Gateway, and src/lambda/get_domain on every stack create and update, to adopt the user pool's existing domain prefix. | The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured"). |
+| `cloudfront` | Invalidating the Web UI's no-cache paths after each Web UI deployment (WebUIHosting=CloudFront) | `src/lambda/webui_deployer`. Best effort. Without a route the call fails once its retries time out, the deployer logs a warning and the deployment succeeds, and the distribution keeps serving the previous runtime-config.json and index.html until its cache expires. | CloudFront is a global service with no VPC endpoint. |
 | `marketplace-entitlement` | Feature entitlement checks and unsubscribe (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement`, `feature-platform/main-stack-extensions/lambdas/unsubscribe_feature` | AWS Marketplace Entitlement Service is not listed among the services that integrate with AWS PrivateLink. |
 | `marketplace-agreement` | Buyer-side agreement lookup for feature entitlement (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement` | The Agreement API is called in us-east-1 whatever the stack's Region, so an endpoint in the stack's own VPC does not serve it unless that VPC is in us-east-1 (`com.amazonaws.us-east-1.agreement-marketplace`). |
 | `huggingface.co` | Downloading the sample test-set datasets at deploy time | `src/lambda/docsplit_testset_deployer`, `src/lambda/extractbenchpro_dataset_deployer`, `src/lambda/fcc_dataset_deployer`, `src/lambda/ocr_benchmark_deployer`, `src/lambda/w2_dataset_deployer` | A public internet host, not an AWS service. Disable the test-set parameters, or give these functions egress. |
@@ -170,10 +134,8 @@ Services and hosts an in-VPC function cannot reach through an endpoint. A functi
 | `bedrock-mantle` | OpenAI models on Bedrock, called through the OpenAI Responses API with SigV4-signed HTTPS | `lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`. Plain HTTPS to `bedrock-mantle.<region>.api.aws`, so the boto3 scan cannot see it. Only configurations that select an OpenAI model call it. | Whether a PrivateLink endpoint serves `bedrock-mantle.<region>.api.aws` has not been verified for this inventory, so treat it as needing egress. |
 | `mcp.deepwiki.com` | The code intelligence agent's DeepWiki MCP tool | `lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | A public internet host, not an AWS service. |
 | `external-mcp-servers` | External MCP agents connecting to the MCP server URLs you configure | `lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted. |
-| `container-build-dependencies` | Deploy-time container image builds pulling base images (ghcr.io, public.ecr.aws) and Python packages (pypi.org) | `Dockerfile.optimized`, `nested/multi-doc-discovery/Dockerfile`, `patterns/unified/template.yaml#DockerBuildProject`, `nested/multi-doc-discovery/template.yaml#DockerBuildProject`. CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access. | Public registries and package indexes with no VPC endpoint. |
-| `ui-build-dependencies` | The deploy-time Web UI build installing Node.js (nodejs.org), npm packages (registry.npmjs.org) and the SheetJS package (cdn.sheetjs.com) | `src/ui/package-lock.json`, `template.yaml#UICodeBuildProject`. CodeBuild runs this build in the VPC. | Public download hosts and a package registry with no VPC endpoint. |
 
-With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions and CodeBuild projects are attached to the egress subnets and every other one stays on the Lambda subnets. The list is resolved from the table above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in the VPC, so a resource is marked *outside the VPC* only if a test that requires otherwise is failing.
+With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions are attached to the egress subnets and every other one stays on the Lambda subnets. The list is resolved from the table above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in the VPC, so a resource is marked *outside the VPC* only if a test that requires otherwise is failing.
 
 | Resource | Template | Needs | Placement with `EgressSubnetIds` set |
 |---|---|---|---|
@@ -190,7 +152,8 @@ With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these fun
 | `AgentProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
 | `WebUIClientOAuthUrlsFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `ExternalIdPGroupMappingFunction` | `template.yaml` | `cognito-idp` | egress subnets |
-| `UICodeBuildProject` | `template.yaml` | `ui-build-dependencies` | egress subnets |
+| `GetDomainLambda` | `template.yaml` | `cognito-idp` | egress subnets |
+| `WebUIDeployerFunction` | `template.yaml` | `cloudfront` | egress subnets |
 | `UserManagementFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `UserSyncFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `CheckFeatureEntitlementFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement`, `marketplace-agreement` | egress subnets |
@@ -200,13 +163,17 @@ With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these fun
 | `BulkReviewWorkerFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
 | `TestSetResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
 | `CreateOSSIndexLambdaFunction` | `nested/bedrockkb/template.yaml` | `opensearch-serverless-collection` | egress subnets |
-| `DockerBuildProject` | `nested/multi-doc-discovery/template.yaml` | `container-build-dependencies` | egress subnets |
-| `DockerBuildProject` | `patterns/unified/template.yaml` | `container-build-dependencies` | egress subnets |
 | `MLflowLoggerFunction` | `patterns/unified/template.yaml` | `mlflow-tracking-server` | egress subnets |
 
 These entries name only shared library code, so `EgressSubnetIds` attaches no function for them, and the functions that reach them through that code stay on `PrivateSubnetIds`. In a VPC whose main subnets have no egress, leave the feature off: `bedrock-mantle` (`lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`).
 
 <!-- vpc-endpoint-inventory:end -->
+
+Three of the endpoints on by default matter at deployment time as well as at run time:
+
+- **`ecr.api`**: the image bootstrap writes the release's images into the stack's ECR repository through ECR's layer-upload API. Without it, or a NAT route, a deployment in the VPC fails at `ImageBootstrap`. No `ecr.dkr` endpoint is needed: the Lambda service pulls each function's image from the repository outside your VPC.
+- **`cloudformation`**: the image bootstrap's preflight reads the stack's status and lists the stacks importing an export the release changes; without it a deployment in a VPC with no internet route fails at `ImageBootstrapPreflight`, naming this endpoint. Every other custom-resource handler also reads its stack's status, and some its resource list, to decide what a Delete may remove; one that cannot reach CloudFormation removes nothing, so without this endpoint a stack delete leaves behind what those handlers would have cleaned up (the test-set bucket's contents, issued MCP credentials, the analytics gateway and similar).
+- **`lambda`**: besides function-to-function calls, the image bootstrap invokes itself to continue a long copy, and during an upgrade the upgrade neutraliser lists, reconfigures and invokes the previous release's functions.
 
 ### Security Group Requirements
 
@@ -272,12 +239,10 @@ above:
   --subnet-ids subnet-aaa,subnet-bbb \
   --security-group-id sg-12345678 \
   --region us-gov-west-1 \
-  --with sns,servicequotas,cloudformation,execute-api
+  --with sns,servicequotas,execute-api
 ```
 
-The script skips endpoints that already exist and reports a summary of created/skipped/failed.
-`--with` takes any endpoint from the inventory's `create_vpc_endpoints.sh` column and
-can be repeated.
+The script skips endpoints that already exist and reports a summary of created/skipped/failed. It needs no IDP stack, so it can create the image bootstrap's endpoints (the S3 and DynamoDB gateway endpoints, `ecr.api`, `cloudformation`, `lambda` and `kms`; DynamoDB is read only on an upgrade of a stack created with `CustomerManagedKmsKeyArn` set) before the stack is created. It exits non-zero if any endpoint fails to create. It creates no `codebuild` or `ecr.dkr` endpoint, which no stack of this release uses. `--with` takes any endpoint from the inventory's `create_vpc_endpoints.sh` column and can be repeated; `--help` lists them.
 
 `create_vpc_endpoints.sh` attaches `--security-group-id` to the endpoints it creates
 and changes no security group. The CloudFormation alternative,
@@ -304,12 +269,15 @@ After deployment, verify VPC configuration:
 
 ### Common Issues
 
-#### ECR Image Pull Failures
-**Symptoms**: Lambda functions fail to start with image pull errors
-**Cause**: Missing ECR VPC endpoints
+#### Image Bootstrap Failures
+**Symptoms**: The deployment fails or times out at `ImageBootstrapPreflight` or `ImageBootstrap`, before any other function is created
+**Cause**: The image bootstrap runs in the VPC and cannot reach one of the services it calls: S3 (the published images), ECR API (the stack's repository), CloudFormation (the stack's status) or Lambda (continuing a long copy)
 **Solution**:
-- Create both ECR API and ECR DKR VPC endpoints
+- Create the S3 gateway endpoint and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints before the stack is created, or give the private subnets a NAT route (see [Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created))
 - Verify security group allows HTTPS traffic to VPC endpoints
+- Read the bootstrap's log group (`ImageBootstrapLogGroup` in the stack's resources) for the call that failed
+
+The Lambda service pulls each function's image from the stack's ECR repository itself, outside your VPC, so a function's image pull needs no VPC endpoint.
 
 ### Diagnostic Commands
 

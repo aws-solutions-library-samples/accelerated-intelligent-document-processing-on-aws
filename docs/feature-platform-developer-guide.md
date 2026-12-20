@@ -54,9 +54,11 @@ features:
 Four rules the host relies on:
 
 1. **`regions` is an explicit map, one entry per Region you publish to.** You
-   need per-Region copies because `sam package` bakes an absolute,
-   Region-specific `s3://bucket/key` `CodeUri` into the published template and a
-   Lambda's code bucket must be in the function's Region. The host looks the
+   need per-Region copies because the publish bakes Region-specific S3
+   locations into the published template: the artifacts bucket and image list the
+   stack's `ImageBootstrap` copies the extension's images from, and, for a function
+   packaged as a zip, the absolute `s3://bucket/key` `CodeUri` that `sam package`
+   writes, which must be in the function's Region. `idp-cli publish` writes the image locations for the bundled extensions it builds, and `idp-feature-cli publish` writes them for any other extension, after building its images (see [Extensions whose functions are container images](#extensions-whose-functions-are-container-images)). The host looks the
    caller's Region up and fails closed when it's missing — it **never derives a
    bucket name** from a basename plus the Region, because bucket names are global
    and guessable and a derived name could belong to somebody else.
@@ -68,9 +70,10 @@ Four rules the host relies on:
    version does **not** require re-releasing the accelerator. Your publisher
    already writes `latest.json` on every release.
 4. **Artifacts must be public-read.** AWS Seller Ops fetches the registered Quick
-   Launch template URL during listing review, and CloudFormation fetches the
-   template and the Lambda code zips from an arbitrary buyer account at deploy
-   time. There is no presign (it could only have covered the template, and its
+   Launch template URL during listing review, and an arbitrary buyer account
+   reads the rest at deploy time: CloudFormation fetches the template, the
+   stack's `ImageBootstrap` copies the image blobs and manifests from the
+   artifacts bucket, and Lambda fetches any code zips. There is no presign (it could only have covered the template, and its
    expiry broke long-running CFN Update sessions). Your commercial gate is the
    subscription plus a runtime entitlement check inside the extension.
 
@@ -81,7 +84,8 @@ its own declared Region**. Prefer `regions`.
 ## 1. Scaffold
 
 ```bash
-pip install -e lib/idp_feature_sdk
+# publish needs the SDK too, so install all three from the checkout
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature --feature-id my-feature --display-name "My Feature"
 ```
 
@@ -155,9 +159,56 @@ fresh token via `context.getAuthToken()`.
 
 **Registration** — `template.yaml` must include the `RegisterFeature` custom
 resource (provided by the scaffold's `ui-deployer/`) that invokes the host's
-`registerFeature` Lambda directly (`lambda:InvokeFunction` on the ARN the host
-exports as `<MainStackName>-RegisterFeatureFunctionArn`) on Create/Update and
-unregisters on Delete. Without it the feature never appears in the nav.
+`registerFeature` Lambda directly on Create/Update and unregisters on Delete.
+Without it the feature never appears in the nav.
+
+The deployer finds the host's three install-time functions when it runs, with
+`idp_common.cfn.host_functions`, and the template imports none of their ARNs.
+A host of this release names them `<MainStackName>-fp-register-feature`,
+`<MainStackName>-fp-register-feature-hooks` and
+`<MainStackName>-fp-apply-feature-config-preset`; on an older host, where those
+names do not exist, the deployer reads the ARN from the host's export
+(`<MainStackName>-RegisterFeatureFunctionArn` and its two siblings) with
+`cloudformation:ListExports`. Do not import those three exports, or
+`<MainStackName>-DmnEngineFunctionArn`: this release changes their values, and
+CloudFormation cannot change an export while any stack imports it, so an importing
+extension blocks the host's upgrade. The deployer's role needs
+`lambda:InvokeFunction` on the three fixed names, and on `function:<MainStackName>-*`
+only where the function's `aws:cloudformation:logical-id` tag is one of the three
+functions' (an older host's generated names), with a `Deny` on functions tagged
+`idp:api-resolver=true`, which take their caller from the event; and
+`cloudformation:ListExports`. The scaffold has all of them. The host exports these three
+ARNs still, built from the fixed names so that their values cannot change again,
+for extensions written before this release.
+
+Each removal call (`unregisterFeature`, `unregisterFeatureHooks`,
+`removeFeatureConfigPreset`) passes the extension's own version as `featureVersion`,
+and the host ignores one that names a version older than the one registered. That
+keeps an extension update from being undone by the previous version's uninstall.
+
+**Images** — every function in the template is a container image built when the
+extension is published, and the extension stack copies its own images into its own
+repository. The scaffold carries the four resources that do it: `ImageRepository`,
+`ImageBootstrapRole`, `ImageBootstrapFunction` (the one inline function, the main
+stack's image bootstrap, whose code the publisher writes into the template) and
+`ImageBootstrap`, which copies the images the template's own path selects from the
+release's `images.json`. Every function, and anything else that pulls an image,
+must have `DependsOn: ImageBootstrap`. The bootstrap's Lambda permission is scoped
+to the stack's own function by the `aws:cloudformation:stack-id` tag rather than by
+name, because CloudFormation shortens a long stack name in the names it generates.
+
+**Upgrade neutraliser** — the scaffold also carries `UpgradeNeutraliser`, written by
+`python3 scripts/feature_upgrade_neutraliser.py --write` between its BEGIN and END
+lines, and run last in every update. When an extension stack is updated from a release
+whose functions were zip files, CloudFormation renames `RegisterFeatureResource` to
+`RegisterFeatureResourceG2` and sends the old one a Delete that runs the previous
+release's uninstall. The neutraliser attaches a shim to that previous release's
+`UiDeployerFunction` (and to any other function that served a custom resource) so the
+Delete is answered without acting, and removes the shim again if the update rolls back.
+It finds the stack's functions by their `aws:cloudformation:stack-id` tag and may change
+only those whose logical id is one of its `Targets`. On a new stack it has nothing to do.
+After adding a custom resource, run the script and commit the result;
+`scripts/tests/test_feature_stack_host_contract.py` fails while the block is stale.
 
 **The UI deployer needs the host's KMS key.** The host encrypts its web UI
 bucket with its deployment key, so the role that copies your bundle into
@@ -1031,8 +1082,9 @@ baked `FEATURE_VERSION`, so no version-bearing value is stored as a stale-able C
 parameter.
 
 One entry per Region is required rather than one entry with a bucket basename,
-because `sam package` bakes an absolute, Region-specific `s3://` `CodeUri` into
-the published template. The host resolves the Region by **lookup only** and fails
+because the publish bakes Region-specific S3 locations into the published
+template (the artifacts bucket and image list the stack's images are copied from,
+and the `s3://` `CodeUri` of any function packaged as a zip). `idp-cli publish` writes the image locations for the bundled extensions it builds, and `idp-feature-cli publish` writes them for any other extension, after building its images (see [Extensions whose functions are container images](#extensions-whose-functions-are-container-images)). The host resolves the Region by **lookup only** and fails
 closed ("not available in `<region>`") when it's absent — it never derives a
 bucket name, since bucket names are global and a guessed name could belong to
 someone else.
@@ -1083,7 +1135,7 @@ and on its not-yet-installed page. It's driven by the manifest/catalog
 
 ```bash
 idp-feature-cli build ./my-feature                     # build + validate the UMD UI bundle
-idp-feature-cli publish ./my-feature \                 # sam package + upload + latest.json + Launch URL
+idp-feature-cli publish ./my-feature \                 # images + sam package + upload + latest.json + Launch URL
     --bucket-basename <bucket> --region us-east-1        # region appended automatically (matches `idp-cli publish`)
 ```
 
@@ -1096,6 +1148,78 @@ idp-feature-cli publish ./my-feature \                 # sam package + upload + 
   a matching entry under `regions:` in the catalog. `latestVersion` in the
   catalog is only a fallback — the `latest.json` your publisher writes is what
   customers actually see, so an extension release needs no host release.
+
+### Extensions whose functions are container images
+
+When the template names a container image (an `ImageUri` of the form
+`${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:<key>>`, which is how every
+function in the scaffold is written), `idp-feature-cli publish` builds and
+delivers the images the same way `idp-cli publish` does for the bundled
+extensions, with the same code:
+
+1. It reads the template's `Metadata.IdpImage` records with the checkout's image
+   inventory and builds one arm64 image per distinct image, into a local OCI
+   layout under `<project>/.aws-sam/images/oci`, with the accelerator's image
+   engine. An image is keyed in `images.json` by the template's directory
+   (`<directory>/<key>`), as a bundled extension's is.
+2. It writes the image bootstrap into the template: the inline code of
+   `ImageBootstrapFunction`, the bucket it copies from, and the content-addressed
+   key and SHA-256 of the image list. It replaces every `<IMAGE_DIGEST:<key>>`
+   with the image's manifest digest.
+3. It refuses to upload the template while it still holds any publish token, a
+   digest token that names no image it builds, or an image that no token names.
+   These checks run on every template, including one with no image, and they run
+   first on the source template, with placeholders for the digests, so a template
+   the publish could not complete is refused before the UI build, `sam package`
+   and the image build. They run again on the template that is uploaded.
+4. It uploads the layout to `<extension base>/<version>/images/` (every blob,
+   then `images/manifests/sha256-<hex>.json`, then `images.json`), and only then
+   the template.
+
+The extension stack's `ImageBootstrap` then copies its images from there into its
+own `ImageRepository`, exactly as for a bundled extension. Its role's read grant
+is written as `<bucket>/<extension base>/*/images/*`, so it covers this version's
+layout and every earlier version's, which an update reads to keep the previous
+images for a rollback. With `--public` the layout is made public-read along with
+the other artifacts, so a stack in another account can copy it.
+
+What this needs:
+
+- **The project inside a checkout of the accelerator.** The build reads the image
+  inventory (`scripts/image_inventory.py`), the pinned base images
+  (`images/base-images.lock.json`), the first-party packages a `requirements.txt`
+  names by a path relative to the function's directory (for example
+  `../../../lib/idp_common_pkg[cfn]`), the bootstrap's source and
+  the upgrade neutraliser's image source from the checkout, and
+  `Metadata.IdpImage.source` is a path from its root. `idp-feature-cli init` run
+  inside the checkout writes those paths, and the bootstrap's `Stacks` entry, for
+  the new project. A project outside a checkout is refused.
+- **The checkout's `idp_sdk`** (`make setup`, or
+  `pip install -e lib/idp_common_pkg -e lib/idp_sdk`, with both on one command
+  so that pip never resolves `idp_common` from an index; see
+  [Installing First-Party Packages Safely](dependency-confusion.md)).
+  `publish` refuses an `idp_sdk` installed from another tree, because the images
+  would then be built by one tree's engine and copied by another tree's
+  bootstrap; `IDP_ALLOW_FOREIGN_FIRST_PARTY=1` turns the refusal into a note.
+- **Docker with buildx**, as for `idp-cli publish` (`make setup-build-tools`).
+  A Python image is assembled without running arm64 code, so any x86_64 or arm64
+  host builds it.
+
+The image build takes `idp-cli publish`'s flags, and each defaults from the same
+environment variable when it is not given:
+
+| Flag | What it does |
+|---|---|
+| `--remote-arm64-builder auto\|always\|never` | Where a `dockerfile`-recipe image (one whose Dockerfile runs arm64 build steps) is built when this host cannot run them: in an AWS CodeBuild arm64 build in the publishing account, staged in the publish bucket (`auto`, the default, or `IDP_REMOTE_ARM64_BUILDER`), always there, or never. See [Images whose build runs arm64 code](deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder) |
+| `--python-index-url`, `--python-extra-index-url`, `--npm-registry`, `--node-mirror`, `--maven-mirror-url` | Package mirrors. `--npm-registry` also applies to the extension's own UI build |
+| `--lambda-python-base-image`, `--lambda-java-base-image`, `--maven-image`, `--lambda-adapter-image`, `--buildkit-image`, `--registry-mirror PREFIX=REPLACEMENT` | Image overrides and registry mirrors. See [Dependency mirroring](dependency-mirroring.md) |
+
+`IDP_SKIP_DOCKERFILE_IMAGES=1` is honoured as in `idp-cli publish`: the
+`dockerfile`-recipe images are not built. An extension that uses one cannot then
+be published at all, because its template would keep a digest token, so `publish`
+refuses it before building or uploading anything. `publish-pack` and
+`deploy --from-code` take the same flags; `deploy-pack --from-code` reads only the
+environment variables. All four need the checkout's `idp_sdk`.
 
 ### Iterate one extension against a running host (`deploy`)
 
@@ -1131,7 +1255,10 @@ the [feature SDK README](../lib/idp_feature_sdk/README.md).
 > `publish` and `deploy --from-code` run `sam build` + `sam package` to rewrite
 > the template's Lambda `CodeUri:` paths to `s3://...` (CloudFormation runs the
 > SAM transform server-side when deploying via TemplateURL and rejects local
-> paths). The `--template-url` path needs neither SAM nor Docker.
+> paths). For a template whose functions are container images it also needs
+> Docker with buildx, because it builds them
+> ([Extensions whose functions are container images](#extensions-whose-functions-are-container-images)).
+> The `--template-url` path needs neither SAM nor Docker.
 
 Because CloudFormation runs that transform through a change set, the identity that
 deploys needs `cloudformation:CreateChangeSet` on the transform's own ARN,
@@ -1254,6 +1381,6 @@ the API can never answer this".
 - [`feature-platform/feature-template/`](../feature-platform/feature-template/) — the scaffold you start from
 - [`feature-platform/sample-feature/`](../feature-platform/sample-feature/) — minimal reference OSS feature (`docs-by-status`): UI + API + registration only
 - [`feature-platform/sample-health-insurance-review/`](../feature-platform/sample-health-insurance-review/) — advanced reference OSS feature (`sample-health-insurance-review`): adds a config preset, a `postRuleValidation` pipeline hook, and host-GraphQL calls from the UI ([docs](extensions/sample-health-insurance-review.md))
-- [`feature-platform/confbench-testset/`](../feature-platform/confbench-testset/) — reference for a **long-running background job** owned by an extension (`confbench-testset`): a Step Functions `Map` ingest that streams a 32.71 GB dataset into the host's Test Set bucket, a shared-catalog Lambda layer (with the SAM `BuildMethod` gotcha documented), and an Admin-gated feature API. Useful pattern when work is too big or too slow to sit inside a CloudFormation custom resource ([docs](extensions/confbench-testset.md))
-- [`feature-platform/decision-model-decider/`](../feature-platform/decision-model-decider/) — reference for an extension that **builds a Lambda container image in the installing account with CodeBuild** (`decision-model-decider`): an ECR repository, a CodeBuild project fetching pinned upstream commits, and an image-build custom resource that starts a build only when ECR lacks the tag; it also ships a config preset (`config-preset/`), installed inactive with the deployed function's alias ARN filled in ([docs](extensions/decision-model-decider.md))
+- [`feature-platform/confbench-testset/`](../feature-platform/confbench-testset/) — reference for a **long-running background job** owned by an extension (`confbench-testset`): a Step Functions `Map` ingest that streams a 32.71 GB dataset into the host's Test Set bucket, a variant catalog shared by two function images (one source, one copy a test holds identical), and an Admin-gated feature API. Useful pattern when work is too big or too slow to sit inside a CloudFormation custom resource ([docs](extensions/confbench-testset.md))
+- [`feature-platform/decision-model-decider/`](../feature-platform/decision-model-decider/) — reference for an extension whose **Lambda container image is built at publish time from an upstream Dockerfile** (`decision-model-decider`): `image/image.json` pins the upstream source and model commits for the image build's `dockerfile` recipe, and the function pulls the image by digest from the extension's ECR repository; it also ships a config preset (`config-preset/`), installed inactive with the deployed function's alias ARN filled in ([docs](extensions/decision-model-decider.md))
 - Manifest schema: `lib/idp_feature_sdk/idp_feature_sdk/schemas/feature-manifest.schema.json` (or `idp-feature-cli show-schema`)

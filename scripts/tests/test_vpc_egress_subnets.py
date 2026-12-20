@@ -406,3 +406,69 @@ def test_the_evaluators_see_both_branches_and_the_false_branch() -> None:
     }
     assert _resolve_option_off(wrapped) == {"P": {"Ref": "PrivateSubnetIds"}}
     assert _mentions_option({"P": EGRESS_REF})
+
+
+# --------------------------------------------------------------------------- #
+# How a resource's code is named, for the shapes the deployed templates no longer
+# use but a template may still carry (a zip function, an image named by tag).
+# --------------------------------------------------------------------------- #
+
+
+def test_a_zip_functions_code_uri_is_a_code_unit():
+    units = vpc_egress._code_units(
+        "nested/example/template.yaml", "Fn", {"CodeUri": "src/handler/"}
+    )
+    assert units == ["nested/example/template.yaml#Fn", "nested/example/src/handler"]
+
+
+def test_an_image_function_is_named_by_its_idp_image_source():
+    units = vpc_egress._code_units(
+        "template.yaml",
+        "Fn",
+        {"PackageType": "Image"},
+        {"IdpImage": {"source": "src/lambda/get_domain/", "recipe": "python"}},
+    )
+    assert units == ["template.yaml#Fn", "src/lambda/get_domain"]
+
+
+def test_an_image_tag_names_the_source_directory_it_is_built_from():
+    image = {"Fn::Sub": "${ECRRepository.RepositoryUri}:classification-function-${V}"}
+    units = vpc_egress._code_units(
+        "patterns/unified/template.yaml", "Fn", {"ImageUri": image}
+    )
+    assert "patterns/unified/src/classification_function" in units
+
+
+def test_an_image_tag_with_no_source_directory_adds_no_unit():
+    image = "${ECRRepository.RepositoryUri}:no-such-image-${V}"
+    units = vpc_egress._code_units(
+        "patterns/unified/template.yaml", "Fn", {"ImageUri": image}
+    )
+    assert units == ["patterns/unified/template.yaml#Fn"]
+
+
+def test_a_short_form_tag_on_a_mapping_is_read_as_its_function():
+    doc = vpc_egress.yaml.load(
+        "x: !Transform {Name: AWS::Include}", Loader=vpc_egress._CfnLoader
+    )
+    assert doc == {"x": {"Fn::Transform": {"Name": "AWS::Include"}}}
+
+
+class _Entry:
+    def __init__(self, used_by):
+        self.name = "example"
+        self.used_by = tuple(used_by)
+        self.needs_egress = "a public endpoint"
+
+
+def test_check_names_an_item_that_resolves_to_no_resource():
+    problems = vpc_egress.check(
+        [_Entry(["template.yaml#NoSuchResource", "src/lambda/no_such_function"])],
+        all_resources=[],
+    )
+    assert problems == [
+        "example: template.yaml#NoSuchResource is not a resource of a deployed "
+        "template",
+        "example: src/lambda/no_such_function is a function directory no deployed "
+        "template deploys; remove it from used_by, or deploy it",
+    ]

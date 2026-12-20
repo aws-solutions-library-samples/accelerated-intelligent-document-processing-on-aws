@@ -48,6 +48,7 @@ Two known seams, both shared with the sibling gate in
 from __future__ import annotations
 
 import ast
+import copy
 import fnmatch
 import itertools
 import os
@@ -541,6 +542,26 @@ def _logs_calls_in_gateway_manager() -> tuple[set[str], list[str]]:
     return calls, problems
 
 
+def _gateway_manager_reads_stack_status() -> bool:
+    """Whether the handler hands a destroy callback to custom_resource.run."""
+    tree = ast.parse(
+        (REPO_ROOT / "src/lambda/agentcore_gateway_manager/index.py").read_text()
+    )
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "run"
+        ):
+            for keyword in node.keywords:
+                if keyword.arg == "destroy" and not (
+                    isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
+                ):
+                    return True
+    return False
+
+
 # Retained without having been shown necessary: no call on the handler's code
 # path needs iam:GetRole, and nothing passes a KMS key. Pinned so they cannot
 # grow, not because they were derived.
@@ -584,20 +605,23 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     # SAM adds its own grants to a generated role for DeadLetterQueue, Tracing,
     # VpcConfig, Events and others, so only the properties the function has
     # today are accepted; a new one has to be judged here before it ships.
+    # The packaging keys (an image's PackageType, ImageUri, Architectures and
+    # ImageConfig) add no grant to the generated role.
     # VpcConfig (issue 2572, every function in the VPC with DeployInVPC=true): SAM
     # adds AWSLambdaVPCAccessExecutionRole, whose grants beyond the logs actions of
     # the AWSLambdaBasicExecutionRole SAM always adds are the EC2 network-interface
     # actions Lambda needs to attach the function. It grants no AgentCore or logs
     # delivery action, so the comparison below is unaffected.
     assert set(properties) <= {
-        "CodeUri",
+        "Architectures",
         "Environment",
-        "Handler",
+        "ImageConfig",
+        "ImageUri",
         "LoggingConfig",
         "MemorySize",
+        "PackageType",
         "PermissionsBoundary",
         "Policies",
-        "Runtime",
         "Timeout",
         "VpcConfig",
     }, sorted(properties)
@@ -613,13 +637,33 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
 
     # Anything else naming the function or its role (an attached policy, a
     # SAM Connector) can grant what the function's own properties do not show.
-    # The custom resource it serves is the one expected reference.
+    # The custom resource it serves is the one expected reference. The upgrade
+    # neutraliser names it in three generated lists, as a previous release's
+    # function to shim (its Targets, and its role's logical-id tag condition) and
+    # as a resource to wait for (OrderAfter); those three are read without the
+    # name, and everything else in both resources is still searched.
+    def _without_neutraliser_lists(name: str, body: Any) -> Any:
+        body = copy.deepcopy(body)
+        if name == "UpgradeNeutraliser":
+            body.get("Properties", {}).pop("Targets", None)
+            body.get("Properties", {}).pop("OrderAfter", None)
+        if name == "UpgradeNeutraliserFunction":
+            for policy in body.get("Properties", {}).get("Policies") or []:
+                for statement in policy.get("Statement") or []:
+                    equals = (statement.get("Condition") or {}).get("StringEquals")
+                    if isinstance(equals, dict):
+                        equals.pop(
+                            "aws:ResourceTag/aws:cloudformation:logical-id", None
+                        )
+        return body
+
     attached = sorted(
         name
         for name, body in resources.items()
-        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGateway")
+        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGatewayG2")
         and isinstance(body, dict)
-        and "AgentCoreGatewayManagerFunction" in repr(body)
+        and "AgentCoreGatewayManagerFunction"
+        in repr(_without_neutraliser_lists(name, body))
     )
     assert not attached, f"resources that reference the manager or its role: {attached}"
 
@@ -647,7 +691,24 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
                 f"path; got {statement.get('Resource')!r}"
             )
 
+        if {"cloudformation:DescribeStacks", "cloudformation:ListStackResources"} & set(
+            _actions(statement)
+        ):
+            assert statement.get("Resource") in (
+                {"Ref": "AWS::StackId"},
+                {"Fn::Ref": "AWS::StackId"},
+                {"!Ref": "AWS::StackId"},
+            ), f"the stack-status read must stay on the stack itself: {statement}"
+
+    # The custom-resource contract (idp_common.cfn.custom_resource) reads the stack's
+    # status before a Delete that has a destroy or remove_created callback to run.
     expected = {"bedrock-agentcore:*"} | logs_calls | _GATEWAY_MANAGER_RETAINED
+    # Every handler reads its status (a failed Create or Update during a rollback is
+    # answered by it); a destroy callback under the default, rename-aware cleanup also
+    # reads the stack's resource list.
+    expected.add("cloudformation:DescribeStacks")
+    if _gateway_manager_reads_stack_status():
+        expected.add("cloudformation:ListStackResources")
     assert granted == expected, (
         "AgentCoreGatewayManagerFunction's grants no longer match what "
         "src/lambda/agentcore_gateway_manager/index.py calls. Extra: "

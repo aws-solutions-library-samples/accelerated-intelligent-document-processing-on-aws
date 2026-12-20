@@ -162,14 +162,15 @@ The rules the loader enforces:
 - The path is relative to this directory, must stay inside `prompts/` (after
   symlinks are followed) and must end in `.txt`. Those are the files the package
   ships: `pyproject.toml` `package-data` and `MANIFEST.in` both include
-  `prompts/**/*.txt`, and the Lambda layer is built from that wheel.
+  `prompts/**/*.txt`, and every Lambda image that uses `idp_common` installs it
+  from the wheel the publish builds from the checkout.
 - A `{_file: ...}` mapping must hold no other key.
 
 The files are `.txt` rather than `.md` on purpose. GitHub renders a `.md` file as
 Markdown, which drops the prompts' `<tags>` and turns `<<CACHEPOINT>>` into `<>`,
 so a help-text link to the default prompt would show a different prompt from the
-one that is sent. The publisher's layer-rebuild checksum also skips `.md` files, so
-a `.md` prompt edit would not rebuild the layer.
+one that is sent. The package data also names only `prompts/**/*.txt` under
+`prompts/`, so a `.md` prompt would not be in the wheel the images install.
 
 When you change a default prompt on purpose, update its SHA-256 in
 `tests/unit/config/test_default_prompt_files.py`, which pins every prompt's text.

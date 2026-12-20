@@ -640,17 +640,21 @@ class TestTheDeployedCodeIsThisFile:
 
     The trigger used to carry an InlineCode copy of this handler, and the tests here
     ran against both. With one copy, what has to hold instead is that the template
-    points at it: an InlineCode reintroduced beside a CodeUri would deploy code no
+    points at it: an InlineCode or CodeUri reintroduced beside the image would deploy code no
     test in this file runs.
     """
 
     def test_the_trigger_deploys_this_directory(self):
-        props = load_template()["Resources"][TRIGGER_RESOURCE]["Properties"]
-        assert "InlineCode" not in props
-        assert os.path.normpath(props["CodeUri"]) == os.path.join(
-            "src", "lambda", "external_idp_group_mapping"
+        """An image built from this directory, with the default handler."""
+        resource = load_template()["Resources"][TRIGGER_RESOURCE]
+        props = resource["Properties"]
+        assert "InlineCode" not in props and "CodeUri" not in props
+        assert props["PackageType"] == "Image"
+        assert os.path.normpath(resource["Metadata"]["IdpImage"]["source"]) == (
+            os.path.join("src", "lambda", "external_idp_group_mapping")
         )
-        assert props["Handler"] == "index.handler"
+        # No ImageConfig.Command: the python recipe's CMD is index.handler.
+        assert "ImageConfig" not in props
 
 
 # ============================================================

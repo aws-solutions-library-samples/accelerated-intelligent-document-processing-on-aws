@@ -112,6 +112,17 @@ both in the validation record.
    the `[Unreleased]` CHANGELOG section). A defect serious enough to warrant a patch
    release makes the expensive half of tier F throwaway work — better to know before
    spending two days than after. See the warning under **Outputs**.
+8. **Check the publish toolchain.** The build tier and the two transform tiers
+   publish from source, and the publish builds every container image and the web UI
+   on this host (the transform tiers always leave out the two images below). `make check-build-tools` must report Docker with a reachable daemon
+   and buildx, the `idp-publish` builder, Node.js 26 or later and npm (`make
+   setup-build-tools` installs buildx and creates the builder). On an x86_64 host the
+   Strands Decider and Test Set Generator images are built by the remote arm64
+   builder, an AWS CodeBuild build in the publishing account, unless
+   `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves them and their two extensions out; see
+   [docs/deployment.md](../../../docs/deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+   for the permissions and network access it needs. The deployed stacks build
+   nothing.
 
 ## The tiers
 
@@ -246,12 +257,18 @@ to the published VERSION template with `UsePreviousValue=true` on every paramete
 process the same document → diff the outputs. Record: parameter-set diff (added /
 removed / newly required), `UPDATE_COMPLETE` with no rollback, `Description` now
 `(v<VERSION>)`, and the per-section field / null / **value-difference** counts (the
-v0.6.6 record's table). Tail the `UpdateDefaultConfig` Lambda during the update; it
+v0.6.6 record's table). Tail the `UpdateDefaultConfigG2` (before 0.7.0, `UpdateDefaultConfig`) Lambda during the update; it
 is where upgrades deadlock. **Pull the S3 outputs before teardown** — an
 `UPDATE_COMPLETE` that silently broke extraction is still a regression, and you
 cannot prove otherwise once the bucket is gone.
 
-Skill: `test-upgrade.md` (including rollback-deadlock recovery).
+Skill: `test-upgrade.md` (including rollback-deadlock recovery). For an upgrade from a
+release whose functions were zip files, also run `idp-cli upgrade check` before the
+update and after it, record that `UpgradeNeutraliser` shimmed the previous release's
+functions and that none carries the shim afterwards, and compare the stack's state
+before and after (section 6b of that skill). When the PREV stack has extensions
+installed, update them to VERSION before the main stack; the main stack's update is
+refused at `ImageBootstrapPreflight` otherwise.
 
 Tiers K and J below ask this question of a Terraform customer, and unlike this tier
 both are scripted end to end: K is the same upgrade (an existing deployment of the

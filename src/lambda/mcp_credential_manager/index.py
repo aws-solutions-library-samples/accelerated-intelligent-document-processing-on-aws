@@ -14,10 +14,17 @@ grant a credential only profiles inside their own scope, and cannot create an
 unscoped one, so the page is never a way to widen one's own reach. A scoped Admin
 lists only the credentials inside their scope.
 
-The function is also the service token of ``McpCredentialsCleanup``, whose Delete
-revokes every credential: on a stack delete, a downgrade to a release without the
-registry, or MCP being switched off. Those credentials were made at run time, so
-nothing else removes them.
+The function is also the service token of ``McpCredentialsCleanupG2``. Those
+credentials were made at run time, so nothing else removes them; under the
+custom-resource contract (``idp_common.cfn.custom_resource``) its ``destroy`` revokes
+every one, and runs only on a stack delete, a failed first create or a Terraform
+destroy. ``remove_created`` is ``None`` (its Create makes nothing) and
+``update_cleanup`` is DESTROY_UNLESS_RENAMED: the credentials an Admin issued are not
+recoverable once revoked (their secrets are deleted), so a Delete sent when an update
+renames this resource must not revoke them (the old code revoked them there), while an
+update that removes it (switching MCP off) still revokes them, as before. A rename is
+told apart by another resource of the same type in the stack (``ListStackResources``);
+when the list cannot be read, nothing is revoked.
 
 A gateway update can take minutes and an API request must answer in well under
 thirty seconds, so the API path does not wait for one. ``revokeMcpCredential``
@@ -36,10 +43,10 @@ import time
 from typing import Any, Dict, List, Optional
 
 import boto3
-import cfnresponse
 from botocore.config import Config
 
 from idp_common import mcp_credentials as mc
+from idp_common.cfn import custom_resource
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
     ScopeLookupError,
@@ -310,36 +317,30 @@ def _inside(own: List[str], row: Dict[str, Any]) -> bool:
 CLEANUP_PHYSICAL_ID = "mcp-credentials-cleanup"
 
 
-def _is_custom_resource(event: Any) -> bool:
-    """A CloudFormation request. The REST dispatcher builds every API event from
-    fixed keys, so an API caller cannot produce these."""
-    return (
-        isinstance(event, dict)
-        and bool(event.get("RequestType"))
-        and bool(event.get("ResponseURL"))
-        and bool(event.get("StackId"))
-    )
+def _cleanup_create(request: custom_resource.Request) -> custom_resource.Created:
+    """``McpCredentialsCleanupG2`` Create and Update: nothing to do."""
+    return custom_resource.Created(physical_id=CLEANUP_PHYSICAL_ID)
 
 
-def _custom_resource(event: Dict[str, Any], context: Any) -> None:
-    """``McpCredentialsCleanup``. Create and Update do nothing; Delete revokes every
-    credential and always reports success, so a stack delete or downgrade is never
-    held up by cleanup that can be finished by hand."""
-    if event["RequestType"] == "Delete":
-        try:
-            result = mc.revoke_all(
-                services(),
-                actor="cloudformation",
-                seconds_left=(
-                    (lambda: context.get_remaining_time_in_millis() / 1000)
-                    if context is not None
-                    else None
-                ),
-            )
-            logger.info(f"MCP credentials revoked on registry removal: {result}")
-        except Exception as exc:  # noqa: BLE001 - a Delete must not fail
-            logger.warning(f"MCP credential cleanup incomplete: {exc}")
-    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, CLEANUP_PHYSICAL_ID)
+def _revoke_every_credential(request: custom_resource.Request) -> str:
+    """Revoke every credential; never fail, so a stack delete is never held up by
+    cleanup that can be finished by hand."""
+    context = request.context
+    try:
+        result = mc.revoke_all(
+            services(),
+            actor="cloudformation",
+            seconds_left=(
+                (lambda: context.get_remaining_time_in_millis() / 1000)
+                if context is not None
+                else None
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 - a stack delete must not fail
+        logger.warning(f"MCP credential cleanup incomplete: {exc}")
+        return f"MCP credential cleanup incomplete: {exc}"
+    logger.info(f"MCP credentials revoked on registry removal: {result}")
+    return "every MCP credential revoked"
 
 
 def _int(value: Any, name: str) -> Optional[int]:
@@ -470,8 +471,17 @@ def _dispatch(
 
 def handler(event: Dict[str, Any], context: Any):
     started = time.monotonic()
-    if _is_custom_resource(event):
-        return _custom_resource(event, context)
+    # A CloudFormation request. The REST dispatcher builds every API event from
+    # fixed keys, so an API caller cannot produce these.
+    if custom_resource.is_custom_resource_event(event):
+        return custom_resource.run(
+            event,
+            context,
+            create=_cleanup_create,
+            destroy=_revoke_every_credential,
+            remove_created=None,
+            update_cleanup=custom_resource.DeleteAction.DESTROY_UNLESS_RENAMED,
+        )
     if _is_internal_task(event):
         return _run_task(event, context)
     if isinstance(event, dict) and event.get("source") == "aws.events":

@@ -12,8 +12,9 @@ things:
    named, because that list is what decides which functions get an egress path.
 2. **The endpoint tools.** ``scripts/vpc-endpoints.yaml`` and
    ``scripts/create_vpc_endpoints.sh`` must offer exactly the inventory's endpoints,
-   with the inventory's defaults, and their defaults must still be the endpoints they
-   created before the inventory existed. The two deploy helpers are held to it by
+   with the inventory's defaults, and their defaults must be the sets this module
+   names (``TEMPLATE_DEFAULT_ENDPOINTS``, ``CREATE_SCRIPT_DEFAULT_ENDPOINTS``), so a
+   default can change only on purpose. The two deploy helpers are held to it by
    ``test_vpc_endpoint_parameter_coverage.py``.
 3. **The docs.** The generated tables in both VPC pages must match.
 
@@ -21,7 +22,8 @@ The scan, and what it does not see
 ----------------------------------
 
 Scope is the deployed function code: ``src/lambda``, ``nested/*/src``,
-``patterns/*/src``, ``lib/idp_common_pkg/idp_common`` and
+``patterns/*/src``, ``lib/idp_common_pkg/idp_common``, the image bootstrap's two modules in
+``lib/idp_sdk/idp_sdk/_core`` and
 ``feature-platform/main-stack-extensions``, tracked ``.py`` files, plus the Python
 functions written inline in any template ``scripts/discover_templates.sh cfn`` finds
 (``InlineCode`` or ``Code.ZipFile``, named ``<template>#<LogicalId>``), with test code
@@ -94,25 +96,35 @@ SCAN_PATHSPECS = (
     "patterns/*/src/*.py",
     "lib/idp_common_pkg/idp_common/*.py",
     "feature-platform/main-stack-extensions/*.py",
+    # The image bootstrap, which every image-owning stack deploys as
+    # ImageBootstrapFunction from these two modules.
+    "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py",
+    "lib/idp_sdk/idp_sdk/_core/oci_ecr.py",
 )
+
+#: The ``ZipFile`` of every ImageBootstrapFunction, which the publish replaces with the
+#: bootstrap's code.
+IMAGE_BOOTSTRAP_CODE_TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
 
 _FACTORIES = {"client", "resource", "create_client"}
 _DYNAMIC_RECEIVER = re.compile(r"boto3|botocore|session", re.IGNORECASE)
 
-#: What each tool created with default settings before the inventory existed.
-#: Acceptance criterion: default runs create the same endpoints as before.
-TEMPLATE_DEFAULT_ENDPOINTS_BEFORE_INVENTORY = frozenset(
+#: What each tool creates with default settings: the endpoints it created before
+#: the inventory existed, with ecr.api and cloudformation added for the image
+#: bootstrap and codebuild and ecr.dkr removed, since no deployed stack builds an
+#: image. A change to either default set has to be made here on purpose.
+TEMPLATE_DEFAULT_ENDPOINTS = frozenset(
     {
         "execute-api", "sqs", "states", "kms", "logs", "bedrock-runtime", "ssm",
         "ssmmessages", "ec2messages", "secretsmanager", "lambda", "events", "athena",
-        "textract", "sts", "monitoring",
+        "textract", "sts", "monitoring", "ecr.api", "cloudformation",
     }
 )  # fmt: skip
-CREATE_SCRIPT_DEFAULT_ENDPOINTS_BEFORE_INVENTORY = (
+CREATE_SCRIPT_DEFAULT_ENDPOINTS = (
     # Gateway, then Interface, in the order the script creates them.
     "s3", "dynamodb",
     "sqs", "states", "lambda", "logs", "monitoring", "kms", "ssm", "sts",
-    "bedrock-runtime", "textract", "events", "codebuild", "ecr.api", "ecr.dkr", "glue",
+    "bedrock-runtime", "textract", "events", "ecr.api", "cloudformation", "glue",
 )  # fmt: skip
 
 
@@ -305,6 +317,10 @@ def scan() -> tuple[list[str], list[Call], list[Dynamic]]:
         calls += c
         dynamic += d
     for unit, code in _inline_functions().items():
+        if code == IMAGE_BOOTSTRAP_CODE_TOKEN:
+            # The publish replaces it with the bootstrap's modules, which
+            # SCAN_PATHSPECS reads.
+            continue
         c, d = scan_source(code, unit, known)
         calls += c
         dynamic += d
@@ -349,10 +365,13 @@ def test_the_scan_reads_every_root(scan) -> None:
             f"the scan found no client call under {spec!r}; the pathspec or the scanner "
             "is broken, and every assertion below would pass vacuously for that tree"
         )
-    assert any("#" in c.path for c in calls), (
-        "the scan found no client call in inline template code; the template walk is "
-        "broken"
+    inline = _inline_functions()
+    assert IMAGE_BOOTSTRAP_CODE_TOKEN in inline.values(), (
+        "the template walk found no ImageBootstrapFunction; it is broken, and inline "
+        "code would go unread"
     )
+    # No deployed template writes another function inline any more, so no inline
+    # client call is required; the bootstrap found above is what shows the walk works.
     assert any(c.path.endswith("check_feature_entitlement/index.py") for c in calls if c.service == "marketplace-entitlement"), (
         "the same-file wrapper route found nothing; _marketplace_client('marketplace-"
         "entitlement', ...) is the call it exists to see"
@@ -681,11 +700,12 @@ def test_template_defaults_are_the_endpoints_it_created_before(entries) -> None:
         for e in entries
         if e.template is not None and e.template.default and e.endpoint
     }
-    assert on == TEMPLATE_DEFAULT_ENDPOINTS_BEFORE_INVENTORY, (
+    assert on == TEMPLATE_DEFAULT_ENDPOINTS, (
         "a default deployment of scripts/vpc-endpoints.yaml would no longer create the "
-        "endpoints it always has; a new endpoint must default to false.\n"
-        f"  now on by default: {sorted(on - TEMPLATE_DEFAULT_ENDPOINTS_BEFORE_INVENTORY)}\n"
-        f"  no longer on:      {sorted(TEMPLATE_DEFAULT_ENDPOINTS_BEFORE_INVENTORY - on)}"
+        "endpoints TEMPLATE_DEFAULT_ENDPOINTS names; a new endpoint must default to "
+        "false unless that set is changed on purpose.\n"
+        f"  now on by default: {sorted(on - TEMPLATE_DEFAULT_ENDPOINTS)}\n"
+        f"  no longer on:      {sorted(TEMPLATE_DEFAULT_ENDPOINTS - on)}"
     )
 
 
@@ -776,14 +796,14 @@ def _created(result: subprocess.CompletedProcess[str]) -> list[str]:
 def test_create_script_default_run_creates_what_it_always_has(tmp_path: Path) -> None:
     result = _run_create_script(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _created(result) == list(CREATE_SCRIPT_DEFAULT_ENDPOINTS_BEFORE_INVENTORY)
+    assert _created(result) == list(CREATE_SCRIPT_DEFAULT_ENDPOINTS)
 
 
 def test_create_script_with_adds_only_what_it_names(tmp_path: Path) -> None:
     result = _run_create_script(tmp_path, "--with", "sns,glue", "--with", "execute-api")
     assert result.returncode == 0, result.stdout + result.stderr
     assert _created(result) == [
-        *CREATE_SCRIPT_DEFAULT_ENDPOINTS_BEFORE_INVENTORY,
+        *CREATE_SCRIPT_DEFAULT_ENDPOINTS,
         "sns",
         "execute-api",
     ]
@@ -860,7 +880,8 @@ _ALL_DEFAULTS = " ".join(
     service
     for service in (
         "execute-api sqs states kms logs monitoring bedrock-runtime ssm ssmmessages "
-        "ec2messages secretsmanager lambda events athena textract sts"
+        "ec2messages secretsmanager lambda cloudformation ecr.api events athena "
+        "textract sts"
     ).split()
 )
 

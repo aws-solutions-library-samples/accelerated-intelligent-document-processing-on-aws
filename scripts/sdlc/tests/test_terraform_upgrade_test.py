@@ -140,6 +140,52 @@ def test_plan_summary_reads_the_last_plan_line():
     assert tut.plan_summary(text) == {"add": 9, "change": 131, "destroy": 9}
 
 
+def test_plan_summary_reads_a_plan_that_imports_and_forgets():
+    # The upgrade from 0.6.18 imports the awscc adoptions and forgets the renamed
+    # custom resources, so its plan line leads with imports and ends with forgets
+    # (OpenTofu 1.13.9's wording; Terraform 1.7.5 prints the same leading clause).
+    text = (
+        "\x1b[1mPlan:\x1b[0m 110 to import, 351 to add, 200 to change, "
+        "317 to destroy, 31 to forget.\n"
+    )
+    assert tut.plan_summary(text) == {
+        "import": 110,
+        "add": 351,
+        "change": 200,
+        "destroy": 317,
+        "forget": 31,
+    }
+    assert tut.plan_summary(
+        "Plan: 2 to import, 0 to add, 1 to change, 0 to destroy."
+    ) == {
+        "import": 2,
+        "add": 0,
+        "change": 1,
+        "destroy": 0,
+    }
+
+
+def test_the_summary_names_imports_and_forgets():
+    text = tut.summarise(
+        {
+            "status": "PASSED",
+            "stackName": "tfup1",
+            "region": "us-west-2",
+            "upgradePlan": {
+                "import": 110,
+                "add": 351,
+                "change": 200,
+                "destroy": 317,
+                "forget": 31,
+            },
+        }
+    )
+    assert (
+        "Upgrade plan: 110 to import, 351 to add, 200 to change, 317 to destroy, "
+        "31 to forget"
+    ) in text
+
+
 def test_plan_summary_is_none_when_the_log_holds_no_plan():
     assert tut.plan_summary("Apply complete!") is None
 
@@ -658,6 +704,7 @@ def _preflight_clients(account="123456789012", roles=None, buckets=()):
         # never built: every service the preflight touches is a fake.
         "kms": _Client(),
         "bedrock-data-automation": _Client(),
+        "ec2": _Client({"describe_network_interfaces": {"NetworkInterfaces": []}}),
     }
 
 
@@ -1475,25 +1522,160 @@ def test_verify_and_the_snapshot_use_the_record_ids():
     )
 
 
-# -- the web UI build re-encrypting earlier assets, and RequireLambdaHook -------
+def test_a_bridge_bucket_the_release_removes_is_retired_and_no_other():
+    """The image release leaves the multi-document stack without a custom resource,
+    so its module has no bridge and the bridge's bucket goes with it. That bucket is
+    retired from the comparison; a data bucket or a bridge bucket still present is
+    not, and a missing data bucket stays a finding."""
+    roles = {
+        "idp-multidoc-cfnbridge": "cfn_bridge",
+        "idp-root-cfnbridge": "cfn_bridge",
+        "idp-input": "input_bucket",
+    }
+    modules = {
+        "idp-multidoc-cfnbridge": "module.idp.module.multidocdiscoverystack",
+        "idp-root-cfnbridge": "module.idp",
+        "idp-input": "module.idp",
+    }
+    after = _bucket_state(("cfn_bridge", "idp-root-cfnbridge"))
+    retired = tut.retired_bridge_buckets(list(roles), roles, modules, after)
+    assert retired == ["idp-multidoc-cfnbridge"]
+    # The root module's bridge bucket is never retired, nor one no record places.
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, _bucket_state()) == [
+        "idp-multidoc-cfnbridge"
+    ]
+    assert tut.retired_bridge_buckets(list(roles), roles, {}, after) == []
+
+
+@pytest.mark.parametrize(
+    "key,covered",
+    [
+        ("browserconfig.xml", True),
+        ("index.html", True),
+        ("features/pii-anonymizer/remoteEntry.js", False),
+        ("assets/index-abc123.js", False),
+    ],
+)
+def test_the_web_ui_deployer_may_rewrite_only_top_level_bundle_files(key, covered):
+    rule = tut.upgrade_rewrite("web_ui_bucket", key, "changed", [])
+    assert (rule is not None) == covered, rule
+
+
+def test_a_replaced_nested_bridge_bucket_is_not_retired():
+    """The pattern stack still has custom resources after the upgrade, so its bridge
+    bucket being gone and another in its place is a replacement, not a retirement."""
+    roles = {"idp-pattern-cfnbridge-old": "cfn_bridge"}
+    modules = {"idp-pattern-cfnbridge-old": "module.idp.module.patternstack"}
+    after = {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": "module.idp.module.patternstack",
+                "type": "aws_s3_bucket",
+                "name": "cfn_bridge",
+                "instances": [{"attributes": {"bucket": "idp-pattern-cfnbridge-new"}}],
+            }
+        ]
+    }
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, after) == []
+
+
+def _module_buckets(*rows):
+    """A state holding ``(module, resource name, bucket)`` S3 buckets."""
+    return {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": module,
+                "type": "aws_s3_bucket",
+                "name": name,
+                "instances": [{"attributes": {"bucket": bucket}}],
+            }
+            for module, name, bucket in rows
+        ]
+    }
+
+
+#: The bridge and data buckets of a 0.6.17 deployment with workflows on, as its
+#: state held them before the upgrade (measured on the workflows upgrade run):
+#: the workflows stack is a counted module, the multi-document stack is not.
+BEFORE_0617 = _module_buckets(
+    ("module.idp", "cfn_bridge", "wf-cfnbridge"),
+    ("module.idp", "engine_artifact_bucket", "wf-engineartifactbucket"),
+    ("module.idp", "input_bucket", "wf-inputbucket"),
+    ("module.idp.module.documentkb[0]", "cfn_bridge", "wf-documentk-cfnbridge"),
+    (
+        "module.idp.module.multidocdiscoverystack",
+        "cfn_bridge",
+        "wf-multidocd-cfnbridge",
+    ),
+    ("module.idp.module.patternstack", "cfn_bridge", "wf-patternst-cfnbridge"),
+    ("module.idp.module.workflowsstack[0]", "cfn_bridge", "wf-workflows-cfnbridge"),
+)
+#: After the upgrade: the multi-document and workflows stacks have no custom
+#: resource left, so no bridge, and the engine's artifact bucket was deleted (the
+#: documented --terraform-allow-replace-stateful step).
+AFTER_0617 = _module_buckets(
+    ("module.idp", "cfn_bridge", "wf-cfnbridge"),
+    ("module.idp", "input_bucket", "wf-inputbucket"),
+    ("module.idp.module.documentkb[0]", "cfn_bridge", "wf-documentk-cfnbridge"),
+    ("module.idp.module.patternstack", "cfn_bridge", "wf-patternst-cfnbridge"),
+)
+
+
+def test_a_0617_deployments_retired_nested_bridges_are_recognised():
+    """Both nested stacks' bridge buckets, the counted module's included, are
+    retired; the root, knowledge base and pattern bridges are kept, and the
+    deleted artifact bucket, which is no bridge, is not retired."""
+    roles = tut.bucket_roles(BEFORE_0617)
+    modules = tut.bucket_modules(BEFORE_0617)
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, AFTER_0617) == [
+        "wf-multidocd-cfnbridge",
+        "wf-workflows-cfnbridge",
+    ]
+
+
+def test_a_bucket_the_upgrade_deleted_is_not_listed_again():
+    """Verify used to list every non-retired snapshotted bucket after the upgrade,
+    so a deleted one ended it with NoSuchBucket before any finding was reported.
+    It is now left to the identity check and the data comparison."""
+    roles = tut.bucket_roles(BEFORE_0617)
+    retired = ["wf-multidocd-cfnbridge", "wf-workflows-cfnbridge"]
+    assert tut.buckets_to_read_after(sorted(roles), retired, AFTER_0617) == [
+        "wf-cfnbridge",
+        "wf-documentk-cfnbridge",
+        "wf-inputbucket",
+        "wf-patternst-cfnbridge",
+    ]
+
+
+def test_verify_reads_again_only_the_buckets_the_upgraded_state_holds():
+    import inspect
+
+    source = inspect.getsource(tut.Run.phase_verify)
+    assert "buckets_to_read_after(" in source
+
+
+# -- the web UI deployment re-encrypting earlier assets, and RequireLambdaHook --
 #
-# Upgrading 0.6.18 to a build that encrypts the web UI bucket with the deployment's
-# key re-encrypts every earlier asset in place (new ETag, same size), and every save
-# of a Config row writes RequireLambdaHook, which 0.6.18's rows never had.
+# Upgrading 0.6.18 to a release that encrypts the web UI bucket with the
+# deployment's key re-encrypts every earlier asset in place (new ETag, same size),
+# and every save of a Config row writes RequireLambdaHook, which 0.6.18's rows
+# never had.
 
 _KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-#: Named the way template.yaml's web UI buildspec names it.
+#: Named the way the web UI deployer (src/lambda/webui_deployer) names it.
 MARKER_NAME = "assets/.encrypted-" + hashlib.sha256(_KEY_ARN.encode()).hexdigest()[:16]
 
 
-def test_the_marker_pattern_matches_the_name_the_build_writes():
-    """Read the buildspec's own MARKER line, so a rename of the marker fails here
-    instead of silently disabling the rule."""
-    template = (Path(__file__).resolve().parents[3] / "template.yaml").read_text()
-    line = next(
-        row for row in template.splitlines() if 'MARKER="assets/.encrypted-' in row
-    )
-    assert "sha256sum | cut -c1-16" in line, line
+def test_the_marker_pattern_matches_the_name_the_deployer_writes():
+    """Read the web UI deployer's own marker naming, so a rename of the marker fails
+    here instead of silently disabling the rule."""
+    source = (
+        Path(__file__).resolve().parents[3] / "src/lambda/webui_deployer/index.py"
+    ).read_text()
+    assert 'ENCRYPTION_MARKER_PREFIX = "assets/.encrypted-"' in source
+    assert "hashlib.sha256(kms_key_arn.encode()).hexdigest()[:16]" in source
     assert tut.WEB_UI_REENCRYPTION_MARKER.fullmatch(MARKER_NAME)
     assert not tut.UPGRADE_REWRITES[
         [r.name for r in tut.UPGRADE_REWRITES].index("web-ui-asset-reencrypted")

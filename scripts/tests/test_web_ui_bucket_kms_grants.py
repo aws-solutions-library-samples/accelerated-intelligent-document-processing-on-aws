@@ -10,7 +10,8 @@ from a role without ``kms:Decrypt`` and a write from a role without
 missing grant fails each in a different place, none of them offline:
 
 - ``WebUIProxyRole`` (API Gateway hosting): the UI answers 403;
-- ``UICodeBuildServiceRole``: the UI build fails at deploy time;
+- ``WebUIDeployerRole`` (the ``Custom::IdpWebUIDeployment`` handler, which
+  uploads the bundle the publish built): the stack operation fails;
 - each extension's ``UiDeployerRole`` (``feature-platform/*/template.yaml``): the
   extension's install or update fails.
 
@@ -54,7 +55,7 @@ KEY_IMPORT = "-CustomerManagedEncryptionKeyArn"
 # What the root template must contain, at least. The feature templates are covered
 # by "at least one role per importing template" instead, because their role names
 # are each extension's own.
-ROOT_ROLE_FLOOR = {(MAIN, "WebUIProxyRole"), (MAIN, "UICodeBuildServiceRole")}
+ROOT_ROLE_FLOOR = {(MAIN, "WebUIProxyRole"), (MAIN, "WebUIDeployerRole")}
 
 _ROOT_BUCKET = re.compile(r"\$\{WebUIBucket(?:\.Arn)?\}")
 _LOG_GATE = REPO_ROOT / "scripts" / "tests" / "test_log_group_encryption.py"

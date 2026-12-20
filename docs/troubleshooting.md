@@ -615,28 +615,21 @@ Test system capacity and identify bottlenecks:
 | Issue                               | Resolution                                                                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | **Generic "Failed to build" error** | Use `--verbose` flag to see detailed error messages: `idp-cli publish --source-dir . --region <region> --verbose` |
-| **Python version mismatch**         | Ensure Python 3.13 is installed and available in PATH. Check with `python3 --version`                    |
-| **SAM build fails**                 | Verify SAM CLI is installed and up to date. Check Docker is running if using containerized builds        |
+| **Python version mismatch**         | Ensure Python 3.12 or 3.13 is installed and available in PATH. Check with `python3 --version`            |
+| **SAM build fails**                 | Verify SAM CLI is installed and up to date. The publish uses SAM to build and package the templates; the container images are built with Docker buildx, not by SAM |
+| **A tool is missing**               | Run `make check-build-tools`: it reports the publish build toolchain (Docker with buildx and the `idp-publish` builder, Node.js and npm, uv) with the install command for your host; the AWS CLI and SAM CLI are checked by the publish itself |
 | **Missing dependencies**            | Install required packages: `pip install boto3 typer rich botocore`                                       |
 | **Permission errors**               | Verify AWS credentials are configured and have necessary S3/CloudFormation permissions                   |
 
 ### Common Build Error Messages
 
-**Python Runtime Error:**
-
-```
-Error: PythonPipBuilder:Validation - Binary validation failed for python, searched for python in following locations: [...] which did not satisfy constraints for runtime: python3.12
-```
-
-**Resolution:** Install Python 3.13 and ensure it's in your PATH, or use the `--use-container` flag for containerized builds.
-
 **Docker Not Running:**
 
 ```
-Error: Running AWS SAM projects locally requires Docker
+Docker is installed but its daemon is not reachable
 ```
 
-**Resolution:** Start Docker daemon before running the publish script.
+**Resolution:** Start the Docker daemon (Docker Desktop or the Docker service) before running the publish. The publish also stops, naming the missing piece, when the buildx plugin is absent or the `idp-publish` builder cannot be created.
 
 **AWS Credentials Not Found:**
 
@@ -667,26 +660,26 @@ Verbose mode provides:
 
 ### Container-Based Lambda Deployment Issues
 
-Container packaging is not mode-specific. Every image-packaged function in the
-unified pattern stack — on the BDA branch and the pipeline branch alike — is built by
-one CodeBuild project (`DockerBuildProject`, named `<StackName>-docker-build`, where
-`<StackName>` is the pattern's nested stack). The multi-doc-discovery nested stack
-builds its own image in a `DockerBuildProject` of its own. In both, images are
-tagged with a content-based version (`IMAGE_VERSION`), so the tag changes only when
-content does, and that is what moves the Lambda functions onto a new image. A
-`DockerBuildRun` resource in each stack starts the build and waits up to
-CloudFormation's one-hour custom-resource limit for it.
-
-⚠️ **Those images are built in CodeBuild during stack deployment, not on your
-machine.** Publishing runs no `docker` command and needs no local Docker daemon, no
-ECR login and no local disk headroom for images. So a Docker or ECR problem seen
-during a deployment is a problem in the CodeBuild build, and its log is where the
-error is — not your local environment.
+Every Lambda function of the solution is an arm64 container image, except the image
+bootstrap's own `ImageBootstrapFunction`, which is inline code. `idp-cli publish`
+builds every image on the publishing machine and uploads them to the artifacts bucket;
+the stack deployment builds nothing. At deployment the `ImageBootstrap` custom resource
+copies the release's images into the stack's own ECR repository (`ImageRepository`)
+before any function is created, and each function pins its image by digest. Publishing
+checks that a local Docker daemon, buildx and the `idp-publish` docker-container builder
+are present, and stops if they are not; the two images whose build steps need native
+arm64 may be built in an AWS CodeBuild build in the publishing account, whose failure
+stops the publish naming the build id (see
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
+How the images travel is described in
+[Container-Based Lambda Deployment](./deployment.md#container-based-lambda-deployment).
 
 | Issue | Resolution |
 |-------|------------|
-| **Lambda package exceeds 250MB limit** | The large-dependency functions are already image-packaged, which raises the limit to the 10 GB image size. If a ZIP-packaged function hits this, move it to `PackageType: Image` rather than trimming dependencies. |
-| **Docker build or push fails during deployment** | Read the CodeBuild log for the failing build: the unified pattern's project is named `<StackName>-docker-build`, and the multi-doc-discovery stack's is the `DockerBuildProject` resource of that nested stack (list CodeBuild projects and match the stack name). Check Dockerfile syntax and that all referenced files exist |
-| **Image push timeout, or ECR access denied in the build** | The build uses the CodeBuild service role, not your credentials. In VPC-secured mode confirm the ECR API, ECR Docker and S3 endpoints exist and that the build subnets have outbound access for base images — see [VPC Secured Mode](./vpc-secured-mode.md) |
-| **Stack update fails on `DockerBuildRun`, then wedges in `UPDATE_ROLLBACK_FAILED`** | The image build did not finish in time, usually because CodeBuild was slow to start builds, and the rollback's build failed the same way. From the release that fixed [#1824](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1824), a rollback reuses the previous version's images while they are still in ECR instead of rebuilding them, and the multi-doc-discovery build gets the same hour as the unified pattern's. That protects a rollback *to* a release carrying the fix; the rollback runs the previous release's handler. The Test Set Generator extension's stack (`idp-data-generator`, from 0.1.6) also waits the full hour for its AgentCore image build, but still rebuilds on rollback, because its runtime pulls the `latest` image on every update. **Recover:** `aws cloudformation continue-update-rollback --stack-name <StackName>`. If it fails again on the same resource, skip it: `--resources-to-skip <PatternNestedStackName>.DockerBuildRun <MultiDocNestedStackName>.DockerBuildRun`, naming each nested stack by its **logical** id in the parent (`PATTERNSTACK`, `MULTIDOCDISCOVERYSTACK`) and listing only the resources that failed. Skipping leaves the previous version's functions pointing at the images built when it was deployed, so it is safe while those images are still in the stack's ECR repository; check with `aws ecr describe-images` if the update's own build may have completed, since each repository keeps only its most recent images. For the Test Set Generator extension's own stack, do not skip its `DockerBuildRun`: the rollback's rebuild is what puts the previous image back under `latest`, so run `continue-update-rollback` on that stack again once CodeBuild builds start normally. Then retry the update |
-| **Docker daemon not running** | Only affects local Lambda testing (`sam local invoke`), not publishing. Start Docker Desktop or the Docker service before invoking a function locally |
+| **Lambda package exceeds 250MB limit** | Every function is image-packaged, so the limit is the 10 GB image size. A new function should be an image as well (`PackageType: Image` with `Metadata.IdpImage`) rather than trimmed to fit a ZIP. |
+| **An image fails to build during `idp-cli publish`** | Re-run with `--verbose` to see the failing build step. For the two images built in AWS CodeBuild, the publish prints the build id, the failed phase and the log group and stream; see [the remote arm64 builder](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder), or leave those images out with `IDP_SKIP_DOCKERFILE_IMAGES=1` |
+| **Stack create or update fails at `ImageBootstrapPreflight`** | The preflight refuses, with a message saying why: a new stack name longer than 25 characters; another stack (for example an installed extension of an earlier release) importing an export this release changes, which it names (update the extensions first, see [Deployment](./deployment.md#a-stack-with-extensions-installed-update-the-extensions-first)); an `ExternalImageRepositoryUri` naming the previous release's pattern-stack repository; or a stack on v0.6.13 or earlier, whose `TrackingTable` lacks more than one of the indexes the template declares, which DynamoDB cannot add in one update (update to v0.6.16 first, see [the migration page](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates)) |
+| **Stack create or update fails or times out at `ImageBootstrap`** | Read the bootstrap's log group (`ImageBootstrapLogGroup` in the stack's resources). A template from a publish made with `--ecr-repository` and deployed without `ExternalImageRepositoryUri` has no image blobs to copy; with that parameter set, the bootstrap names any image missing from your repository. A KMS-encrypted artifacts bucket needs `ArtifactsBucketKmsKeyArn`. In a VPC the bootstrap needs S3, `ecr.api`, `cloudformation` and `lambda` endpoints, and `kms` with `CustomerManagedKmsKeyArn` set, or a NAT route, before the stack is created; see [Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created) |
+| **An upgrade from 0.6.x is refused or rolls back** | Run `idp-cli upgrade check --stack-name <StackName> --template-url <new template URL>`, which names every reason an update would be refused, and see [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files). If a rollback could not remove the upgrade shim from every function, run `idp-cli upgrade restore-shims --stack-name <StackName>` |
+| **Stack on a release before 0.7: update fails on `DockerBuildRun`, then wedges in `UPDATE_ROLLBACK_FAILED`** | Releases before 0.7 built their images in CodeBuild during the stack operation, in the pattern stack's and the multi-doc-discovery stack's `DockerBuildProject`, started by a `DockerBuildRun` resource. The image build did not finish in time, usually because CodeBuild was slow to start builds, and the rollback's build failed the same way. From the release that fixed [#1824](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1824), a rollback reuses the previous version's images while they are still in ECR instead of rebuilding them. That protects a rollback *to* a release carrying the fix; the rollback runs the previous release's handler. **Recover:** `aws cloudformation continue-update-rollback --stack-name <StackName>`. If it fails again on the same resource, skip it: `--resources-to-skip <PatternNestedStackName>.DockerBuildRun <MultiDocNestedStackName>.DockerBuildRun`, naming each nested stack by its **logical** id in the parent (`PATTERNSTACK`, `MULTIDOCDISCOVERYSTACK`) and listing only the resources that failed. Skipping leaves the previous version's functions pointing at the images built when it was deployed, so it is safe while those images are still in the stack's ECR repository; check with `aws ecr describe-images` if the update's own build may have completed, since each repository keeps only its most recent images. Then retry the update. The build's own log is in the CodeBuild project named `<PatternNestedStackName>-docker-build` |
+| **Docker daemon not running** | `idp-cli publish` stops with "Docker is installed but its daemon is not reachable". Start Docker Desktop or the Docker service. `make check-build-tools` reports Docker, buildx, the builder, Node, npm and uv, with the install command for your host |

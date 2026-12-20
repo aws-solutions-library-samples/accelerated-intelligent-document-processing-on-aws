@@ -37,6 +37,17 @@ planner records, which is why the same string is computed in both places (see
 `config_version_name()` below and CONFIG_VERSION_NAME in the template). That
 string is the feature id alone: the host records each release as a REVISION of
 one profile rather than creating a profile per release.
+
+Under the custom-resource contract (``idp_common.cfn.custom_resource``): Create always
+copies the bundle and registers the feature again (with its preset, which carries
+its hooks, where it has one), and a Create while the feature's own stack is being
+updated is adopted, because the feature was installed before. Delete removes the
+bundle and unregisters the feature on a stack delete, and on a rollback only when
+this resource's own Create installed it, so the version the rollback returns to stays
+registered; each unregister names this version (``featureVersion``) so the host can
+ignore a stale one. A Delete when a later update removed the resource unregisters; one
+when it renamed the resource unregisters nothing, because the renamed resource has
+registered the feature (the contract's default cleanup).
 """
 
 from __future__ import annotations
@@ -44,11 +55,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import boto3
 import yaml
+
+from idp_common.cfn import custom_resource, host_functions
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -56,15 +68,18 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 _FEATURE_ID = os.environ["FEATURE_ID"]
 _FEATURE_DISPLAY_NAME = os.environ["FEATURE_DISPLAY_NAME"]
 _FEATURE_VERSION = os.environ["FEATURE_VERSION"]
+_MAIN_STACK_NAME = os.environ["MAIN_STACK_NAME"]
 _WEBUI_BUCKET = os.environ["WEBUI_BUCKET"]
 _FEATURE_BUCKET = os.environ["FEATURE_BUCKET"]
 # Version-FREE base prefix of this extension's artifacts in FEATURE_BUCKET.
 # Versioned artifacts live under "<base>/<FEATURE_VERSION>/...".
 _FEATURE_ARTIFACT_PREFIX = os.environ["FEATURE_ARTIFACT_PREFIX"].rstrip("/")
-_REGISTER_FEATURE_FUNCTION_ARN = os.environ["REGISTER_FEATURE_FUNCTION_ARN"]
-_APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN = os.environ[
-    "APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN"
-]
+# The host's install-time functions, resolved when they are called rather than
+# imported: the fixed name <MainStackName>-fp-<function>, or on an older host its
+# export, read with ListExports (idp_common.cfn.host_functions). An import would
+# lock the export and block the host's own upgrade.
+_REGISTER_FEATURE_FUNCTION = "register-feature"
+_APPLY_FEATURE_CONFIG_PRESET_FUNCTION = "apply-feature-config-preset"
 _FEATURE_API_ENDPOINT = os.environ.get("FEATURE_API_ENDPOINT", "")
 _CONFIG_PRESET_RELATIVE_KEY = os.environ.get(
     "CONFIG_PRESET_RELATIVE_KEY", "config-preset/confbench-config.yaml"
@@ -73,7 +88,7 @@ _CONFIG_PRESET_RELATIVE_KEY = os.environ.get(
 # Fail fast (with a clear CloudWatch message) when the publisher's token
 # substitution didn't happen. Without this we'd build a CopyObject source of
 # `.../v<FEATURE_VERSION_TOKEN>/ui-bundle.js`, which surfaces as an opaque
-# NoSuchKey in the RegisterFeatureResource failure event.
+# NoSuchKey in the RegisterFeatureResourceG2 failure event.
 for _var, _val in (
     ("FEATURE_VERSION", _FEATURE_VERSION),
     ("FEATURE_ARTIFACT_PREFIX", _FEATURE_ARTIFACT_PREFIX),
@@ -91,6 +106,11 @@ _s3 = boto3.client("s3")
 _lambda = boto3.client("lambda")
 
 
+def _host() -> host_functions.HostFunctions:
+    """The host's functions, through this module's Lambda client."""
+    return host_functions.HostFunctions.shared(_MAIN_STACK_NAME, _lambda)
+
+
 def _artifact_prefix() -> str:
     """Versioned source artifact prefix in FEATURE_BUCKET."""
     return f"{_FEATURE_ARTIFACT_PREFIX}/{_FEATURE_VERSION}"
@@ -99,46 +119,47 @@ def _artifact_prefix() -> str:
 # ---------------------------------------------------------------------------
 # UI bundle copy
 # ---------------------------------------------------------------------------
-def _bundle_ui(request_type: str) -> str:
-    """Copy (or remove) the UMD bundle; returns the registered uiBundlePath."""
+def _bundle_ui() -> str:
+    """Copy the UI bundle; return the uiBundlePath registered with the host."""
     src_key = f"{_artifact_prefix()}/ui-bundle.js"
     dst_key = f"features/{_FEATURE_ID}/v{_FEATURE_VERSION}/ui-bundle.js"
-
-    if request_type in ("Create", "Update"):
-        logger.info(
-            "Copying s3://%s/%s -> s3://%s/%s",
-            _FEATURE_BUCKET,
-            src_key,
-            _WEBUI_BUCKET,
-            dst_key,
-        )
-        _s3.copy_object(
-            CopySource={"Bucket": _FEATURE_BUCKET, "Key": src_key},
-            Bucket=_WEBUI_BUCKET,
-            Key=dst_key,
-            MetadataDirective="REPLACE",
-            ContentType="application/javascript",
-            # Short TTL, NOT immutable: the key is version-addressed so version
-            # bumps bust caches, but same-version republishes do happen
-            # (hotfixes), and a long immutable header would pin a stale bundle
-            # in browsers. 5 minutes matches the host distribution's MaxTTL.
-            CacheControl="public,max-age=300",
-        )
-    elif request_type == "Delete":
-        logger.info("Deleting s3://%s/%s", _WEBUI_BUCKET, dst_key)
-        try:
-            _s3.delete_object(Bucket=_WEBUI_BUCKET, Key=dst_key)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("UI bundle delete failed (ignored): %s", exc)
-
+    logger.info(
+        "Copying s3://%s/%s -> s3://%s/%s",
+        _FEATURE_BUCKET,
+        src_key,
+        _WEBUI_BUCKET,
+        dst_key,
+    )
+    _s3.copy_object(
+        CopySource={"Bucket": _FEATURE_BUCKET, "Key": src_key},
+        Bucket=_WEBUI_BUCKET,
+        Key=dst_key,
+        MetadataDirective="REPLACE",
+        ContentType="application/javascript",
+        # Short TTL, NOT immutable: the key is version-addressed so version
+        # bumps bust caches, but same-version republishes do happen
+        # (hotfixes), and a long immutable header would pin a stale bundle
+        # in browsers. 5 minutes matches the host distribution's MaxTTL.
+        CacheControl="public,max-age=300",
+    )
     return f"features/{_FEATURE_ID}/v{_FEATURE_VERSION}/"
+
+
+def _delete_bundle() -> None:
+    """Remove the UI bundle this version copied; a failure is logged, never raised."""
+    dst_key = f"features/{_FEATURE_ID}/v{_FEATURE_VERSION}/ui-bundle.js"
+    logger.info("Deleting s3://%s/%s", _WEBUI_BUCKET, dst_key)
+    try:
+        _s3.delete_object(Bucket=_WEBUI_BUCKET, Key=dst_key)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("UI bundle delete failed (ignored): %s", exc)
 
 
 # ---------------------------------------------------------------------------
 # Host resolver invocation
 # ---------------------------------------------------------------------------
 def _invoke_resolver(
-    function_arn: str, field_name: str, arguments: Dict[str, Any]
+    function: str, field_name: str, arguments: Dict[str, Any]
 ) -> Dict[str, Any]:
     """Synchronously invoke a host resolver Lambda for a single GraphQL field.
 
@@ -150,11 +171,7 @@ def _invoke_resolver(
         "arguments": arguments,
         "identity": {"username": "feature-install", "groups": ["Admin"]},
     }
-    resp = _lambda.invoke(
-        FunctionName=function_arn,
-        InvocationType="RequestResponse",
-        Payload=json.dumps(payload).encode("utf-8"),
-    )
+    resp = _host().invoke(function, payload)
     body = resp["Payload"].read().decode("utf-8")
     if resp.get("FunctionError"):
         raise RuntimeError(f"{field_name} resolver failed: {body}")
@@ -165,7 +182,7 @@ def _register(ui_bundle_path: str, stack_id: str) -> None:
     caller = boto3.client("sts").get_caller_identity()
     region = os.environ.get("AWS_REGION", "us-east-1")
     _invoke_resolver(
-        _REGISTER_FEATURE_FUNCTION_ARN,
+        _REGISTER_FEATURE_FUNCTION,
         "registerFeature",
         {
             "input": {
@@ -187,7 +204,9 @@ def _register(ui_bundle_path: str, stack_id: str) -> None:
 
 def _unregister() -> None:
     _invoke_resolver(
-        _REGISTER_FEATURE_FUNCTION_ARN, "unregisterFeature", {"featureId": _FEATURE_ID}
+        _REGISTER_FEATURE_FUNCTION,
+        "unregisterFeature",
+        {"featureId": _FEATURE_ID, "featureVersion": _FEATURE_VERSION},
     )
 
 
@@ -220,7 +239,7 @@ def _apply_config_preset() -> None:
     """Apply the bundled Invoice preset as a non-active configuration profile."""
     preset = _load_preset()
     result = _invoke_resolver(
-        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN,
+        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION,
         "applyFeatureConfigPreset",
         {
             "input": {
@@ -245,61 +264,56 @@ def _apply_config_preset() -> None:
 
 def _remove_config_preset() -> None:
     _invoke_resolver(
-        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN,
+        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION,
         "removeFeatureConfigPreset",
-        {"featureId": _FEATURE_ID},
+        {"featureId": _FEATURE_ID, "featureVersion": _FEATURE_VERSION},
     )
 
 
 # ---------------------------------------------------------------------------
 # CloudFormation custom-resource protocol
 # ---------------------------------------------------------------------------
-def _send_response(
-    event: Dict[str, Any],
-    status: str,
-    reason: str,
-    data: Optional[Dict[str, Any]] = None,
-) -> None:
-    """PUT the response to the pre-signed URL CloudFormation provided."""
-    body = json.dumps(
-        {
-            "Status": status,
-            "Reason": reason,
-            "PhysicalResourceId": event.get("PhysicalResourceId")
-            or f"{_FEATURE_ID}-{event['LogicalResourceId']}",
-            "StackId": event["StackId"],
-            "RequestId": event["RequestId"],
-            "LogicalResourceId": event["LogicalResourceId"],
-            "Data": data or {},
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(event["ResponseURL"], data=body, method="PUT")
-    # ResponseURL is the pre-signed S3 callback CloudFormation supplies in the
-    # custom-resource event; this is the required CFN response protocol and the
-    # same pattern every other feature's ui-deployer uses.
-    with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310  # noqa: S310
-        resp.read()
 
 
-def lambda_handler(event: Dict[str, Any], _context: Any) -> None:
+def _install(request: custom_resource.Request) -> custom_resource.Created:
+    """Copy the bundle and register the feature, every time. A Create while the
+    feature's own stack is being updated means it was installed before: adopted."""
+    bundle_path = _bundle_ui()
+    _register(bundle_path, request.stack_id)
+    _apply_config_preset()
+    return custom_resource.Created(
+        # The feature, not the logical id: a renamed successor then holds the same
+        # id, which is how the contract tells its cleanup Delete is a rename.
+        physical_id=f"{_FEATURE_ID}-RegisterFeatureResource",
+        adopted=request.upgrade,
+        reason="OK",
+    )
+
+
+def _reinstall(request: custom_resource.Request) -> custom_resource.Updated:
+    bundle_path = _bundle_ui()
+    _register(bundle_path, request.stack_id)
+    _apply_config_preset()
+    return custom_resource.Updated(reason="OK")
+
+
+def _uninstall(request: custom_resource.Request) -> str:
+    """Remove the bundle and unregister. Never blocks the delete: each failure is
+    logged and the next step runs."""
+    _delete_bundle()
+    for label, fn in (
+        ("unregisterFeature", _unregister),
+        ("removeFeatureConfigPreset", _remove_config_preset),
+    ):
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("%s failed (ignored): %s", label, exc)
+    return "uninstalled"
+
+
+def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     logger.info("CFN custom resource: %s", event.get("RequestType"))
-    try:
-        request_type = event["RequestType"]
-        bundle_path = _bundle_ui(request_type)
-        if request_type in ("Create", "Update"):
-            _register(bundle_path, event["StackId"])
-            _apply_config_preset()
-        elif request_type == "Delete":
-            # Never block stack delete on teardown failures — log and move on.
-            for label, fn in (
-                ("unregisterFeature", _unregister),
-                ("removeFeatureConfigPreset", _remove_config_preset),
-            ):
-                try:
-                    fn()
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("%s failed (ignored): %s", label, exc)
-        _send_response(event, "SUCCESS", "OK")
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Custom resource failed")
-        _send_response(event, "FAILED", str(exc))
+    return custom_resource.run(
+        event, context, create=_install, update=_reinstall, destroy=_uninstall
+    )

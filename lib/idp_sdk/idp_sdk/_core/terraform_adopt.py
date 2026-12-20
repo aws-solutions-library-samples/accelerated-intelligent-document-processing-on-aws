@@ -24,9 +24,13 @@ cannot move a resource from one type to another, so an upgrade adopts each one:
    (:func:`adoption_findings`) refuses a plan that leaves an expected import out
    or that deletes or replaces an adopted resource.
 
-The adoption file stays until an apply succeeds, so a deploy that stops after
-step 3 is picked up by the next one: the old addresses are gone from state, but
-the file still names every import.
+A deploy whose plan fails, or whose plan a guard refuses, puts the state and
+this file back as they were before it (``terraform_deploy.StateBeforePlan``), so
+the old addresses are in state again and a delete destroys them; the next deploy
+adopts them again. A deploy killed between step 3 and its apply cannot put
+anything back, so the adoption file stays until an apply succeeds: the next
+deploy is picked up from it, since the old addresses are gone from state but the
+file still names every import.
 
 Nothing here calls AWS.
 """
@@ -296,15 +300,116 @@ def remove_adoption_file(directory: Path) -> None:
         path.unlink()
 
 
+#: The one argument whose change, alone, lets an adopted resource be replaced: the
+#: function a function-scoped resource is attached to. It changes only when that
+#: function is replaced under a new name.
+FUNCTION_SCOPED_REPLACE_PATH = ["function_name"]
+
+
+def _plan_state_resources(values: Any) -> Iterable[Dict[str, Any]]:
+    """Every resource of a ``terraform show -json`` state ``values`` object."""
+    if not isinstance(values, dict):
+        return
+    stack = [values.get("root_module") or {}]
+    while stack:
+        module = stack.pop()
+        yield from module.get("resources") or []
+        stack.extend(module.get("child_modules") or [])
+
+
+#: The resource types that are a function's own configuration: Lambda deletes them
+#: with the function, so they hold nothing a replaced function does not lose anyway.
+#: An alias is one too: the workflows stack's DMN engine alias, adopted from awscc,
+#: is replaced with its function on the upgrade from 0.6.17 (measured).
+FUNCTION_SCOPED_TYPES = frozenset(
+    (
+        "aws_lambda_function_url",
+        "aws_lambda_function_event_invoke_config",
+        "aws_lambda_alias",
+    )
+)
+
+
+def same_object(state_id: Any, import_id: str) -> bool:
+    """Whether the object in state is the one an import id names.
+
+    The provider does not always store the import id as the resource's id: a
+    user pool client stores ``<client>`` for the import id ``<pool>/<client>``,
+    an API Gateway method ``agm-<api>-<resource>-<METHOD>`` for
+    ``<api>/<resource>/<METHOD>``. So the two are the same object when they are
+    equal, when the import id ends in ``/<state id>``, or when every ``/``- or
+    ``:``-separated part of the import id is one of the state id's
+    ``-``-separated parts. Measured over every import of a 0.6.18 deployment's
+    adoption, all of which match, where plain equality misses 15.
+    """
+    if not isinstance(state_id, str) or not state_id:
+        return False
+    if state_id == import_id or import_id.endswith("/" + state_id):
+        return True
+    parts = [p for p in re.split(r"[/:]", import_id) if p]
+    tokens = state_id.split("-")
+    return bool(parts) and all(p in tokens for p in parts)
+
+
+def replaced_function_names(plan: Dict[str, Any]) -> set:
+    """The names of the functions the plan deletes, replaced or removed."""
+    out = set()
+    for change in plan.get("resource_changes") or []:
+        body = change.get("change") or {}
+        if change.get("type") != "aws_lambda_function":
+            continue
+        if "delete" not in (body.get("actions") or []):
+            continue
+        name = (body.get("before") or {}).get("function_name")
+        if name:
+            out.add(name)
+    return out
+
+
+def follows_a_replaced_function(
+    change: Dict[str, Any], replaced_functions: Iterable[str]
+) -> bool:
+    """Whether a planned replacement is that of a function's own configuration
+    whose function the same plan deletes, forced by nothing but ``function_name``.
+
+    The module gives a replaced function a new name, so its URL, its
+    asynchronous-invoke configuration and its aliases (:data:`FUNCTION_SCOPED_TYPES`)
+    are replaced with it. ``replace_paths`` lists the arguments that force the
+    replacement; any other one, or none recorded, another type, or a function
+    the plan keeps, is not this case.
+    """
+    if change.get("type") not in FUNCTION_SCOPED_TYPES:
+        return False
+    body = change.get("change") or {}
+    paths = body.get("replace_paths") or []
+    if not paths or any(p != FUNCTION_SCOPED_REPLACE_PATH for p in paths):
+        return False
+    function = (body.get("before") or {}).get("function_name")
+    return bool(function) and function in set(replaced_functions)
+
+
 def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
     """Why a plan does not perform the adoption exactly, or nothing.
 
     Every expected import must be planned as an import, and no adopted address
     may be deleted or replaced (an import followed by a replacement destroys the
-    resource it was meant to keep). In-place updates after an import are allowed:
-    they bring the adopted resource to the module's configuration.
+    resource it was meant to keep), except a function-scoped resource whose
+    function the same plan deletes (:func:`follows_a_replaced_function`). An
+    import an earlier, failed apply made is in state as the object the import
+    names (:func:`same_object`), and counts as done. In-place
+    updates after an import are allowed: they bring the adopted resource to the
+    module's configuration.
     """
     expected = {i.to: i.id for i in imports}
+    # An apply that failed part-way may already have imported some of them: the
+    # adoption file is removed only after a successful apply, so the next deploy
+    # plans those as in state rather than as imports.
+    # An object counts only when it is the one the import names (same_object).
+    in_state = {
+        str(r.get("address") or ""): (r.get("values") or {}).get("id")
+        for r in _plan_state_resources((plan.get("prior_state") or {}).get("values"))
+    }
+    replaced_functions = replaced_function_names(plan)
     seen: Dict[str, Dict[str, Any]] = {}
     for change in plan.get("resource_changes") or []:
         address = change.get("address") or ""
@@ -321,8 +426,25 @@ def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
         body = change.get("change") or {}
         importing = body.get("importing")
         actions = body.get("actions") or []
-        if not importing:
-            findings.append(f"{address}: planned as {actions}, not as an import")
+        if not importing and not (
+            address in in_state and same_object(in_state[address], import_id)
+        ):
+            if address in in_state:
+                findings.append(
+                    f"{address}: in state as {in_state[address]!r}, not as the "
+                    f"object the import names ({import_id!r})"
+                )
+            else:
+                findings.append(f"{address}: planned as {actions}, not as an import")
+        if "delete" in actions and follows_a_replaced_function(
+            change, replaced_functions
+        ):
+            # A function's own configuration (its asynchronous-invoke settings,
+            # its URL) belongs to that function, and the function is replaced in
+            # the same plan: Lambda deletes the configuration with the earlier
+            # function, so there is nothing to keep, and CloudFormation, which
+            # names a replaced function anew, replaces it too.
+            continue
         if "delete" in actions:
             findings.append(
                 f"{address}: the plan imports it and then replaces it "

@@ -599,7 +599,9 @@ def test_the_nested_vpc_condition_input_is_known_at_plan(standard_module):
     so the stacks whose conditions only ask whether VpcId is empty are given a
     known stand-in and a VPC created in the same apply can be planned."""
     main_tf = (standard_module / "main.tf").read_text()
-    for name in ("patternstack", "multidocdiscoverystack"):
+    # The multi-document-discovery stack took VpcId only for its CodeBuild image
+    # build, which is gone, so the pattern stack is the one left.
+    for name in ("patternstack",):
         start = main_tf.index(f'module "{name}" {{')
         block = main_tf[start : main_tf.index("\n}\n", start)]
         assert _attr(block, "vpc_id__cond", '(local.c_deploy_in_vpc ? "present" : "")')
@@ -798,10 +800,13 @@ def test_every_security_header_the_policy_can_carry_is_set(variant, variant_tree
         config = _braced(block, "security_headers_config {")
         unset = [m for m in members if not re.search(rf"^\s*{m} \{{", config, re.M)]
         assert not unset, unset
-        # The header the template documents: X-XSS-Protection: 0.
+        # The header the template documents: X-XSS-Protection: 0. ModeBlock is
+        # named because the provider always sends it, so a CloudFormation stack
+        # stores the same policy (parity compares the two).
         xss = _braced(config, "xss_protection {")
         lines = xss[1:-1].strip().splitlines()
         assert sorted(re.sub(r"\s+=", " =", ln.strip()) for ln in lines) == [
+            "mode_block = false",
             "override = true",
             "protection = false",
         ], xss
@@ -847,7 +852,7 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
 def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     """In every variant that has the Cognito client, the client ignores later
-    changes to its URL lists and ``WebUIClientOAuthUrls`` runs in every hosting
+    changes to its URL lists and ``WebUIClientOAuthUrlsG2`` runs in every hosting
     mode with the declared lists, so a second apply cannot revert the API Gateway
     Web UI's URLs (idp_tf/oauth_urls.py)."""
     text = (variant_trees(variant) / "main.tf").read_text()
@@ -856,7 +861,9 @@ def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
         pytest.skip(f"{variant or 'standard'} has no Cognito client")
     client = text[start : text.index("\n}\n", start)]
     assert "ignore_changes = [generate_secret, callback_urls, logout_urls]" in client
-    start = text.index('resource "aws_lambda_invocation" "web_ui_client_o_auth_urls"')
+    start = text.index(
+        'resource "aws_lambda_invocation" "web_ui_client_o_auth_urls_g2"'
+    )
     invocation = text[start : text.index("\n}\n", start)]
     assert (
         "count           = local.c_terraform_writes_o_auth_urls ? 1 : 0" in invocation

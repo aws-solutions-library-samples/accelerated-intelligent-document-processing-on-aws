@@ -3,12 +3,11 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   idp-data-generator v<FEATURE_VERSION_TOKEN> - IDP Accelerator Feature Platform
   extension. Hosts the SEED synthetic-document generator on an Amazon Bedrock
-  AgentCore Runtime (built at install via CodeBuild -> ECR), with a bootstrap
+  AgentCore Runtime (its container built at publish time), with a bootstrap
   SQS queue + tracking table + processor and a Cognito-authorized FeatureApi.
   Generates labeled test sets into the host's TestSet bucket, which the host's
   Test Studio auto-discovers. Modeled on sample-health-insurance-review (the
-  UI/registration contract) and the host's nested/synthesis-runtime stack (the
-  AgentCore build-at-install pattern, identical to IDP AutoTune).
+  UI/registration contract).
 
   SCAFFOLD: non-destructive draft. The vendored SEED source under agent-source/
   is a placeholder until SEED open-sources; the host still owns the live infra.
@@ -38,8 +37,8 @@ Parameters:
     Type: String
     Description: >
       S3 bucket holding this version's artifacts (the host artifacts bucket for
-      OSS). The ui-deployer copies the UI bundle from here; CodeBuild reads the
-      agent-source.zip from here. Pre-filled by the host's getFeatureLaunchUrl.
+      OSS). The ui-deployer copies the UI bundle from here. Pre-filled by the
+      host's getFeatureLaunchUrl.
 
   LogLevel:
     Type: String
@@ -98,7 +97,6 @@ Conditions:
 
 Globals:
   Function:
-    Runtime: python3.12
     Timeout: 60
     MemorySize: 256
     Tracing: Active
@@ -107,27 +105,36 @@ Globals:
 Resources:
 
   ###########################################################################
-  # ECR repository - holds the linux/arm64 generator image built at install.
+  # ECR repository: this extension's images, the AgentCore Runtime container
+  # and the four functions'. All are built at publish time and pinned by
+  # digest. They are copied here at deploy time by the feature's own image
+  # bootstrap (ImageBootstrap, below), which each function and
+  # GeneratorAgentRuntimeG2 wait for. The logical id is kept from the
+  # in-account build, so an update keeps the repository.
   ###########################################################################
   ECRRepository:
     Type: AWS::ECR::Repository
-    # checkov:skip=CKV_AWS_51: "Mutable tags allowed for workflow flexibility"
-    # checkov:skip=CKV_AWS_163: "ECR scanning optional per deployment requirements"
     Properties:
       EmptyOnDelete: true
+      # The bootstrap tags each image with its key and digest, which never moves.
+      ImageTagMutability: IMMUTABLE
       ImageScanningConfiguration:
         ScanOnPush: true
+      # The bootstrap tags every image it writes and deletes old generations
+      # itself, keeping the one a rollback returns to, so this collects only
+      # strays pushed without a tag.
       LifecyclePolicy:
         LifecyclePolicyText: |
           {
             "rules": [
               {
                 "rulePriority": 1,
-                "description": "Keep last 10 images",
+                "description": "Expire untagged images after one day",
                 "selection": {
-                  "tagStatus": "any",
-                  "countType": "imageCountMoreThan",
-                  "countNumber": 10
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
                 },
                 "action": { "type": "expire" }
               }
@@ -136,224 +143,163 @@ Resources:
       EncryptionConfiguration:
         EncryptionType: KMS
         KmsKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      # Lambda grants itself a pull permission only when a function is created,
+      # not when an update points it at a new image, so the permission is durable.
+      # The AgentCore Runtime pulls with its execution role instead
+      # (AgentCoreRuntimeExecutionRole's ECRImageAccess).
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LambdaPullForThisAccountsFunctions
+            Effect: Allow
+            Principal:
+              Service: !Sub 'lambda.${AWS::URLSuffix}'
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Condition:
+              StringLike:
+                aws:sourceArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
 
   ###########################################################################
-  # CodeBuild - builds the ARM64 image from the published agent-source.zip and
-  # pushes it to ECR. Source.Location points at this version's agent-source.zip
-  # (the publisher uploads it; the artifact prefix is baked at publish time).
+  # Image bootstrap: copies this extension's images from the release's
+  # published image layout into ECRRepository, before anything that pulls one is
+  # created (each function, and each resource that names an image, DependsOn
+  # ImageBootstrap). It is the main stack's bootstrap, the same source the
+  # publisher inlines there (lib/idp_sdk/idp_sdk/_core/oci_ecr.py and
+  # image_bootstrap_handler.py), in copy mode and limited to this template's
+  # images (Stacks). ImageBootstrapFunction is the one function here that is
+  # inline code rather than an image: it fills the repository its own image
+  # would have to come from. The copy keeps two generations (the current one
+  # and the one a rollback returns to), and its Delete does nothing; the
+  # repository's EmptyOnDelete removes the images when the stack is deleted.
   ###########################################################################
-  CodeBuildRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W11
-            reason: "Wildcard permissions required for CloudWatch Logs creation and ECR auth"
+  ImageBootstrapLogGroup:
+    Type: AWS::Logs::LogGroup
     Properties:
-      Path: /
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/ImageBootstrapFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+
+  ImageBootstrapRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       AssumeRolePolicyDocument:
-        Version: "2012-10-17"
+        Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal:
-              Service: !Sub "codebuild.${AWS::URLSuffix}"
+            Principal: { Service: !Sub 'lambda.${AWS::URLSuffix}' }
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: CodeBuildPolicy
+        - PolicyName: image-bootstrap
           PolicyDocument:
-            Version: "2012-10-17"
+            Version: '2012-10-17'
             Statement:
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/*"
-              - Effect: Allow
-                Action: ecr:GetAuthorizationToken
-                Resource: "*"
-              - Effect: Allow
-                Action:
-                  - ecr:GetDownloadUrlForLayer
-                  - ecr:BatchGetImage
-                  - ecr:BatchCheckLayerAvailability
-                  - ecr:PutImage
-                  - ecr:InitiateLayerUpload
-                  - ecr:UploadLayerPart
-                  - ecr:CompleteLayerUpload
-                Resource: !GetAtt ECRRepository.Arn
-              - Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:GetBucketLocation
-                  - s3:ListBucket
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:s3:::${FeatureBucket}"
-                  - !Sub "arn:${AWS::Partition}:s3:::${FeatureBucket}/*"
-              - Effect: Allow
-                Action:
-                  - kms:Encrypt
-                  - kms:Decrypt
-                  - kms:ReEncrypt*
-                  - kms:GenerateDataKey*
-                  - kms:DescribeKey
-                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
-
-  DockerBuildProject:
-    Type: AWS::CodeBuild::Project
-    Properties:
-      Description: Build the ARM64 AgentCore Runtime image for the Test Set Generator
-      ServiceRole: !GetAtt CodeBuildRole.Arn
-      Artifacts:
-        Type: NO_ARTIFACTS
-      Environment:
-        ComputeType: BUILD_GENERAL1_LARGE
-        Image: aws/codebuild/amazonlinux2-aarch64-standard:3.0
-        Type: ARM_CONTAINER
-        PrivilegedMode: true
-        EnvironmentVariables:
-          - Name: AWS_ACCOUNT_ID
-            Value: !Ref AWS::AccountId
-          - Name: AWS_DEFAULT_REGION
-            Value: !Ref AWS::Region
-          - Name: ECR_REPO_URI
-            Value: !GetAtt ECRRepository.RepositoryUri
-          - Name: IMAGE_TAG
-            Value: latest
-      Source:
-        Type: S3
-        # The publisher uploads agent-source.zip under this version's prefix.
-        # Both halves are baked at publish time (no stale-able CFN param).
-        Location: !Sub "${FeatureBucket}/<FEATURE_ARTIFACT_PREFIX_TOKEN>/<FEATURE_VERSION_TOKEN>/agent-source.zip"
-        BuildSpec: buildspec.yml
-      TimeoutInMinutes: 45
-      EncryptionKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
-
-  ###########################################################################
-  # CodeBuild trigger custom resource - starts the build at install/update and
-  # waits for completion before the AgentCore runtime is created.
-  ###########################################################################
-  DockerBuildRunFunctionRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W11
-            reason: "Log-stream wildcard within the function's own log group"
-    Properties:
-      Path: /
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: !Sub "lambda.${AWS::URLSuffix}"
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: DockerBuildRunPolicy
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - codebuild:StartBuild
-                  - codebuild:BatchGetBuilds
-                Resource: !GetAtt DockerBuildProject.Arn
               - Effect: Allow
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${MainStackName}-${FeatureId}-docker-build-run:*"
-        - PolicyName: KeepLogGroupDeleted
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
+                Resource: !GetAtt ImageBootstrapLogGroup.Arn
               # Lambda delivers an invocation's last log lines after the stack delete
               # has removed this group; denying the create keeps it deleted (#1754).
               - Effect: Deny
                 Action: logs:CreateLogGroup
                 Resource:
-                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DockerBuildRunFunctionLogGroup}"
-                  - !GetAtt DockerBuildRunFunctionLogGroup.Arn
-        # crhelper waits for the build by re-invoking this function from an
-        # EventBridge rule every two minutes, rather than inside one invocation,
-        # so the build has CloudFormation's full hour instead of Lambda's 15
-        # minutes (#1824). crhelper 2.0.12 (_put_rule) names the rule after the
-        # resource's logical id plus eight random characters, hence
-        # rule/DockerBuildRun*.
-        #
-        # lambda:AddPermission/RemovePermission are on function:* in this
-        # account and Region, as in the host's unified pattern: crhelper adds the
-        # permission to this function itself, and this function has a generated
-        # name. Naming it explicitly would bound the host stack name's length,
-        # since the name is built from it, and referencing the function's ARN
-        # here is a circular reference (the role is an input to the function).
-        # The grant crhelper adds is lambda:InvokeFunction for EventBridge from
-        # that one rule, and the condition below holds AddPermission to it.
-        - PolicyName: CustomResourcePoller
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ImageBootstrapLogGroup}'
+                  - !GetAtt ImageBootstrapLogGroup.Arn
+              # This stack's status: a rollback and a stack delete are told apart by it.
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              # Active tracing, as the template's Globals give every other function.
+              # The X-Ray write actions support no resource-level permissions.
               - Effect: Allow
                 Action:
-                  - events:PutRule
-                  - events:DeleteRule
-                  - events:PutTargets
-                  - events:RemoveTargets
-                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/DockerBuildRun*"
-              # Granting is limited to EventBridge as the invoking principal,
-              # which is the only grant crhelper makes.
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+              # The published image layout of this and earlier releases (an update
+              # reads the previous generation's manifest to keep its images).
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*'
               - Effect: Allow
                 Action:
-                  - lambda:AddPermission
-                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:ListImages
+                  - ecr:DescribeImages
+                  - ecr:BatchDeleteImage
+                Resource: !GetAtt ECRRepository.Arn
+              # A copy that needs more than one invocation continues in another
+              # invocation of the same function. Scoped by the tag CloudFormation
+              # puts on this stack's own functions rather than by name: a generated
+              # function name truncates a long stack name, and naming the function
+              # here would make the role depend on it.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
                 Condition:
                   StringEquals:
-                    lambda:Principal: !Sub "events.${AWS::URLSuffix}"
-              - Effect: Allow
-                Action:
-                  - lambda:RemovePermission
-                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+                    'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
+                    'aws:ResourceTag/aws:cloudformation:logical-id': ImageBootstrapFunction
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
 
-  DockerBuildRunFunction:
-    Type: AWS::Serverless::Function
-    # checkov:skip=CKV_AWS_116: "DLQ not needed for custom resource Lambda"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
-    # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
+  ImageBootstrapFunction:
+    Type: AWS::Lambda::Function
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Copies from S3 to ECR; no VPC resource to reach"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
     Properties:
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      Description: !Sub "Copies this extension's images into the image repository of ${AWS::StackName}"
+      Runtime: python3.12
       Handler: index.handler
-      CodeUri: docker_build_lambda/
-      Description: Custom resource handler - triggers CodeBuild for the generator image
-      MemorySize: 128
-      # Each invocation only starts or checks the build; the wait is spread over
-      # polls (see CustomResourcePoller above).
-      Timeout: 60
-      Role: !GetAtt DockerBuildRunFunctionRole.Arn
+      Architectures: [arm64]
+      MemorySize: 2048
+      Timeout: 900
+      Role: !GetAtt ImageBootstrapRole.Arn
+      # As the template's Globals trace every other function.
+      TracingConfig:
+        Mode: Active
+      Code:
+        ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
+      Environment:
+        Variables:
+          LOG_LEVEL: INFO
       LoggingConfig:
-        LogGroup: !Ref DockerBuildRunFunctionLogGroup
+        LogGroup: !Ref ImageBootstrapLogGroup
 
-  DockerBuildRunFunctionLogGroup:
-    Type: AWS::Logs::LogGroup
+  ImageBootstrap:
+    Type: Custom::IdpImageBootstrap
     Properties:
-      LogGroupName: !Sub '/aws/lambda/${MainStackName}-${FeatureId}-docker-build-run'
-      RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
-
-  DockerBuildRun:
-    Type: Custom::DockerBuild
-    # ProjectName: !Ref DockerBuildProject already enforces the project
-    # dependency; only the ECR repo needs an explicit DependsOn.
-    DependsOn:
-      - ECRRepository
-    Properties:
-      ServiceToken: !GetAtt DockerBuildRunFunction.Arn
-      ProjectName: !Ref DockerBuildProject
-      # Re-runs the build on every version bump (a property change forces the
-      # custom resource to re-invoke). Baked at publish time.
-      BuildVersion: '<FEATURE_VERSION_TOKEN>'
+      ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+      # A copy chain of several invocations is answered by its last one.
+      ServiceTimeout: 3600
+      Mode: copy
+      RepositoryUri: !GetAtt ECRRepository.RepositoryUri
+      UrlSuffix: !Ref AWS::URLSuffix
+      # The release's images.json (pinned by its own hash) and the bucket holding
+      # the layout, both written by the publisher; images.json lists every image
+      # of the release, and this stack copies only its own.
+      SourceBucket: '<ARTIFACT_BUCKET_TOKEN>'
+      ManifestKey: '<IMAGES_MANIFEST_KEY_TOKEN>'
+      ManifestSha256: '<IMAGES_MANIFEST_SHA256_TOKEN>'
+      Stacks:
+        - feature-platform/idp-data-generator/template.yaml
+      ReleaseVersion: '<FEATURE_VERSION_TOKEN>'
 
   ###########################################################################
   # AgentCore Runtime execution role - assumed by the runtime to run the agent.
@@ -514,6 +460,13 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
               # CreateAgentRuntime / ListAgentRuntimes have no IAM resource type,
               # so they cannot be scoped below Resource '*'.
               - Sid: AgentCoreRuntimeCreateAndList
@@ -562,13 +515,16 @@ Resources:
 
   AgentCoreRuntimeManagerFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
     # checkov:skip=CKV_AWS_116: "DLQ not needed for custom resource Lambda"
     # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
+    Metadata:
+      IdpImage: {source: feature-platform/idp-data-generator/agentcore_runtime_lambda, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      CodeUri: agentcore_runtime_lambda/
+      PackageType: Image
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:agentcore-runtime-lambda>"
       Description: Custom resource handler - manages the AgentCore Runtime for the generator
       MemorySize: 256
       Timeout: 900
@@ -583,18 +539,25 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
-  GeneratorAgentRuntime:
+  GeneratorAgentRuntimeG2:
     Type: Custom::AgentCoreRuntime
     DependsOn:
-      - DockerBuildRun
+      - ImageBootstrap
+      - UpgradeNeutraliser
+    # The container is built at publish from agent-source/Dockerfile (the
+    # dockerfile recipe, image.json beside it) and pinned by digest, so a new
+    # release's image reaches the runtime as a change of ContainerUri.
+    Metadata:
+      IdpImage: {source: feature-platform/idp-data-generator/agent-source, recipe: dockerfile}
     Properties:
       ServiceToken: !GetAtt AgentCoreRuntimeManagerFunction.Arn
       # AgentCore Runtime names must match [a-zA-Z][a-zA-Z0-9_]{0,47} (no hyphens).
       AgentRuntimeName: !Sub
         - "idp_datagen_${SafeName}"
         - SafeName: !Join ["_", !Split ["-", !Ref MainStackName]]
-      ContainerUri: !Sub "${ECRRepository.RepositoryUri}:latest"
+      ContainerUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:generator-runtime>"
       ExecutionRoleArn: !GetAtt AgentCoreRuntimeExecutionRole.Arn
+      # Re-invokes the handler on every release, as a new image digest does.
       BuildVersion: '<FEATURE_VERSION_TOKEN>'
       EnvironmentVariables:
         LOG_LEVEL: !Ref LogLevel
@@ -705,15 +668,16 @@ Resources:
 
   BootstrapProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
     # checkov:skip=CKV_AWS_116: "DLQ handled at the SQS source mapping"
-    # requirements.txt installs ./idp_common_pkg[synthesis] - a copy staged into
-    # this CodeUri by package_agent_source.sh at publish time (the sibling
-    # lib/idp_common_pkg can't be referenced by relative path once SAM copies the
-    # CodeUri to a scratch dir). The staged dir is git-ignored.
+    # requirements.txt names lib/idp_common_pkg[synthesis] by path; the image
+    # build installs it from this checkout.
+    Metadata:
+      IdpImage: {source: feature-platform/idp-data-generator/bootstrap-processor, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      CodeUri: bootstrap-processor/
+      PackageType: Image
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:bootstrap-processor>"
       Description: Processes config-bootstrap jobs and invokes the generator runtime
       MemorySize: 1024
       Timeout: 900
@@ -729,7 +693,7 @@ Resources:
           CONFIGURATION_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }
           TEST_SET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
           WORKING_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
-          SYNTHESIS_RUNTIME_ARN: !GetAtt GeneratorAgentRuntime.AgentRuntimeArn
+          SYNTHESIS_RUNTIME_ARN: !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
       Events:
         SQSEvent:
           Type: SQS
@@ -791,8 +755,8 @@ Resources:
             - Effect: Allow
               Action: bedrock-agentcore:InvokeAgentRuntime
               Resource:
-                - !GetAtt GeneratorAgentRuntime.AgentRuntimeArn
-                - !Sub "${GeneratorAgentRuntime.AgentRuntimeArn}/*"
+                - !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
+                - !Sub "${GeneratorAgentRuntimeG2.AgentRuntimeArn}/*"
             - Effect: Allow
               Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
               Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
@@ -852,10 +816,15 @@ Resources:
 
   FeatureApiFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/idp-data-generator/feature-api, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: feature-api/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:feature-api>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -954,6 +923,13 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::${FeatureBucket}/<FEATURE_ARTIFACT_PREFIX_TOKEN>/*'
@@ -978,12 +954,48 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # AppSync transport was removed - register/unregister by invoking
-              # the host's registerFeature resolver Lambda directly.
+              # The host's install-time functions, resolved when they are called
+              # rather than imported (idp_common.cfn.host_functions), because an
+              # import would lock the exports and block the host's upgrade: the
+              # fixed names this release's host gives them, and on an older host the
+              # names it generated, which start with the host stack's name and are
+              # told apart by the logical id CloudFormation tagged them with. The
+              # second statement spans the one release in which a host can have
+              # either; the next release drops it.
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource:
-                  - { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature-hooks'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-apply-feature-config-preset'
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:logical-id':
+                      - RegisterFeatureFunction
+                      - RegisterFeatureHooksFunction
+                      - ApplyFeatureConfigPresetFunction
+                  # This host's own feature platform stack, not another host whose
+                  # name starts with this one's.
+                  StringLike:
+                    'aws:ResourceTag/aws:cloudformation:stack-name': !Sub '${MainStackName}-FeaturePlatformStack-*'
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+              # An older host's export, read when the fixed-name function does not
+              # exist. ListExports takes no import lock and supports no
+              # resource-level permissions.
+              - Effect: Allow
+                Action: cloudformation:ListExports
+                Resource: '*'
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:
             Version: "2012-10-17"
@@ -998,10 +1010,15 @@ Resources:
 
   UiDeployerFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/idp-data-generator/ui-deployer, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: ui-deployer/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:ui-deployer>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Role: !GetAtt UiDeployerRole.Arn
       Environment:
         Variables:
@@ -1012,7 +1029,6 @@ Resources:
           WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
           FEATURE_BUCKET: !Ref FeatureBucket
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
-          REGISTER_FEATURE_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
           FEATURE_API_ENDPOINT: !GetAtt FeatureApi.ApiEndpoint
           GENERATION_QUEUE_ARN: !GetAtt BootstrapQueue.Arn
           LOG_LEVEL: !Ref LogLevel
@@ -1026,18 +1042,191 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
-  RegisterFeatureResource:
+  RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
+    # After the neutraliser: a failure that rolls the update back then
+    # happens before this re-registers the extension, which a rollback
+    # does not undo.
+    DependsOn: UpgradeNeutraliser
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
       FeatureVersion: '<FEATURE_VERSION_TOKEN>'
       FeatureDisplayName: !Ref FeatureDisplayName
 
+  # BEGIN feature-upgrade-neutraliser (written by python3 scripts/feature_upgrade_neutraliser.py --write)
+  ###########################################################################
+  # Upgrade neutraliser: on an upgrade from a release whose functions were zip
+  # files, CloudFormation sends each renamed or removed custom resource a
+  # Delete that runs the previous release's code (for RegisterFeatureResource,
+  # an unregister). This resource runs after every other one, and attaches a
+  # shim to each previous-release function behind a custom resource so that
+  # those Deletes are answered without acting; a rollback removes it again.
+  # The same function as the main stack's UpgradeNeutraliser
+  # (src/lambda/upgrade_neutraliser). It finds this stack's functions by their
+  # aws:cloudformation:stack-id tag, because CloudFormation shortens a long
+  # stack name in the names it generates, and may act only on those.
+  ###########################################################################
+  UpgradeNeutraliserFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/UpgradeNeutraliserFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+
+  UpgradeNeutraliserRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W11
+            reason: "tag:GetResources supports no resource-level permissions; the function actions are scoped by this stack's stack-id tag"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub 'lambda.${AWS::URLSuffix}' }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: upgrade-neutraliser
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UpgradeNeutraliserFunctionLogGroup}'
+                  - !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
+              # The custom-resource contract reads this stack's status; the walk
+              # lists its resources.
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
+              # Finding this stack's functions, the previous release's among them:
+              # GetResources supports no resource-level permissions.
+              - Effect: Allow
+                Action: tag:GetResources
+                Resource: '*'
+              # Shimming, probing and restoring: only this stack's functions whose
+              # logical id is a target (the previous release's custom-resource
+              # functions), by the tags CloudFormation put on them.
+              - Effect: Allow
+                Action:
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
+                    'aws:ResourceTag/aws:cloudformation:logical-id':
+                      - AgentCoreRuntimeManagerFunction
+                      - DockerBuildRunFunction
+                      - UiDeployerFunction
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+              - Effect: Allow
+                Action: lambda:GetCodeSigningConfig
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*'
+              # The shim layer, published and deleted at run time. No previous
+              # release's extension function carries a layer of its own, so
+              # attaching the shim reads only the shim's version.
+              - Effect: Allow
+                Action:
+                  - lambda:PublishLayerVersion
+                  - lambda:ListLayerVersions
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim'
+              - Effect: Allow
+                Action:
+                  - lambda:GetLayerVersion
+                  - lambda:DeleteLayerVersion
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim:*'
+
+  UpgradeNeutraliserFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: src/lambda/upgrade_neutraliser, recipe: python}
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Changes this stack's functions only; no VPC resource to reach"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
+    Properties:
+      Description: !Sub "Stops the previous release's custom-resource Deletes during an upgrade of ${AWS::StackName}"
+      PackageType: Image
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:upgrade-neutraliser>"
+      # arm64, from the template's Globals (a second entry would be a duplicate).
+      MemorySize: 512
+      Timeout: 900
+      Role: !GetAtt UpgradeNeutraliserRole.Arn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref UpgradeNeutraliserFunctionLogGroup
+
+  UpgradeNeutraliser:
+    Type: Custom::IdpUpgradeNeutraliser
+    DependsOn:
+      - AgentCoreRuntimeExecutionRole
+      - AgentCoreRuntimeManagerFunction
+      - AgentCoreRuntimeManagerFunctionLogGroup
+      - AgentCoreRuntimeManagerRole
+      - BootstrapDLQ
+      - BootstrapDLQPolicy
+      - BootstrapProcessorFunctionLogGroup
+      - BootstrapQueue
+      - BootstrapQueuePolicy
+      - BootstrapTrackingTable
+      - ECRRepository
+      - FeatureApi
+      - FeatureApiFunction
+      - FeatureApiFunctionLogGroup
+      - ImageBootstrap
+      - ImageBootstrapFunction
+      - ImageBootstrapLogGroup
+      - ImageBootstrapRole
+      - UiDeployerFunction
+      - UiDeployerFunctionLogGroup
+      - UiDeployerRole
+    Properties:
+      ServiceToken: !GetAtt UpgradeNeutraliserFunction.Arn
+      # Changes every release, so the resource runs on every update.
+      ReleaseVersion: '<FEATURE_VERSION_TOKEN>'
+      FindFunctionsBy: stack-id-tag
+      # The functions behind a custom resource in a supported release of this
+      # template or in this one. Only a zip function is shimmed.
+      Targets:
+        - AgentCoreRuntimeManagerFunction
+        - DockerBuildRunFunction
+        - UiDeployerFunction
+      # No previous Delete of an extension is wanted.
+      PassDeleteLogicalIds: []
+  # END feature-upgrade-neutraliser
+
 Outputs:
   FeatureApiEndpoint:
     Value: !GetAtt FeatureApi.ApiEndpoint
   GeneratorRuntimeArn:
-    Value: !GetAtt GeneratorAgentRuntime.AgentRuntimeArn
+    Value: !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
   ECRRepositoryUri:
     Value: !GetAtt ECRRepository.RepositoryUri
   InstalledVersion:

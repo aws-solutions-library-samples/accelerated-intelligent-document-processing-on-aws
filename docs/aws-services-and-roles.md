@@ -25,10 +25,10 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon EventBridge** | Triggers document processing workflows when files are uploaded | ✓ | ✓ |
 | **Amazon CloudFront** | Delivers the web UI with global distribution (default hosting mode) | ✓ | ✓ |
 | **Amazon API Gateway** | Backs the web UI's data API — a REST API with a Cognito User Pools authorizer in front of a dispatcher Lambda, which is how every UI query and mutation reaches the backend (see [AppSync → REST API Migration](./migration-appsync-to-rest.md)). Can alternatively serve the web UI itself (S3 proxy) for VPC-based deployments (see [API Gateway Hosting](./apigateway-hosting.md)) | ✓ | ✓ |
-| **Amazon ECR** | Stores container images for the pattern processing Lambda functions (OCR, classification, extraction, etc., which are deployed as container images) | ✓ | ✓ |
+| **Amazon ECR** | Holds the container image of every Lambda function (all except `ImageBootstrapFunction`) in the stack's own repository, `ImageRepository`, which the image bootstrap fills at deployment from the published release, or in a repository you own (`ExternalImageRepositoryUri`) | ✓ | ✓ |
 | **AWS CloudFormation** | Deploys and manages the solution infrastructure | ✓ | |
 | **AWS SAM** | Simplifies serverless application deployment | ✓ | |
-| **AWS CodeBuild** | Builds and packages the web UI assets and pattern container images | ✓ | |
+| **AWS CodeBuild** | Not used by a deployed stack: container images and the web UI are built when a release is published. A publish from source may use it in the publishing account for two optional images (see [Publishing from source](#publishing-from-source-not-part-of-a-deployed-stack)), and an in-place upgrade of a stack created before 0.7 deletes that stack's old CodeBuild projects (a Terraform re-apply of the previous module recreates them) | (upgrade only) | |
 | **AWS Systems Manager (Parameter Store)** | Stores and retrieves runtime configuration/settings parameters | ✓ | ✓ |
 
 ### AI/ML Services
@@ -118,6 +118,10 @@ aws cloudformation deploy \
 
 When no permissions boundary is specified, roles deploy normally, ensuring backward compatibility.
 
+### Publishing from source (not part of a deployed stack)
+
+`idp-cli publish` may also use AWS CodeBuild in the **publishing** account: an image whose build steps need native arm64 (the Strands Decider image, and the Test Set Generator's container on a host without QEMU) is built there when the publishing host cannot build it, by a CodeBuild project and a CloudWatch Logs group the publish creates once per Region and reuses, running as an IAM service role. That role is created either in advance by [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) (named to the publish with `IDP_REMOTE_ARM64_ROLE_ARN`, so the publish needs no IAM write) or by the publish itself. It can be assumed only by that project, and can only write its own log group, read staged build inputs and write build outputs under `idp-remote-arm64-builds/` of the artifacts bucket. [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) also creates a least-privilege publisher role for publishing, this builder included. The permissions the publishing identity needs for it, and how to remove the three resources, are in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder). A deployed stack creates and needs none of it.
+
 ### Deployment Roles
 
 Deploying this solution requires an IAM role/user with the following permissions.
@@ -171,7 +175,7 @@ Deploying this solution requires an IAM role/user with the following permissions
 
 #### Feature-Specific Permissions
 * `bedrock:*` - Create and invoke Bedrock resources (all modes)
-* `ecr:*` - Create ECR repositories and push pattern container images
+* `ecr:*` - Create the stack's image repository and set its policies (the images are written into it by the image bootstrap's own role, not by the deployment role)
 * `glue:*` - Create the reporting database and tables (evaluation reporting).
   `athena:*` is needed to *query* that data, not to deploy it — no template
   declares an `AWS::Athena` resource, so the example service role does not grant it
@@ -181,15 +185,16 @@ Deploying this solution requires an IAM role/user with the following permissions
 * `ec2:*` - Create the VPC-attached resources used by the private/VPC hosting
   variants and the optional bastion host
 * `scheduler:*` / `secretsmanager:*` - Optional scheduled jobs and stored secrets
-* `glue:*` / `codebuild:*` / `ssm:*` - Supporting build, configuration, and reporting infrastructure
+* `ssm:*` - Configuration parameters
+* CodeBuild project lifecycle actions only (`codebuild:CreateProject`, `UpdateProject`, `BatchGetProjects`, `DeleteProject` and the visibility and webhook actions, no `codebuild:StartBuild`) - **Upgrade only.** No template declares a CodeBuild project; an in-place upgrade of a stack created before 0.7 deletes that stack's old projects, which needs these (see `LegacyCodeBuildProjectLifecycle` in `iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml`)
 
 > **Runtime-only services are not deployment permissions.** `textract:*` and
-> `sagemaker:*` were previously listed here, but neither is needed to *create* the
-> stack: no template declares an `AWS::Textract` or `AWS::SageMaker` resource.
-> Textract is called at runtime by the OCR Lambda, and SageMaker (MLflow tracking)
-> at runtime by the evaluation path — both via the scoped Lambda execution roles
-> described under [Runtime Roles](#runtime-roles). They have been removed from the
-> example CloudFormation service role for the same reason.
+> `sagemaker:*` are not needed to *create* the stack: no template declares an
+> `AWS::Textract` or `AWS::SageMaker` resource. Textract is called at runtime by the
+> OCR Lambda, and SageMaker (MLflow tracking) at runtime by the evaluation path —
+> both via the scoped Lambda execution roles described under
+> [Runtime Roles](#runtime-roles) — so the example CloudFormation service role grants
+> neither.
 
 > **Note:** Earlier releases used Amazon SageMaker to host a UDOP classification endpoint (the former "Pattern 3"). The unified architecture no longer deploys a SageMaker inference endpoint; document classification is performed by Bedrock foundation models (with optional custom/fine-tuned model ARNs). SageMaker now appears only in the optional MLflow tracking integration.
 
@@ -504,9 +509,10 @@ The solution creates various IAM roles to run different components of the system
   * KMS on the stack CMK
   * See [Reporting SQL Layer](reporting-sql-layer.md) §2.3 for the migration's purpose (backwards-compat upgrade to the `hour`-partitioned metering layout)
 
-* **Customer Managed KMS Key Check Role** (`CustomerManagedKmsKeyCheckFunction`, the `Custom::CustomerManagedKmsKeyCheck` handler that keeps [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) a creation-time choice, and the `Custom::CustomerManagedKmsKeyCloudFrontGrantCheck` handler that checks a supplied key lets the Web UI's CloudFront distribution decrypt):
-  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a new stack from an existing one being updated and an update from a rollback
-  * `kms:DescribeKey` and `kms:GetKeyPolicy` on the supplied key's ARN only, and only when a key is supplied
+* **Customer Managed KMS Key Grant Check Role** (the SAM-generated role of `CustomerManagedKmsKeyGrantCheckFunction`, the `Custom::CustomerManagedKmsKeyCloudFrontGrantCheck` handler that checks a supplied [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) lets the Web UI's CloudFront distribution decrypt). The function and its role exist only when a key is supplied (condition `UseSuppliedKmsKey`):
+  * `kms:GetKeyPolicy` on the supplied key only (the key ARN the image bootstrap's `CustomerManagedKmsKeyCheckG2` returns)
+  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, which the custom-resource contract reads to tell a create, an update, a rollback and a delete apart
+  * A deny of `logs:CreateLogGroup` on the function's own log group, so Lambda cannot recreate the group after a stack delete removes it
   * No data-plane access and no other KMS action
 
 * **Control-Plane Lambda cost-telemetry (in-band, all control-plane Lambdas that hit Athena or Bedrock):**
@@ -518,13 +524,34 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:ListBucket`
   * `kms:Decrypt`, `kms:DescribeKey`
 
+* **Image Bootstrap Role** (`ImageBootstrapFunction`, the inline handler of the three `Custom::IdpImageBootstrap` resources: `ImageBootstrapPreflight`, which refuses a stack name over 25 characters on a new stack, an update while another stack imports an export the release changes, and an update that would add more than one tracking-table index; `CustomerManagedKmsKeyCheckG2`, which keeps [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) a creation-time choice and checks a supplied key before anything uses it; and `ImageBootstrap`, which copies the release's container images into the stack's `ImageRepository` or, with `ExternalImageRepositoryUri`, checks that they are in that repository):
+  * `cloudformation:DescribeStacks` and `cloudformation:ListStackResources` on the stack's own stack ARN only, to tell a new stack from an upgrade, a rollback and a delete, and for the key check to tell whether the stack holds its own key; `cloudformation:ListImports` on `*`, because the action has no resource-level permissions
+  * `s3:GetObject` on `<artifacts bucket>/<prefix>/*/images/*` only, the published image layouts (an earlier version's is read for garbage collection and on a rollback); `kms:Decrypt` on `ArtifactsBucketKmsKeyArn` only when that key is supplied
+  * In a separate policy attached after the repository exists: the ECR layer-upload, `PutImage`, `ListImages`, `DescribeImages` and `BatchDeleteImage` actions on `ImageRepository` only, or `ecr:DescribeImages` and `ecr:ListImages` on the external repository; and `lambda:InvokeFunction` on the function itself, so a copy that needs more than one invocation continues in another
+  * `kms:DescribeKey` on the supplied `CustomerManagedKmsKeyArn` only, and only when a key is supplied, for the key check; no other permission on either key: ECR encrypts what is pushed to a KMS-encrypted repository itself
+  * `dynamodb:DescribeTable` on `<stack>-TrackingTable-*` only: on an update the preflight reads the tracking table's indexes, to refuse an update that would add more than one; and, on the upgrade that creates the key check, the check reads the key the table is encrypted with, to refuse a changed `CustomerManagedKmsKeyArn`
+  * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
+
+* **Upgrade Neutraliser Role** (`UpgradeNeutraliserFunction`, the handler of `UpgradeNeutraliser`, which during an upgrade from a release whose functions were zip files shims the previous release's custom-resource functions so that their Deletes are answered without acting, and removes the shim on a rollback):
+  * `cloudformation:DescribeStacks` and `cloudformation:ListStackResources` on the stack and its nested stacks only, to read the status and walk the tree
+  * `lambda:ListFunctions` on `*` (the action has no resource-level permissions), and `lambda:ListTags` on the functions whose names start with the stack's name, to find the previous release's functions by the tags CloudFormation put on them
+  * `lambda:GetFunctionConfiguration`, `GetFunctionCodeSigningConfig`, `UpdateFunctionConfiguration` and `InvokeFunction` on those functions, only where the `aws:cloudformation:stack-id` tag names this stack or one it nests and the `aws:cloudformation:logical-id` tag is one of the `Targets` (the functions that back a custom resource in a supported release); a deny of `lambda:InvokeFunction` on every function tagged `idp:api-resolver`. These grants persist after the upgrade and reach this release's functions of the same logical ids too: the role can change their configuration and invoke them, though not their code, their role or anything outside this stack's tree
+  * `lambda:PublishLayerVersion`, `ListLayerVersions` and `DeleteLayerVersion` on the `<StackName>-idp-upgrade-shim` layer only; `lambda:GetLayerVersion` on `*`, because a configuration update that sets a layer list needs it on every layer in the list, AWS-owned ones included; `lambda:GetCodeSigningConfig`
+  * `s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the engine artifact bucket an earlier release declared, which the upgrade removes (`LegacyCleanup`)
+  * `logs:DeleteLogGroup` on `/aws/codebuild/<StackName>-webui-build` and `/aws/codebuild/<StackName>-PATTERNSTACK-*-docker-build` only, to delete the log groups CodeBuild created for an earlier release's web UI and pattern image builds (`LegacyBuildProjects`). The function deletes only the group named by such a project's physical name in this stack's tree; see [the migration page](./migration-v0618-to-v070.md#codebuild-log-groups-of-earlier-releases)
+  * `sns:Publish` on the stack's `AlertsTopic`, and `kms:GenerateDataKey` and `kms:Decrypt` on the stack's key for that encrypted topic, to alert the `AdminEmail` address when a rollback could not remove the shim from every function
+  * no other KMS permission: it never writes a function's environment. `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
+
 #### Build & Optional Feature Roles
-* **CodeBuild Roles** (UI build and pattern container-image build):
-  * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (artifacts)
-  * `ecr:*` (push/scan container images), `cloudfront:CreateInvalidation` (UI)
-  * `logs:CreateLogStream`, `logs:PutLogEvents` on the project's own log group, `/<StackName>/codebuild/<ProjectLogicalId>`, which the stack creates with `LogRetentionDays` retention and the customer-managed key. No `logs:CreateLogGroup`
-  * `ec2:*` networking actions (when deploying into a VPC)
-  * The UI build runs with CodeBuild privileged mode off; only the two container-image builds, which run `docker build`, have it on
+* **Web UI Deployer Role** (`WebUIDeployerFunction`, the handler of `WebUIDeployment`, which copies the release's prebuilt web UI into `WebUIBucket` and writes `runtime-config.json`):
+  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a rollback from a stack delete
+  * `s3:GetObject` on `<artifacts bucket>/<prefix>/*/webui/*` only, the published UI bundles (a rollback reads the previous version's); `kms:Decrypt` on `ArtifactsBucketKmsKeyArn` only when that key is supplied
+  * `s3:GetObject`, `s3:GetObjectVersion`, `s3:PutObject` and `s3:DeleteObject` on `WebUIBucket`'s objects and `s3:ListBucket` on the bucket, with an explicit deny of `s3:PutObject` and `s3:DeleteObject` under `features/`, which the feature stacks own. It deletes only files of the generation two deployments back that it wrote itself
+  * `kms:GenerateDataKey` and `kms:Decrypt` on the stack's key
+  * `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation` on the stack's distribution, under CloudFront hosting only
+  * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
+
+* **No CodeBuild roles.** A deployed stack has no CodeBuild project and no role for one: every image is built when the release is published and copied into the stack's own ECR repository by its image bootstrap. A stack created before 0.7 had them; an in-place upgrade deletes them, and a Terraform re-apply of the previous module recreates them, so the deployment service role keeps the CodeBuild project lifecycle and nothing else (see `iam-roles/cloudformation-management/README.md`).
 
 * **Malware Scan Role** (optional malware scanning, `MalwareScanning: CREATE_PLAN`) — assumed by `malware-protection-plan.guardduty.<url-suffix>`, never by a Lambda:
   * `s3:GetObject`, `s3:GetObjectVersion` on the input bucket's objects — reading what it scans.
@@ -562,7 +589,7 @@ The solution creates various IAM roles to run different components of the system
   * Accepts `PermissionsBoundaryArn` and attaches it when set.
   * Deploying operator additionally needs `marketplace-catalog:ListEntities` for the ownership preflight, plus the usual CloudFormation/IAM/KMS/DynamoDB create permissions.
 
-> **Container-image Lambdas:** The pattern processing functions (OCR, classification, extraction, assessment, summarization, BDA, evaluation, rule validation, etc.) are deployed as **container images** from Amazon ECR. Each function's execution role therefore also includes `ecr:GetDownloadUrlForLayer`, `ecr:BatchGetImage`, and `ecr:BatchCheckLayerAvailability` (via a shared managed policy).
+> **Container-image Lambdas:** Every Lambda function except `ImageBootstrapFunction` is an arm64 **container image** in the stack's Amazon ECR repository (`ImageRepository`, or the repository named by `ExternalImageRepositoryUri`). The repository policy of `ImageRepository` lets the Lambda service pull (`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`) for this account's functions, and the pattern stack's function roles also carry a shared managed policy (`LambdaECRAccessPolicy`) granting `ecr:GetDownloadUrlForLayer`, `ecr:BatchGetImage` and `ecr:BatchCheckLayerAvailability` on that repository only.
 
 ## Service Quotas Considerations
 

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import gate_premises
+import idp_common_carriers
 import pytest
 from repo_files import tracked_paths
 
@@ -140,10 +141,11 @@ def _functions_with_the_queue() -> list[tuple[str, str, str, frozenset[str]]]:
             )
             if not holding:
                 continue
-            code_uri = properties.get("CodeUri")
+            # CodeUri, or a container image's Metadata.IdpImage.source.
+            resolved = idp_common_carriers.function_code_dir(template, resource)
             code_dir = (
-                str((Path(template).parent / code_uri).as_posix())
-                if isinstance(code_uri, str)
+                resolved.relative_to(REPO.resolve()).as_posix()
+                if resolved is not None
                 else ""
             )
             found.append((template, logical_id, code_dir, holding))

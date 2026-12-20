@@ -30,8 +30,8 @@
 # The needs_egress entries decide which resources the EgressSubnetIds stack
 # parameter places on the egress subnets (scripts/vpc_egress.py resolves them): a
 # used_by item that names a function's code directory, a file inside it, or
-# <template>#<LogicalId> attaches that function or CodeBuild project. An item naming
-# shared library code or a build file attaches nothing by itself, so name the
+# <template>#<LogicalId> attaches that function. An item naming shared library
+# code attaches nothing by itself, so name the
 # functions that reach it through that code as well, as cognito-idp does, when they
 # should be attached.
 #
@@ -47,8 +47,8 @@
 #                  entry, and every name listed must still be found in that code.
 #   purpose        What the service is used for, in one line.
 #   used_by        Repository paths (function directories or idp_common modules),
-#                  or <template>#<LogicalId> for a function written inline or a
-#                  CodeBuild project, that call it. For a "needs egress" entry
+#                  or <template>#<LogicalId> for a function written inline, that
+#                  call it. For a "needs egress" entry
 #                  this list is complete for direct boto3 callers (the test
 #                  enforces it); otherwise it is a set of examples.
 #   used_by_note   Optional: callers this list cannot name (indirect callers,
@@ -135,9 +135,10 @@ entries:
     endpoint: kms
     type: Interface
     boto3: [kms]
-    purpose: Customer managed key checks and signed pagination tokens
+    purpose: Customer managed key checks (the image bootstrap's key check, the CloudFront decrypt-grant check) and signed pagination tokens
     used_by:
-      - src/lambda/customer_managed_kms_key_check
+      - lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py
+      - src/lambda/customer_managed_kms_key_grant_check
       - lib/idp_common_pkg/idp_common/page_tokens.py
     used_by_note: Every call to a KMS-encrypted S3 object, table or queue also needs it.
     template: {parameter: CreateKmsEndpoint, default: true}
@@ -278,38 +279,37 @@ entries:
     template: {parameter: CreateMonitoringEndpoint, default: true}
     create_script: default
 
-  # ── Endpoints create_vpc_endpoints.sh has always created by default ──────
-  - name: codebuild
-    endpoint: codebuild
-    type: Interface
-    boto3: [codebuild]
-    purpose: Deploy-time container image builds; a stack update or rollback waits on them
-    used_by:
-      - src/lambda/start_codebuild
-      - nested/workflows/src/engine_build
-    template: {parameter: CreateCodeBuildEndpoint, default: false}
-    create_script: default
-
+  # ── The image bootstrap's endpoints, on by default in both tools ──────────
+  # The image bootstrap (ImageBootstrapFunction, from lib/idp_sdk) is the first
+  # function a create or an update runs. It also calls s3, dynamodb, lambda and
+  # kms, listed above.
   - name: ecr.api
     endpoint: ecr.api
     type: Interface
     boto3: [ecr]
-    purpose: Checking for built container images at deploy time; CodeBuild registry login
+    purpose: The image bootstrap writing the release's images into the stack's ECR repository through ECR's layer-upload API, on every create and update
     used_by:
-      - src/lambda/start_codebuild
-    template: {parameter: CreateEcrApiEndpoint, default: false}
+      - lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py
+      - lib/idp_sdk/idp_sdk/_core/oci_ecr.py
+    template: {parameter: CreateEcrApiEndpoint, default: true}
     create_script: default
 
-  - name: ecr.dkr
-    endpoint: ecr.dkr
+  - name: cloudformation
+    endpoint: cloudformation
     type: Interface
-    boto3: []
-    purpose: Image pushes and pulls by CodeBuild running in the VPC
-    used_by: []
-    used_by_note: CodeBuild builds in the VPC; no function calls it through boto3.
-    template: {parameter: CreateEcrDkrEndpoint, default: false}
+    boto3: [cloudformation]
+    purpose: The image bootstrap's preflight (stack status, importers of changing exports) and key check, custom-resource stack-status reads, stack lookups, data-mart rollup, feature registration
+    used_by:
+      - lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py
+      - src/lambda/customer_managed_kms_key_grant_check
+      - src/lambda/data_mart_rollup
+      - lib/idp_common_pkg/idp_common/monitoring
+      - feature-platform/main-stack-extensions/lambdas/register_feature
+      - feature-platform/main-stack-extensions/lambdas/get_feature_launch_url
+    template: {parameter: CreateCloudFormationEndpoint, default: true}
     create_script: default
 
+  # ── Created by default by create_vpc_endpoints.sh only ────────────────────
   - name: glue
     endpoint: glue
     type: Interface
@@ -342,21 +342,6 @@ entries:
     used_by:
       - src/lambda/calculate_capacity
     template: {parameter: CreateServiceQuotasEndpoint, default: false}
-    create_script: optional
-
-  - name: cloudformation
-    endpoint: cloudformation
-    type: Interface
-    boto3: [cloudformation]
-    purpose: Pre-deployment key check, deploy-time image builds, stack lookups, data-mart rollup, feature registration
-    used_by:
-      - src/lambda/customer_managed_kms_key_check
-      - src/lambda/start_codebuild
-      - src/lambda/data_mart_rollup
-      - lib/idp_common_pkg/idp_common/monitoring
-      - feature-platform/main-stack-extensions/lambdas/register_feature
-      - feature-platform/main-stack-extensions/lambdas/get_feature_launch_url
-    template: {parameter: CreateCloudFormationEndpoint, default: false}
     create_script: optional
 
   - name: tagging
@@ -515,6 +500,24 @@ entries:
       - nested/bedrockkb/src/opensearch_index_custom_resource
     not_offered: OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one.
 
+  # ── Retired: neither tool creates these ───────────────────────────────────
+  - name: codebuild
+    endpoint: codebuild
+    type: Interface
+    boto3: [codebuild]
+    purpose: Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish
+    used_by: []
+    used_by_note: No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys.
+    not_offered: No function this release deploys calls CodeBuild.
+
+  - name: ecr.dkr
+    endpoint: ecr.dkr
+    type: Interface
+    boto3: []
+    purpose: Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC
+    used_by: []
+    not_offered: Nothing in the VPC pulls or pushes images through the registry endpoint.
+
   # ── Retired (kept so an older parameter file keeps deploying) ─────────────
   - name: appsync-api
     endpoint: appsync-api
@@ -553,9 +556,18 @@ entries:
       - src/lambda/agent_processor
       - src/lambda/agent_chat_processor
       - src/lambda/chat_stream_processor
-      - template.yaml#WebUIClientOAuthUrlsFunction
-    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway.
+      - src/lambda/webui_client_oauth_urls
+      - src/lambda/get_domain
+    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. src/lambda/webui_client_oauth_urls (WebUIClientOAuthUrlsFunction) runs at deploy time when the Web UI is hosted on API Gateway, and src/lambda/get_domain on every stack create and update, to adopt the user pool's existing domain prefix.
     needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
+
+  - name: cloudfront
+    boto3: [cloudfront]
+    purpose: Invalidating the Web UI's no-cache paths after each Web UI deployment (WebUIHosting=CloudFront)
+    used_by:
+      - src/lambda/webui_deployer
+    used_by_note: Best effort. Without a route the call fails once its retries time out, the deployer logs a warning and the deployment succeeds, and the distribution keeps serving the previous runtime-config.json and index.html until its cache expires.
+    needs_egress: CloudFront is a global service with no VPC endpoint.
 
   - name: marketplace-entitlement
     boto3: [marketplace-entitlement]
@@ -627,23 +639,3 @@ entries:
       - src/lambda/chat_stream_processor
     used_by_note: The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them.
     needs_egress: The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted.
-
-  - name: container-build-dependencies
-    boto3: []
-    purpose: Deploy-time container image builds pulling base images (ghcr.io, public.ecr.aws) and Python packages (pypi.org)
-    used_by:
-      - Dockerfile.optimized
-      - nested/multi-doc-discovery/Dockerfile
-      - patterns/unified/template.yaml#DockerBuildProject
-      - nested/multi-doc-discovery/template.yaml#DockerBuildProject
-    used_by_note: CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access.
-    needs_egress: Public registries and package indexes with no VPC endpoint.
-
-  - name: ui-build-dependencies
-    boto3: []
-    purpose: The deploy-time Web UI build installing Node.js (nodejs.org), npm packages (registry.npmjs.org) and the SheetJS package (cdn.sheetjs.com)
-    used_by:
-      - src/ui/package-lock.json
-      - template.yaml#UICodeBuildProject
-    used_by_note: CodeBuild runs this build in the VPC.
-    needs_egress: Public download hosts and a package registry with no VPC endpoint.

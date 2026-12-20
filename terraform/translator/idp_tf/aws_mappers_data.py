@@ -539,7 +539,7 @@ BEDROCK_KNOWLEDGE_BASE = DataMapper(
 # (<name>_knowledge_base_id_key), ignore_changes on knowledge_base_id and
 # replace_triggered_by the key. name and vector_ingestion_configuration (with
 # everything in it) are force-new, as ChunkingConfiguration is create-only.
-# SeedUrls is GetSeedUrls' output, a list of {"Url": ...}: one seed_urls block
+# SeedUrls is GetSeedUrlsG2's output, a list of {"Url": ...}: one seed_urls block
 # per element.
 _CHUNKING: Spec = {
     "ChunkingStrategy": ("attr", "chunking_strategy"),
@@ -661,7 +661,7 @@ OSS_COLLECTION = DataMapper(
 # the provider's id. The import id is "<name>/<type>". policy is the provider's
 # jsontypes.Normalized, compared as JSON, so the template's whitespace is no
 # diff; it is written as the template's text. name and type are force-new, as
-# in CloudFormation; the name is AdjustedStackName (GetLowercase of the stack
+# in CloudFormation; the name is AdjustedStackNameG2 (GetLowercase of the stack
 # name), kept with ignore_changes (stable_name).
 _OSS_POLICY_SPEC: Spec = {
     "Name": ("attr", "name"),

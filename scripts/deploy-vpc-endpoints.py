@@ -37,8 +37,8 @@ import time
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
 
-# The 16 Interface endpoint services for an IDP private deployment
-# (ApiGatewayVisibility=PRIVATE) — 14 required by the application plus
+# The Interface endpoint services for an IDP private deployment
+# (ApiGatewayVisibility=PRIVATE): those the application requires, plus
 # ssmmessages/ec2messages, which are only needed for an SSM Session Manager
 # bastion. Maps CFN parameter name → AWS service suffix.
 #
@@ -68,6 +68,10 @@ REQUIRED_ENDPOINTS = {
     "CreateEc2MessagesEndpoint":     "ec2messages",
     "CreateSecretsManagerEndpoint":  "secretsmanager",
     "CreateLambdaEndpoint":          "lambda",
+    # The image bootstrap's preflight reads the stack status and ListImports.
+    "CreateCloudFormationEndpoint":  "cloudformation",
+    # The image bootstrap writes the images through ECR's layer-upload API.
+    "CreateEcrApiEndpoint":          "ecr.api",
     "CreateEventsEndpoint":          "events",
     "CreateAthenaEndpoint":          "athena",
     # OCR pattern: ocr/service.py calls Textract API
@@ -85,13 +89,9 @@ REQUIRED_ENDPOINTS = {
 # the VPC without an egress route; scripts/vpc_endpoint_inventory.yaml names the
 # functions behind each one, and the tests check both maps against it.
 OPTIONAL_ENDPOINTS = {
-    "CreateCodeBuildEndpoint":                     "codebuild",
-    "CreateEcrApiEndpoint":                        "ecr.api",
-    "CreateEcrDkrEndpoint":                        "ecr.dkr",
     "CreateGlueEndpoint":                          "glue",
     "CreateSnsEndpoint":                           "sns",
     "CreateServiceQuotasEndpoint":                 "servicequotas",
-    "CreateCloudFormationEndpoint":                "cloudformation",
     "CreateTaggingEndpoint":                       "tagging",
     "CreateBedrockDataAutomationEndpoint":         "bedrock-data-automation",
     "CreateBedrockDataAutomationRuntimeEndpoint":  "bedrock-data-automation-runtime",
@@ -584,8 +584,12 @@ def main():
     # that are already managed by the stack — CloudFormation would DELETE them.
     # Instead, use UsePreviousValue=true so existing resources are retained.
     # For CREATE operations (new stack), pass "false" explicitly so they are skipped.
+    # A parameter the existing stack predates (CreateEcrApiEndpoint on a stack
+    # deployed from an older template) has no previous value, and CloudFormation
+    # refuses UsePreviousValue for it; the endpoint exists outside this stack, so
+    # "false" is right.
     for param in skip_params:
-        if stack_exists:
+        if stack_exists and param in previous_params:
             parameters.append({"ParameterKey": param, "UsePreviousValue": True})
         else:
             parameters.append({"ParameterKey": param, "ParameterValue": "false"})

@@ -63,6 +63,8 @@
     "start": "vite",
     "build": "npm run lint && npm run typecheck && npm run build:only",
     "build:only": "node --max-old-space-size=4096 ./node_modules/.bin/vite build",
+    "build:checked": "node scripts/build-without-stack-values.mjs",
+    "runtime-config:local": "node --env-file=.env.production.local scripts/write-runtime-config.mjs",
     "preview": "vite preview",
     "test": "vitest",
     "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\" --max-warnings 0",

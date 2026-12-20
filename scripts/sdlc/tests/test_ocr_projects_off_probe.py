@@ -81,7 +81,7 @@ def test_a_stack_with_neither_project_that_processes_passes(probe, monkeypatch):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("left_in", ["BDAOCRProject", "TextractInsightsOCRProject"])
+@pytest.mark.parametrize("left_in", ["BDAOCRProjectG2", "TextractInsightsOCRProjectG2"])
 def test_a_project_created_anyway_fails(probe, monkeypatch, left_in):
     cbd, calls = probe
     monkeypatch.setattr(cbd.boto3, "client", _clients(["OCRFunction", left_in], {}))

@@ -172,7 +172,7 @@ def test_every_template_variant_is_translated_and_validated(
     monkeypatch.setattr(tc, "fmt_check", fake_fmt)
     monkeypatch.setattr(tc, "current_platform", lambda: "linux_amd64")
     args = tc.argparse.Namespace(
-        binaries="terraform@1.7.5 tofu@1.7.10",
+        binaries="terraform@1.7.5 tofu@1.10.10",
         providers="",
         cache_dir=str(tmp_path / "cache"),
     )
@@ -181,7 +181,7 @@ def test_every_template_variant_is_translated_and_validated(
     assert {v for _, v in variants} >= {None, "headless", "govcloud"}
     assert translated == variants
     labels = [tc.variant_label(t, v) for t, v in variants]
-    binaries = ("terraform@1.7.5", "tofu@1.7.10")
+    binaries = ("terraform@1.7.5", "tofu@1.10.10")
     assert checked == [(b, label) for b in binaries for label in labels]
     # Every binary checks the layout of every variant and every idp-cli root file.
     targets = labels + [f"idp-cli {name}" for name in tc.CLI_SAMPLE_DIRS]
@@ -374,21 +374,37 @@ def _makefile_pin(name: str) -> str:
 
 
 @pytest.mark.unit
-def test_the_floor_pins_are_the_floor_versions_tf_admits() -> None:
-    """The floor release tested is the oldest one the generated module accepts.
+def test_the_floor_pins_are_the_oldest_releases_supported() -> None:
+    """The floor release tested is the oldest one each tool is supported on.
 
-    ``required_version = ">= 1.7.0"`` is a promise to users of Terraform 1.7 and
-    OpenTofu 1.7. A floor pin on a later minor would stop testing that promise
-    while the range kept making it.
+    For Terraform that is what the generated ``required_version = ">= 1.7.0"``
+    admits. OpenTofu reads the same constraint but needs 1.10 for the
+    ``removed { lifecycle { destroy = false } }`` blocks a renamed custom
+    resource gets, which ``idp-cli`` enforces with ``OPENTOFU_MIN_VERSION`` in
+    ``lib/idp_sdk/idp_sdk/_core/terraform_deploy.py``. A floor pin on a later
+    minor than the supported one would stop testing that promise while the
+    range, or the refusal, kept making it; one on an earlier minor would test a
+    release that is refused.
     """
     match = re.search(r'required_version = ">= (\d+)\.(\d+)', STATIC_FILES.read_text())
     assert match, "versions.tf no longer declares a required_version floor"
     floor = match.groups()
-    for name in ("TERRAFORM_FLOOR_VERSION", "OPENTOFU_FLOOR_VERSION"):
-        assert tuple(_makefile_pin(name).split(".")[:2]) == floor, (
-            f"{name}={_makefile_pin(name)} is not on the {'.'.join(floor)} line "
-            "that versions.tf's required_version admits as its floor"
-        )
+    pin = _makefile_pin("TERRAFORM_FLOOR_VERSION")
+    assert tuple(pin.split(".")[:2]) == floor, (
+        f"TERRAFORM_FLOOR_VERSION={pin} is not on the {'.'.join(floor)} line "
+        "that versions.tf's required_version admits as its floor"
+    )
+    sdk = (REPO_ROOT / "lib/idp_sdk/idp_sdk/_core/terraform_deploy.py").read_text()
+    m = re.search(r"^OPENTOFU_MIN_VERSION = \((\d+), (\d+), (\d+)\)$", sdk, re.M)
+    assert m, "terraform_deploy.py no longer declares OPENTOFU_MIN_VERSION"
+    pin = _makefile_pin("OPENTOFU_FLOOR_VERSION")
+    assert tuple(pin.split(".")[:2]) == m.groups()[:2], (
+        f"OPENTOFU_FLOOR_VERSION={pin} is not on the {m.group(1)}.{m.group(2)} "
+        "line that idp-cli's OPENTOFU_MIN_VERSION refuses below"
+    )
+    assert tuple(int(n) for n in pin.split(".")) >= tuple(int(n) for n in m.groups()), (
+        f"OPENTOFU_FLOOR_VERSION={pin} is a release idp-cli refuses"
+    )
 
 
 @pytest.mark.unit
