@@ -41,6 +41,7 @@ from rich.progress import (
 
 from . import image_bootstrap_inline, image_publish, webui_bundle
 from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
+from .images import engine as image_engine
 from .images import settings as image_settings
 from .s3_security import (
     BucketNotOwnedError,
@@ -1315,11 +1316,19 @@ STDERR:
                 )
 
         # --bootstrap starts the BuildKit container, which is what reports its version.
-        inspect = self._run_tool(
-            ["docker", "buildx", "inspect", "--bootstrap", PUBLISH_BUILDER], timeout=600
-        )
-        if inspect is None or inspect.returncode != 0:
-            self._toolchain_failure(f"the builder {PUBLISH_BUILDER} did not start")
+        # It can return before that container's buildkitd answers, with no version
+        # line, so it is asked again for a short while (as the image build does).
+        for attempt in range(image_engine.BUILDER_VERSION_ATTEMPTS):
+            if attempt:
+                time.sleep(image_engine.BUILDER_VERSION_RETRY_SECONDS)
+            inspect = self._run_tool(
+                ["docker", "buildx", "inspect", "--bootstrap", PUBLISH_BUILDER],
+                timeout=image_engine.BUILDER_VERSION_RETRY_TIMEOUT if attempt else 600,
+            )
+            if inspect is None or inspect.returncode != 0:
+                self._toolchain_failure(f"the builder {PUBLISH_BUILDER} did not start")
+            if image_engine.buildkit_version_of(inspect.stdout):
+                break
         driver = buildx_inspect_field(inspect.stdout, "Driver")
         if driver != "docker-container":
             self._toolchain_failure(
