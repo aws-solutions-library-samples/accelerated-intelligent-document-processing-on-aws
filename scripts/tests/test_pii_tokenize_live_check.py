@@ -197,16 +197,12 @@ class FakeCfn:
     def describe_stacks(self, StackName):
         if StackName not in self.stacks:
             raise RuntimeError(f"Stack with id {StackName} does not exist")
-        return {
-            "Stacks": [
-                {
-                    "Outputs": [
-                        {"OutputKey": k, "OutputValue": v}
-                        for k, v in self.stacks[StackName].items()
-                    ]
-                }
-            ]
+        outputs = {k: v for k, v in self.stacks[StackName].items() if k != "_stack"}
+        body = {
+            "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in outputs.items()]
         }
+        body.update(self.stacks[StackName].get("_stack", {}))
+        return {"Stacks": [body]}
 
     def describe_stack_resource(self, StackName, LogicalResourceId):
         return {
@@ -268,11 +264,13 @@ class Account:
         self.state = state
         self.objects_for = objects or section_objects
         self.calls = []
+        self.identities = []
         self.install_version = install_version
 
     def deps(self):
-        def install(host, region, basename):
+        def install(host, region, basename, identity):
             self.calls.append("install")
+            self.identities.append(identity)
             self.cfn.stacks["host-feature-pii-anonymizer"] = extension(
                 self.install_version
             )
@@ -461,3 +459,52 @@ def test_main_needs_a_region(monkeypatch):
     monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
     with pytest.raises(SystemExit):
         m.parse_args(["--stack-name", "host"])
+
+
+def test_the_install_uses_the_hosts_service_role_and_boundary():
+    """CI deploys the host with a CloudFormation service role; the CodeBuild role
+    that runs the check cannot create the feature's resources itself, so the
+    install must use the same role and its permissions boundary."""
+    account = Account(ext=None)
+    account.cfn.stacks["host"] = {
+        **HOST,
+        "_stack": {
+            "RoleARN": "arn:aws:iam::123456789012:role/idp-run-iam-Service",
+            "Parameters": [
+                {
+                    "ParameterKey": "PermissionsBoundaryArn",
+                    "ParameterValue": "arn:aws:iam::123456789012:policy/idp-boundary",
+                }
+            ],
+        },
+    }
+    code, _ = run(account, install=True)
+    assert code == 0
+    assert account.identities == [
+        m.HostIdentity(
+            role_arn="arn:aws:iam::123456789012:role/idp-run-iam-Service",
+            permissions_boundary_arn="arn:aws:iam::123456789012:policy/idp-boundary",
+        )
+    ]
+
+
+def test_a_host_without_a_service_role_installs_with_the_callers_identity():
+    account = Account(ext=None)
+    code, _ = run(account, install=True)
+    assert code == 0 and account.identities == [m.HostIdentity()]
+
+
+def test_the_cli_command_carries_the_role_and_boundary(monkeypatch):
+    ran = []
+    monkeypatch.setattr(m.subprocess, "run", lambda command, check: ran.append(command))
+    m._default_install(
+        "host",
+        "us-east-1",
+        None,
+        m.HostIdentity(role_arn="arn:role", permissions_boundary_arn="arn:boundary"),
+    )
+    command = ran[0]
+    assert command[command.index("--role-arn") + 1] == "arn:role"
+    assert command[command.index("--permissions-boundary-arn") + 1] == "arn:boundary"
+    m._default_install("host", "us-east-1", None, m.HostIdentity())
+    assert "--role-arn" not in ran[1] and "--permissions-boundary-arn" not in ran[1]

@@ -442,3 +442,37 @@ def test_from_code_skips_seed_when_host_has_no_endpoint(
         )
         assert result.exit_code == 0, result.output
         assert called["seeded"] is False
+
+
+def test_role_arn_is_the_feature_stacks_service_role(
+    demo_feature_project: Path, aws_env
+) -> None:
+    """--role-arn reaches CloudFormation as the stack's RoleARN, so a deploying
+    identity that cannot create the feature's resources itself can install it
+    with the host's service role, as `idp-cli deploy --role-arn` does."""
+    role = "arn:aws:iam::123456789012:role/idp-host-CloudFormationServiceRole"
+    with mock_aws():
+        cfn = boto3.client("cloudformation", region_name="us-east-1")
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="feature-bucket-test-us-east-1")
+        _create_host(cfn)
+        result = CliRunner().invoke(
+            main,
+            [
+                "deploy",
+                "--from-code",
+                str(demo_feature_project),
+                "--host-stack-name",
+                _HOST,
+                "--region",
+                "us-east-1",
+                "--bucket-basename",
+                "feature-bucket-test",
+                "--role-arn",
+                role,
+                "--wait",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        stack = cfn.describe_stacks(StackName=_DEFAULT_FEATURE_STACK)["Stacks"][0]
+        assert stack.get("RoleARN") == role
