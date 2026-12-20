@@ -444,7 +444,7 @@ Resources:
         KMSMasterKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   ###########################################################################
-  # IAM role used by ALL 4 feature-platform Lambdas
+  # IAM role shared by the feature-platform Lambdas that name it as their Role
   # (smaller blast radius than inheriting the main-stack Lambda role)
   ###########################################################################
   FeaturePlatformLambdaRole:
@@ -678,7 +678,7 @@ Resources:
           - !Ref AWS::NoValue
 
   ###########################################################################
-  # 4 Lambdas
+  # Lambdas
   ###########################################################################
   ListInstalledFeaturesFunction:
     Type: AWS::Serverless::Function

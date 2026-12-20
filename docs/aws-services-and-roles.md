@@ -200,9 +200,11 @@ Deploying this solution requires an IAM role/user with the following permissions
 
 ### Runtime Roles
 
-Every Lambda function with a log group declared in its template has a role that denies `logs:CreateLogGroup` on that group. The template creates the group with its retention period and encryption key before the function exists, so the deny changes nothing while the group is there. If the group is deleted, by a stack delete while the function is still running or by hand, the deny stops Lambda from recreating it on the function's next log delivery with no retention and no key.
+The solution creates various IAM roles to run different components of the system.
 
-The solution creates various IAM roles to run different components of the system. Key role scopes include:
+Every Lambda function with a log group declared in its template has a role that denies `logs:CreateLogGroup` on that group. The template creates the group with its retention period and encryption key before the function exists, so the deny changes nothing while the group is there. If the group is deleted, by a stack delete while the function is still running or by hand, the deny stops Lambda from recreating it on the function's next log delivery with no retention and no key. A function whose group was deleted by hand on a running stack keeps running, but its logs are dropped until the group exists again. To restore it, recreate the group under the same name with the stack's retention period and encryption key (`aws logs create-log-group --log-group-name <name> --kms-key-id <key ARN>`, then `aws logs put-retention-policy`); a stack update does not recreate a resource that was deleted outside CloudFormation.
+
+Key role scopes include:
 
 #### Document Processing Roles
 * **Queue Processing Role**:
@@ -265,7 +267,7 @@ The solution creates various IAM roles to run different components of the system
   * `textract:CreateProject`, `textract:GetProject`, `textract:UpdateProject`, `textract:DeleteProject` on the account and Region's Textract `project/*`
   * `textract:ListProjects` on `*` (a collection operation with no resource to scope it to; used only to find its own project by name)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
-  * `logs:CreateLogGroup` denied on its own log group, as for every custom resource with a declared group
+  * `logs:CreateLogGroup` denied on its own log group, as for every function with a declared group
 
 * **BDA Integration Role** (Blueprint mode, `use_aws_blueprints: true`):
   * `bedrock:InvokeDataAutomationAsync`

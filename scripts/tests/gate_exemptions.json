@@ -2501,7 +2501,7 @@
     },
     "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY": {
       "kind": "exemption",
-      "turnsOff": "the dedicated-log-group and retention rules for the listed log groups",
+      "turnsOff": "the dedicated-log-group and retention rules for the listed log groups, and rule 5's CreateLogGroup deny, whose universe-closure test accepts a function with no declared group only when it is listed here",
       "premise": [
         "JUDGEMENT"
       ],
