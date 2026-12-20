@@ -3341,9 +3341,12 @@ this run, or its existence could not be established, the pair is printed as a
 summary. None of these is a sweep finding, so they do not fail the run. Only
 the first kind needs a person (delete the main stack; the `-iam` stack goes on
 a later run). A retry note that recurs night after night means the retry is
-failing too. `cleanup_stack` still deletes a run's own `-iam` stack after
-`idp-cli delete --wait`, even when that wait timed out, so a timed-out teardown
-can still produce such a pair.
+failing too. A run's own teardown, `cleanup_stack`, applies the same order:
+after `idp-cli delete` it reads the main stack's status back with a bounded
+wait, deletes the `-iam` stack only when the main stack is confirmed gone, and
+otherwise keeps it and reports a teardown finding naming the stack, its status
+and the reason, which fails that run. The kept `-iam` stack is then the reaper's
+to delete once the main stack is gone.
 
 **One stack is left standing at any age: `idp-ux-nightly`**, the name reserved
 for a long-lived review stack that is updated in place rather than created per
