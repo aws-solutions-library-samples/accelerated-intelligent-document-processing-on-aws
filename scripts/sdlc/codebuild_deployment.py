@@ -13056,11 +13056,13 @@ def _fold_stack_delete_failure(result, teardown):
     ``teardown`` is cleanup_stack's TeardownFindings. The stack's finding is
     appended to any error the result already carries, and an earlier
     failure_type is kept, since the deploy or test failure came first.
+    ``stack_left_standing`` is set so that no retry replaces this result.
     """
     finding = getattr(teardown, "stack_finding", "")
     if getattr(teardown, "stack_deleted", True) or not finding:
         return
     result["success"] = False
+    result["stack_left_standing"] = True
     earlier = result.get("error")
     result["error"] = f"{earlier}; teardown: {finding}" if earlier else finding
     result.setdefault("failure_type", "teardown")
@@ -13117,7 +13119,13 @@ def deploy_and_test_probe(probe, admin_email, template_url):
         # Retry ONLY the tightly-scoped CWL create race, and only if attempts
         # remain. The prior attempt's stack + IAM are already torn down (its
         # finally), so the retry is a clean, independent redeploy.
-        if attempt < PROBE_TRANSIENT_MAX_ATTEMPTS and _is_transient_logs_race(result):
+        # Never when that stack's delete did not complete: a retry's result would
+        # replace this one, and the stack left standing would go unreported.
+        if (
+            attempt < PROBE_TRANSIENT_MAX_ATTEMPTS
+            and _is_transient_logs_race(result)
+            and not result.get("stack_left_standing")
+        ):
             print(
                 f"♻️ Probe [{probe.name}] hit the transient CloudWatch Logs "
                 f"create-consistency race (attempt {attempt}/"

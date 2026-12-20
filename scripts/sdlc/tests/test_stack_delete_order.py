@@ -482,6 +482,58 @@ def test_the_primary_retry_stops_when_the_rolled_back_stack_did_not_delete(
     assert "retried_transient_logs_race" not in result
 
 
+def test_a_probe_does_not_retry_over_a_stack_left_standing(cbd, monkeypatch):
+    # The first attempt hit the retried deploy race and its stack did not
+    # delete. A retry would run under a new name, and its result would replace
+    # this one, so the stack left standing would go unreported.
+    from test_progressive_summary import _cwl_race_events
+
+    names = iter(["idp-1220-000001", "idp-1220-000002"])
+    deployed = []
+    monkeypatch.setattr(cbd, "generate_stack_name", lambda: next(names))
+    monkeypatch.setattr(
+        cbd,
+        "create_iam_resources",
+        lambda stack_name, shared_boundary=False: ("role-arn", "boundary-arn"),
+    )
+
+    def _run_command(cmd, **_kw):
+        if "idp-cli deploy" in cmd:
+            deployed.append(cmd)
+            raise RuntimeError("Stack deployment failed: log group does not exist")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(cbd, "run_command", _run_command)
+    monkeypatch.setattr(
+        cbd,
+        "_capture_cf_events",
+        lambda result, *names: result.update(cf_events=_cwl_race_events()),
+    )
+    monkeypatch.setattr(
+        cbd,
+        "cleanup_stack",
+        lambda r: cbd.TeardownFindings(
+            [f"stack {r['stack_name']} was not deleted"],
+            stack_deleted=False,
+            stack_finding=f"stack {r['stack_name']} was not deleted",
+        ),
+    )
+    probe = SimpleNamespace(
+        name="p",
+        stack_suffix="p",
+        deploy_params={},
+        requires_vpc=False,
+        validate_fn=lambda stack_name: {"success": True},
+    )
+
+    result = cbd.deploy_and_test_probe(probe, "a@b.com", "https://tmpl")
+
+    assert len(deployed) == 1  # not retried
+    assert result["success"] is False
+    assert "stack idp-1220-000001-p was not deleted" in result["error"]
+    assert "retried_transient_logs_race" not in result
+
+
 def test_a_malformed_request_is_not_read_as_a_deleted_stack(ts):
     # ValidationError is CloudFormation's catch-all 400: only the "does not
     # exist" message says the stack is gone, so this one keeps the role.
