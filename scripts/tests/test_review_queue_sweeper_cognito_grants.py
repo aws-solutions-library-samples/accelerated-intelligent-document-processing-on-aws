@@ -3,18 +3,24 @@
 """The review queue sweeper's Cognito grants match the Cognito calls it can make.
 
 ``ReviewQueueSweeperFunction`` (``src/lambda/review_queue_sweeper``) imports the
-review-queue and Inbox modules, and two of those call Amazon Cognito:
+review-queue and Inbox modules, and some of those call Amazon Cognito: for example
 ``idp_common.notifications.recipients`` expands a group recipient with
 ``ListUsersInGroup``, and ``idp_common.review_queues.annotators`` reads users and
-their groups with ``ListUsers`` and ``AdminListGroupsForUser``. Every one of those
-calls names a user pool, and the only pool id the sweeper's code could be given is
-the ``USER_POOL_ID`` environment variable. So the grant the function needs depends
-on its environment:
+their groups. Every one of those calls names a user pool, and the only pool id the
+sweeper's code could be given is the ``USER_POOL_ID`` environment variable. So the
+grant the function needs depends on its environment:
 
-* with ``USER_POOL_ID`` set, the role must grant every Cognito action its code
-  calls, on the stack's user pool and nowhere else;
+* with ``USER_POOL_ID`` set, the Inbox expands group recipients, so the role must
+  grant every Cognito action the Inbox's own modules call; it may grant other
+  Cognito actions its import closure calls, and nothing outside that closure; and
+  every Cognito grant must name the stack's user pool and nothing else;
 * without it, a group notice is refused before any Cognito call, so the role must
   grant no Cognito action at all, because such a grant would be dead.
+
+The closure's other calls (``annotators``) are allowed but not demanded under a pool
+id, because the scan does not model reachability: they run only when a caller hands
+them a pool id, which the sweeper's code does not do, and demanding them would push
+a grant nothing uses.
 
 The sweeper is in the second case today: every notice it sends goes to one user,
 and its environment has no ``USER_POOL_ID``. ``test_without_a_pool_id_a_group_notice
@@ -36,6 +42,11 @@ What the scan does not see: a module that is handed a Cognito client without
 naming ``cognito-idp`` itself, and a module imported by a computed name. Reachability
 is not modelled; the scan over-approximates to every call in the closure, which is
 why the environment decides whether those calls need a grant.
+
+The role is read strictly: a policy that is not an inline ``Statement`` document, an
+``Action`` that is not a plain string (``Fn::If``, for instance) or an explicit
+``Role`` fails the check instead of being skipped, so a grant cannot hide in a shape
+the reader does not understand.
 """
 
 from __future__ import annotations
@@ -63,8 +74,16 @@ FIRST_PARTY = ("idp_common",)
 
 COGNITO = "cognito-idp"
 POOL_ENV = "USER_POOL_ID"
-#: The stack's user pool, as the root template names it.
-POOL_RESOURCE = {"Fn::GetAtt": "UserPool.Arn"}
+#: The stack's user pool, as the root template names it (short and long form).
+POOL_RESOURCES = (
+    {"Fn::GetAtt": "UserPool.Arn"},
+    {"Fn::GetAtt": ["UserPool", "Arn"]},
+)
+#: The Inbox's own Cognito callers: any function with a pool id can reach them
+#: through a group notice.
+INBOX_ENTRY = (
+    REPO / "lib" / "idp_common_pkg" / "idp_common" / "notifications" / "service.py"
+)
 
 
 # --------------------------------------------------------------- template
@@ -101,29 +120,47 @@ def _as_list(value) -> list:
 
 
 def _statements(props: dict) -> list[dict]:
+    """Every inline statement of the function's role. Fails on any role shape this
+    reader cannot see into, rather than skipping it."""
+    assert "Role" not in props, (
+        f"{FUNCTION} names an explicit Role; read its grants there instead"
+    )
     out = []
     for policy in props.get("Policies") or []:
-        if isinstance(policy, dict):
-            out.extend(_as_list(policy.get("Statement") or []))
+        assert isinstance(policy, dict) and "Statement" in policy, (
+            f"{FUNCTION} has a policy this check cannot read: {policy!r}"
+        )
+        for statement in _as_list(policy["Statement"]):
+            assert isinstance(statement, dict), (
+                f"{FUNCTION} has a statement this check cannot read: {statement!r}"
+            )
+            out.append(statement)
     return out
 
 
 def cognito_grants(props: dict) -> dict[str, list]:
-    """``{action: [resource, ...]}`` for every Allow of a ``cognito-idp`` action."""
+    """``{action (lowercased): [resource, ...]}`` for every Allow that covers a
+    ``cognito-idp`` action, a ``*`` action included."""
     grants: dict[str, list] = {}
     for statement in _statements(props):
+        actions = _as_list(statement.get("Action") or [])
+        for action in actions:
+            assert isinstance(action, str), (
+                f"{FUNCTION} has an Action this check cannot read: {action!r}"
+            )
         if statement.get("Effect") != "Allow":
             continue
-        for action in _as_list(statement.get("Action") or []):
-            if isinstance(action, str) and action.lower().startswith(f"{COGNITO}:"):
-                grants.setdefault(action, []).extend(
+        for action in actions:
+            lowered = action.lower()
+            if lowered == "*" or lowered.startswith(f"{COGNITO}:"):
+                grants.setdefault(lowered, []).extend(
                     _as_list(statement.get("Resource"))
                 )
     return grants
 
 
 def _is_pool_arn(resource) -> bool:
-    if resource == POOL_RESOURCE:
+    if resource in POOL_RESOURCES:
         return True
     sub = resource.get("Fn::Sub") if isinstance(resource, dict) else None
     text = sub[0] if isinstance(sub, list) else sub
@@ -246,6 +283,11 @@ def calls() -> dict[str, set[str]]:
     return cognito_calls(import_closure(HANDLER))
 
 
+@pytest.fixture(scope="module")
+def inbox_calls() -> dict[str, set[str]]:
+    return cognito_calls(import_closure(INBOX_ENTRY))
+
+
 # --------------------------------------------------------------- the checks
 
 
@@ -261,17 +303,32 @@ def test_the_scan_finds_the_cognito_calls_in_the_import_closure(calls) -> None:
     ), calls
 
 
-def test_the_role_grants_exactly_the_reachable_cognito_calls(function, calls) -> None:
+def test_the_inbox_calls_are_part_of_the_sweepers_closure(calls, inbox_calls) -> None:
+    """Non-vacuity for the pool branch: the Inbox's group expansion is found, and
+    the sweeper's closure contains it."""
+    assert inbox_calls, "no Cognito call found in the Inbox modules"
+    assert set(inbox_calls) <= set(calls), (inbox_calls, calls)
+
+
+def test_the_role_is_read(function) -> None:
+    """Non-vacuity for the grant side: the role's statements are read at all."""
+    assert _statements(function), f"no inline statement read from {FUNCTION}"
+
+
+def test_the_role_grants_match_the_cognito_calls_it_can_make(
+    function, calls, inbox_calls
+) -> None:
     env = (function.get("Environment") or {}).get("Variables") or {}
     grants = cognito_grants(function)
     if POOL_ENV in env:
-        missing = sorted(set(calls) - set(grants))
+        missing = sorted(a for a in inbox_calls if a.lower() not in grants)
         assert not missing, (
-            f"{FUNCTION} has {POOL_ENV}, so its code can call Cognito, but its "
-            f"role does not grant {missing} (called in "
-            f"{sorted({p for a in missing for p in calls[a]})})"
+            f"{FUNCTION} has {POOL_ENV}, so a group notice expands through "
+            f"Cognito, but its role does not grant {missing} (called in "
+            f"{sorted({p for a in missing for p in inbox_calls[a]})})"
         )
-        extra = sorted(set(grants) - set(calls))
+        called = {a.lower() for a in calls}
+        extra = sorted(set(grants) - called)
         assert not extra, f"{FUNCTION} grants {extra}, which its code never calls"
         unscoped = {
             action: [r for r in resources if not _is_pool_arn(r)]
@@ -310,10 +367,10 @@ def test_without_a_pool_id_a_group_notice_never_reaches_cognito(
         patch.object(service, "NotificationStore", MagicMock()),
         patch.object(recipients, "_cognito_client", cognito),
         patch.object(recipients, "list_group_members", cognito),
+        patch.object(service, "ActiveProfileSettingsProvider", MagicMock()),
     ):
         svc = service.create_notification_service()
         assert svc is not None, "NOTIFICATIONS_TABLE_NAME left the Inbox disabled"
-        svc._settings_provider = MagicMock()
         request = NotificationRequest(
             type_id="review.queue_items_waiting",
             title="t",
