@@ -260,9 +260,10 @@ if blueprint_arn:
 ```
 
 Each class is processed in parallel, so no class updates the project itself. When
-every class has finished, `_process_classes_parallel` associates every successfully
-processed class's blueprint with the BDA project in one call, carrying the new version
-where one was created and none for an unchanged blueprint
+every class has finished, `_process_classes_parallel` associates every class's blueprint
+with the BDA project in one call, carrying the new version where one was created and
+none for an unchanged blueprint. A class skipped because its blueprint would have no
+properties (reported with an `empty_blueprint` warning) has no blueprint to associate
 (`bulk_update_data_automation_project`), which avoids a race between threads updating
 the same project.
 
