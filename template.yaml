@@ -12583,6 +12583,9 @@ Resources:
                 - s3:PutObject
               Resource: !Sub "${OutputBucket.Arn}/cases/*/review/result-*.json"
             # Inbox producer grants (lease notices go to one user; no Cognito).
+            # No USER_POOL_ID and no cognito-idp grant: a group notice is refused
+            # before any Cognito call. Held to the code by
+            # scripts/tests/test_review_queue_sweeper_cognito_grants.py.
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
