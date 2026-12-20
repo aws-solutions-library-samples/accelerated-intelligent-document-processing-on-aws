@@ -3189,7 +3189,7 @@ SNS on failure. It has two layers:
 
 - **A deterministic status table** listing every test — the build/publish step,
   each primary-suite step, and each deployment-variant probe — as passed / failed
-  / cancelled / skipped, with an **OVERALL: PASS/FAIL** verdict. It always
+  / cancelled / skipped / warning, with an **OVERALL: PASS/FAIL** verdict. It always
   renders, even if the AI layer is unavailable. A step that declines to run
   (no Amazon Textract Insights in the Region, no test set in the bucket,
   malware scanning disabled) returns `skipped_step(reason)` and is listed as

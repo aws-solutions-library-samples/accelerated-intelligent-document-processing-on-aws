@@ -2486,9 +2486,13 @@ def test_step7_test_studio(stack_name):
 
         s3_client = boto3.client("s3")
         try:
-            response = s3_client.list_objects_v2(
-                Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
-            )
+            try:
+                response = s3_client.list_objects_v2(
+                    Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
+                )
+            except Exception as e:  # noqa: BLE001 - kept green, as before
+                # Nothing has run yet, so this one is a skip.
+                return skipped_step(f"could not list the test set bucket: {e}")
             test_sets = [
                 prefix["Prefix"].rstrip("/")
                 for prefix in response.get("CommonPrefixes", [])
@@ -2579,10 +2583,10 @@ def test_step7_test_studio(stack_name):
             )
             return {"success": True}
 
-        except Exception as e:  # noqa: BLE001 - kept green, as before; reported as a skip
-            # This try also wraps the inference and the result parsing, so the
-            # reason must not blame the bucket.
-            return skipped_step(f"the step raised before it finished: {e}")
+        except Exception as e:  # noqa: BLE001 - kept green, as before
+            # The step started (the bucket was listed above), so a crash
+            # here is a step that ran and did not finish: a warning.
+            return warned_step(f"the step raised before it finished: {e}")
 
     except Exception as e:
         print(f"❌ Test Studio test failed: {e}")
@@ -3059,9 +3063,13 @@ def test_step11_test_compare(stack_name):
 
         s3_client = boto3.client("s3")
         try:
-            response = s3_client.list_objects_v2(
-                Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
-            )
+            try:
+                response = s3_client.list_objects_v2(
+                    Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
+                )
+            except Exception as e:  # noqa: BLE001 - kept green, as before
+                # Nothing has run yet, so this one is a skip.
+                return skipped_step(f"could not list the test set bucket: {e}")
             test_sets = [
                 prefix["Prefix"].rstrip("/")
                 for prefix in response.get("CommonPrefixes", [])
@@ -3211,10 +3219,10 @@ def test_step11_test_compare(stack_name):
                 print("✅ test-compare test completed successfully")
                 return {"success": True}
 
-        except Exception as e:  # noqa: BLE001 - kept green, as before; reported as a skip
-            # This try also wraps the inferences and the comparison, so the
-            # reason must not blame the bucket.
-            return skipped_step(f"the step raised before it finished: {e}")
+        except Exception as e:  # noqa: BLE001 - kept green, as before
+            # The step started (the bucket was listed above), so a crash
+            # here is a step that ran and did not finish: a warning.
+            return warned_step(f"the step raised before it finished: {e}")
 
     except Exception as e:
         print(f"❌ test-compare test failed: {e}")
@@ -8987,20 +8995,27 @@ def pass_summary_test_lines(step_results):
     """
     rows = step_results or {}
     lines = []
-    tally = {"passed": 0, "skipped": 0, "with a warning": 0}
+    tally = {"passed": 0, "skipped": 0, "with a warning": 0, "other": 0}
     for i, (_, step, name, desc) in enumerate(ALL_TEST_STEPS, 1):
-        row = rows.get(f"{step}: {name}") or {}
+        row = rows.get(f"{step}: {name}")
+        status = "passed" if row is None else row.get("status")
         head = f"• Test {i} ({step}): {desc}"
-        if row.get("status") == "skipped":
-            tally["skipped"] += 1
-            reason = row.get("skip_reason") or "no reason given"
-            lines.append(f"{head} ⏭️ SKIPPED — {reason}")
-        elif row.get("status") == "warning":
-            tally["with a warning"] += 1
-            lines.append(f"{head} ⚠️ WARNING — {row.get('warning', '')}")
-        else:
+        # Trimmed like the consolidated table's detail: a reason can be a raw
+        # SDK exception string.
+        if status == "passed":
             tally["passed"] += 1
             lines.append(f"{head} ✓")
+        elif status == "skipped":
+            tally["skipped"] += 1
+            reason = (row.get("skip_reason") or "no reason given")[:120]
+            lines.append(f"{head} ⏭️ SKIPPED — {reason}")
+        elif status == "warning":
+            tally["with a warning"] += 1
+            lines.append(f"{head} ⚠️ WARNING — {row.get('warning', '')[:120]}")
+        else:
+            # Unreachable on a successful result today; never ticked if it is.
+            tally["other"] += 1
+            lines.append(f"{head} ❓ {status}")
     counts = ", ".join(
         f"{n} {label}" for label, n in tally.items() if n or label == "passed"
     )

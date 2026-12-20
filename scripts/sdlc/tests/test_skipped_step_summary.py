@@ -22,6 +22,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 SKIP_REASON = "no Amazon Textract Insights endpoint here"
+WARNING_TEXT = "no GuardDuty verdict arrived in the budget"
 
 
 class _Completed:
@@ -161,7 +162,6 @@ def _line(summary, label):
 ROW_RAN_OK = {"status": "passed", "error": ""}
 ROW_DID_NOT_RUN = {"status": "skipped", "error": "", "skip_reason": SKIP_REASON}
 ROW_RAN_BADLY = {"status": "failed", "error": "extraction was empty"}
-WARNING_TEXT = "no GuardDuty verdict arrived in the budget"
 ROW_RAN_WARNED = {"status": "warning", "error": "", "warning": WARNING_TEXT}
 
 
@@ -279,6 +279,23 @@ class TestTheBedrockPassSummary:
         assert "✓" not in warned
         assert counts == "0 passed, 1 skipped, 1 with a warning"
 
+    def test_an_unexpected_status_is_never_ticked(self, cbd, monkeypatch):
+        rows = self._rows_and_steps(cbd, monkeypatch)
+        rows["Step 3: Default config"] = {"status": "cancelled", "error": ""}
+        lines, counts = cbd.pass_summary_test_lines(rows)
+        assert _line(lines, "Step 3").endswith("❓ cancelled")
+        assert counts == "0 passed, 1 skipped, 1 other"
+
+    def test_a_long_reason_is_trimmed(self, cbd, monkeypatch):
+        rows = self._rows_and_steps(cbd, monkeypatch)
+        rows["Step 18: Textract Insights"] = {
+            "status": "skipped",
+            "error": "",
+            "skip_reason": "x" * 500,
+        }
+        lines, _ = cbd.pass_summary_test_lines(rows)
+        assert _line(lines, "Step 18").endswith("— " + "x" * 120)
+
     def test_without_rows_every_step_is_listed_as_passed(self, cbd, monkeypatch):
         self._rows_and_steps(cbd, monkeypatch)
         lines, counts = cbd.pass_summary_test_lines(None)
@@ -374,17 +391,22 @@ class TestEveryStepSkipIsExplicit:
         assert row["status"] == "warning"
         assert "low accuracy" in row["warning"]
 
-    def test_a_crash_after_inference_does_not_blame_the_bucket(self, cbd, monkeypatch):
+    @pytest.mark.parametrize(
+        "step", ["test_step7_test_studio", "test_step11_test_compare"]
+    )
+    def test_a_crash_after_the_step_started_is_a_warning(self, cbd, monkeypatch, step):
+        """It ran, so it is not a skip; and the bucket was fine, so the reason
+        does not blame it."""
         self._step7_with_a_test_set(cbd, monkeypatch)
 
         def crash(cmd, check=True, **kwargs):
             raise TypeError("unsupported operand")
 
         monkeypatch.setattr(cbd, "run_command", crash)
-        row = cbd.step_result_row(cbd.test_step7_test_studio("idp-x"))
-        assert row["status"] == "skipped"
-        assert "unsupported operand" in row["skip_reason"]
-        assert "bucket" not in row["skip_reason"]
+        row = cbd.step_result_row(getattr(cbd, step)("idp-x"))
+        assert row["status"] == "warning"
+        assert "unsupported operand" in row["warning"]
+        assert "bucket" not in row["warning"]
 
     def _step7_with_a_test_set(self, cbd, monkeypatch):
         class _Client:
