@@ -124,12 +124,39 @@ instead:
    processed documents afterwards.
 2. Update it to v0.7.0 as described above. This adds `AttributeLookupIndex` only.
 
-`idp-cli upgrade check` and `idp-cli deploy` refuse the direct update before it is
-submitted, comparing each table's live indexes with the template's and naming v0.6.16.
-A console update has no such check and fails at `TrackingTable` a few minutes into the
-update. From v0.6.8 or earlier its rollback can take half an hour or more, because it
-also turns off the time to live that v0.6.9 added to the concurrency table, and DynamoDB
-accepts that change only some time after the update turned it on.
+The direct update is refused before the table changes, in one of two places:
+
+- **`idp-cli upgrade check` and `idp-cli deploy`** refuse it before anything is
+  submitted. They compare each table's live indexes with the template's and name
+  v0.6.16 and its template for the stack's Region.
+- **A console update, or any other direct CloudFormation update**, is refused by the
+  template itself. `ImageBootstrapPreflight` reads the live `TrackingTable` with
+  `DescribeTable` before CloudFormation updates the table, because `TrackingTable` waits
+  for it. If the table lacks more than one of the indexes the template declares, the
+  update fails a few minutes after it starts. The stack events show this reason on
+  `ImageBootstrapPreflight`, with the stack's own table name and Region:
+
+  ```text
+  This stack predates 0.6.14 (its TrackingTable, <StackName>-TrackingTable-<suffix>,
+  lacks 2 of the indexes this release declares: TypeDateIndexV2, AttributeLookupIndex),
+  and DynamoDB adds only one index per update. Upgrade to 0.6.16 using
+  https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml
+  first, then to this release. See
+  https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/migration-v0618-to-v070/#from-v0613-or-earlier-two-updates.
+  Nothing was changed.
+  ```
+
+  The message is one line in the stack events. In a Region where the project publishes
+  no template, it says `Upgrade to 0.6.16 (the project publishes no template in
+  <region>: publish 0.6.16 yourself with idp-cli publish) first` instead of giving a
+  URL. If the table cannot be read, the update is refused too, with a reason starting
+  `Could not read the indexes of this stack's TrackingTable`. With `DeployInVPC`, the
+  subnets need a route to DynamoDB, for example its gateway endpoint.
+  The update then rolls back. The table and its data are unchanged, because the
+  update stopped before it reached them.
+
+Under Terraform the check does nothing, because the provider adds the indexes one at a
+time.
 
 ## Check the upgrade first
 
@@ -143,8 +170,9 @@ one. It changes nothing. Without `--template-url` (or `--template-path`) it runs
 checks that need no template: the stack's state, its release, and any function still
 carrying the upgrade shim. `idp-cli deploy` runs the same check before it updates an
 existing stack and submits nothing when the check refuses. A console update has no such
-step, but the stack's own preflight refuses the export case and the image repository
-case below before any other function is replaced.
+step, but the stack's own preflight refuses the export case, the image repository case
+and the tracking-table index case below before any other function is replaced and
+before the tracking table is updated.
 
 ### Reasons an upgrade is refused, and what to do
 
@@ -152,7 +180,7 @@ case below before any other function is replaced.
 |---|---|---|
 | The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_ROLLBACK_COMPLETE`, `IMPORT_COMPLETE` or `IMPORT_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
 | The deployed release is older than v0.5.16 | `upgrade check` | Update through releases that each add at most one tracking-table index: from v0.5.1 or later to v0.6.16, from v0.5.0 or earlier to v0.5.16 and then v0.6.16; then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
-| The update would create or delete more than one global secondary index of a table (a stack on v0.6.13 or earlier, whose `TrackingTable` lacks two of v0.7.0's indexes) | `upgrade check`; otherwise CloudFormation fails the update at that table and rolls back | Update to v0.6.16 first, then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
+| The update would create or delete more than one global secondary index of a table (a stack on v0.6.13 or earlier, whose `TrackingTable` lacks two of v0.7.0's indexes) | `upgrade check`; for the tracking table, also `ImageBootstrapPreflight`, before the table is updated; for any other table, CloudFormation fails the update at that table and rolls back | Update to v0.6.16 first, then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
 | Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
 | Another stack imports `DmnEngineFunctionArn` | `upgrade check`, `ImageBootstrapPreflight` | Remove the import before the update, and read the export again afterwards ([Upgrade order](#upgrade-order)). |

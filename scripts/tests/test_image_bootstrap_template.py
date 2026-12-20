@@ -378,6 +378,75 @@ def test_the_copy_waits_for_the_preflight_and_its_own_grants(resources) -> None:
     assert {"ImageBootstrapPreflight", "ImageBootstrapCopyPolicy"} <= depends
 
 
+def test_the_preflight_checks_every_index_the_tracking_table_declares(
+    resources,
+) -> None:
+    """DynamoDB adds one index per update; the preflight refuses an update that would
+    add more, and it compares the live table with this list, so a drifted list
+    refuses a good update or passes one that fails at the table."""
+    props = resources["ImageBootstrapPreflight"]["Properties"]
+    logical = props["TrackingTableLogicalId"]
+    table = resources[logical]
+    assert logical == "TrackingTable" and table["Type"] == "AWS::DynamoDB::Table"
+    declared = [i["IndexName"] for i in table["Properties"]["GlobalSecondaryIndexes"]]
+    assert declared, "the walk read no index"
+    assert props["TrackingTableIndexes"] == declared
+    # The role's DescribeTable grant names <stack>-TrackingTable-<suffix>.
+    assert "Condition" not in table and "TableName" not in table["Properties"]
+
+
+def test_the_tracking_table_waits_for_the_preflight(resources) -> None:
+    """Directly, not only through the stack's key: the key's own edge on the
+    preflight is the one the Terraform translation drops."""
+    assert "ImageBootstrapPreflight" in _depends(resources["TrackingTable"])
+    assert "TrackingTable" not in _closure(resources, "ImageBootstrapPreflight"), (
+        "the preflight waits for the table it checks: a cycle"
+    )
+
+
+def test_the_preflight_names_the_published_step_templates() -> None:
+    """The refusal names each Region's published template of the release to update
+    through, which CHANGELOG.md's ``## Templates`` list of that release records.
+    (The earlier step, 0.5.16, is named without a URL: ca-central-1 has none.)"""
+    import re
+
+    from idp_sdk._core import image_bootstrap_handler as handler
+
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    for version in handler.INDEX_STEP_RELEASES[-1:]:
+        section = re.search(
+            rf"^## \[{re.escape(version)}\].*?^## Templates\n(.*?)^## \[",
+            text,
+            re.M | re.S,
+        )
+        assert section, f"no ## Templates list for {version} in CHANGELOG.md"
+        listed = dict(
+            re.findall(r"- ([a-z0-9-]+): `(https://[^`]+)`", section.group(1))
+        )
+        built = {
+            region: f"https://s3.{region}.amazonaws.com/{bucket}/artifacts/genai-idp/"
+            f"idp-main_{version}.yaml"
+            for region, bucket in handler.PUBLISHED_BUCKETS.items()
+        }
+        assert built == listed, version
+
+
+def test_the_preflight_links_a_published_migration_heading() -> None:
+    import re
+
+    from idp_sdk._core import image_bootstrap_handler as handler
+
+    site = "https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/"
+    assert handler.MIGRATION_PAGE.startswith(site)
+    page, _, anchor = handler.MIGRATION_PAGE[len(site) :].partition("/#")
+    text = (REPO_ROOT / "docs" / f"{page}.md").read_text(encoding="utf-8")
+    slugs = {
+        re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-")
+        for h in re.findall(r"^#+ (.+)$", text, re.M)
+    }
+    assert anchor in slugs, anchor
+
+
 def test_the_closure_walk_sees_a_dependency_through_a_sub(resources) -> None:
     """The walk must follow ${X} in a Sub, or the order test could pass vacuously."""
     synthetic = {
@@ -491,6 +560,17 @@ def test_the_role_may_read_only_the_witness_table(resources) -> None:
             },
         )
     ], dynamodb
+    assert (
+        witness
+        == (
+            resources["ImageBootstrapPreflight"]["Properties"]["TrackingTableLogicalId"]
+        )
+    )
+    # The preflight reads the table on every stack, not only with a supplied key.
+    raw = resources["ImageBootstrapRole"]["Properties"]["Policies"][0][
+        "PolicyDocument"
+    ]["Statement"]
+    assert dynamodb[0] in raw, "the DescribeTable grant is behind a condition"
 
 
 def test_the_role_has_no_permission_on_the_stack_key(resources) -> None:
