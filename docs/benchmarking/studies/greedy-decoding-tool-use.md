@@ -31,6 +31,73 @@ the routing table in §1 — otherwise the next person rediscovers it by trial a
 Measured 2026-09-20, `us-west-2`, code version `v0.6.10.dev1`, stack
 `idp-int1b-0920`.
 
+## Summary
+
+**Greedy decoding does not help — that is measured.** AWS's
+[Nova tool-use troubleshooting guide](https://docs.aws.amazon.com/nova/latest/userguide/tools-troubleshooting.html)
+— the guide Bedrock's own error message points at — attributes this error primarily
+to inference parameters rather than to raw model capability, and recommends greedy
+decoding: `temperature: 0` **and** `topP: 1` **and** `topK: 1`. All three were sent
+and the failure rate did not move
+([#956](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/956)).
+In 160 direct Bedrock calls per arm, interleaved so capacity drift hit both arms
+equally, Nova Lite emitted an invalid tool-use sequence in **0.787** of calls with
+no `topK`, **0.812** with `topK: 1`, and **0.838** with the full greedy triple
+(Fisher exact *p* = 0.68 for `topK: 1` against the pooled no-topK arm, and *p* = 1.00
+for the greedy triple against the no-topK arm measured in the same batch). Every
+point estimate moved in the unhelpful direction, none of them significantly.
+
+⚠️ **Read that as "no large effect", not as "proven identical".** At the observed
+base rate and n = 160 per arm, 80% power detects an improvement only down to a
+failure rate of 0.65 — 18% relative. Ruling out a 10-point absolute improvement
+would need ~303 calls per arm and a 5-point one ~1,140. A small benefit is not
+excluded; a large one is.
+
+**`topK` is also not a setting you can simply turn on**, which is why the
+accelerator exposes no option for it. `inferenceConfig.topK` is not a Converse
+field at all — botocore rejects it client-side for every model — so it can only
+travel in `additionalModelRequestFields`, in a shape that differs per provider:
+
+| Family | Carrier that works | Valid range |
+|---|---|---|
+| Nova Lite / Pro / 2 Lite | `additionalModelRequestFields.inferenceConfig.topK` | 1–128 |
+| Claude ≤ 4.6 (Haiku 4.5, Sonnet 4.5, Sonnet 4.6, Opus 4.5) | `additionalModelRequestFields.top_k` | −1 – 100,000,000 |
+| Claude 4.7+ (measured: Opus 4.7, Opus 5, Sonnet 5) | none — `` `top_k` is deprecated for this model `` | — |
+| OpenAI GPT-6 Astra | none — `Unknown parameter: 'top_k'` | — |
+| xAI Grok 4.6 | unverifiable — returns 200 for any unknown key, including a deliberately bogus control | — |
+
+Each family rejects the other's spelling, so there is no single request shape that
+would set it across the models offered here.
+
+The Claude 4.7+ row names the three models this study probed. The accelerator strips
+`top_k`, `temperature` and `top_p` for every model in `_CLAUDE_4_7_BASE_NAMES` in
+`lib/idp_common_pkg/idp_common/bedrock/client.py`, which also holds Opus 4.8, Opus 5.5,
+Sonnet 5.5 and Haiku 5.5. Comments there record a separate live check in which Sonnet 5.5
+and Haiku 5.5 answered `top_k` with the same "is deprecated" error. For Opus 5.5 that
+check records `temperature` and `top_p` only, and for Opus 4.8 none is recorded, so
+whether those two reject `top_k` has not been measured.
+
+**What does trigger it is the request *shape*, not its size.** Walking the request
+from trivial to real on Nova Lite: a two-property scalar schema succeeds; a schema
+holding **only** a transactions array succeeds and returns all 30 rows, at both 284
+and 1,696 characters; the same array **plus three sibling scalar properties** — 401
+characters, smaller than the one that succeeded — fails. Removing `format`,
+`pattern` and `anyOf`, inlining `$defs`, and removing the system-prompt schema
+restatement each changed nothing; removing the document text made it pass. So the
+trigger is **a list-of-objects property that must be closed before further
+top-level keys are emitted, with real content to fill it** — which is the shape of
+almost every useful extraction class. Whether that is the *only* triggering shape is
+open: one variant with no array in the schema at all also failed, under a prompt
+that demanded rows the schema could not hold, so it is confounded. Full tables,
+sample sizes and the power analysis:
+[§2](#2-ab-test-on-nova-lite) and [§4](#4-what-triggers-the-invalid-tool-use-sequences) below.
+
+Failing fast remains the right behaviour: the failure recurs on every attempt with
+the same request, and no inference-parameter setting available on this model changes
+that.
+
+---
+
 ---
 
 ## 1. How `topK` is passed to each model family

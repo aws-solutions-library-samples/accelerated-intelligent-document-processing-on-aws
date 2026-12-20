@@ -34,6 +34,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -133,6 +134,182 @@ def test_the_snapshot_is_what_the_tags_say(snapshot):
         "the snapshot differs from the tagged templates; refresh it with "
         "`python3 scripts/upgrade_neutraliser_targets.py --write`"
     )
+
+
+_ROOT_V1 = """\
+Conditions:
+  HasLayers: !Equals [a, a]
+Globals:
+  Function:
+    Runtime: python3.12
+Resources:
+  Data:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+  Backer:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: index.handler
+      FunctionName: !Sub "${AWS::StackName}-backer"
+      Layers: !If
+        - HasLayers
+        - - !Ref LayerA
+          - !If [HasLayers, !Ref LayerB, !Ref AWS::NoValue]
+          - !Ref AWS::NoValue
+        - !Ref AWS::NoValue
+  Other:
+    Type: AWS::Lambda::Function
+    Properties:
+      Layers: !If [HasLayers, !Ref LayerA, !Ref AWS::NoValue]
+  Build:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "${AWS::StackName}-build"
+  Setup:
+    Type: Custom::Setup
+    Properties:
+      ServiceToken: !GetAtt Backer.Arn
+  OtherSetup:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt [Other, Arn]
+"""
+
+_ROOT_V2 = (
+    _ROOT_V1
+    + """\
+  CHILDSTACK:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./nested/child/.aws-sam/packaged.yaml
+      Parameters:
+        Token: !GetAtt Backer.Arn
+"""
+)
+
+_CHILD = """\
+Parameters:
+  Token:
+    Type: String
+Resources:
+  Uses:
+    Type: Custom::Child
+    Properties:
+      ServiceToken: !Ref Token
+"""
+
+
+#: The fixture's own git calls read no global or system configuration, so a
+#: developer's ``tag.gpgSign``, hooks or templates cannot change what is built.
+_ISOLATED_GIT = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _tagged_repo(tmp_path: Path, releases: list[tuple[list[str], dict[str, str]]]):
+    """A throwaway repository with one commit per ``(tags, {path: text})`` release.
+
+    ``core.hooksPath`` points at an empty directory so a machine-wide hook runner
+    cannot act on these commits."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    hooks = tmp_path / "empty-hooks"
+    hooks.mkdir()
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            env=_ISOLATED_GIT,
+        )
+
+    git("init", "-q")
+    git("config", "core.hooksPath", str(hooks))
+    git("config", "user.email", "dev@example.invalid")
+    git("config", "user.name", "dev")
+    git("config", "commit.gpgsign", "false")
+    git("config", "tag.gpgSign", "false")
+    for index, (tags, files) in enumerate(releases):
+        for path, text in files.items():
+            target = repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-q", "--allow-empty", "-m", f"release {index}")
+        for tag in tags:
+            git("tag", tag)
+    return repo
+
+
+def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
+    """The tag walk behind the snapshot, over a repository built here.
+
+    ``test_the_snapshot_is_what_the_tags_say`` runs it over this clone's own tags and
+    skips without them, which a CI clone that fetches no tags does every time. This
+    one owns its tags, so reading a release through ``git show``, following a nested
+    stack, counting conditional layers and recording each release is exercised, and
+    checked, in every clone."""
+    repo = _tagged_repo(
+        tmp_path,
+        [
+            (["v0.5.15"], {"template.yaml": _ROOT_V1}),
+            (["v0.5.16"], {"template.yaml": _ROOT_V1}),
+            (
+                ["v0.6.0", "v0.10.0"],
+                {"template.yaml": _ROOT_V2, "nested/child/template.yaml": _CHILD},
+            ),
+            (["v0.7.0-rc1"], {}),
+        ],
+    )
+
+    # At or after SUPPORTED_FROM, release tags only, in numeric order.
+    versions = unt.release_tags(repo)
+    assert versions == ["0.5.16", "0.6.0", "0.10.0"]
+
+    # A path the tag does not hold reads as absent rather than raising.
+    assert unt.tag_reader("v0.5.16", repo)("nested/child/template.yaml") is None
+    assert unt.tag_reader("v0.6.0", repo)("nested/child/template.yaml") == _CHILD
+
+    built = unt.build_snapshot(versions, repo)
+    assert built["supportedFrom"] == unt.SUPPORTED_FROM
+    assert list(built["releases"]) == versions
+    old, new = built["releases"]["0.5.16"], built["releases"]["0.6.0"]
+
+    assert old["nestedStacks"] == []
+    assert new["nestedStacks"] == ["CHILDSTACK"]
+    assert set(old["customResources"]) == {"OtherSetup", "Setup"}
+    # The child's ServiceToken is a parameter, resolved to the parent's function.
+    assert new["customResources"]["CHILDSTACK/Uses"] == {
+        "type": "Custom::Child",
+        "backers": ["Backer"],
+    }
+    assert new["backingFunctions"]["Backer"] == {
+        "package": "Zip",
+        "runtime": "python3.12",  # from Globals, for a Serverless function
+        "layers": 2,  # the widest branch, with AWS::NoValue items not counted
+        "codeSigning": False,
+        "handler": "index.handler",
+        "functionName": "${AWS::StackName}-backer",
+        "nameHasStackPrefix": True,
+    }
+    other = new["backingFunctions"]["Other"]
+    assert (other["runtime"], other["layers"], other["functionName"]) == (
+        None,  # Globals applies to Serverless functions only
+        1,
+        None,
+    )
+    assert new["rootBuckets"] == {"Data": "Retain"}
+    assert new["buildProjects"] == {
+        "Build": {
+            "name": "${AWS::StackName}-build",
+            "nameHasStackPrefix": True,
+            "defaultLogGroup": True,
+        }
+    }
 
 
 def test_the_snapshot_reads_the_tree(snapshot):

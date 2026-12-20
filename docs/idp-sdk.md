@@ -3085,6 +3085,10 @@ Get Test Studio evaluation results for a specific test run.
 - `wait` (bool, optional): Wait for test run to complete if still in progress (default: False)
 - `timeout` (int, optional): Maximum wait time in seconds (default: 300)
 - `poll_interval` (int, optional): Polling interval in seconds (default: 5)
+- `include_config` (bool, optional): Include the configuration the run captured,
+  as `raw_data["config"]` (default: True). Pass `False` when you do not need it: on a
+  profile with one class per document it is most of the response, and the response's
+  size limit is what bounds how much per-field detail it can carry.
 
 **Returns:** `TestRunResult` with evaluation metrics
 
