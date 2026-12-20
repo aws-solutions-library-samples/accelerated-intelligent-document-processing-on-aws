@@ -4749,9 +4749,7 @@ def test_the_results_page_budget_is_not_below_the_comparisons():
     its field metrics in the comparison, with no notice there, while its own
     results page dropped them. The grid test below measures the consequence at
     scaled budgets; this pins the relation between the real ones."""
-    assert (
-        index._TEST_RUN_RESPONSE_BUDGET_BYTES >= index._COMPARE_METRICS_BUDGET_BYTES
-    )
+    assert index._TEST_RUN_RESPONSE_BUDGET_BYTES >= index._COMPARE_METRICS_BUDGET_BYTES
 
 
 # Entry counts of each sheddable map, chosen so that at budgets scaled down by
