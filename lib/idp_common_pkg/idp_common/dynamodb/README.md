@@ -395,8 +395,24 @@ shows up as a missing field in the UI, not as a schema error.
   read: a compressed list must be unchanged, and an inline list must hold as many
   pages, so a concurrent write of an inline list with the same page count is not
   detected. It never drops a page; only reasons are
-  shortened, as above. A second refusal raises. A **Sections** list that alone
-  approaches the limit still fails the write, and the workflow tracker then
+  shortened, as above. A second refusal raises. A refused section write is first
+  held to the document-wide budgets for its stored lists, before any room is made
+  in the page list: the per-section writer does not read the item, so it applies
+  only the per-section caps (`_MAX_STORED_ALERTS_PER_SECTION`,
+  `_MAX_STORED_MISSING_REQUIRED_PER_SECTION`), and a long document's sections can
+  between them hold many times the document-wide budgets
+  (`_MAX_STORED_ALERTS_PER_DOCUMENT`, `_MAX_STORED_MISSING_REQUIRED_PER_DOCUMENT`)
+  and fill the item. On a refusal the item has been read, so the section is
+  written with the lowest-confidence alerts and the first missing required fields
+  that the budgets leave after the entries every other stored section holds
+  (none when they are spent), and with its true counts in
+  `ConfidenceThresholdAlertsTotal` and `MissingRequiredFieldsTotal`, the same shape
+  any capped write leaves. The other sections are not rewritten, because a
+  sibling Map iteration may be writing them; the next whole-document write
+  fair-shares the budgets across every section again. Every section is still
+  written. If the held section is refused too, room is made in the page list as
+  above. A **Sections** list whose entries alone, without these lists,
+  approach the limit still fails the write, and the workflow tracker then
   writes the terminal status and completion time alone (through
   `update_document_status`, which makes room as above), so the document does not
   read as running. `update_document` removes the

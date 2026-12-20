@@ -15,7 +15,17 @@ import re
 import time
 import uuid
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -437,8 +447,11 @@ def _sibling_ocr_output(text_uri: Any, page_id: str, filename: str) -> Optional[
 # Two layers, because the writers see different things. `update_document_section`
 # writes ONE section atomically (`SET Sections[i] = :section`) and deliberately
 # does not read the item, so it cannot know the document-wide total — the
-# per-section cap is what protects that path. The whole-document writers get the
-# document-wide budget as well, fair-shared across sections.
+# per-section cap is what protects that path until the item is full. When
+# DynamoDB refuses a section for the item's size, the item has been read, and the
+# section is held to what the document-wide budget leaves after the other stored
+# sections (`DocumentDynamoDBService._section_held_to_budget`). The whole-document
+# writers get the document-wide budget as well, fair-shared across sections.
 _MAX_STORED_ALERTS_PER_SECTION = 50
 _MAX_STORED_ALERTS_PER_DOCUMENT = 1000
 
@@ -1968,15 +1981,29 @@ class DocumentDynamoDBService:
         return True
 
     def _update_making_room(
-        self, key: Dict[str, Any], write: Mapping[str, Any], *, pending_bytes: int
+        self,
+        key: Dict[str, Any],
+        write: Mapping[str, Any],
+        *,
+        pending_bytes: int,
+        shrink: Optional[
+            Callable[[Mapping[str, Any]], Optional[Tuple[Dict[str, Any], int]]]
+        ] = None,
     ) -> Dict[str, Any]:
-        """``update_item(key, **write)``, made again once after making room.
+        """``update_item(key, **write)``, made again after making room.
 
         For a write that does not store the page list (a single section, a
-        status). When
-        DynamoDB refuses it for the item's size, the stored page list is stored
-        smaller (``_refit_stored_pages``) to leave ``pending_bytes`` and the write
-        is made once more. Any other error, and a second refusal, propagate.
+        status). When DynamoDB refuses it for the item's size:
+
+        - ``shrink``, when given, is asked first for a smaller form of the write,
+          from a consistent read of the item, as ``(write, pending_bytes)``. The
+          section writer uses it to hold the section to the document-wide alert
+          budgets (``_section_held_to_budget``). A smaller form is made at once.
+        - If there is none, or it is refused for the item's size too, the stored
+          page list is stored smaller (``_refit_stored_pages``) to leave the
+          write's ``pending_bytes`` and the write is made once more.
+
+        Any other error, and the last refusal, propagate.
         """
         try:
             return self.client.update_item(key=key, **write)
@@ -1984,11 +2011,89 @@ class DocumentDynamoDBService:
             if not is_item_size_error(e):
                 raise
             item = self.client.get_item(key, consistent_read=True)
-            if not item or not self._refit_stored_pages(
-                key, item, pending_bytes=pending_bytes
-            ):
+            if not item:
+                raise
+            smaller = shrink(item) if shrink is not None else None
+            if smaller is not None:
+                write, pending_bytes = smaller
+                try:
+                    return self.client.update_item(key=key, **write)
+                except DynamoDBError as again:
+                    if not is_item_size_error(again):
+                        raise
+            if not self._refit_stored_pages(key, item, pending_bytes=pending_bytes):
                 raise
             return self.client.update_item(key=key, **write)
+
+    @staticmethod
+    def _section_held_to_budget(
+        item: Mapping[str, Any],
+        slot: int,
+        section: Section,
+        section_data: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """``section_data`` with its stored lists cut to the document's budgets.
+
+        For a section write DynamoDB refused for the item's size. The per-section
+        writer applies only the per-section caps, because it does not read the
+        item, so the sections a long document's Map writes one by one can hold
+        many times the document-wide budgets (``_MAX_STORED_ALERTS_PER_DOCUMENT``
+        and ``_MAX_STORED_MISSING_REQUIRED_PER_DOCUMENT``) and fill the item on
+        their own (#2499). Here the item has been read, so this section is given
+        what the budgets leave after the entries every other stored section holds
+        (the slot being written is not counted), and none when they are spent.
+        The other sections are not rewritten: a sibling Map iteration may be
+        writing them. The next whole-document write fair-shares the budgets across
+        every section again.
+
+        Every section is still written, with its true counts in the ``...Total``
+        fields as at any capped write. Returns ``None`` when the section already
+        fits the budgets, so there is nothing to cut here.
+        """
+        stored = [
+            entry
+            for index, entry in enumerate(item.get("Sections") or [])
+            if index != slot and isinstance(entry, Mapping)
+        ]
+        alert_room = max(
+            _MAX_STORED_ALERTS_PER_DOCUMENT
+            - sum(len(s.get("ConfidenceThresholdAlerts") or []) for s in stored),
+            0,
+        )
+        missing_room = max(
+            _MAX_STORED_MISSING_REQUIRED_PER_DOCUMENT
+            - sum(len(s.get("MissingRequiredFields") or []) for s in stored),
+            0,
+        )
+        alerts = len(section_data.get("ConfidenceThresholdAlerts") or [])
+        missing = len(section_data.get("MissingRequiredFields") or [])
+        if alerts <= alert_room and missing <= missing_room:
+            return None
+        held = {
+            name: value
+            for name, value in section_data.items()
+            if name
+            not in (
+                "ConfidenceThresholdAlerts",
+                "ConfidenceThresholdAlertsTotal",
+                "MissingRequiredFields",
+                "MissingRequiredFieldsTotal",
+            )
+        }
+        set_section_alerts(held, section, limit=alert_room)
+        set_section_missing_required_fields(held, section, limit=missing_room)
+        logger.warning(
+            "The tracking item of %s had no room for section %s; storing %d of its "
+            "%d confidence alerts and %d of its %d missing required fields, what "
+            "the document-wide budgets leave after the other stored sections",
+            item.get("ObjectKey"),
+            section.section_id,
+            len(held.get("ConfidenceThresholdAlerts") or []),
+            alerts,
+            len(held.get("MissingRequiredFields") or []),
+            missing,
+        )
+        return held
 
     def mark_aborted(
         self,
@@ -2802,7 +2907,9 @@ class DocumentDynamoDBService:
         # Convert confidence threshold alerts. This writer updates ONE section
         # atomically and deliberately does not read the item, so it cannot know the
         # document-wide total — the per-section cap inside the serializer is what
-        # bounds this path (#821).
+        # bounds this path (#821), until DynamoDB refuses the write for the item's
+        # size and the section is held to the document-wide budget (see
+        # _section_held_to_budget).
         set_section_alerts(section_data, section)
         # Whole-map replace, so this must be written here too or it is erased.
         set_section_missing_required_fields(section_data, section)
@@ -2843,24 +2950,39 @@ class DocumentDynamoDBService:
                 section_data["ExclusionReason"] = section.exclusion_reason
 
         if section_index is None:
-            return self._write_section_by_id(key, document_id, section_data)
+            return self._write_section_by_id(key, document_id, section_data, section)
 
         # Use SET Sections[index] = :value for atomic section update
         update_expression = f"SET #Sections[{section_index}] = :section"
         expression_names = {"#Sections": "Sections"}
         expression_values = {":section": section_data}
 
-        # The item may have grown since its page list was sized: room is made
-        # there if DynamoDB refuses this section for the item's size (#2499).
-        response = self._update_making_room(
-            key,
-            {
+        def indexed_write(data: Dict[str, Any]) -> Dict[str, Any]:
+            return {
                 "update_expression": update_expression,
                 "expression_attribute_names": expression_names,
-                "expression_attribute_values": expression_values,
+                "expression_attribute_values": {":section": data},
                 "return_values": "ALL_NEW",
-            },
+            }
+
+        def held_to_budget(
+            item: Mapping[str, Any],
+        ) -> Optional[Tuple[Dict[str, Any], int]]:
+            held = self._section_held_to_budget(
+                item, section_index, section, section_data
+            )
+            if held is None:
+                return None
+            return indexed_write(held), updated_attributes_size({":section": held})
+
+        # The item may have grown since its page list was sized. If DynamoDB
+        # refuses this section for the item's size, the section is held to the
+        # document-wide budgets first, then room is made in the page list (#2499).
+        response = self._update_making_room(
+            key,
+            indexed_write(section_data),
             pending_bytes=updated_attributes_size(expression_values),
+            shrink=held_to_budget,
         )
 
         logger.info(
@@ -2869,7 +2991,11 @@ class DocumentDynamoDBService:
         return response.get("Attributes", {})
 
     def _write_section_by_id(
-        self, key: Dict[str, Any], document_id: str, section_data: Dict[str, Any]
+        self,
+        key: Dict[str, Any],
+        document_id: str,
+        section_data: Dict[str, Any],
+        section: Section,
     ) -> Dict[str, Any]:
         """Write ``section_data`` at the stored slot carrying its ``Id``, or nowhere.
 
@@ -2891,25 +3017,39 @@ class DocumentDynamoDBService:
                     "so any slot chosen would be another section's"
                 )
                 return {}
+
+            def slot_write(data: Dict[str, Any], slot: int = slot) -> Dict[str, Any]:
+                return {
+                    "update_expression": f"SET #Sections[{slot}] = :section",
+                    "expression_attribute_names": {
+                        "#Sections": "Sections",
+                        "#Id": "Id",
+                    },
+                    "expression_attribute_values": {
+                        ":section": data,
+                        ":section_id": section_id,
+                    },
+                    "return_values": "ALL_NEW",
+                    "condition_expression": f"#Sections[{slot}].#Id = :section_id",
+                }
+
+            def held_to_budget(
+                item: Mapping[str, Any], slot: int = slot
+            ) -> Optional[Tuple[Dict[str, Any], int]]:
+                held = self._section_held_to_budget(item, slot, section, section_data)
+                if held is None:
+                    return None
+                return (
+                    slot_write(held, slot),
+                    updated_attributes_size({":section": held}),
+                )
+
             try:
                 response = self._update_making_room(
                     key,
-                    {
-                        "update_expression": f"SET #Sections[{slot}] = :section",
-                        "expression_attribute_names": {
-                            "#Sections": "Sections",
-                            "#Id": "Id",
-                        },
-                        "expression_attribute_values": {
-                            ":section": section_data,
-                            ":section_id": section_id,
-                        },
-                        "return_values": "ALL_NEW",
-                        "condition_expression": (
-                            f"#Sections[{slot}].#Id = :section_id"
-                        ),
-                    },
+                    slot_write(section_data),
                     pending_bytes=updated_attributes_size({":section": section_data}),
+                    shrink=held_to_budget,
                 )
             except DynamoDBError as e:
                 if e.error_code != CONDITIONAL_CHECK_FAILED:
