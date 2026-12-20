@@ -448,7 +448,7 @@ class _Scanner:
         if args:
             # Agent's first parameter is model.
             return [args[0]]
-        explicit = [k.value for k in call.keywords if k.arg == "model"]
+        explicit: list[ast.AST] = [k.value for k in call.keywords if k.arg == "model"]
         if explicit:
             return explicit
         found: list[ast.AST] = []
