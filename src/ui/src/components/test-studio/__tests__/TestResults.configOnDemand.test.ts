@@ -70,7 +70,7 @@ describe('loadRunConfig', () => {
 
     const loaded = await loadRunConfig(null, 'run-1', fetchConfig);
 
-    expect(loaded).toEqual({ testRunId: 'run-1', config: CONFIG });
+    expect(loaded).toEqual({ runConfig: { testRunId: 'run-1', config: CONFIG } });
     expect(fetchConfig).toHaveBeenCalledWith('run-1');
   });
 
@@ -78,7 +78,7 @@ describe('loadRunConfig', () => {
     const held = { testRunId: 'run-1', config: CONFIG };
     const fetchConfig = vi.fn(async () => ({ other: true }));
 
-    expect(await loadRunConfig(held, 'run-1', fetchConfig)).toBe(held);
+    expect((await loadRunConfig(held, 'run-1', fetchConfig)).runConfig).toBe(held);
     expect(fetchConfig).not.toHaveBeenCalled();
   });
 
@@ -87,17 +87,26 @@ describe('loadRunConfig', () => {
 
     const loaded = await loadRunConfig({ testRunId: 'run-a', config: CONFIG }, 'run-b', fetchConfig);
 
-    expect(loaded).toEqual({ testRunId: 'run-b', config: { Config: { b: 1 } } });
+    expect(loaded).toEqual({ runConfig: { testRunId: 'run-b', config: { Config: { b: 1 } } } });
   });
 
-  it('gives null, not a throw, when there is none or the fetch fails', async () => {
+  it('says, rather than throws, that the run has no configuration', async () => {
+    expect(await loadRunConfig(null, 'run-1', async () => null)).toEqual({ problem: 'noConfig' });
+  });
+
+  it('says, rather than throws, that the fetch failed, so the page can tell the two apart', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(await loadRunConfig(null, 'run-1', async () => null)).toBeNull();
     expect(
       await loadRunConfig(null, 'run-1', async () => {
         throw new Error('network');
       }),
-    ).toBeNull();
+    ).toEqual({ problem: 'fetchFailed' });
+  });
+
+  it('reports a failed fetch through the REAL client as a failure, not as a run with no configuration', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    serve({ errors: [{ message: 'boom' }] }, 500);
+    expect(await loadRunConfig(null, 'run-1', fetchRunConfig)).toEqual({ problem: 'fetchFailed' });
   });
 });
 
@@ -120,11 +129,18 @@ describe('TestResults', () => {
     // Read rather than rendered, as in the other TestResults tests: the page's
     // render needs the GraphQL client, settings and several parsed AWSJSON blobs.
     expect(SOURCE).toMatch(/loadRunConfig\(runConfig, runId, fetchRunConfig\)/);
-    expect(SOURCE).toMatch(/setRunConfig\(loaded\)/);
+    expect(SOURCE).toMatch(/setRunConfig\(loaded\.runConfig\)/);
     // A fetch that finishes after the page moved to another run opens nothing.
     expect(SOURCE).toMatch(/if \(shownRunId\.current !== runId\) return;/);
     expect(SOURCE).toMatch(/shownRunId\.current = testRunId;/);
     expect(SOURCE).toMatch(/getMergedConfig\(configForRun\(runConfig, results\?\.testRunId\)\)/);
     expect(SOURCE).not.toMatch(/results\??\.config\b/);
+  });
+
+  it('shows on the page why the export did not open', () => {
+    // Read, as above. The alert itself is rendered in RunConfigExportAlert.test.tsx;
+    // this pins that the page hands it the problem loadRunConfig reported and clears it.
+    expect(SOURCE).toMatch(/setConfigProblem\(loaded\.problem\)/);
+    expect(SOURCE).toMatch(/<RunConfigExportAlert problem=\{configProblem\} onDismiss=\{\(\) => setConfigProblem\(null\)\} \/>/);
   });
 });
