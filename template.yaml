@@ -19956,10 +19956,14 @@ Resources:
             # An API resolver takes its caller from the event, so no role but the
             # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
             # One resolver also backs a custom resource and so is a target: the MCP
-            # credential manager, whose previous-release copy carries the resolver
-            # tag on stacks deployed from builds between the tag and the move to
-            # images. The shim answers the probe this role sends, so that one target
-            # is left out of the deny; the Allow above still reaches only targets.
+            # credential manager. No release's zip copy of it carries the resolver
+            # tag, but a stack deployed from a development build made after the tag
+            # was added and before the functions became images has one that does,
+            # and the probe this role sends it (which the shim answers) would be
+            # refused. So that logical id is left out of the tag deny, and the
+            # current image, which has the same logical id, is denied by its name
+            # below: what stays invocable is only the old copy, under its old name.
+            # The carve-out can go once no stack from those builds remains.
             - Effect: Deny
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
@@ -19969,6 +19973,11 @@ Resources:
                 StringNotEquals:
                   "aws:ResourceTag/aws:cloudformation:logical-id":
                     - McpCredentialManagerFunction
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img:*"
             - Effect: Allow
               Action: lambda:GetCodeSigningConfig
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*"
