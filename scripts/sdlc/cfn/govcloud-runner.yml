@@ -196,6 +196,15 @@ Resources:
                   - dynamodb:BatchGetItem
                   - dynamodb:DeleteTable
                 Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/idp-????-??????-govcloud*'
+              # The teardown stops the test stack's running Glue crawler before the
+              # delete, since CloudFormation cannot delete a running crawler
+              # (teardown_sweeps.stop_crawlers). Read and stop only.
+              - Sid: StopTestCrawlers
+                Effect: Allow
+                Action:
+                  - glue:GetCrawler
+                  - glue:StopCrawler
+                Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/idp-????-??????-govcloud*'
               - Sid: TestSettings
                 Effect: Allow
                 Action: ssm:GetParameter

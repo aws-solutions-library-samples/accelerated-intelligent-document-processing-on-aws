@@ -25,6 +25,14 @@ product's resources in the account, cannot be reached. The roles are deleted onl
 once every recorded stack id (the root and each nested stack) reads
 ``DELETE_COMPLETE``.
 
+One thing has to happen **before** the delete rather than after it: a stack's Glue
+crawler (``DocumentSectionsCrawler`` in ``template.yaml``, scheduled daily) cannot
+be deleted while it is running, so a delete that starts during a scheduled crawl
+fails (issue #2742). :func:`stop_crawlers` stops each running crawler the record
+names and waits, for a bounded time, until each is ``READY``. It never raises and
+its findings are only logged, so a crawler that will not stop cannot keep the
+delete from being attempted.
+
 The clients are passed in and only boto3's method names are used, so the module
 has no dependency of its own: ``codebuild_deployment`` hands it boto3 clients and
 ``continuum_pentest`` hands it adapters over the AWS CLI.
@@ -57,6 +65,18 @@ LAMBDA_ENI_DESCRIPTION_RE = re.compile(
 DEFAULT_ENI_WAIT_SECONDS = 600
 ENI_POLL_SECONDS = 30
 
+#: How long :func:`stop_crawlers` waits for a stopped crawler to reach READY. A
+#: crawler finishes its current step before it stops, which takes minutes.
+DEFAULT_CRAWLER_WAIT_SECONDS = 600
+CRAWLER_POLL_SECONDS = 15
+
+#: StopCrawler's answers that mean there is nothing to stop: the crawler finished
+#: between the read and the stop, or a stop is already under way. Either way the
+#: wait that follows decides.
+CRAWLER_NOTHING_TO_STOP_CODES = frozenset(
+    {"CrawlerNotRunningException", "CrawlerStoppingException"}
+)
+
 
 @dataclass
 class StackRecord:
@@ -69,6 +89,8 @@ class StackRecord:
     retained_roles: List[str] = field(default_factory=list)
     #: Physical names of every Lambda function in the stack tree.
     functions: List[str] = field(default_factory=list)
+    #: Names of every Glue crawler in the stack tree (stopped before the delete).
+    crawlers: List[str] = field(default_factory=list)
     #: True when the stack did not exist, so there is nothing to sweep.
     absent: bool = False
 
@@ -100,11 +122,13 @@ def _stack_resources(cf: Any, stack: str) -> List[Dict[str, Any]]:
 
 
 def record_stack(cf: Any, stack_name: str) -> StackRecord:
-    """Read the stack tree's ids, retained roles and functions BEFORE the delete.
+    """Read the stack tree's ids, retained roles, functions and Glue crawlers
+    BEFORE the delete.
 
-    Afterwards the stack's resource list is the only record of which roles and
-    functions were its own, and a deleted stack can be read only by its id, which
-    is therefore recorded too. Raises on anything but a stack that does not exist,
+    The crawlers are needed before the delete itself, to stop them
+    (:func:`stop_crawlers`). Afterwards the stack's resource list is the only
+    record of which roles and functions were its own, and a deleted stack can be
+    read only by its id, which is therefore recorded too. Raises on anything but a stack that does not exist,
     which returns ``absent=True``: the caller decides what an unreadable record
     means, and must not read it as "nothing to sweep".
     """
@@ -137,7 +161,116 @@ def record_stack(cf: Any, stack_name: str) -> StackRecord:
                 record.retained_roles.append(physical)
             elif kind == "AWS::Lambda::Function":
                 record.functions.append(physical)
+            elif kind == "AWS::Glue::Crawler":
+                # A crawler's physical id is its name.
+                record.crawlers.append(physical)
     return record
+
+
+def _crawler_state(glue: Any, name: str) -> Optional[str]:
+    """The crawler's State (READY, RUNNING or STOPPING), None when it is gone."""
+    try:
+        crawler = glue.get_crawler(Name=name).get("Crawler") or {}
+    except Exception as e:  # noqa: BLE001 - only an absent crawler is answered here
+        if _error_code(e) == "EntityNotFoundException" or (
+            "EntityNotFoundException" in str(e)
+        ):
+            return None
+        raise
+    return str(crawler.get("State") or "")
+
+
+def _is_tolerated_stop_error(exc: BaseException) -> bool:
+    code = _error_code(exc)
+    if code:
+        return code in CRAWLER_NOTHING_TO_STOP_CODES
+    # The CLI adapter's errors carry the code only in their message.
+    return any(c in str(exc) for c in CRAWLER_NOTHING_TO_STOP_CODES)
+
+
+def stop_crawlers(
+    glue: Any,
+    crawlers: List[str],
+    stack_name: str,
+    log: Callable[[str], None] = print,
+    wait_seconds: int = DEFAULT_CRAWLER_WAIT_SECONDS,
+    poll_seconds: int = CRAWLER_POLL_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> List[str]:
+    """Stop each RUNNING crawler and wait until every one is READY. Never raises.
+
+    Call it before deleting the stack that owns ``crawlers``: CloudFormation
+    cannot delete a running crawler. Every crawler is stopped first and then all
+    are waited on together, so several stacks' crawlers cost one wait. A crawler
+    already READY, or gone, needs nothing. Returns findings (a crawler whose state
+    could not be read, a stop that was refused, a crawler not READY by the
+    deadline), each also logged; the caller attempts the delete regardless.
+    """
+    findings: List[str] = []
+    waiting: List[str] = []
+    for name in sorted(set(crawlers)):
+        try:
+            state = _crawler_state(glue, name)
+            if state is None or state == "READY":
+                continue
+            if state == "RUNNING":
+                try:
+                    glue.stop_crawler(Name=name)
+                    log(f"[{stack_name}] stopping running Glue crawler {name}")
+                except Exception as e:  # noqa: BLE001 - tolerated or reported
+                    if not _is_tolerated_stop_error(e):
+                        raise
+            waiting.append(name)
+        except Exception as e:  # noqa: BLE001 - reported per crawler
+            findings.append(f"Glue crawler {name} not stopped: {e}")
+    deadline = clock() + wait_seconds
+    stopped: List[str] = []
+    while waiting:
+        pending = []
+        for name in waiting:
+            try:
+                state = _crawler_state(glue, name)
+            except Exception as e:  # noqa: BLE001 - reported per crawler
+                findings.append(f"Glue crawler {name} state unreadable: {e}")
+                continue
+            if state is None or state == "READY":
+                stopped.append(name)
+            else:
+                pending.append((name, state))
+        if not pending:
+            break
+        if clock() >= deadline:
+            findings.append(
+                f"Glue crawler(s) of {stack_name} not READY after {wait_seconds}s: "
+                + ", ".join(f"{n} ({s})" for n, s in pending)
+            )
+            break
+        waiting = [n for n, _s in pending]
+        sleep(poll_seconds)
+    if stopped:
+        log(f"[{stack_name}] Glue crawler(s) READY: {', '.join(sorted(stopped))}")
+    for finding in findings:
+        log(f"[{stack_name}] ⚠️ {finding}; the delete is attempted anyway")
+    return findings
+
+
+def stop_stack_crawlers(
+    cf: Any, glue: Any, stack_name: str, log: Callable[[str], None] = print, **wait: Any
+) -> List[str]:
+    """:func:`record_stack`, then :func:`stop_crawlers` on its crawlers. Never raises.
+
+    For a caller that has no record of its own. ``wait`` is passed through.
+    """
+    try:
+        record = record_stack(cf, stack_name)
+    except Exception as e:  # noqa: BLE001 - logged; the delete goes ahead
+        finding = f"Glue crawlers not read, so none was stopped: {e}"
+        log(f"[{stack_name}] ⚠️ {finding}; the delete is attempted anyway")
+        return [finding]
+    if record.absent:
+        return []
+    return stop_crawlers(glue, record.crawlers, stack_name, log=log, **wait)
 
 
 def _stacks_still_standing(cf: Any, record: StackRecord) -> List[str]:

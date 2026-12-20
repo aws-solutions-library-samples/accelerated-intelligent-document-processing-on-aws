@@ -6904,6 +6904,22 @@ def _terraform_lambda_functions(terraform):
 #: The Terraform resource types the translator emits for a Lambda function.
 TERRAFORM_LAMBDA_FUNCTION_TYPES = ("aws_lambda_function", "awscc_lambda_function")
 
+#: The Terraform resource types the translator emits for a Glue crawler.
+TERRAFORM_GLUE_CRAWLER_TYPES = ("aws_glue_crawler", "awscc_glue_crawler")
+
+
+def _terraform_glue_crawlers(terraform):
+    """The names of the Glue crawlers in this deployment's Terraform state."""
+    from idp_sdk._core import terraform_deploy as tf  # noqa: TID251
+
+    runner = tf.TerraformRunner(terraform.binary, Path(terraform.directory))
+    return sorted(
+        str((res.get("values") or {}).get("name"))
+        for res in tf._state_resources(runner.show_state())
+        if res.get("type") in TERRAFORM_GLUE_CRAWLER_TYPES
+        and (res.get("values") or {}).get("name")
+    )
+
 
 def _sweep_lambda_enis_of(stack_name, functions):
     """`teardown_sweeps.sweep_lambda_enis` for named functions. Never raises."""
@@ -7086,6 +7102,18 @@ def cleanup_terraform_deployment(result, terraform, iam=True, delete_timeout=3 *
             "the Terraform state's Lambda functions could not be read before the "
             f"delete, so their detached VPC network interfaces were not swept: {e}"
         )
+    # A running Glue crawler cannot be destroyed (issue #2742): stop it first.
+    # Logged, not a finding: the destroy's own result says whether it mattered.
+    try:
+        crawlers = _terraform_glue_crawlers(terraform)
+    except Exception as e:  # noqa: BLE001
+        crawlers = []
+        print(
+            f"[{stack_name}] ⚠️ the Terraform state's Glue crawlers could not be "
+            f"read, so none was stopped before the delete: {e}"
+        )
+    if crawlers:
+        _stop_crawlers_before_delete(stack_name, crawlers=crawlers)
 
     delete = run_command(
         build_terraform_delete_command(stack_name, terraform),
@@ -9436,6 +9464,8 @@ def cleanup_stack(result):
 
         # Cancel any running Bedrock ingestion jobs before stack deletion
         cancel_bedrock_ingestion_jobs(stack_name)
+        # ...and stop a running Glue crawler, which the delete cannot remove.
+        _stop_crawlers_before_delete(stack_name, sweep_record)
 
         # Delete the stack and wait for completion (includes all cleanup via
         # --force-delete-all). Bucket emptying + CloudFront/KB teardown can
@@ -9478,6 +9508,47 @@ def _record_stack_for_sweep(stack_name):
             f"could not record {stack_name}'s retained roles and Lambda functions "
             f"before the delete, so neither was swept: {e}"
         ]
+
+
+def _stop_crawlers_before_delete(stack_name, record=None, crawlers=None):
+    """`teardown_sweeps.stop_crawlers` for a stack about to be deleted.
+
+    The crawlers are ``crawlers`` when given (the Terraform teardown reads them
+    from its state), else ``record``'s, else read from the stack now. A crawler
+    that will not stop is logged and returned, never raised, so the delete is
+    still attempted (issue #2742). Never raises.
+    """
+    try:
+        glue = boto3.client("glue", config=_THROTTLE_RETRY_CONFIG)
+        if crawlers is not None:
+            return teardown_sweeps.stop_crawlers(glue, crawlers, stack_name)
+        if record is not None:
+            return teardown_sweeps.stop_crawlers(glue, record.crawlers, stack_name)
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.stop_stack_crawlers(cf, glue, stack_name)
+    except Exception as e:  # noqa: BLE001 - logged; the delete goes ahead
+        print(f"[{stack_name}] ⚠️ Glue crawlers not stopped before the delete: {e}")
+        return [f"Glue crawlers not stopped: {e}"]
+
+
+def _stop_stale_stacks_crawlers(cf, stack_names):
+    """Stop the crawlers of every stack the stale-stack reaper is about to delete.
+
+    Each stack's crawlers are read from its own resource list; a stack whose list
+    cannot be read is logged and skipped. All crawlers are then stopped and waited
+    on together. Never raises.
+    """
+    crawlers = []
+    for name in stack_names:
+        try:
+            record = teardown_sweeps.record_stack(cf, name)
+        except Exception as e:  # noqa: BLE001 - logged; the delete goes ahead
+            print(f"[{name}] ⚠️ Glue crawlers not read, so none was stopped: {e}")
+            continue
+        crawlers += record.crawlers
+    if not crawlers:
+        return []
+    return _stop_crawlers_before_delete("stale idp- stacks", crawlers=crawlers)
 
 
 def _sweep_stack_after_delete(record):
@@ -10643,6 +10714,9 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
                 left = [f"resource directory not read: {e}"]
             if left:
                 left_behind.append(f"{name}: {len(left)} left ({'; '.join(left[:5])})")
+        # A running Glue crawler cannot be deleted (issue #2742): stop every
+        # stale stack's crawlers first, all of them before one shared wait.
+        _stop_stale_stacks_crawlers(cf, non_iam)
         issued = set()
         for name in non_iam:
             try:

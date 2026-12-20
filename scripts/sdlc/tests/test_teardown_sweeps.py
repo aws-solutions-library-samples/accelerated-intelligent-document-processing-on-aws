@@ -47,6 +47,9 @@ SCHED_ROLE = f"{STACK}-DOCUMENTKB-DataSourceSchedulerRole-ZyXwVu654321"
 OTHER_RUN_ROLE = f"{STACK}2-DOCUMENTKB-StartIngestionJobFunction-Other0000000"
 FUNCTION = f"{STACK}-DashboardMergerFunction-Qq1Ww2Ee3Rr4"
 OTHER_FUNCTION = f"{STACK}2-DashboardMergerFunction-Zz9Xx8Cc7Vv6"
+CRAWLER = f"{STACK}-document-sections-crawler"
+# Not in today's nested templates: here to prove the record reads nested stacks.
+NESTED_CRAWLER = f"{STACK}-DOCUMENTKB-X1-crawler"
 UUID = "14364d8c-1c65-4fab-a760-f00000000001"
 UUID2 = "14364d8c-1c65-4fab-a760-f00000000002"
 
@@ -166,7 +169,12 @@ class _Cfn:
                         "LogicalResourceId": "DashboardMergerFunction",
                         "ResourceType": "AWS::Lambda::Function",
                         "PhysicalResourceId": FUNCTION,
-                    }
+                    },
+                    {
+                        "LogicalResourceId": "DocumentSectionsCrawler",
+                        "ResourceType": "AWS::Glue::Crawler",
+                        "PhysicalResourceId": CRAWLER,
+                    },
                 ]
             }
         assert StackName == KB_ID
@@ -181,6 +189,11 @@ class _Cfn:
                     "LogicalResourceId": "DataSourceSchedulerRole",
                     "ResourceType": "AWS::IAM::Role",
                     "PhysicalResourceId": SCHED_ROLE,
+                },
+                {
+                    "LogicalResourceId": "NestedCrawler",
+                    "ResourceType": "AWS::Glue::Crawler",
+                    "PhysicalResourceId": NESTED_CRAWLER,
                 },
                 {
                     "LogicalResourceId": "Unfinished",
@@ -199,6 +212,7 @@ def test_the_record_walks_nested_stacks_and_every_page():
     assert record.stack_ids == [ROOT_ID, KB_ID]
     assert sorted(record.retained_roles) == sorted([INGEST_ROLE, SCHED_ROLE])
     assert record.functions == [FUNCTION]
+    assert record.crawlers == [CRAWLER, NESTED_CRAWLER]
     assert not record.absent
 
 
@@ -410,11 +424,24 @@ def test_cleanup_stack_records_before_the_delete_and_sweeps_before_iam(
     monkeypatch.setattr(
         cbd, "cleanup_iam_resources", lambda s: order.append("iam") or []
     )
+    monkeypatch.setattr(
+        cbd,
+        "_stop_crawlers_before_delete",
+        lambda s, r=None, crawlers=None: order.append(("stop", s, r)) or ["x"],
+    )
 
     findings = cbd.cleanup_stack({"stack_name": STACK})
 
+    # A crawler that would not stop is logged, not a teardown finding.
     assert findings == ["role finding"]
-    assert order == [("record", STACK), "read", "delete", ("sweep", record), "iam"]
+    assert order == [
+        ("record", STACK),
+        "read",
+        ("stop", STACK, record),
+        "delete",
+        ("sweep", record),
+        "iam",
+    ]
 
 
 def test_the_terraform_teardown_sweeps_enis_of_its_state_functions(
