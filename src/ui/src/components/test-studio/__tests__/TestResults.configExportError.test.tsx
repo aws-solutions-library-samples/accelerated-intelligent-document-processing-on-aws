@@ -9,7 +9,7 @@
  * run, and the configuration fetch fails or answers with no configuration.
  */
 
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,5 +94,70 @@ describe('TestResults Config export', () => {
     await vi.waitFor(() => expect(graphql).toHaveBeenCalledWith(expect.objectContaining({ query: getTestRunConfig })));
     expect(screen.queryByText('The configuration could not be loaded')).not.toBeInTheDocument();
     expect(screen.queryByText('No configuration to export')).not.toBeInTheDocument();
+  });
+});
+
+// Cloudscape keeps a closed modal in the DOM and marks its root hidden.
+const exportDialog = () => screen.getByText('Export Configuration').closest('[role="dialog"]') as HTMLElement;
+const isExportOpen = () => !/awsui_hidden/.test(exportDialog().className);
+
+describe('TestResults Config export dialog, when the file cannot be written', () => {
+  const openDialog = async () => {
+    serve(async () => ({ data: { getTestRun: { config: { Config: { a: 1 } } } } }));
+    await openExport();
+    await vi.waitFor(() => expect(isExportOpen()).toBe(true));
+  };
+
+  it('shows an error in the dialog and keeps it open', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await openDialog();
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      throw new Error('blob');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const header = await screen.findByText('The configuration could not be exported');
+    expect(exportDialog()).toContainElement(header);
+    expect(isExportOpen()).toBe(true);
+  });
+
+  it('clears the error when the dialog is closed and opened again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await openDialog();
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      throw new Error('blob');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await screen.findByText('The configuration could not be exported');
+    fireEvent.click(within(exportDialog()).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(isExportOpen()).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+    await vi.waitFor(() => expect(isExportOpen()).toBe(true));
+    expect(screen.queryByText('The configuration could not be exported')).not.toBeInTheDocument();
+  });
+
+  it('can dismiss the error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await openDialog();
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      throw new Error('blob');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const header = await screen.findByText('The configuration could not be exported');
+    const alert = header.closest('[class*="type-error"]') as HTMLElement;
+    fireEvent.click(within(alert).getByRole('button'));
+    await vi.waitFor(() => expect(screen.queryByText('The configuration could not be exported')).not.toBeInTheDocument());
+    expect(isExportOpen()).toBe(true);
+  });
+
+  it('downloads and closes with no error when the file is written', async () => {
+    await openDialog();
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:config');
+    // jsdom has no revokeObjectURL either, so it is supplied rather than spied on.
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    await vi.waitFor(() => expect(isExportOpen()).toBe(false));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('The configuration could not be exported')).not.toBeInTheDocument();
   });
 });
