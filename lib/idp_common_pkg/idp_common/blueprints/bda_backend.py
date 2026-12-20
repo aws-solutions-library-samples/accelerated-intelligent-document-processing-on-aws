@@ -387,10 +387,16 @@ class BDABlueprintCreator:
                 _blueprint = {
                     "blueprintArn": blueprint_arn,
                 }
-                if blueprint.get("blueprintStage"):
-                    _blueprint["blueprintStage"] = blueprint.get("blueprintStage")
-                if blueprint.get("blueprintVersion"):
-                    _blueprint["blueprintVersion"] = blueprint.get("blueprintVersion")
+                # A blueprint the sync left unchanged arrives with no version (and
+                # the sync never states a stage). A field the caller does not state
+                # keeps the value the project already holds: dropping it would
+                # silently unpin a blueprint nothing asked to change, as the
+                # Textract Insights backend's merge already avoids.
+                existing = existing_map.get(blueprint_arn) or {}
+                for key in ("blueprintStage", "blueprintVersion"):
+                    value = blueprint.get(key) or existing.get(key)
+                    if value:
+                        _blueprint[key] = value
 
                 # Update existing or add new
                 existing_map[blueprint_arn] = _blueprint
