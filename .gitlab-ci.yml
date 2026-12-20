@@ -662,7 +662,8 @@ dmn_engine_checks:
 # on `sandbox:amd64`, which runs privileged pods, and everything below describes
 # that job. `govcloud_deploy` also names this service, but it runs on the
 # unprivileged `gov:amd64` runner, so its image build cannot work there today:
-# dockerd never starts, and the job fails when publish first reaches Docker. That
+# dockerd never starts, and the job fails at its first Docker command (the
+# builder setup in scripts/setup_build_tools.sh, before publish runs). That
 # needs a privileged GovCloud runner, which this file cannot provide.
 #
 # The daemon listens on the loopback interface only: on the Kubernetes executor
@@ -688,8 +689,8 @@ dmn_engine_checks:
 # the job with the DOCKER_HOST it tried if it has not after 60 seconds, rather
 # than letting the job carry on to a less clear failure later. POSIX sh, because
 # the Docker CLI image's shell is BusyBox ash. The wait is counted in polls of
-# 2 seconds rather than read from a clock, so a slow `docker info` lengthens it;
-# DOCKER_WAIT_TIMEOUT_SECONDS overrides the 60 (scripts/tests/test_docker_daemon_wait.py
+# 2 seconds rather than read from a clock, so 60 seconds is a lower bound on the
+# wall-clock wait and a slow `docker info` lengthens it; DOCKER_WAIT_TIMEOUT_SECONDS overrides the 60 (scripts/tests/test_docker_daemon_wait.py
 # runs it with a stub `docker`).
 .wait_for_docker_daemon: &wait_for_docker_daemon
   - |
