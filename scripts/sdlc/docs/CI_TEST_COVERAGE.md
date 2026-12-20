@@ -3202,7 +3202,7 @@ SNS on failure. It has two layers:
   new skip or inconclusive path must use one of those two.
   One gap is known: an additional check inside `run_inference_test` whose
   output file is absent is treated as optional and noted only in the build
-  log, so Step 3 can be listed as passed with such a check not run.
+  log, so Steps 3, 4 and 5 can be listed as passed with such a check not run.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 
@@ -3455,7 +3455,7 @@ is written.
 - Expected outputs present
 
 ### Accuracy Thresholds
-- **Test Studio (Step 7)**: Overall accuracy > 30% (below it is a warning,
+- **Test Studio (Step 7)**: Overall accuracy > 30% (at or below it is a warning,
   not a failure)
 - **Agentic Extraction (Step 8)**: All 532 fund items extracted (100% completeness)
 

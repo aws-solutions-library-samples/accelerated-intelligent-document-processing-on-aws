@@ -9025,7 +9025,8 @@ def pass_summary_test_lines(step_results):
             lines.append(f"{head} ⏭️ SKIPPED — {reason}")
         elif status == "warning":
             tally["with a warning"] += 1
-            lines.append(f"{head} ⚠️ WARNING — {row.get('warning', '')[:120]}")
+            warning = (row.get("warning") or "no warning text given")[:120]
+            lines.append(f"{head} ⚠️ WARNING — {warning}")
         else:
             # Unreachable on a successful result today; never ticked if it is.
             tally["other"] += 1
