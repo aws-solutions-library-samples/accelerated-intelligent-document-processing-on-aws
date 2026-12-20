@@ -410,11 +410,23 @@ def test_cleanup_stack_records_before_the_delete_and_sweeps_before_iam(
     monkeypatch.setattr(
         cbd, "cleanup_iam_resources", lambda s: order.append("iam") or []
     )
+    monkeypatch.setattr(
+        cbd,
+        "_confirm_stack_deleted",
+        lambda s: order.append("confirm") or ts.StackDeleteOutcome(s, "DELETE_COMPLETE"),
+    )
 
     findings = cbd.cleanup_stack({"stack_name": STACK})
 
     assert findings == ["role finding"]
-    assert order == [("record", STACK), "read", "delete", ("sweep", record), "iam"]
+    assert order == [
+        ("record", STACK),
+        "read",
+        "delete",
+        "confirm",
+        ("sweep", record),
+        "iam",
+    ]
 
 
 def test_the_terraform_teardown_sweeps_enis_of_its_state_functions(

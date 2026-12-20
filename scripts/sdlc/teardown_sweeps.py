@@ -28,6 +28,13 @@ once every recorded stack id (the root and each nested stack) reads
 The clients are passed in and only boto3's method names are used, so the module
 has no dependency of its own: ``codebuild_deployment`` hands it boto3 clients and
 ``continuum_pentest`` hands it adapters over the AWS CLI.
+
+:func:`wait_for_stack_delete` answers the question everything after a delete
+depends on: did the stack actually reach ``DELETE_COMPLETE``? A test stack is
+deleted through the CloudFormation service role its ``<stack>-iam`` stack holds,
+so that stack may go only once the answer is yes; deleting it while the main
+stack is still deleting, or after the main delete failed, leaves the main stack
+``DELETE_FAILED`` with no role a retry can use (issue #2753).
 """
 
 from __future__ import annotations
@@ -304,3 +311,78 @@ def sweep_after_delete(
         except Exception as e:  # noqa: BLE001 - one sweep failing is one finding
             findings.append(f"{label} of {record.stack_name} did not run: {e}")
     return findings
+
+
+#: How long :func:`wait_for_stack_delete` waits by default for a stack still
+#: deleting. The caller has normally waited already (``idp-cli delete --wait``);
+#: this bounds the case where that command gave up while CloudFormation went on.
+DEFAULT_STACK_DELETE_WAIT_SECONDS = 1800
+STACK_DELETE_POLL_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class StackDeleteOutcome:
+    """Where a stack delete ended, as CloudFormation reports it."""
+
+    stack_name: str
+    #: ``DELETE_COMPLETE`` when the stack is gone (or never existed), else the
+    #: last status read, or ``UNKNOWN`` when it could not be read.
+    status: str
+    #: CloudFormation's StackStatusReason, or why the status was not read.
+    reason: str = ""
+    #: True when the stack was still in progress (or unreadable) at the deadline.
+    timed_out: bool = False
+    wait_seconds: int = 0
+
+    @property
+    def deleted(self) -> bool:
+        return self.status == "DELETE_COMPLETE"
+
+    def finding(self) -> str:
+        """The stack, its final status and the reason, for a teardown report."""
+        if self.deleted:
+            return ""
+        text = f"stack {self.stack_name} was not deleted: final status {self.status}"
+        if self.timed_out:
+            text += f" after waiting {self.wait_seconds}s"
+        return text + (f" ({self.reason})" if self.reason else "")
+
+
+def wait_for_stack_delete(
+    cf: Any,
+    stack_name: str,
+    wait_seconds: int = DEFAULT_STACK_DELETE_WAIT_SECONDS,
+    poll_seconds: int = STACK_DELETE_POLL_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> StackDeleteOutcome:
+    """Wait, for at most ``wait_seconds``, until ``stack_name`` is deleted.
+
+    Call it after the delete was requested. A stack that does not exist, or reads
+    ``DELETE_COMPLETE``, is deleted. Any ``*_IN_PROGRESS`` status, or a status that
+    could not be read, is polled again until the deadline; any other status
+    (``DELETE_FAILED``, or a ``*_COMPLETE`` the delete never reached) is final
+    and returned at once. Never raises.
+    """
+    deadline = clock() + wait_seconds
+    while True:
+        try:
+            stacks = cf.describe_stacks(StackName=stack_name).get("Stacks") or []
+        except Exception as e:  # noqa: BLE001 - absent is gone; else unknown, retried
+            if _is_stack_absent(e):
+                return StackDeleteOutcome(stack_name, "DELETE_COMPLETE")
+            status, reason = "UNKNOWN", f"status not readable: {e}"
+        else:
+            if not stacks:
+                return StackDeleteOutcome(stack_name, "DELETE_COMPLETE")
+            status = str(stacks[0].get("StackStatus") or "UNKNOWN")
+            reason = str(stacks[0].get("StackStatusReason") or "")
+            if status == "DELETE_COMPLETE":
+                return StackDeleteOutcome(stack_name, status)
+            if status != "UNKNOWN" and not status.endswith("_IN_PROGRESS"):
+                return StackDeleteOutcome(stack_name, status, reason)
+        if clock() >= deadline:
+            return StackDeleteOutcome(
+                stack_name, status, reason, timed_out=True, wait_seconds=wait_seconds
+            )
+        sleep(poll_seconds)

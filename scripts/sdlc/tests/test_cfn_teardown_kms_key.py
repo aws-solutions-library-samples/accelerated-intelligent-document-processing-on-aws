@@ -163,9 +163,12 @@ def test_an_unreadable_key_is_a_finding_and_a_standing_stack_keeps_its_key(
     assert teardown.kms.scheduled == []
 
     # A stack whose delete failed still uses its key: not scheduled, and not this
-    # key's finding (the Step 0 key sweep takes it once the stack is gone).
+    # key's finding (the Step 0 key sweep takes it once the stack is gone). The
+    # one finding is the stack's own: its delete did not complete (#2753).
     teardown.cfn = _Cfn(stack_after="DELETE_FAILED")
-    assert cbd.cleanup_stack({"stack_name": STACK}) == []
+    findings = cbd.cleanup_stack({"stack_name": STACK})
+    assert len(findings) == 1 and "DELETE_FAILED" in findings[0], findings
+    assert KEY not in findings[0]
     assert teardown.kms.scheduled == []
 
 
