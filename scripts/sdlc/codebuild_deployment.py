@@ -1707,7 +1707,12 @@ def _iam_stack_presence(cf_client, iam_stack_name):
     status = stacks[0].get("StackStatus", "UNKNOWN")
     if status == "DELETE_COMPLETE":
         return False, ""
-    return True, f"stack {iam_stack_name} still present ({status})"
+    reason = stacks[0].get("StackStatusReason")
+    return True, (
+        f"stack {iam_stack_name} still present ({status}"
+        + (f": {reason}" if reason else "")
+        + ")"
+    )
 
 
 def verify_iam_resources_gone(stack_name):
@@ -7636,8 +7641,13 @@ def deploy_and_test_stack(
                 # teardown findings are printed but deliberately not carried:
                 # the next attempt recreates both resources under the same
                 # names, so the verdict belongs to the teardown that follows
-                # the LAST attempt, which main() reads.
-                cleanup_stack({"stack_name": stack_name})
+                # the LAST attempt, which main() reads. A stack that did not
+                # delete cannot be redeployed under its name, so that ends the
+                # retry and is surfaced with the deploy failure (issue #2753).
+                teardown = cleanup_stack({"stack_name": stack_name})
+                if not getattr(teardown, "stack_deleted", True):
+                    _fold_stack_delete_failure(deploy_result, teardown)
+                    return deploy_result
                 deploy_result["retried_transient_logs_race"] = True
                 continue
             # Not the transient race (or out of attempts) — surface it.
@@ -9422,25 +9432,78 @@ def _schedule_stack_kms_key(stack_name, key_id):
         return [finding]
 
 
+#: How long cleanup_stack waits, after `idp-cli delete --wait` returns, for the
+#: stack to reach DELETE_COMPLETE. The command has normally waited already; this
+#: bounds the case where it gave up (a timeout, an error) while the delete went on.
+STACK_DELETE_CONFIRM_SECONDS = 30 * 60
+STACK_DELETE_POLL_SECONDS = teardown_sweeps.STACK_DELETE_POLL_SECONDS
+
+
+class TeardownFindings(list):
+    """cleanup_stack's findings, plus whether the stack itself was deleted.
+
+    A list, so every caller that reads the findings as one keeps working.
+    ``stack_finding`` is the stack delete's own finding, empty when the stack
+    reached DELETE_COMPLETE, for a caller whose verdict does not take the IAM
+    findings (the deploy-variant probes).
+    """
+
+    def __init__(self, findings=(), stack_deleted=True, stack_finding=""):
+        super().__init__(findings)
+        self.stack_deleted = stack_deleted
+        self.stack_finding = stack_finding
+
+
+def _confirm_stack_deleted(stack_name):
+    """`teardown_sweeps.wait_for_stack_delete` with this run's client.
+
+    Never raises: a client that cannot be built is an UNKNOWN outcome, which
+    keeps the IAM pre-stack like any other delete not confirmed complete.
+    """
+    try:
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.wait_for_stack_delete(
+            cf,
+            stack_name,
+            wait_seconds=STACK_DELETE_CONFIRM_SECONDS,
+            poll_seconds=STACK_DELETE_POLL_SECONDS,
+        )
+    except Exception as e:  # noqa: BLE001
+        return teardown_sweeps.StackDeleteOutcome(
+            stack_name, "UNKNOWN", f"status not readable: {e}"
+        )
+
+
 def cleanup_stack(result):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
 
     Every driver that deploys a CloudFormation stack tears it down here (the
-    integration run, the deploy-variant stack tests and the transform tests), so
-    this is also where `teardown_sweeps` removes the two Knowledge Base roles the
-    stack keeps and its Lambda functions' detached VPC network interfaces, both
-    selected by the stack's own resource list read before the delete.
+    integration run and its parity twin, the deploy-variant stack tests and the
+    transform tests), so this is also where `teardown_sweeps` removes the two
+    Knowledge Base roles the stack keeps and its Lambda functions' detached VPC
+    network interfaces, both selected by the stack's own resource list read
+    before the delete.
 
-    Returns cleanup_iam_resources' findings, then the KMS key's, then the
-    sweep's: an EMPTY list means the teardown was verified, anything else names
-    what is still standing.
+    Returns TeardownFindings: the stack delete's own finding (when it did not
+    complete), then cleanup_iam_resources', then the KMS key's, then the
+    sweep's. An EMPTY list means the teardown was verified; anything else names
+    what is still standing. ``stack_deleted`` and ``stack_finding`` say the
+    same about the stack alone.
 
-    The IAM cleanup runs whatever happened to the IDP stack above. It used to
-    sit inside the same `try`, so an exception from the stack delete — or from
-    the ingestion-job cancel before it — returned through `⚠️ Cleanup task
-    failed` with the pre-stack and the boundary policy untouched and nothing
-    downstream ever looking again.
+    The IAM pre-stack is deleted only once the stack is confirmed
+    DELETE_COMPLETE (or absent), read back from CloudFormation rather than from
+    the delete command's exit code (issue #2753). The stack is deleted through
+    the CloudFormation service role that pre-stack holds, so deleting the
+    pre-stack while the stack is still deleting, or after its delete failed,
+    leaves it DELETE_FAILED with no role any retry can use. A stack that ends
+    DELETE_FAILED, any other final status, or still in progress at the deadline
+    keeps the pre-stack and its boundary policy, and is a finding naming the
+    stack, its status and CloudFormation's reason; cleanup_stale_idp_stacks
+    deletes the pre-stack on a later run once the stack is gone.
+
+    An exception from the delete command, or from the ingestion-job cancel
+    before it, cannot skip that check: it sits outside the `try`.
     """
     stack_name = result.get("stack_name")
     print(f"🧹 Starting cleanup for stack: {stack_name}")
@@ -9470,26 +9533,46 @@ def cleanup_stack(result):
         # Delete the stack and wait for completion (includes all cleanup via
         # --force-delete-all). Bucket emptying + CloudFront/KB teardown can
         # run long; with check=False a timeout returns a failed result rather
-        # than raising, so cleanup_iam_resources below always still runs.
+        # than raising. Its exit code is printed, not trusted: the stack's
+        # status is read back below either way.
         print(f"[{stack_name}] attempting stack deletion...")
-        run_command(
+        delete = run_command(
             f"idp-cli delete --stack-name {stack_name} --force --empty-buckets --force-delete-all --wait",
             check=False,
             timeout=3 * 3600,
         )
-
-        print(f"[{stack_name}] ✅ Cleanup completed")
+        if delete.returncode != 0:
+            print(f"[{stack_name}] ⚠️ idp-cli delete exited {delete.returncode}")
     except Exception as e:  # noqa: BLE001
-        print(f"⚠️ Cleanup task failed: {e}")
+        print(f"⚠️ [{stack_name}] stack delete did not run to the end: {e}")
+
+    # Outside the block above on purpose, so nothing in it can skip the check.
+    deletion = _confirm_stack_deleted(stack_name)
+    stack_finding = ""
+    if deletion.deleted:
+        print(f"[{stack_name}] ✅ stack deleted (DELETE_COMPLETE)")
+    else:
+        stack_finding = (
+            f"{deletion.finding()}; {stack_name}-iam and its boundary policy were "
+            "kept, because the stack deletes through the service role they hold "
+            "and a retry needs it"
+        )
+        print(f"[{stack_name}] ❌ {stack_finding}")
 
     kms_findings += _schedule_stack_kms_key(stack_name, kms_key_id)
     # Before the IAM cleanup: a retained role names this run's boundary policy,
     # and IAM refuses to delete a policy a role still names.
     sweep_findings += _sweep_stack_after_delete(sweep_record)
 
-    # Clean up CodeBuild-specific IAM resources -- outside the block above on
-    # purpose, so a failure there cannot skip it.
-    return cleanup_iam_resources(stack_name) + kms_findings + sweep_findings
+    iam_findings = cleanup_iam_resources(stack_name) if deletion.deleted else []
+    return TeardownFindings(
+        ([stack_finding] if stack_finding else [])
+        + iam_findings
+        + kms_findings
+        + sweep_findings,
+        stack_deleted=deletion.deleted,
+        stack_finding=stack_finding,
+    )
 
 
 def _record_stack_for_sweep(stack_name):
@@ -13033,11 +13116,30 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
         _capture_cf_events(result, stack_name)
         return result
     finally:
-        # A probe's teardown findings are printed by the verification but do NOT
-        # change its verdict: a probe uses the shared boundary policy, so it
+        # A probe's IAM teardown findings are printed by the verification but do
+        # NOT change its verdict: a probe uses the shared boundary policy, so it
         # creates no per-run policy of its own, and in CI probes run only on the
-        # weekly variant-probe schedule. Folding them into the probe result is a separate change.
-        cleanup_stack({"stack_name": stack_name})
+        # weekly variant-probe schedule. A stack delete that did not complete
+        # does (issue #2753): the stack, and the -iam stack kept for it, stand.
+        _fold_stack_delete_failure(result, cleanup_stack({"stack_name": stack_name}))
+
+
+def _fold_stack_delete_failure(result, teardown):
+    """Fail ``result`` when its stack's delete did not complete.
+
+    ``teardown`` is cleanup_stack's TeardownFindings. The stack's finding is
+    appended to any error the result already carries, and an earlier
+    failure_type is kept, since the deploy or test failure came first.
+    ``stack_left_standing`` is set so that no retry replaces this result.
+    """
+    finding = getattr(teardown, "stack_finding", "")
+    if getattr(teardown, "stack_deleted", True) or not finding:
+        return
+    result["success"] = False
+    result["stack_left_standing"] = True
+    earlier = result.get("error")
+    result["error"] = f"{earlier}; teardown: {finding}" if earlier else finding
+    result.setdefault("failure_type", "teardown")
 
 
 def deploy_and_test_probe(probe, admin_email, template_url):
@@ -13091,7 +13193,13 @@ def deploy_and_test_probe(probe, admin_email, template_url):
         # Retry ONLY the tightly-scoped CWL create race, and only if attempts
         # remain. The prior attempt's stack + IAM are already torn down (its
         # finally), so the retry is a clean, independent redeploy.
-        if attempt < PROBE_TRANSIENT_MAX_ATTEMPTS and _is_transient_logs_race(result):
+        # Never when that stack's delete did not complete: a retry's result would
+        # replace this one, and the stack left standing would go unreported.
+        if (
+            attempt < PROBE_TRANSIENT_MAX_ATTEMPTS
+            and _is_transient_logs_race(result)
+            and not result.get("stack_left_standing")
+        ):
             print(
                 f"♻️ Probe [{probe.name}] hit the transient CloudWatch Logs "
                 f"create-consistency race (attempt {attempt}/"

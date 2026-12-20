@@ -595,7 +595,9 @@ def run_variant(
                 f"Delete it yourself:  idp-cli delete --stack-name {stack_name}"
             )
         else:
-            cbd.cleanup_stack({"stack_name": stack_name})
+            # A stack delete that did not complete fails the variant (#2753).
+            teardown = cbd.cleanup_stack({"stack_name": stack_name})
+            cbd._fold_stack_delete_failure(result, teardown)
 
 
 # ---------------------------------------------------------------------------
