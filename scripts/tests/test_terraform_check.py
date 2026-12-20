@@ -157,7 +157,13 @@ def test_every_template_variant_is_translated_and_validated(
 
     def fake_check(binary, module, work, cache, plat, providers, variant):
         checked.append((str(binary), variant))
-        return tc.Result(binary, variant, ok=True)
+        return tc.Result(
+            binary,
+            variant,
+            ok=True,
+            workdir=work / f"{binary}-{variant}",
+            exe=tmp_path / "tool",
+        )
 
     formatted: list[tuple[str, str]] = []
 
@@ -165,16 +171,33 @@ def test_every_template_variant_is_translated_and_validated(
         formatted.append((str(binary), label))
         return True
 
+    planned: list[tuple[str, tuple[str, ...]]] = []
+    plan_passes = {"value": True}
+
+    def fake_plan_cases(module, probe):
+        names = ["defaults", "every_toggle_inverted"] + (["probe"] if probe else [])
+        return [tc.PlanCase(n, {}) for n in names]
+
+    partitions: dict[str, str] = {}
+
+    def fake_plan_one(exe, workdir, cases, pseudo):
+        planned.append((workdir.name, tuple(c.name for c in cases)))
+        partitions[workdir.name] = pseudo[0]
+        return plan_passes["value"], ""
+
     monkeypatch.setattr(tc, "translate", fake_translate)
     monkeypatch.setattr(tc, "check_one", fake_check)
     monkeypatch.setattr(tc, "cli_samples", lambda manifest, out: None)
     monkeypatch.setattr(tc, "install", lambda *_: tmp_path / "tool")
     monkeypatch.setattr(tc, "fmt_check", fake_fmt)
     monkeypatch.setattr(tc, "current_platform", lambda: "linux_amd64")
+    monkeypatch.setattr(tc, "plan_cases", fake_plan_cases)
+    monkeypatch.setattr(tc, "plan_one", fake_plan_one)
     args = tc.argparse.Namespace(
         binaries="terraform@1.7.5 tofu@1.10.10",
         providers="",
         cache_dir=str(tmp_path / "cache"),
+        plan_jobs=2,
     )
     assert tc.run(args) == 0
     variants = tc.template_variants()
@@ -186,6 +209,25 @@ def test_every_template_variant_is_translated_and_validated(
     # Every binary checks the layout of every variant and every idp-cli root file.
     targets = labels + [f"idp-cli {name}" for name in tc.CLI_SAMPLE_DIRS]
     assert formatted == [(b, label) for b in binaries for label in targets]
+    # Every variant is planned with the Terraform binary, the probe only on the
+    # standard one, and nothing is planned with OpenTofu.
+    assert sorted(planned) == sorted(
+        (
+            f"terraform@1.7.5-{label}",
+            ("defaults", "every_toggle_inverted")
+            + (("probe",) if label == labels[0] else ()),
+        )
+        for label in labels
+    )
+
+    # The govcloud variant is planned in its own partition.
+    assert partitions["terraform@1.7.5-template.yaml[govcloud]"] == "aws-us-gov"
+    assert partitions["terraform@1.7.5-template.yaml[standard]"] == "aws"
+
+    # A plan that fails fails the gate.
+    plan_passes["value"] = False
+    assert tc.run(args) == 1
+    plan_passes["value"] = True
 
     # A file any binary would rewrite fails the gate.
     monkeypatch.setattr(tc, "fmt_check", lambda b, e, label, d: "tofu" not in str(b))

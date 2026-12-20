@@ -1006,8 +1006,16 @@ between the two runs.
 `govcloud` variants (the translator's `TEMPLATE_VARIANTS`) and runs `init` and
 `validate` on each under every Terraform and OpenTofu release it pins
 (`TERRAFORM_CHECK_BINARIES` in the `Makefile`: the oldest release `versions.tf` admits
-and a recent one, of each). Nothing it runs reaches AWS: the generated module is
-never planned or applied. It then runs, in
+and a recent one, of each). With each Terraform release it then plans every variant
+offline with `terraform test`, `command = plan` and mock providers, under the
+defaults, under every `"true"`/`"false"` parameter inverted, and under a probe a
+template rule must refuse; that evaluates the `count`s, lookups, validations and
+rules `validate` leaves unknown. A real `terraform plan` is not possible offline,
+because `aws_caller_identity` and `aws_secretsmanager_random_password` call AWS
+during plan, and OpenTofu is not planned, because its mocks fill computed attributes
+with random strings that the provider's validators reject;
+`scripts/terraform_check.py` has the detail. Nothing it runs reaches AWS: the
+generated module is never applied. It then runs, in
 order, `make terraform-binary-tests` (the tests that need a real Terraform binary,
 which fail rather than skip when the cache lacks a pinned binary or provider; they
 run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS),
