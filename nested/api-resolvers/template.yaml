@@ -650,6 +650,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AbortWorkflowResolverFunctionLogGroup}"
+                - !GetAtt AbortWorkflowResolverFunctionLogGroup.Arn
   AgentChatResolverLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -731,6 +739,14 @@ Resources:
               - kms:GenerateDataKey*
               - kms:DescribeKey
             Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AgentChatResolverLogGroup}"
+                - !GetAtt AgentChatResolverLogGroup.Arn
   AgentRequestHandlerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -800,6 +816,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AgentRequestHandlerLogGroup}"
+                - !GetAtt AgentRequestHandlerLogGroup.Arn
   SendChatDocumentMessageResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -880,6 +904,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SendChatDocumentMessageResolverFunctionLogGroup}"
+                - !GetAtt SendChatDocumentMessageResolverFunctionLogGroup.Arn
 
   ##########################################################################
   # ChatDocumentSessionsTable
@@ -1077,6 +1109,14 @@ Resources:
             - Effect: Allow
               Action: dynamodb:Scan
               Resource: !Ref UsersTableArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ConfigurationResolverFunctionLogGroup}"
+                - !GetAtt ConfigurationResolverFunctionLogGroup.Arn
   NotificationsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1153,6 +1193,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${NotificationsResolverFunctionLogGroup}"
+                - !GetAtt NotificationsResolverFunctionLogGroup.Arn
   ReviewQueuesResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1351,6 +1399,14 @@ Resources:
                 StringEquals:
                   # Root-stack name via parameter (nested template).
                   cloudwatch:namespace: !Ref StackName
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReviewQueuesResolverFunctionLogGroup}"
+                - !GetAtt ReviewQueuesResolverFunctionLogGroup.Arn
 
   ##########################################################################
   # Bulk review (bulk Skip All Reviews, its jobs, and Send to review)
@@ -1583,6 +1639,14 @@ Resources:
               Action:
                 - sqs:SendMessage
               Resource: !GetAtt BulkReviewJobQueue.Arn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BulkReviewResolverFunctionLogGroup}"
+                - !GetAtt BulkReviewResolverFunctionLogGroup.Arn
 
   BulkReviewWorkerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1783,6 +1847,14 @@ Resources:
               Resource:
                 - !GetAtt BulkReviewJobQueue.Arn
                 - !GetAtt BulkReviewJobDLQ.Arn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BulkReviewWorkerFunctionLogGroup}"
+                - !GetAtt BulkReviewWorkerFunctionLogGroup.Arn
   CopyToBaselineResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1894,6 +1966,14 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*-CopyToBaseline*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CopyToBaselineResolverFunctionLogGroup}"
+                - !GetAtt CopyToBaselineResolverFunctionLogGroup.Arn
   CreateDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1957,6 +2037,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CreateDocumentResolverFunctionLogGroup}"
+                - !GetAtt CreateDocumentResolverFunctionLogGroup.Arn
   DeleteAgentChatSessionFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2029,6 +2117,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DeleteAgentChatSessionFunctionLogGroup}"
+                - !GetAtt DeleteAgentChatSessionFunctionLogGroup.Arn
   DeleteDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2162,6 +2258,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DeleteDocumentResolverFunctionLogGroup}"
+                - !GetAtt DeleteDocumentResolverFunctionLogGroup.Arn
   DeleteTestsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2252,6 +2356,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DeleteTestsResolverFunctionLogGroup}"
+                - !GetAtt DeleteTestsResolverFunctionLogGroup.Arn
   AbortTestRunsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2336,6 +2448,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AbortTestRunsResolverFunctionLogGroup}"
+                - !GetAtt AbortTestRunsResolverFunctionLogGroup.Arn
   DiscoveryUploadResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2501,6 +2621,14 @@ Resources:
                 Action: bedrock:ApplyGuardrail
                 Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
               - !Ref AWS::NoValue
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DiscoveryUploadResolverFunctionLogGroup}"
+                - !GetAtt DiscoveryUploadResolverFunctionLogGroup.Arn
   GetAgentChatMessagesFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2587,6 +2715,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetAgentChatMessagesFunctionLogGroup}"
+                - !GetAtt GetAgentChatMessagesFunctionLogGroup.Arn
   GetFileContentsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2749,6 +2885,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetFileContentsResolverFunctionLogGroup}"
+                - !GetAtt GetFileContentsResolverFunctionLogGroup.Arn
   GetSampleDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2812,6 +2956,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetSampleDocumentResolverFunctionLogGroup}"
+                - !GetAtt GetSampleDocumentResolverFunctionLogGroup.Arn
 
   ValueProtectionResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -2918,6 +3070,14 @@ Resources:
                 - kms:Decrypt
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ValueProtectionResolverFunctionLogGroup}"
+                - !GetAtt ValueProtectionResolverFunctionLogGroup.Arn
 
   GetStepFunctionExecutionResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -3027,6 +3187,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetStepFunctionExecutionResolverFunctionLogGroup}"
+                - !GetAtt GetStepFunctionExecutionResolverFunctionLogGroup.Arn
   ListAgentChatSessionsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3092,6 +3260,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListAgentChatSessionsFunctionLogGroup}"
+                - !GetAtt ListAgentChatSessionsFunctionLogGroup.Arn
   ListAvailableAgentsLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3153,6 +3329,14 @@ Resources:
                 - kms:Decrypt
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListAvailableAgentsLogGroup}"
+                - !GetAtt ListAvailableAgentsLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref ListAvailableAgentsLogGroup
   ProcessChangesResolverFunctionLogGroup:
@@ -3327,6 +3511,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ProcessChangesResolverFunctionLogGroup}"
+                - !GetAtt ProcessChangesResolverFunctionLogGroup.Arn
   QueryKnowledgeBaseResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3469,6 +3661,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${QueryKnowledgeBaseResolverFunctionLogGroup}"
+                - !GetAtt QueryKnowledgeBaseResolverFunctionLogGroup.Arn
   ReprocessDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3681,6 +3881,14 @@ Resources:
               Resource:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReprocessDocumentResolverFunctionLogGroup}"
+                - !GetAtt ReprocessDocumentResolverFunctionLogGroup.Arn
 
   DocumentVersionsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -3825,6 +4033,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DocumentVersionsResolverFunctionLogGroup}"
+                - !GetAtt DocumentVersionsResolverFunctionLogGroup.Arn
 
   SyncBdaIdpResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -3978,6 +4194,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SyncBdaIdpResolverFunctionLogGroup}"
+                - !GetAtt SyncBdaIdpResolverFunctionLogGroup.Arn
   TestResultsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4141,6 +4365,14 @@ Resources:
                   - lambda:InvokeFunction
                 Resource: !Ref MLflowLoggerFunctionArn
           - !Ref AWS::NoValue
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestResultsResolverFunctionLogGroup}"
+                - !GetAtt TestResultsResolverFunctionLogGroup.Arn
   TestRunnerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4257,6 +4489,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestRunnerFunctionLogGroup}"
+                - !GetAtt TestRunnerFunctionLogGroup.Arn
   TestSetResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4427,6 +4667,14 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}/index/UnreadIndex"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestSetResolverFunctionLogGroup}"
+                - !GetAtt TestSetResolverFunctionLogGroup.Arn
   UploadResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4594,6 +4842,14 @@ Resources:
               Resource:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UploadResolverFunctionLogGroup}"
+                - !GetAtt UploadResolverFunctionLogGroup.Arn
   ListDocumentsByDateRangeResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4678,6 +4934,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListDocumentsByDateRangeResolverFunctionLogGroup}"
+                - !GetAtt ListDocumentsByDateRangeResolverFunctionLogGroup.Arn
   ListDocumentsGSIResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4763,6 +5027,14 @@ Resources:
               Condition:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListDocumentsGSIResolverFunctionLogGroup}"
+                - !GetAtt ListDocumentsGSIResolverFunctionLogGroup.Arn
   CircuitBreakerResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: CircuitBreakerEnabledCondition
@@ -4827,6 +5099,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CircuitBreakerResolverFunctionLogGroup}"
+                - !GetAtt CircuitBreakerResolverFunctionLogGroup.Arn
   HttpApiFieldFunctionMapParam:
     Type: AWS::SSM::Parameter
     Properties:
@@ -5066,6 +5346,14 @@ Resources:
               Condition:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${HttpApiDispatcherLogGroup}"
+                - !GetAtt HttpApiDispatcherLogGroup.Arn
 
   # API Gateway REST API fronting the dispatcher. REST (not HTTP API) so it can
   # be made PRIVATE (VPC-only via an interface endpoint + resource policy) and

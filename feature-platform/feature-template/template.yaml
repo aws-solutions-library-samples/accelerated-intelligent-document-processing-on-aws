@@ -331,6 +331,15 @@ Resources:
     Metadata:
       IdpImage: {source: feature-platform/feature-template/feature-api, recipe: python}
     Properties:
+      Policies:
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FeatureApiFunctionLogGroup}"
+                - !GetAtt FeatureApiFunctionLogGroup.Arn
       # SAM auto-generates this function's execution role. Set the boundary on
       # the function so it flows onto that generated role - otherwise install
       # fails in accounts whose SCP requires a boundary on every IAM role.

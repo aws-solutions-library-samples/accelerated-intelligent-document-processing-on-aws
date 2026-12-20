@@ -869,7 +869,14 @@ entries:
       logs a warning and uses the caller's own session. The role is assumed on the
       first Bedrock call, and a failed assumption fails that call rather than
       falling back. It applies the guardrail named by
-      GUARDRAIL_ID_AND_VERSION when one is configured.
+      GUARDRAIL_ID_AND_VERSION when one is configured. While the active
+      configuration profile is hook-only (model_routing.require_lambda_hook) it
+      refuses before building the model, so none of the agents above sends a prompt to
+      Bedrock then (config/hook_only.py,
+      refuse_direct_agent_if_active_profile_is_hook_only; a failed read of the
+      active profile counts as not hook-only);
+      scripts/tests/test_strands_agents_hook_only.py fails on a Strands agent whose
+      model is not built here or on the hook.
     reads: [nothing]
     inputs: [fixed_code]
     outputs: [none]
@@ -893,7 +900,11 @@ entries:
       rendered as markdown; it uses the regional default model, not the profile's,
       unless the profile's discovery.multi_document.analysis_model_id is LambdaHook:
       then its prompt, every cluster's cleaned schema included, is sent to a
-      GENAIIDP-* Lambda the configuration names instead of to Bedrock.
+      GENAIIDP-* Lambda the configuration names instead of to Bedrock. The
+      analysis agent itself has no hook path: a hook-only job profile
+      (model_routing.require_lambda_hook) is refused when the job starts and again
+      before each cluster's agent is built (analyze_handler.py,
+      _get_multi_doc_config).
     roles: [MultiDocDiscoveryAnalyzeFunction]
     reads: [discovery_samples]
     inputs: [document_content, configuration]
@@ -1040,7 +1051,12 @@ entries:
       (_warn_custom_prompt_lambda_not_applied_to_shards). The model is not given
       the choice of either. Its output is the document's own extraction result,
       which the summarization and rule-validation prompts, the reporting tables,
-      the knowledge base and the MCP get_results tool read later.
+      the knowledge base and the MCP get_results tool read later. With the model
+      LambdaHook, every turn, tool calls and page images included, goes to the
+      GENAIIDP-* Lambda in extraction.model_lambda_hook_arn instead of to Bedrock
+      (LambdaHookModel); when the profile is hook-only
+      (model_routing.require_lambda_hook) any other model is refused before the
+      agent is built.
     roles: [ExtractionFunction, ShardRuntimeFunction]
     reads: [this_document, configuration_profiles]
     inputs: [document_content, document_attributes, configuration]
