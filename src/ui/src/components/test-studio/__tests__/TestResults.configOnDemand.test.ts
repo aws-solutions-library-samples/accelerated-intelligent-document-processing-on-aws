@@ -8,14 +8,13 @@
  * document it is most of the reply and the reply's size limit is what bounds the
  * per-field detail the page can show.
  *
- * Two operations carry that: `getTestRun`, which the page loads the results
- * with and which must not ask for the configuration, and `getTestRunConfig`,
- * which the Config export calls. The second is driven through the REAL
- * `createRestClient` with only `fetch`, the token and the base URL stubbed,
- * because the REST transport sends the call's `variables` and never a literal
- * argument written in the operation document, so `includeConfig` has to arrive
- * as a variable or the export silently finds no configuration. The component's
- * call site is read rather than rendered, as in the other TestResults tests.
+ * `fetchRunConfig` is driven through the REAL `createRestClient` (via the
+ * client shim) with only `fetch`, the token and the base URL stubbed, because
+ * the REST transport sends the call's `variables` and never a literal argument
+ * written in the operation document, so `includeConfig` has to arrive as a
+ * variable or the export silently finds no configuration. `loadRunConfig` and
+ * `configForRun` are what the page holds the fetched configuration with, keyed
+ * by run so one run's configuration is never exported under another's id.
  */
 
 import { readFileSync } from 'node:fs';
@@ -28,18 +27,19 @@ vi.mock('../../../api/auth-session', () => ({
   fetchSharedAuthSession: async () => ({ tokens: { idToken: { toString: () => 'id-token' } } }),
 }));
 
-import { createRestClient } from '../../../api/rest-client';
-import { getTestRun, getTestRunConfig } from '../../../graphql/generated';
+import { getTestRun } from '../../../graphql/generated';
+import { configForRun, fetchRunConfig, loadRunConfig } from '../runConfigExport';
 
 const SOURCE = readFileSync(join(__dirname, '..', 'TestResults.tsx'), 'utf-8');
+const CONFIG = { Config: { classes: [{ $id: 'W2' }] } };
 
-function serve(body: Record<string, unknown>) {
+function serve(body: unknown, status = 200) {
   const calls: Array<{ field: string; args: Record<string, unknown> }> = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: { body?: string }) => {
       calls.push({ field: String(url).split('/op/')[1], args: JSON.parse(init?.body ?? '{}').arguments });
-      return new Response(JSON.stringify(body), { status: 200 });
+      return new Response(JSON.stringify(body), { status });
     }),
   );
   return calls;
@@ -47,30 +47,84 @@ function serve(body: Record<string, unknown>) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-describe('TestResults fetches the configuration on demand', () => {
-  it('sends includeConfig to getTestRun and reads config from the reply', async () => {
-    const config = { Config: { classes: [{ $id: 'W2' }] } };
-    const calls = serve({ testRunId: 'run-1', config });
+describe('fetchRunConfig', () => {
+  it('sends includeConfig to getTestRun and returns the config from the reply', async () => {
+    const calls = serve({ testRunId: 'run-1', config: CONFIG });
 
-    const result = await createRestClient().graphql({
-      query: getTestRunConfig,
-      variables: { testRunId: 'run-1', includeConfig: true },
-    });
-
+    expect(await fetchRunConfig('run-1')).toEqual(CONFIG);
     expect(calls).toEqual([{ field: 'getTestRun', args: { testRunId: 'run-1', includeConfig: true } }]);
-    expect(result.data.getTestRun?.config).toEqual(config);
   });
 
+  it('returns null for a run whose reply carries no configuration', async () => {
+    serve({ testRunId: 'run-1', config: null });
+    expect(await fetchRunConfig('run-1')).toBeNull();
+  });
+});
+
+describe('loadRunConfig', () => {
+  it('fetches and keys the configuration by the run it belongs to', async () => {
+    const fetchConfig = vi.fn(async () => CONFIG);
+
+    const loaded = await loadRunConfig(null, 'run-1', fetchConfig);
+
+    expect(loaded).toEqual({ testRunId: 'run-1', config: CONFIG });
+    expect(fetchConfig).toHaveBeenCalledWith('run-1');
+  });
+
+  it('reuses the configuration it holds for the same run without fetching', async () => {
+    const held = { testRunId: 'run-1', config: CONFIG };
+    const fetchConfig = vi.fn(async () => ({ other: true }));
+
+    expect(await loadRunConfig(held, 'run-1', fetchConfig)).toBe(held);
+    expect(fetchConfig).not.toHaveBeenCalled();
+  });
+
+  it("fetches again rather than reuse another run's configuration", async () => {
+    const fetchConfig = vi.fn(async () => ({ Config: { b: 1 } }));
+
+    const loaded = await loadRunConfig({ testRunId: 'run-a', config: CONFIG }, 'run-b', fetchConfig);
+
+    expect(loaded).toEqual({ testRunId: 'run-b', config: { Config: { b: 1 } } });
+  });
+
+  it('gives null, not a throw, when there is none or the fetch fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await loadRunConfig(null, 'run-1', async () => null)).toBeNull();
+    expect(
+      await loadRunConfig(null, 'run-1', async () => {
+        throw new Error('network');
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('configForRun', () => {
+  it('is the held configuration only for its own run', () => {
+    const held = { testRunId: 'run-a', config: CONFIG };
+    expect(configForRun(held, 'run-a')).toBe(CONFIG);
+    expect(configForRun(held, 'run-b')).toBeNull();
+    expect(configForRun(null, 'run-a')).toBeNull();
+  });
+});
+
+describe('TestResults', () => {
   it('does not ask for the configuration when loading the results', () => {
     expect(getTestRun).not.toMatch(/includeConfig/);
     expect(getTestRun).not.toMatch(/^\s*config\s*$/m);
   });
 
-  it('calls getTestRunConfig with includeConfig true from the export', () => {
-    expect(SOURCE).toMatch(/query: getTestRunConfig,\s*variables: \{ testRunId: runId, includeConfig: true \}/);
-    // The export reads the fetched configuration, not the results reply.
+  it('exports only the configuration it fetched for the run shown', () => {
+    // Read rather than rendered, as in the other TestResults tests: the page's
+    // render needs the GraphQL client, settings and several parsed AWSJSON blobs.
+    expect(SOURCE).toMatch(/loadRunConfig\(runConfig, runId, fetchRunConfig\)/);
+    expect(SOURCE).toMatch(/setRunConfig\(loaded\)/);
+    // A fetch that finishes after the page moved to another run opens nothing.
+    expect(SOURCE).toMatch(/if \(shownRunId\.current !== runId\) return;/);
+    expect(SOURCE).toMatch(/shownRunId\.current = testRunId;/);
+    expect(SOURCE).toMatch(/getMergedConfig\(configForRun\(runConfig, results\?\.testRunId\)\)/);
     expect(SOURCE).not.toMatch(/results\??\.config\b/);
   });
 });
