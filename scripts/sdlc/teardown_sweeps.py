@@ -73,7 +73,7 @@ CRAWLER_POLL_SECONDS = 15
 #: StopCrawler's answers that mean there is nothing to stop: the crawler finished
 #: between the read and the stop, or a stop is already under way. Either way the
 #: wait that follows decides.
-CRAWLER_STOP_TOLERATED = frozenset(
+CRAWLER_NOTHING_TO_STOP_CODES = frozenset(
     {"CrawlerNotRunningException", "CrawlerStoppingException"}
 )
 
@@ -181,9 +181,9 @@ def _crawler_state(glue: Any, name: str) -> Optional[str]:
 def _is_tolerated_stop_error(exc: BaseException) -> bool:
     code = _error_code(exc)
     if code:
-        return code in CRAWLER_STOP_TOLERATED
+        return code in CRAWLER_NOTHING_TO_STOP_CODES
     # The CLI adapter's errors carry the code only in their message.
-    return any(c in str(exc) for c in CRAWLER_STOP_TOLERATED)
+    return any(c in str(exc) for c in CRAWLER_NOTHING_TO_STOP_CODES)
 
 
 def stop_crawlers(
