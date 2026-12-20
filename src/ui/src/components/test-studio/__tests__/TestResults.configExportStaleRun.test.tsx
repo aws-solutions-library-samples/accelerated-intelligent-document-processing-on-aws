@@ -112,4 +112,19 @@ describe('TestResults Config button while the page still shows the previous run'
     await vi.waitFor(() => expect(isExportOpen()).toBe(true));
     expect(isSpinning(screen.getByRole('button', { name: 'Config' }))).toBe(false);
   });
+
+  it('closes an open export when another run is selected, and again when that run’s results arrive', async () => {
+    const { run2, configs } = serve();
+    const { rerender } = renderWithIntl(<TestResults testRunId="run-1" />);
+    await screen.findByText(/Test Results: run-1/);
+    rerender(<TestResults testRunId="run-2" />);
+    // Opened in the stale window: run-1's export, which is what the page shows.
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+    await vi.waitFor(() => expect(configs).toHaveLength(1));
+    await release(configs[0], CONFIG);
+    await vi.waitFor(() => expect(isExportOpen()).toBe(true));
+    await release(run2[0], { data: { getTestRun: run('run-2') } });
+    await screen.findByText(/Test Results: run-2/);
+    expect(isExportOpen()).toBe(false);
+  });
 });
