@@ -975,10 +975,15 @@ extraction is kept unchanged.
 `reject` records `parsing_succeeded: false`, which is read by the section's
 Processing Report and the UI's **Processing Report** tab and by nothing in the
 status path, so the extracted values are still stored and the document still
-reports `COMPLETED`. The one setting in extraction that turns a detection into an
-outcome is
+reports `COMPLETED`. The one extraction setting that turns a detected shortfall into
+an outcome is
 [`extraction.row_shortfall_action`](#making-a-materially-incomplete-list-fail-the-section--extractionrow_shortfall_action),
-which fails the Step Functions execution.
+which fails the Step Functions execution in either mode. The other thing that can fail
+a section over a short list is a schema constraint rather than a setting: in Advanced
+mode a `minItems` floor is enforced at the agent's tool boundary, so a section that
+cannot reach it fails with no rows kept, while in Simple mode the same floor only adds
+a warning (see
+[`minItems` in Simple vs Advanced mode](#minitems-on-a-list-field--a-warning-in-simple-mode-a-hard-floor-in-advanced)).
 
 The document editor's **Processing report** dialog shows the validation outcome for a
 section beside the rest of its report. The report names the extraction modes

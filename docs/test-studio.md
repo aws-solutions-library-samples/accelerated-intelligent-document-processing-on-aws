@@ -236,7 +236,7 @@ During stack deployment, the system automatically:
 
 #### Corresponding Config
 
-Use with: `config_library/unified/ocr-benchmark/config.yaml`
+Use with: the stack-managed `ocr-benchmark` profile (`config_library/managed_config/ocr-benchmark/config.yaml`), which Test Studio auto-selects for this test set because the profile's name equals the test set id. The `ocr-benchmark` preset in `config_library/unified/` is a separate file and is not identical: it adds field descriptions to the schema, turns confidence scoring and document chat off, and carries its own summarization settings. A stack deployed with that preset as its Configuration Preset still runs this test set on the managed profile unless you pick another one.
 
 ---
 
@@ -251,7 +251,7 @@ The pre-deployed datasets share these deployment characteristics:
 
 ### Deployment Time
 
-- **First Deployment**: Adds ~15-20 minutes to stack deployment (downloads every enabled dataset)
+- **First Deployment**: Adds the time each enabled dataset's deployer takes to download it from HuggingFace and upload it to the test set bucket. That time has not been measured; it depends on HuggingFace and on which test sets are enabled, so set the ones you do not need to `false` (see [Choosing which test sets a stack deploys](#choosing-which-test-sets-a-stack-deploys)) if deployment time matters
 - **Stack Updates**: Near-instant (skips if versions unchanged)
 - **Version Updates**: Re-downloads and re-processes when DatasetVersion changes
 
@@ -327,7 +327,7 @@ During stack deployment, the system automatically:
 
 #### Corresponding Config
 
-Use with: `config_library/unified/rvl-cdip/config.yaml`
+Use with: the stack-managed `docsplit` profile (`config_library/managed_config/docsplit/config.yaml`), which Test Studio auto-selects for this test set because the profile's name equals the test set id. The `docsplit` preset in `config_library/unified/` differs from it only in turning confidence scoring and document chat off; the `rvl-cdip` preset holds the same 16 RVL-CDIP classes but is not the profile this test set runs on.
 
 #### Evaluation Metrics
 
@@ -391,7 +391,7 @@ During stack deployment, the system automatically:
 
 #### Corresponding Config
 
-Use with: `config_library/unified/fake-w2/config.yaml`
+Use with: the stack-managed `fake-w2` profile (`config_library/managed_config/fake-w2/config.yaml`), which Test Studio auto-selects for this test set because the profile's name equals the test set id. The `fake-w2` preset in `config_library/unified/` differs from it only in turning confidence scoring and document chat off.
 
 ---
 
