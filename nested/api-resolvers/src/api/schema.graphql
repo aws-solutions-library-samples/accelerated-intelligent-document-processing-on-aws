@@ -1201,6 +1201,10 @@ type TestRun @aws_cognito_user_pools @aws_iam {
   # "current labels, draft toward v2" rather than nothing.
   testSetVersion: Int
   testSetDraftVersion: Int
+  # The configuration the run captured. getTestRun returns it only with
+  # includeConfig: true, because on a profile with one class per document it is
+  # most of the reply; null otherwise, and null before the run's evaluation
+  # results have been aggregated.
   config: AWSJSON
   # True for a run that PRODUCES ground truth rather than being scored against it.
   # Such a run has no baseline by construction, so evaluation never runs and there
@@ -3866,7 +3870,8 @@ type Query @aws_cognito_user_pools @aws_iam {
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author", "Viewer"])
 
   # Test Studio queries - Admin, Author only
-  getTestRun(testRunId: String!): TestRun
+  # includeConfig: true adds the run's captured configuration (TestRun.config).
+  getTestRun(testRunId: String!, includeConfig: Boolean): TestRun
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   getTestRuns(timePeriodHours: Int, startDateTime: AWSDateTime, endDateTime: AWSDateTime, maxItems: Int): [TestRun]
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])

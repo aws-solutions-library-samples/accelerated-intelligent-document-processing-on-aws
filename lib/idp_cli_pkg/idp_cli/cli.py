@@ -8770,6 +8770,9 @@ def test_result(
             wait=wait,
             timeout=timeout,
             poll_interval=10,
+            # Only the saved file carries the captured configuration; the
+            # summary printed below does not use it.
+            include_config=bool(output_dir),
         )
 
         # Save to file if output-dir specified

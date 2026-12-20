@@ -7,6 +7,14 @@ SPDX-License-Identifier: MIT-0
 
 # Benchmarking Guide — How the IDP Benchmark Suite Works
 
+This page answers how the benchmark suite measures a configuration and what each number
+it reports means. It documents the harness for the people who maintain it and run it
+for each release. If you are choosing a configuration, start with
+[Benchmarks by Problem Set](../benchmark-guidance/index.md), which gives measured
+guidance for each problem set described in [IDP Fundamentals](../idp-fundamentals/index.md):
+digitization (OCR), splitting and section classification, key information extraction,
+and confidence assessment.
+
 The benchmark suite (`benchmarks/` in the repo) is a repeatable, scientific harness
 that runs the accelerator end-to-end across a controlled matrix of **document
 types/sizes** and **configuration options**, then quantifies every result on seven

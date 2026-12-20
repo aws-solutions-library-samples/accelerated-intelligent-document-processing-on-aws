@@ -29,9 +29,11 @@ instead of being handed the new default.
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import logging
+import pickle
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -2263,28 +2265,15 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert "after 2 request(s); kept the previous answer" in caplog.text
         assert "still returned invalid class(es)" not in caplog.text
 
-    #: Replies that arrive, are billed, and cannot be used: an empty content
-    #: array, no segments, and segments that each cover no page of the document.
+    #: Replies that arrive, are billed, cannot be used, and are not re-prompted:
+    #: an empty content array and no segments. A reply whose segments are all
+    #: rejected is re-prompted; see ``TestAReplyWhoseEverySegmentIsRejected``.
     UNUSABLE_REPLIES = {
         "empty content": {
             "response": {"output": {"message": {"content": []}}},
             "metering": {"Classification/bedrock/nova": {"inputTokens": 300}},
         },
         "no segments": _reply_text(json.dumps({"segments": []}), 300),
-        "every segment unusable": _reply_text(
-            json.dumps(
-                {
-                    "segments": [
-                        {
-                            "ordinal_start_page": 7,
-                            "ordinal_end_page": 8,
-                            "type": "invoice",
-                        }
-                    ]
-                }
-            ),
-            300,
-        ),
     }
 
     @pytest.mark.parametrize("reply", sorted(UNUSABLE_REPLIES))
@@ -2295,8 +2284,20 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert result.status == Status.FAILED
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
 
+    @pytest.mark.parametrize(
+        "unusable",
+        [
+            json.dumps({"segments": []}),
+            # Every segment rejected: the re-prompt budget for that slip must not
+            # outrank keeping the answer already in hand (#2695).
+            json.dumps(
+                {"segments": [{"ordinal_start_page": 1, "ordinal_end_page": 4}]}
+            ),
+        ],
+        ids=["no segments", "every segment rejected"],
+    )
     def test_an_unusable_reply_to_a_class_re_prompt_keeps_the_first_answer(
-        self, caplog
+        self, caplog, unusable
     ):
         bad_class = json.dumps(
             {
@@ -2308,7 +2309,8 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         result, calls = self._classify(
             [
                 _reply_text(bad_class, 300),
-                _reply_text(json.dumps({"segments": []}), 700),
+                _reply_text(unusable, 700),
+                _reply_text(bad_class, 1),
             ]
         )
 
@@ -2335,6 +2337,176 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert "Document doc-1" in failure
         assert "cut off at max_tokens" in failure
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
+
+
+def _segments_text(*segments: Any) -> str:
+    return json.dumps({"segments": list(segments)})
+
+
+#: The keys a combined packet call's segments must carry, as the re-prompt names
+#: them.
+_REQUIRED_KEYS_LINE = "these keys: ordinal_start_page, ordinal_end_page, type."
+
+
+@pytest.mark.unit
+class TestAReplyWhoseEverySegmentIsRejected:
+    """#2695: a reply that parsed as JSON but whose every segment was rejected
+    failed the window on the first occurrence, while a reply that was not JSON
+    got a re-prompt. It now draws on the same single re-prompt, which names the
+    required keys; a second unusable reply fails the window as before."""
+
+    GOOD = _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": "invoice"},
+        {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": "receipt"},
+    )
+
+    #: One reply per way ``_parse_model_segments`` rejects a segment.
+    REJECTED = {
+        "missing type": _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 4, "doc_type": "invoice"}
+        ),
+        "not an object": _segments_text("pages 1-4: invoice"),
+        "unreadable ordinals": _segments_text(
+            {"ordinal_start_page": "one", "ordinal_end_page": 4, "type": "invoice"}
+        ),
+        "reversed ordinals": _segments_text(
+            {"ordinal_start_page": 4, "ordinal_end_page": 1, "type": "invoice"}
+        ),
+        "outside the document": _segments_text(
+            {"ordinal_start_page": 7, "ordinal_end_page": 8, "type": "invoice"}
+        ),
+    }
+
+    _classify = TestAReplyThatIsNotJsonIsRetriedOnce._classify
+
+    @pytest.mark.parametrize("rejected", sorted(REJECTED))
+    def test_it_is_re_prompted_once_and_the_document_classified(self, rejected):
+        result, calls = self._classify(
+            [_reply_text(self.REJECTED[rejected], 300), _reply_text(self.GOOD, 700)]
+        )
+
+        assert result.status != Status.FAILED, result.errors
+        assert [(s.page_ids, s.classification) for s in result.sections] == [
+            (["1", "2"], "invoice"),
+            (["3", "4"], "receipt"),
+        ]
+        assert len(calls) == 2, "one re-prompt"
+        assert calls[1][:-1] == calls[0], "the re-prompt repeats the request"
+        re_prompt = calls[1][-1]["text"]
+        assert _REQUIRED_KEYS_LINE in re_prompt
+        assert "within the 4 page(s) shown" in re_prompt
+        assert "start page must not come after its end page" in re_prompt
+        assert _JSON_ONLY_RE_PROMPT in re_prompt
+        assert "previous" not in re_prompt, "single-turn: the reply is not cited"
+        # Both calls were billed, so both are counted, each once.
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_exception_survives_pickling_and_copying(self):
+        from idp_common.classification.service import UnusableSegments
+
+        error = UnusableSegments("unusable", required_keys=("type",))
+        for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error)):
+            assert isinstance(clone, UnusableSegments)
+            assert str(clone) == "unusable"
+
+    def test_two_unusable_replies_fail_the_window_after_one_re_prompt(self):
+        bad = self.REJECTED["missing type"]
+        result, calls = self._classify(
+            [_reply_text(bad, 300), _reply_text(bad, 700), _reply_text(self.GOOD, 1)]
+        )
+
+        assert len(calls) == 2
+        assert result.status == Status.FAILED
+        assert result.sections == []
+        failure = next(e for e in result.errors if "produced no segments" in e)
+        assert "Every segment the model returned was unusable" in failure
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    @pytest.mark.parametrize("order", ["prose first", "rejected first"])
+    def test_one_format_re_prompt_per_window_whichever_slip_came_first(self, order):
+        """The JSON-only re-prompt and this one share a budget of one, so a
+        window never makes more than two calls for malformed replies."""
+        prose = _reply_text(_PROSE, 300)
+        rejected = _reply_text(self.REJECTED["missing type"], 300)
+        first, second = (
+            (prose, rejected) if order == "prose first" else (rejected, prose)
+        )
+        result, calls = self._classify([first, second, _reply_text(self.GOOD, 1)])
+
+        assert len(calls) == 2
+        assert result.status == Status.FAILED
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 600
+
+    def test_the_splitting_call_is_re_prompted_without_asking_for_a_type(self):
+        service = _service()
+        config = service._get_classification_config(service.STAGE_SPLITTING)
+        calls: List[List[Dict[str, Any]]] = []
+        queue = [
+            _reply_text(_segments_text({"ordinal_start_page": 1}), 300),
+            _reply_text(
+                _segments_text({"ordinal_start_page": 1, "ordinal_end_page": 2}), 700
+            ),
+        ]
+
+        def invoke(*, content, config):
+            calls.append(content)
+            return queue.pop(0)
+
+        with patch.object(service, "_invoke_bedrock_model", side_effect=invoke):
+            segments, metering = service._classify_one_packet_window(
+                document=_document(2, with_images=False),
+                config=config,
+                pages_content={"1": "a", "2": "b"},
+                window_page_ids=["1", "2"],
+                window_label="1/1",
+                send_images=False,
+                forced_class=None,
+            )
+
+        assert [s.page_ids for s in segments] == [["1", "2"]]
+        assert len(calls) == 2
+        re_prompt = calls[1][-1]["text"]
+        assert "these keys: ordinal_start_page, ordinal_end_page." in re_prompt
+        assert "type" not in re_prompt.split("Reply with")[0]
+        assert metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_warning_names_the_keys_and_never_the_values(self, caplog):
+        secret = "Account 12345678 belongs to Jane Doe"
+        bad = _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 4, "label": secret}
+        )
+        with caplog.at_level(logging.WARNING):
+            self._classify([_reply_text(bad, 300), _reply_text(self.GOOD, 700)])
+
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "missing required fields" in r.getMessage()
+        )
+        assert "['type']" in line
+        assert (
+            "keys present: ['ordinal_start_page', 'ordinal_end_page', 'label']" in line
+        )
+        assert secret not in caplog.text
+
+    def test_long_and_many_key_names_are_cut_and_capped(self, caplog):
+        segment: Dict[str, Any] = {"x" * 100: 1}
+        segment.update({f"k{n}": n for n in range(30)})
+        with caplog.at_level(logging.WARNING):
+            self._classify(
+                [_reply_text(_segments_text(segment), 300), _reply_text(self.GOOD, 1)]
+            )
+
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "missing required fields" in r.getMessage()
+        )
+        assert "x" * 40 + "'" in line
+        assert "x" * 41 not in line
+        assert "'k18'" in line
+        assert "'k19'" not in line, "at most 20 names"
+        assert "'... 11 more'" in line
 
 
 # --------------------------------------------------------------------------
