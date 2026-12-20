@@ -31,7 +31,6 @@ regenerates; with the tag present the test fails when the two differ.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -554,47 +553,8 @@ def test_the_released_backers_snapshot_matches_the_tags():
     )
 
 
-#: The fixture's own git calls read no global or system configuration, so a
-#: developer's ``tag.gpgSign``, hooks or templates cannot change what is built.
-_ISOLATED_GIT = {
-    **os.environ,
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-}
-
-
-def _git_in(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, env=_ISOLATED_GIT
-    )
-
-
-def _tagged_repo(tmp_path: Path, releases: List[tuple]) -> Path:
-    """A throwaway repository with one commit per ``(tags, {path: text})`` release.
-
-    ``core.hooksPath`` points at an empty directory so a machine-wide hook runner
-    cannot act on these commits."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    hooks = tmp_path / "empty-hooks"
-    hooks.mkdir()
-    _git_in(repo, "init", "-q")
-    _git_in(repo, "config", "core.hooksPath", str(hooks))
-    _git_in(repo, "config", "user.email", "dev@example.invalid")
-    _git_in(repo, "config", "user.name", "dev")
-    _git_in(repo, "config", "commit.gpgsign", "false")
-    _git_in(repo, "config", "tag.gpgSign", "false")
-    for index, (tags, files) in enumerate(releases):
-        for path, text in files.items():
-            target = repo / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
-        _git_in(repo, "add", "-A")
-        _git_in(repo, "commit", "-q", "--allow-empty", "-m", f"release {index}")
-        for tag in tags:
-            _git_in(repo, "tag", tag)
-    return repo
-
+from git_revisions import GitError  # noqa: E402
+from tag_repository import drop_object, tagged_repo  # noqa: E402
 
 _ONE_BACKER = """\
 Resources:
@@ -630,7 +590,7 @@ def test_released_backers_walks_every_supported_release_tag(tmp_path, monkeypatc
     tags does every time. This one owns its tags, so the walk is exercised, and
     checked, in every clone: which tags count as releases, in what order, and which
     templates under ``feature-platform/`` are read as extensions."""
-    repo = _tagged_repo(
+    repo = tagged_repo(
         tmp_path,
         [
             # Older than SUPPORTED_FROM: its backer is not one an upgrade can meet.
@@ -665,12 +625,58 @@ def test_released_backers_walks_every_supported_release_tag(tmp_path, monkeypatc
 
 
 def test_released_backers_is_none_without_release_tags(tmp_path, monkeypatch):
-    repo = _tagged_repo(
+    repo = tagged_repo(
         tmp_path, [([], {"feature-platform/ext/template.yaml": _ONE_BACKER})]
     )
     monkeypatch.setattr(fun, "REPO_ROOT", repo)
     assert fun.released_tags() == []
     assert fun.released_backers() is None
+
+
+def _two_releases(tmp_path: Path) -> Path:
+    return tagged_repo(
+        tmp_path,
+        [
+            (["v0.5.16"], {"feature-platform/ext/template.yaml": _ONE_BACKER}),
+            (["v0.6.0"], {"feature-platform/ext/template.yaml": _SECOND_BACKER}),
+        ],
+    )
+
+
+def test_released_backers_fails_on_a_tag_whose_commit_is_missing(tmp_path, monkeypatch):
+    """A clone holding a tag but not its commit stops the walk (#2758).
+
+    ``git ls-tree`` fails on such a tag, and read as an empty listing that release
+    contributed no backer, so ``SecondFunction`` dropped out of the targets."""
+    repo = _two_releases(tmp_path)
+    drop_object(repo, "v0.6.0^{commit}")
+    monkeypatch.setattr(fun, "REPO_ROOT", repo)
+    assert fun.released_tags() == ["v0.5.16", "v0.6.0"]
+    with pytest.raises(GitError, match=r"ls-tree .*v0\.6\.0"):
+        fun.released_backers()
+
+
+def test_released_backers_fails_on_a_template_whose_blob_is_missing(
+    tmp_path, monkeypatch
+):
+    """A listed template the clone cannot read stops the walk too; an empty read
+    would have parsed as a template with no resources."""
+    repo = _two_releases(tmp_path)
+    drop_object(repo, "v0.6.0:feature-platform/ext/template.yaml")
+    monkeypatch.setattr(fun, "REPO_ROOT", repo)
+    with pytest.raises(GitError, match=r"`git show v0\.6\.0:"):
+        fun.released_backers()
+
+
+def test_released_backers_reads_a_directory_name_git_would_quote(tmp_path, monkeypatch):
+    """``ls-tree`` quotes a non-ASCII name unless ``-z`` is passed, and a quoted
+    name never matched the template pattern, so the extension was skipped."""
+    repo = tagged_repo(
+        tmp_path,
+        [(["v0.5.16"], {"feature-platform/caf\u00e9/template.yaml": _ONE_BACKER})],
+    )
+    monkeypatch.setattr(fun, "REPO_ROOT", repo)
+    assert fun.released_backers() == {"feature-platform/caf\u00e9": ["BackerFunction"]}
 
 
 def test_every_feature_neutralise_entry_is_a_target_of_its_templates_neutraliser():
