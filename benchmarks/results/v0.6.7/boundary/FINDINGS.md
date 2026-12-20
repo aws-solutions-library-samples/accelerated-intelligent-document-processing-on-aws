@@ -131,15 +131,13 @@ What this overturns:
   models sample, while Sonnet 4.5 honours `temperature: 0` and so resolved the
   ambiguity identically every run. That is why #653 looked model-specific and is not.
 
-  *Clarification added 2026-12-20; the finding above is unchanged.* This run measured
-  boundary accuracy, not which sampling parameters each model rejects. "Claude 4.7+
-  reject `temperature`/`top_p`/`top_k`" describes what `idp_common` strips, which is
-  every model in `_CLAUDE_4_7_BASE_NAMES` in
-  `lib/idp_common_pkg/idp_common/bedrock/client.py`, and not a rejection recorded for
-  each of them. The live rejections on record there are Sonnet 5.5 and Haiku 5.5 for
-  all three parameters and Opus 5.5 for `temperature` and `top_p`; none is recorded for
-  Opus 4.8. See the
-  [greedy-decoding study](../../../../docs/benchmarking/studies/greedy-decoding-tool-use.md).
+  *Note (2026-12-20).* This run measured boundary accuracy, not which sampling
+  parameters each model rejects. `idp_common` strips all three for every model in
+  `_CLAUDE_4_7_BASE_NAMES` in `lib/idp_common_pkg/idp_common/bedrock/client.py`, and a
+  live rejection is on record for most of them, including Opus 4.7, Opus 5 and Sonnet 5
+  (the [greedy-decoding study](../../../../docs/benchmarking/studies/greedy-decoding-tool-use.md)).
+  It is not on record for every member: none is recorded for Opus 4.8, and for Opus 5.5
+  only `temperature` and `top_p` are.
 
 What it does **not** overturn: the `small_narrow` 0% → 60% result, the fact that
 `completeness_recall` stays 1.0 so the defect is invisible in the data, the

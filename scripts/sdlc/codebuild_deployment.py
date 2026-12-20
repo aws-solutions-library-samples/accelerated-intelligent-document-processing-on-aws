@@ -8943,10 +8943,10 @@ def _invoke_bedrock(prompt):
     region = ci_region()
     bedrock = boto3.client("bedrock-runtime", region_name=region)
     # No sampling params (temperature/top_p/top_k) are sent. idp_common's
-    # bedrock client strips all three for Opus 4.8 (_CLAUDE_4_7_BASE_NAMES),
-    # but no live rejection is recorded for this model: the recorded ones are
-    # Sonnet 5.5 and Haiku 5.5 (all three) and Opus 5.5 (temperature/top_p).
-    # Measure before adding any of them back.
+    # bedrock client strips all three for Opus 4.8 (_CLAUDE_4_7_BASE_NAMES).
+    # Live rejections are recorded for other models in that set (its comments,
+    # and docs/benchmarking/studies/greedy-decoding-tool-use.md), but none for
+    # Opus 4.8 itself, so measure before adding any of them back.
     response = bedrock.invoke_model(
         modelId=regional_model_id("us.anthropic.claude-opus-4-8", region),
         body=json.dumps(
