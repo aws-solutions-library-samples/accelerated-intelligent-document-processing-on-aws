@@ -1188,7 +1188,10 @@ else the short-circuits still read nothing.
 packet call is never sent when no page has text and images are off, because every
 page would be the placeholder `[No text content for page N]`. `_packet_text_verdict`
 decides what happens instead, for the combined call and for the split-then-classify
-splitting call alike. With `ocr.backend: none`, or when any page's text could not be
+splitting call alike. It reads every page's text to decide, and returns that text, so
+the packet call, the splitting call and section classification send it rather than
+reading each page again. A page whose read failed is therefore not retried by those
+calls: they send its `[Error loading page N content]` placeholder. With `ocr.backend: none`, or when any page's text could not be
 read (no `parsed_text_uri`, or the read failed), the document fails, with a message
 naming the cause. Otherwise a real OCR backend read every page and found nothing,
 which is what a blank fax looks like: `_blank_packet_document` gives each page the
