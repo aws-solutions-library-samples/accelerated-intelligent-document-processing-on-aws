@@ -330,7 +330,7 @@ Bidirectional synchronization between BDA blueprints and IDP document classes wi
 
 https://github.com/user-attachments/assets/6016614d-e582-4956-8c39-c189a52f63c6
 
-**Related Documentation**: [Discovery - BdaIDP Sync](./discovery.md#bdaidp-sync-feature)
+**Related Documentation**: [Blueprint Mode - BdaIDP Sync](./pattern-1.md#bdaidp-sync-feature)
 
 ---
 

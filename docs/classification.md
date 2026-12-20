@@ -416,7 +416,7 @@ only:
 ### Blueprint mode (`use_aws_blueprints: true`)
 
 - Classification is performed by the profile's blueprint service, against the blueprints of the project linked to the configuration profile. `blueprint_service` chooses the service: Bedrock Data Automation (BDA, the default) or [Amazon Textract Insights](./textract-insights.md). The rest of this section describes BDA
-- Each blueprint corresponds to a document class. The classes can be defined in the solution's configuration and pushed to BDA with **Sync blueprints…** on the Configuration page, or defined in BDA and pulled in with **Sync from BDA…** (see [discovery.md](./discovery.md#bdaidp-sync-feature))
+- Each blueprint corresponds to a document class. The classes can be defined in the solution's configuration and pushed to BDA with **Sync blueprints…** on the Configuration page, or defined in BDA and pulled in with **Sync from BDA…** (see [BdaIDP Sync Feature](./pattern-1.md#bdaidp-sync-feature))
 - The pipeline-mode classification settings described on the rest of this page (strategy, granularity, prompts, models) do not apply
 
 ### Pipeline mode (`use_aws_blueprints: false`)
