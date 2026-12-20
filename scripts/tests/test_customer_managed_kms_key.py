@@ -441,8 +441,10 @@ def test_the_stack_key_lets_cloudfront_read_the_web_ui(template):
 
 
 def test_the_check_is_granted_only_what_it_calls(template):
-    """The bootstrap role's two statements conditioned on a supplied key are the
-    check's reads: that key's metadata, and on an upgrade the tracking table's key.
+    """The bootstrap role's one statement conditioned on a supplied key is the
+    check's read of that key's metadata. The tracking table's description, which the
+    check reads on an upgrade for the table's key and the pre-flight for its indexes,
+    is granted unconditionally, on the table's generated name only.
     Its other permissions are the bootstrap's,
     asserted in test_image_bootstrap_template.py, and include
     cloudformation:DescribeStacks on the stack, which the check also uses, and
@@ -452,12 +454,15 @@ def test_the_check_is_granted_only_what_it_calls(template):
     guarded: list[tuple[Any, Any]] = []
     describes_stack = False
     lists_resources = False
+    table_reads: list[Any] = []
     for policy in policies:
         for s in policy["PolicyDocument"]["Statement"]:
             inner = s.get("!If") or s.get("Fn::If") if isinstance(s, dict) else None
             if inner is not None and inner[0] == dk.USE_SUPPLIED:
                 assert inner[2] in ({"!Ref": "AWS::NoValue"}, {"Ref": "AWS::NoValue"})
                 guarded.append((inner[1]["Action"], inner[1]["Resource"]))
+            elif isinstance(s, dict) and s.get("Action") == "dynamodb:DescribeTable":
+                table_reads.append(s.get("Resource"))
             elif isinstance(s, dict) and s.get("Resource") in (
                 {"!Ref": "AWS::StackId"},
                 {"Ref": "AWS::StackId"},
@@ -466,18 +471,15 @@ def test_the_check_is_granted_only_what_it_calls(template):
                 actions = [actions] if isinstance(actions, str) else list(actions or [])
                 describes_stack |= "cloudformation:DescribeStacks" in actions
                 lists_resources |= "cloudformation:ListStackResources" in actions
-    # The second is the upgrade's read of the key the stack's tracking table (the
-    # check's KeyWitnessLogicalId) is encrypted with, on its generated name only.
-    assert guarded == [
-        ("kms:DescribeKey", {"!Ref": dk.PARAMETER}),
-        (
-            "dynamodb:DescribeTable",
-            {
-                "!Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:"
-                "${AWS::AccountId}:table/${AWS::StackName}-TrackingTable-*"
-            },
-        ),
-    ], guarded
+    assert guarded == [("kms:DescribeKey", {"!Ref": dk.PARAMETER})], guarded
+    # The read of the stack's tracking table (the check's KeyWitnessLogicalId, and
+    # the pre-flight's TrackingTableLogicalId), on its generated name only.
+    assert table_reads == [
+        {
+            "!Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:"
+            "${AWS::AccountId}:table/${AWS::StackName}-TrackingTable-*"
+        }
+    ], table_reads
     assert describes_stack, (
         "the check reads the stack status to tell create from update"
     )
