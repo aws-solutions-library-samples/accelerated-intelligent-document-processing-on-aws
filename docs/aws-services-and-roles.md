@@ -259,6 +259,7 @@ The solution creates various IAM roles to run different components of the system
   * SAM `DynamoDBCrudPolicy` on the Tracking table and the Concurrency table, and `dynamodb:GetItem`, `Query`, `Scan` on the Configuration table
   * `s3:GetObject` on `config_revisions/*` in the Configuration bucket, and `s3:ListBucket` limited to that prefix: the profile a `run_from` outcome names is checked at the revision the run will be pinned to
   * `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion` on the Output bucket, which also clear the outputs the queued run produces again
+  * `lambda:InvokeFunction` on the Job Tracker function, on a stack with the Jobs API: when the run a `run_from` action asks for isn't queued, the tracker finishes the /Jobs API file itself, and hands a job it completed to the Job Tracker for its results zip
 
 * **Textract Insights OCR Project Role** (custom resource Lambda managing the stack-scoped OCR project for the `textract-insights` OCR backend; commercial partition only):
   * `textract:CreateProject`, `textract:GetProject`, `textract:UpdateProject`, `textract:DeleteProject` on the account and Region's Textract `project/*`
