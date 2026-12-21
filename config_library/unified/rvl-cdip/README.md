@@ -3,7 +3,7 @@ SPDX-License-Identifier: MIT-0
 
 # RVL-CDIP Configuration
 
-This configuration is designed for the DocSplit-Poly-Seq test set and handles 13 diverse business and administrative document types.
+This configuration is designed for the DocSplit-Poly-Seq test set and handles 15 diverse business and administrative document types.
 
 ## Processing Mode
 
