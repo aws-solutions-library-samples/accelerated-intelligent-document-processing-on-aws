@@ -425,8 +425,10 @@ log line (`reason=`):
 6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
    (`superseded_no_review`). On a run whose plan kind is `routing_rerun`, and on the
-   run after a review, the table is evaluated with its `run_from` outcomes skipped
-   (`without_run_from`): a routing rule with one is left out and evaluation goes on
+   run after a review (the item's finalize run, or a `review_completed` run that is
+   not it, such as a restart), the table is evaluated with its `run_from` outcomes
+   skipped (`without_run_from`). `skips_run_from` answers which runs those are, for
+   `decide` and `decide_at_hook` alike: a routing rule with one is left out and evaluation goes on
    to the next, and a default outcome with one is no review. So a document runs
    again once per chain, and a reviewed document is not extracted again.
    A `run_from` outcome asks `rerun_check(start_at, profile, overrides)` (the
@@ -498,7 +500,7 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
    resolved against `default`), so it names a table the revision has.
 3. On a `routing_rerun` run, on a `review_completed` run and on the finalize run of
    a review, the tables are evaluated with their `run_from` outcomes skipped
-   (`without_run_from`).
+   (`without_run_from`). `skips_run_from` decides it, as for `decide`.
 4. The tables are evaluated in the section's order, with one `InputReader` (and so
    one read of a section result) for the tables. Each table's stale references are
    its own (`InputReader.stale_of`), so a later table does not log or count an

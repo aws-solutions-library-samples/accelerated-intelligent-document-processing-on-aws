@@ -259,6 +259,23 @@ class TestWhatIsNotEvaluated:
 
         assert decision.decision == "continue"
 
+    def test_the_check_is_the_one_the_review_routing_step_asks(self, monkeypatch):
+        """C19: a hook table skips run_from on the runs the Review Routing step
+        does, because both ask ``skips_run_from`` (test_routing_step asks it of
+        ``decide``)."""
+        asked = []
+
+        def recorded(item, execution_arn, run_plan):
+            asked.append((execution_arn, run_plan))
+            return True
+
+        monkeypatch.setattr(routing_step, "skips_run_from", recorded)
+
+        decision = _at_hook(_config(_quality_table()), run_plan=PLAN)
+
+        assert decision.decision == "continue"
+        assert asked == [(ARN, PLAN)]
+
     def test_a_test_studio_document_is_not_routed(self, monkeypatch):
         monkeypatch.setattr(routing_step, "evaluate_table", None)  # never called
 

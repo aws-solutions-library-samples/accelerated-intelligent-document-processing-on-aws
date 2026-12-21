@@ -125,6 +125,7 @@ __all__ = [
     "hook_tables",
     "routing_table",
     "runs_tables_at",
+    "skips_run_from",
     "test_table",
 ]
 
@@ -905,8 +906,7 @@ def decide(
     table = routing_table(config)
     if table is None:
         return _done(CONTINUE, REASON_TABLE_OFF)
-    run_kind = (run_plan or {}).get("kind")
-    if finalizing or run_kind == _ROUTING_RERUN:
+    if skips_run_from(item, execution_arn, run_plan):
         table = without_run_from(table)
     # One reader for the whole decision: what the table reads also serves the
     # reason's placeholders and the failed policy rules. On the run after a
@@ -1127,6 +1127,27 @@ _ROUTING_RERUN = "routing_rerun"
 _REVIEW_COMPLETED = "review_completed"
 
 
+def skips_run_from(
+    item: Optional[ReviewItemRecord],
+    execution_arn: str,
+    run_plan: Optional[Mapping[str, Any]],
+) -> bool:
+    """Whether this run evaluates its tables with ``run_from`` skipped: a document
+    runs again once per chain, and a reviewed document is not extracted again.
+
+    True on the run a ``run_from`` outcome asked for (``routing_rerun``) and on the
+    run after a completed review: the item's finalize run, or a run of kind
+    ``review_completed`` that is not it (a restart of one). ``decide`` and
+    ``decide_at_hook`` both ask this, so the Review Routing step and a table at a
+    hook point skip ``run_from`` on the same runs.
+    """
+    kind = (run_plan or {}).get("kind")
+    return _is_finalize_run(item, execution_arn) or kind in (
+        _ROUTING_RERUN,
+        _REVIEW_COMPLETED,
+    )
+
+
 def _log_hook_decision(
     stage: str,
     table_id: str,
@@ -1336,11 +1357,7 @@ def decide_at_hook(
     item: Optional[ReviewItemRecord] = (
         store.get_item(document.input_key) if store is not None else None
     )
-    run_kind = (run_plan or {}).get("kind")
-    skip_run_from = _is_finalize_run(item, execution_arn) or run_kind in (
-        _ROUTING_RERUN,
-        _REVIEW_COMPLETED,
-    )
+    skip_run_from = skips_run_from(item, execution_arn, run_plan)
     reader = InputReader(
         document, config, mode, s3, MAX_WORKERS, hook_results=hook_results
     )

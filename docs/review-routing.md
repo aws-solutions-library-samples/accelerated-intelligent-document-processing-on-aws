@@ -467,8 +467,8 @@ Step Functions execution history.
 A document runs again once per chain. On the run that follows, a routing rule
 whose action is `run_from` is skipped, and evaluation goes on to the next routing
 rule. A default outcome whose action is `run_from` counts as no review there. The
-run after a completed review skips `run_from` outcomes too, so a reviewed document
-isn't extracted again.
+run after a completed review skips `run_from` outcomes too, and so does a restart of
+that run, so a reviewed document isn't extracted again.
 
 When the check in step 1 fails, the document goes to the Default queue, and the
 reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
