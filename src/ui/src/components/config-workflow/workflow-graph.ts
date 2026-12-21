@@ -51,8 +51,10 @@ export interface WorkflowNode {
   outcome?: WorkflowText;
   /** Off in this profile. Only drawn when disabled items are asked for. */
   disabled: boolean;
-  /** Drawn wider than a step: the blueprint step, whose name is a service name. */
+  /** Drawn wider than a step: the blueprint step, whose name is a service name, and Apply Review Changes, whose name is long in French. */
   wide?: boolean;
+  /** Drawn taller than a row, with its text wrapped: the hold conditions, whose text is long. */
+  tall?: boolean;
   target?: WorkflowTarget;
 }
 
@@ -1006,6 +1008,7 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled, builtInRules
         details: [say(messages.holdDetail)],
         outcome: say(messages.holdOutcome),
         disabled: false,
+        tall: true,
         target: settings('hitl'),
       },
     ]);
@@ -1052,7 +1055,7 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled, builtInRules
   if (builder.queues.length > 0) {
     const reviewDisabled = builder.queues.every((id) => builder.nodes.get(id)?.disabled);
     builder.nodes.set(REVIEWER, { id: REVIEWER, kind: 'decision', title: say(messages.reviewer), details: [], disabled: reviewDisabled });
-    builder.nodes.set(APPLY, { id: APPLY, kind: 'step', title: stepName(APPLY), details: [], disabled: reviewDisabled });
+    builder.nodes.set(APPLY, { id: APPLY, kind: 'step', title: stepName(APPLY), details: [], disabled: reviewDisabled, wide: true });
     builder.nodes.set(REJECTED, { id: REJECTED, kind: 'terminal', title: say(messages.rejected), details: [], disabled: reviewDisabled });
     builder.queues.forEach((id) =>
       builder.edge({ from: id, to: REVIEWER, kind: 'review', disabled: Boolean(builder.nodes.get(id)?.disabled) }),

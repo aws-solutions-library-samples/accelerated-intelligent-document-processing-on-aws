@@ -4,8 +4,9 @@
 // Draws a workflow graph (workflow-graph.ts) where workflow-layout.ts places it. The
 // shapes and edges are SVG. The text of each node is HTML on top, so a long name is cut
 // short with an ellipsis and stays whole for a screen reader and in the tooltip. A node
-// that opens something is a button, in the order the graph lists the nodes. Edge labels
-// are hidden from screen readers.
+// that opens something is a button, in the order the graph lists the nodes. The edges and
+// their labels are hidden from screen readers, which read a list of the connections
+// instead, hidden from view.
 import React, { useId, useMemo } from 'react';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
@@ -22,6 +23,10 @@ const messages = defineMessages<{
   legendHook: NoMessageValues;
   legendDecision: NoMessageValues;
   legendQueue: NoMessageValues;
+  connectionsLabel: NoMessageValues;
+  connection: { readonly from: string; readonly to: string };
+  connectionLabelled: { readonly from: string; readonly to: string; readonly label: string };
+  connectionDisabled: { readonly connection: string };
 }>({
   diagramLabel: {
     id: 'configuration.workflow.diagramLabel',
@@ -51,8 +56,7 @@ const messages = defineMessages<{
   legendHook: {
     id: 'configuration.workflow.legendHook',
     defaultMessage: 'Pipeline hook',
-    description:
-      'Legend of the diagram on the Workflow tab: the dotted shape of a pipeline hook, a Lambda function that runs after a step.',
+    description: 'Legend of the diagram on the Workflow tab: the blue shape of a pipeline hook, a Lambda function that runs after a step.',
   },
   legendDecision: {
     id: 'configuration.workflow.legendDecision',
@@ -63,6 +67,29 @@ const messages = defineMessages<{
     id: 'configuration.workflow.legendQueue',
     defaultMessage: 'Review queue',
     description: 'Legend of the diagram on the Workflow tab: the shape of a review queue.',
+  },
+  connectionsLabel: {
+    id: 'configuration.workflow.connectionsLabel',
+    defaultMessage: 'Connections',
+    description:
+      'Accessible name of the list of the arrows of the diagram on the Workflow tab, which screen readers read in place of the drawing.',
+  },
+  connection: {
+    id: 'configuration.workflow.connection',
+    defaultMessage: '{from} to {to}',
+    description:
+      'One arrow of the diagram on the Workflow tab, for screen readers. {from} and {to} are the names of the boxes it joins, such as OCR and Classification.',
+  },
+  connectionLabelled: {
+    id: 'configuration.workflow.connectionLabelled',
+    defaultMessage: '{from} to {to}: {label}',
+    description:
+      'One arrow of the diagram on the Workflow tab that has a label, for screen readers. {from} and {to} are the names of the boxes it joins, {label} what the arrow says, such as No review.',
+  },
+  connectionDisabled: {
+    id: 'configuration.workflow.connectionDisabled',
+    defaultMessage: '{connection} (disabled)',
+    description: 'One arrow of the diagram on the Workflow tab that is off, for screen readers. {connection} is the arrow, as From to To.',
   },
 });
 
@@ -135,6 +162,20 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
   const layout = useMemo(() => layoutWorkflow(graph), [graph]);
   const disabledEdges = new Set(graph.edges.filter((edge) => edge.disabled).map((edge) => edge.id));
   const edgeLabels = new Map(graph.edges.map((edge) => [edge.id, edge.label]));
+  // What each drawn edge joins, in words, for a screen reader.
+  const titles = new Map(graph.nodes.map((node) => [node.id, node.title]));
+  const edgeById = new Map(graph.edges.map((edge) => [edge.id, edge]));
+  const connections = layout.edges.flatMap((drawn) => {
+    const edge = edgeById.get(drawn.id);
+    const from = edge && titles.get(edge.from);
+    const to = edge && titles.get(edge.to);
+    if (!edge || !from || !to) return [];
+    const names = { from: from(intl), to: to(intl) };
+    const connection = edge.label
+      ? intl.formatMessage(messages.connectionLabelled, { ...names, label: edge.label(intl) })
+      : intl.formatMessage(messages.connection, names);
+    return [{ id: edge.id, text: edge.disabled ? intl.formatMessage(messages.connectionDisabled, { connection }) : connection }];
+  });
 
   return (
     <div className="workflow-diagram" role="group" aria-label={intl.formatMessage(messages.diagramLabel)}>
@@ -211,6 +252,7 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
             'workflow-node',
             `workflow-node-${node.kind}`,
             roomy && 'workflow-node-roomy',
+            Boolean(node.tall) && 'workflow-node-tall',
             node.disabled && 'workflow-disabled',
           );
           const style = { left: box.x, top: box.y, width: box.w, height: box.h };
@@ -234,6 +276,11 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
           );
         })}
       </div>
+      <ul className="workflow-connections" aria-label={intl.formatMessage(messages.connectionsLabel)}>
+        {connections.map((connection) => (
+          <li key={connection.id}>{connection.text}</li>
+        ))}
+      </ul>
     </div>
   );
 };

@@ -3247,6 +3247,22 @@
     "defaultMessage": "Complete",
     "description": "Last node of the diagram on the Workflow tab: processing of the document is complete."
   },
+  "configuration.workflow.connection": {
+    "defaultMessage": "{from} to {to}",
+    "description": "One arrow of the diagram on the Workflow tab, for screen readers. {from} and {to} are the names of the boxes it joins, such as OCR and Classification."
+  },
+  "configuration.workflow.connectionDisabled": {
+    "defaultMessage": "{connection} (disabled)",
+    "description": "One arrow of the diagram on the Workflow tab that is off, for screen readers. {connection} is the arrow, as From to To."
+  },
+  "configuration.workflow.connectionLabelled": {
+    "defaultMessage": "{from} to {to}: {label}",
+    "description": "One arrow of the diagram on the Workflow tab that has a label, for screen readers. {from} and {to} are the names of the boxes it joins, {label} what the arrow says, such as No review."
+  },
+  "configuration.workflow.connectionsLabel": {
+    "defaultMessage": "Connections",
+    "description": "Accessible name of the list of the arrows of the diagram on the Workflow tab, which screen readers read in place of the drawing."
+  },
   "configuration.workflow.defaultOutcome": {
     "defaultMessage": "Default outcome",
     "description": "Last row of a routing table on the Workflow tab: what happens when no routing rule matches."
@@ -3361,7 +3377,7 @@
   },
   "configuration.workflow.legendHook": {
     "defaultMessage": "Pipeline hook",
-    "description": "Legend of the diagram on the Workflow tab: the dotted shape of a pipeline hook, a Lambda function that runs after a step."
+    "description": "Legend of the diagram on the Workflow tab: the blue shape of a pipeline hook, a Lambda function that runs after a step."
   },
   "configuration.workflow.legendLabel": {
     "defaultMessage": "Legend",

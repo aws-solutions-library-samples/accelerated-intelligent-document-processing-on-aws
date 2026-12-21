@@ -3247,6 +3247,22 @@
     "message": "Terminé",
     "sourceHash": "143b270a32602d41"
   },
+  "configuration.workflow.connection": {
+    "message": "De {from} à {to}",
+    "sourceHash": "ba318cc195ceff48"
+  },
+  "configuration.workflow.connectionDisabled": {
+    "message": "{connection} (désactivé)",
+    "sourceHash": "2938a44ffe950679"
+  },
+  "configuration.workflow.connectionLabelled": {
+    "message": "De {from} à {to} : {label}",
+    "sourceHash": "ace98896a32c0160"
+  },
+  "configuration.workflow.connectionsLabel": {
+    "message": "Liaisons",
+    "sourceHash": "dc273117482b4429"
+  },
   "configuration.workflow.defaultOutcome": {
     "message": "Résultat par défaut",
     "sourceHash": "0c9a76a100d19a0b"
@@ -3304,7 +3320,7 @@
     "sourceHash": "ab604a360777735f"
   },
   "configuration.workflow.edgeRunAgain": {
-    "message": "Les règles de politique et l’acheminement sont réexécutés",
+    "message": "Les règles de politique et l’acheminement s’exécutent de nouveau",
     "sourceHash": "e62ffa553f170e3e"
   },
   "configuration.workflow.edgeSendBack": {
@@ -3476,7 +3492,7 @@
     "sourceHash": "f6f88cf451c9e6d1"
   },
   "configuration.workflow.toRunFrom": {
-    "message": "→ Réexécuter à partir de {step}",
+    "message": "→ Exécuter de nouveau à partir de {step}",
     "sourceHash": "0441a6a5db3a432b"
   },
   "configuration.workflow.unknownStage": {

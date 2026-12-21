@@ -10,6 +10,7 @@
 // - the review of a held document runs along the bottom, with its edges back up.
 //
 // Boxes have fixed sizes, and a label that does not fit is cut short where it is drawn.
+// The hold conditions row is taller, so its text can wrap where French runs long.
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from './workflow-graph';
 
 export interface Box {
@@ -47,6 +48,8 @@ export const SIZES = {
   terminal: { w: 124, h: 52 },
   hook: { w: 116, h: 48 },
   row: { w: 330, h: 54 },
+  /** A row whose title, outcome and conditions wrap: the hold conditions. */
+  tallRow: { w: 330, h: 80 },
   queue: { w: 160, h: 54 },
   reviewer: { w: 200, h: 56 },
   gap: 36,
@@ -72,7 +75,7 @@ const sizeOf = (node: WorkflowNode, hasColumn: boolean): Size => {
   if (node.kind === 'terminal') return SIZES.terminal;
   if (node.kind === 'hook') return SIZES.hook;
   if (node.kind === 'decision') return hasColumn ? { w: SIZES.row.w, h: SIZES.step.h } : SIZES.reviewer;
-  if (node.kind === 'rule') return SIZES.row;
+  if (node.kind === 'rule') return node.tall ? SIZES.tallRow : SIZES.row;
   if (node.kind === 'queue') return SIZES.queue;
   return node.wide ? SIZES.wide : SIZES.step;
 };
@@ -140,8 +143,12 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
   graph.columns.forEach((column) => {
     const decision = boxes[column.decision];
     if (!decision) return;
-    column.rows.forEach((id, index) => {
-      boxes[id] = { x: decision.x, y: columnTop + index * (SIZES.row.h + SIZES.rowGap), w: SIZES.row.w, h: SIZES.row.h };
+    let y = columnTop;
+    column.rows.forEach((id) => {
+      const node = nodes.get(id);
+      const size = node ? sizeOf(node, false) : SIZES.row;
+      boxes[id] = { x: decision.x, y, w: size.w, h: size.h };
+      y += size.h + SIZES.rowGap;
     });
   });
 
@@ -178,11 +185,13 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
     const again = graph.edges.find((edge) => edge.kind === 'loop' && edge.from === review.apply);
     const againBox = again ? boxes[again.to] : undefined;
     const entryX = againBox && again ? entryFromBelow(againBox, columnOf.has(again.to))[0] : undefined;
+    const applyNode = nodes.get(review.apply);
+    const applySize = applyNode ? sizeOf(applyNode, false) : SIZES.step;
     const applyX = Math.min(
-      entryX !== undefined ? entryX - SIZES.step.w / 2 : reviewerX - SIZES.labelGap - SIZES.step.w,
-      reviewerX - SIZES.labelGap - SIZES.step.w,
+      entryX !== undefined ? entryX - applySize.w / 2 : reviewerX - SIZES.labelGap - applySize.w,
+      reviewerX - SIZES.labelGap - applySize.w,
     );
-    boxes[review.apply] = { x: applyX, y: reviewerLine - SIZES.step.h / 2, w: SIZES.step.w, h: SIZES.step.h };
+    boxes[review.apply] = { x: applyX, y: reviewerLine - applySize.h / 2, w: applySize.w, h: applySize.h };
   }
 
   // The edges.
