@@ -19,6 +19,16 @@ Parameters:
     Type: String
     Description: Name of the deployed IDP Accelerator host stack to attach to.
 
+  HostValueSource:
+    Type: String
+    Default: exports
+    AllowedValues: [exports, ssm]
+    Description: Where this stack reads the host's values. exports reads the host
+      stack's CloudFormation exports, which every host has had; ssm reads the
+      Parameter Store values a host of 0.7.0 or later publishes under
+      /idp/<MainStackName>/, which a Terraform host also has. The installers of
+      0.7.0 and later pass ssm when the host publishes them.
+
   # No FeatureVersion / artifact-prefix CFN parameters - both are baked into
   # this template at publish time (<FEATURE_VERSION_TOKEN> /
   # <FEATURE_ARTIFACT_PREFIX_TOKEN>) because the CFN console "Update stack"
@@ -90,6 +100,10 @@ Parameters:
       the terminal backstop.
 
 Conditions:
+  # Every host value is read through
+  # !If [HostValuesFromSsm, <Parameter Store value>, <export>]; CloudFormation
+  # evaluates only the branch the condition selects.
+  HostValuesFromSsm: !Equals [!Ref HostValueSource, ssm]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
   # An empty GeneratorModelId is not sent to the AgentCore control API at all: the
   # runtime then resolves Sonnet 4.6 for the stack's Region itself.
@@ -142,7 +156,7 @@ Resources:
           }
       EncryptionConfiguration:
         EncryptionType: KMS
-        KmsKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+        KmsKey: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
       # Lambda grants itself a pull permission only when a function is created,
       # not when an update points it at a new image, so the permission is durable.
       # The AgentCore Runtime pulls with its execution role instead
@@ -179,7 +193,7 @@ Resources:
     Properties:
       LogGroupName: !Sub '/${AWS::StackName}/lambda/ImageBootstrapFunction'
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   ImageBootstrapRole:
     Type: AWS::IAM::Role
@@ -303,8 +317,8 @@ Resources:
 
   ###########################################################################
   # AgentCore Runtime execution role - assumed by the runtime to run the agent.
-  # Host buckets/table referenced via Fn::ImportValue (extension installs after
-  # the host; it imports host exports, never the reverse).
+  # Host buckets/table read through the host-value pairs (the extension installs
+  # after the host and reads its values, never the reverse).
   ###########################################################################
   AgentCoreRuntimeExecutionRole:
     Type: AWS::IAM::Role
@@ -398,34 +412,34 @@ Resources:
                 Resource:
                   - !Sub
                     - "arn:${AWS::Partition}:s3:::${B}"
-                    - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+                    - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
                   - !Sub
                     - "arn:${AWS::Partition}:s3:::${B}/*"
-                    - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+                    - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
               - Sid: WorkingBucketAccess
                 Effect: Allow
                 Action: [s3:GetObject, s3:PutObject, s3:ListBucket]
                 Resource:
                   - !Sub
                     - "arn:${AWS::Partition}:s3:::${B}"
-                    - B: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+                    - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WorkingBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }]
                   - !Sub
                     - "arn:${AWS::Partition}:s3:::${B}/*"
-                    - B: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+                    - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WorkingBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }]
               - Sid: ConfigTableRead
                 Effect: Allow
                 Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:Scan]
                 Resource:
                   - !Sub
                     - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}"
-                    - T: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+                    - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
                   - !Sub
                     - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}/index/*"
-                    - T: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+                    - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
               - Sid: KMSAccess
                 Effect: Allow
                 Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
-                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+                Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
               - Sid: TrackingTableWrite
                 Effect: Allow
                 Action: [dynamodb:UpdateItem, dynamodb:PutItem]
@@ -433,7 +447,7 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${BootstrapTrackingTable}"
                   - !Sub
                     - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}"
-                    - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                    - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
 
   ###########################################################################
   # AgentCore Runtime control-plane custom resource (create/update/delete).
@@ -537,7 +551,7 @@ Resources:
     Properties:
       LogGroupName: !Sub '/aws/lambda/${MainStackName}-${FeatureId}-runtime-manager'
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   GeneratorAgentRuntimeG2:
     Type: Custom::AgentCoreRuntime
@@ -561,11 +575,11 @@ Resources:
       BuildVersion: '<FEATURE_VERSION_TOKEN>'
       EnvironmentVariables:
         LOG_LEVEL: !Ref LogLevel
-        TEST_SET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
-        WORKING_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
-        CONFIGURATION_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+        TEST_SET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+        WORKING_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WorkingBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }]
+        CONFIGURATION_TABLE_NAME: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
         BOOTSTRAP_TRACKING_TABLE: !Ref BootstrapTrackingTable
-        HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+        HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
         GENERATOR_MODEL_ID: !If [HasGeneratorModelId, !Ref GeneratorModelId, !Ref AWS::NoValue]
         # The Region the generator's SEED roles must be callable from; the
         # AgentCore runtime need not set AWS_REGION.
@@ -617,14 +631,14 @@ Resources:
     Properties:
       VisibilityTimeout: 900
       MessageRetentionPeriod: 345600
-      KmsMasterKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsMasterKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   BootstrapQueue:
     Type: AWS::SQS::Queue
     Properties:
       VisibilityTimeout: 900
       MessageRetentionPeriod: 86400
-      KmsMasterKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsMasterKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt BootstrapDLQ.Arn
         maxReceiveCount: 1000
@@ -688,11 +702,11 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           GENERATOR_MODEL_ID: !Ref GeneratorModelId
           BOOTSTRAP_TRACKING_TABLE: !Ref BootstrapTrackingTable
-          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
-          CONFIGURATION_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
-          CONFIGURATION_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }
-          TEST_SET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
-          WORKING_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+          CONFIGURATION_TABLE_NAME: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
+          CONFIGURATION_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }]
+          TEST_SET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+          WORKING_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WorkingBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }]
           SYNTHESIS_RUNTIME_ARN: !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
       Events:
         SQSEvent:
@@ -711,28 +725,28 @@ Resources:
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${B}"
-                  - B: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+                  - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WorkingBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }]
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${B}/*"
-                  - B: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
+                  - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WorkingBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }]
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${B}"
-                  - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+                  - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${B}/*"
-                  - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+                  - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:Scan, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}"
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
             - Effect: Allow
               Action: [dynamodb:PutItem, dynamodb:UpdateItem]
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}"
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
             # Configuration-profile revision bodies. merge_class_into_version saves a
             # profile, and a save that cannot cut a revision leaves documents running
             # the previously published one (#1778). ListBucket keeps a missing key a
@@ -742,13 +756,13 @@ Resources:
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${B}/config_revisions/*"
-                  - B: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }
+                  - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }]
             - Effect: Allow
               Action: s3:ListBucket
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${B}"
-                  - B: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }
+                  - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }]
               Condition:
                 StringLike:
                   s3:prefix: config_revisions/*
@@ -759,7 +773,7 @@ Resources:
                 - !Sub "${GeneratorAgentRuntimeG2.AgentRuntimeArn}/*"
             - Effect: Allow
               Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
-              Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+              Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel
@@ -791,7 +805,7 @@ Resources:
     Properties:
       LogGroupName: !Sub '/${AWS::StackName}/lambda/BootstrapProcessorFunction'
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   ###########################################################################
   # Feature API - HttpApi + Lambda, Cognito-authorized against the host User
@@ -815,11 +829,11 @@ Resources:
             JwtConfiguration:
               issuer: !Sub
                 - 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPoolId}'
-                - UserPoolId: { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolId' }
+                - UserPoolId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolId}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolId' }]
               audience:
                 - !Sub
                   - '${ClientId}'
-                  - ClientId: { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolClientId' }
+                  - ClientId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolClientId' }]
             IdentitySource: '$request.header.Authorization'
 
   FeatureApiFunction:
@@ -839,8 +853,8 @@ Resources:
           MAIN_STACK_NAME: !Ref MainStackName
           BOOTSTRAP_QUEUE_URL: !Ref BootstrapQueue
           BOOTSTRAP_TRACKING_TABLE: !Ref BootstrapTrackingTable
-          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
-          CONFIGURATION_TABLE_NAME: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+          CONFIGURATION_TABLE_NAME: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
           SUGGEST_MODEL_ID: !Ref GeneratorModelId
       Policies:
         - SQSSendMessagePolicy:
@@ -860,7 +874,7 @@ Resources:
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}"
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/ConfigurationTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationTableName' }]
             # UpdateItem on the host table: _release_host_test_set clears a reaped
             # job's test-set record off GENERATING (conditional on GENERATING), which
             # is what actually stops the spinner in Test Studio.
@@ -869,11 +883,11 @@ Resources:
               Resource:
                 - !Sub
                   - "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}"
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
             # KMS grant for the CMK-encrypted BootstrapQueue + tables.
             - Effect: Allow
               Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
-              Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+              Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
             # Bedrock for the /suggest-scenario scenario-theme suggestions.
             - Effect: Allow
               Action:
@@ -913,7 +927,7 @@ Resources:
     Properties:
       LogGroupName: !Sub '/${AWS::StackName}/lambda/FeatureApiFunction'
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   ###########################################################################
   # UI deployer - copies the UMD bundle to the host WebUIBucket and registers
@@ -957,7 +971,7 @@ Resources:
                 Action: [s3:PutObject, s3:PutObjectAcl, s3:DeleteObject]
                 Resource: !Sub
                   - 'arn:${AWS::Partition}:s3:::${Bucket}/features/${FeatureId}/*'
-                  - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
+                  - Bucket: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WebUIBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }]
               # The main stack encrypts WebUIBucket with its deployment key
               # (#2626), so copying the bundle in needs GenerateDataKey; Decrypt
               # covers a multipart copy.
@@ -965,7 +979,7 @@ Resources:
                 Action:
                   - kms:GenerateDataKey
                   - kms:Decrypt
-                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+                Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
         - PolicyName: InvokeRegisterFeature
           PolicyDocument:
             Version: '2012-10-17'
@@ -1042,7 +1056,7 @@ Resources:
           FEATURE_DISPLAY_NAME: !Ref FeatureDisplayName
           FEATURE_VERSION: '<FEATURE_VERSION_TOKEN>'
           MAIN_STACK_NAME: !Ref MainStackName
-          WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
+          WEBUI_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WebUIBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }]
           FEATURE_BUCKET: !Ref FeatureBucket
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
           FEATURE_API_ENDPOINT: !GetAtt FeatureApi.ApiEndpoint
@@ -1056,7 +1070,7 @@ Resources:
     Properties:
       LogGroupName: !Sub '/${AWS::StackName}/lambda/UiDeployerFunction'
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
@@ -1066,6 +1080,10 @@ Resources:
     DependsOn: UpgradeNeutraliser
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
+      # The host values this template reads, recorded in the extension's
+      # registration so the host can tell which installed extensions use a
+      # value. idp-feature-cli validate checks it against the template.
+      HostValues: [ConfigurationBucketName, ConfigurationTableName, CustomerManagedEncryptionKeyArn, TestSetBucketName, TrackingTableName, UserPoolClientId, UserPoolId, WebUIBucketName, WorkingBucketName]
       FeatureVersion: '<FEATURE_VERSION_TOKEN>'
       FeatureDisplayName: !Ref FeatureDisplayName
 
@@ -1087,7 +1105,7 @@ Resources:
     Properties:
       LogGroupName: !Sub '/${AWS::StackName}/lambda/UpgradeNeutraliserFunction'
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   UpgradeNeutraliserRole:
     Type: AWS::IAM::Role

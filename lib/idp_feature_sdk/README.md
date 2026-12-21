@@ -60,7 +60,8 @@ pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 ## CLI
 
 ```bash
-# Validate a feature project in-place
+# Validate a feature project in-place: feature.yaml against its schema, and
+# template.yaml against the host-value contract (idp_feature_sdk.host_values)
 idp-feature-cli validate ./my-feature
 
 # Build artifacts into ./my-feature/dist/
@@ -102,6 +103,15 @@ idp-feature-cli deploy \
 # Inspect the manifest schema
 idp-feature-cli show-schema
 ```
+
+`deploy` decides where the extension reads the host's values
+(`idp_feature_sdk.host_values.choose_source`): it reads
+`/idp/<host>/ContractVersion` with `ssm:GetParameter`, so the deploying principal
+needs that grant on `parameter/idp/<host>/*` even against a host of 0.6.18, and it
+reads the template's parameters (locally with `--from-code`, with
+`cloudformation:ValidateTemplate` with `--template-url`). It passes
+`HostValueSource=ssm` to a host that publishes the values, `exports` to a
+CloudFormation host that does not, and refuses a Terraform host that does not.
 
 ### `deploy` vs `publish` vs `deploy-pack`
 

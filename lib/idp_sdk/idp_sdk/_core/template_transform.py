@@ -35,7 +35,7 @@ UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
 #: remove raises the value in ``template.yaml`` and here together;
 #: ``test_template_transform_format.py`` holds the two equal.
 TRANSFORM_FORMAT_KEY = "IdpTransformFormat"
-SUPPORTED_TRANSFORM_FORMAT = 1
+SUPPORTED_TRANSFORM_FORMAT = 2
 
 
 class TemplateFormatError(ValueError):
@@ -450,6 +450,13 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ask for the stripped nested stack.
         self.feature_platform_resources: Set[str] = {
             "FeaturePlatformStack",
+            # The host values only the main template can write (the rest are in
+            # FeaturePlatformStack). They read CloudFrontDistribution and
+            # APIRESOLVERSTACK, which headless mode removes, and exist only for
+            # extensions, which need the platform.
+            "HostValueApplicationWebUrlParameter",
+            "HostValueHostVersionParameter",
+            "HostValueHttpApiFieldFunctionMapParameterNameParameter",
         }
 
         # Workflows nested stack — gated on EnableWorkflows=true. Its people reach

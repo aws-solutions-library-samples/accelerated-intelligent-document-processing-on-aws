@@ -297,7 +297,8 @@ def block(
         "    Properties:",
         "      LogGroupName: !Sub '/${AWS::StackName}/lambda/UpgradeNeutraliserFunction'",
         f"      RetentionInDays: {retention}",
-        "      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }",
+        # The host's key, read through the host-value pair (idp_feature_sdk.host_values).
+        "      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]",
         "",
         "  UpgradeNeutraliserRole:",
         "    Type: AWS::IAM::Role",

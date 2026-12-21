@@ -34,11 +34,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 import boto3
 
-from idp_common.cfn import custom_resource, host_functions
+from idp_common.cfn import custom_resource, host_functions, registration
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -174,7 +174,9 @@ def _invoke_register(field_name: str, arguments: Dict[str, Any]) -> Dict[str, An
     return json.loads(body) if body else {}
 
 
-def _register(ui_bundle_path: str, stack_id: str) -> None:
+def _register(
+    ui_bundle_path: str, stack_id: str, host_values: Optional[List[str]] = None
+) -> None:
     caller = boto3.client("sts").get_caller_identity()
     region = os.environ.get("AWS_REGION", "us-east-1")
     _invoke_register(
@@ -192,6 +194,15 @@ def _register(ui_bundle_path: str, stack_id: str) -> None:
                 "uiBundlePath": ui_bundle_path,
                 "featureApiEndpoint": _FEATURE_API_ENDPOINT or None,
                 "installedBy": caller.get("Arn", "unknown"),
+                **({"hostValues": host_values} if host_values else {}),
+                # The published artifact this stack was installed from, which
+                # an installer re-applies after a host update changes a value.
+                "artifact": registration.artifact(
+                    stack_id=stack_id,
+                    bucket=_FEATURE_BUCKET,
+                    prefix=_FEATURE_ARTIFACT_PREFIX,
+                    version=_FEATURE_VERSION,
+                ),
                 "productCode": _FEATURE_PRODUCT_CODE or None,
                 "marketplaceListingUrl": _FEATURE_LISTING_URL or None,
                 # What THIS extension enforces against. The host prefers it over
@@ -219,7 +230,9 @@ def _install(request: custom_resource.Request) -> custom_resource.Created:
     """Copy the bundle and register the feature, every time. A Create while the
     feature's own stack is being updated means it was installed before: adopted."""
     bundle_path = _bundle_ui()
-    _register(bundle_path, request.stack_id)
+    _register(
+        bundle_path, request.stack_id, registration.host_values(request.properties)
+    )
     return custom_resource.Created(
         # The feature, not the logical id: a renamed successor then holds the same
         # id, which is how the contract tells its cleanup Delete is a rename.
@@ -231,7 +244,9 @@ def _install(request: custom_resource.Request) -> custom_resource.Created:
 
 def _reinstall(request: custom_resource.Request) -> custom_resource.Updated:
     bundle_path = _bundle_ui()
-    _register(bundle_path, request.stack_id)
+    _register(
+        bundle_path, request.stack_id, registration.host_values(request.properties)
+    )
     return custom_resource.Updated(reason="OK")
 
 

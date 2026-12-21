@@ -40,6 +40,7 @@ import yaml
 from rich.console import Console
 from rich.markup import escape
 
+from . import host_values
 from .bundle import BundleInfo, validate_bundle
 from .manifest import (
     CommandStep,
@@ -730,6 +731,11 @@ class FeaturePublisher:
 
         # manifest.json — serialised, public form of feature.yaml the host reads.
         published = self._public_manifest(manifest)
+        published.update(
+            host_values.manifest_fields(
+                host_values.load_template(self.project_dir / manifest.template.path)
+            )
+        )
         mf_local = self.project_dir / ".idp-feature-sdk-manifest.json"
         mf_local.write_text(
             json.dumps(published, indent=2, sort_keys=True), encoding="utf-8"
