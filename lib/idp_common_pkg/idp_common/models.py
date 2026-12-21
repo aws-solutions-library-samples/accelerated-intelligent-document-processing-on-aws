@@ -1944,6 +1944,15 @@ class Document:
                 # where that configuration came from without decompressing.
                 "config_source": self.config_source,
                 "config_mapping_prefix": self.config_mapping_prefix,
+                # The settings a routing rule changed for the run decide the
+                # configuration too, so they ride along the same way, and the
+                # dispatcher holds them to the run's (only when the run has a
+                # value: None means a writer that does not know them).
+                **(
+                    {"config_overrides": dict(self.config_overrides)}
+                    if self.config_overrides is not None
+                    else {}
+                ),
                 "compressed": True,
                 # The review result references ride in the wrapper too, so the
                 # pipeline-hooks dispatcher can resolve them without
@@ -2012,6 +2021,11 @@ class Document:
             if "config_revision" in compressed_data:
                 document.config_revision = coerce_revision(
                     compressed_data["config_revision"]
+                )
+            # The run's overrides as well: a hook's body does not set them.
+            if "config_overrides" in compressed_data:
+                document.config_overrides = coerce_config_overrides(
+                    compressed_data["config_overrides"]
                 )
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
