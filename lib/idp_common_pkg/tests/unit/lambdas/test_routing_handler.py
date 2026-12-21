@@ -712,13 +712,21 @@ class TestAtAHookPoint:
         assert _HOOK_VALUE not in json.dumps(response, default=str)
         assert _HOOK_VALUE not in caplog.text
 
-    def test_a_good_scan_continues_and_returns_no_document(self, review_env):
-        response, documents = self._call(
-            review_env, _hook_event(document(), value="HIGH")
-        )
+    def test_a_good_scan_continues_with_the_calls_usage_on_the_document(
+        self, review_env
+    ):
+        """S2-F6: a continue costs a routing invocation too, so the document the
+        run goes on with carries it, as a rerun's does."""
+        doc = document()
+        doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
 
-        assert set(response) == HOOK_RESPONSE_KEYS
+        response, documents = self._call(review_env, _hook_event(doc, value="HIGH"))
+
+        assert set(response) == HOOK_RESPONSE_KEYS | {"document"}
         assert response["decision"] == "continue"
+        metering = response["document"]["metering"]
+        assert metering["Routing/lambda/requests"] == {"requests": 1}
+        assert metering["OCR/textract/analyze_document"] == {"pages": 1}
         documents.update_review_attributes.assert_not_called()
 
     def test_the_review_routing_step_is_not_asked(self, review_env, monkeypatch):

@@ -624,6 +624,8 @@ How a table at a hook point runs:
   minutes.
 - A table that is off (`enabled: false`) is kept and not evaluated. A hook point
   with no table on runs nothing new.
+- Each table a document runs is one call to the Review Routing step's Lambda. The
+  document's usage counts it under `Routing`, whatever the table answers.
 - A document runs again once per chain, as at the Review Routing step. On the run
   that follows, and on the run after a review, `run_from` outcomes are skipped.
 - A run that starts at a later step doesn't pass the hook points before it. A run

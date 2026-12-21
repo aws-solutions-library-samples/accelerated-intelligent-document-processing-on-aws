@@ -1526,15 +1526,27 @@
     },
     "CheckPostExtractionRoutingDecision": {
       "Type": "Choice",
-      "Comment": "rerun ends the run as RoutingStep's rerun does, through MarkRoutingRerun; anything else goes on to CheckReviewToApply.",
+      "Comment": "rerun ends the run as RoutingStep's rerun does, through MarkRoutingRerun. A continue that returns the document goes on with it, through ApplyPostExtractionRoutingDocument; anything else goes on to CheckReviewToApply.",
       "Choices": [
         {
           "Variable": "$.RoutingResult.decision",
           "StringEquals": "rerun",
           "Next": "MarkRoutingRerun"
+        },
+        {
+          "Variable": "$.RoutingResult.document",
+          "IsPresent": true,
+          "Next": "ApplyPostExtractionRoutingDocument"
         }
       ],
       "Default": "CheckReviewToApply"
+    },
+    "ApplyPostExtractionRoutingDocument": {
+      "Type": "Pass",
+      "Comment": "The tables' answer returns the document with the routing call's usage on it, so the run goes on with that document and its cost includes the call, as a rerun's does. An answer from before it returned one has none, and the Choice above skips this state.",
+      "InputPath": "$.RoutingResult.document",
+      "ResultPath": "$.Result.document",
+      "Next": "CheckReviewToApply"
     },
     "CheckReviewToApply": {
       "Type": "Choice",

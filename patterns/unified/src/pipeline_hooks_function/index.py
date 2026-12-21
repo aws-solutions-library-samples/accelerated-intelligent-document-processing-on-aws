@@ -1604,6 +1604,38 @@ def _invoke_table(
     raise _table_failure(table, point, why, refused=refused, recorded=recorded)
 
 
+def _table_document(
+    answer: Dict[str, Any], current: Any, table: Dict[str, Any], point: Any
+) -> Any:
+    """The document the run goes on with after a table that answered continue.
+
+    The Review Routing function returns the document with the call's usage on it
+    (``Routing``), so the cost of a table that changes nothing is on the document
+    as a rerun's is. It is taken as a hook's ``updatedDocument`` is
+    (:func:`_resolve_updated_document`: the identity checked, the profile, the
+    revision and the run's fields held). An answer with none, or one that is
+    refused, keeps the document as it was: only the usage is lost.
+    """
+    returned = answer.get("document")
+    if not isinstance(returned, dict):
+        return current
+    taken, reason = _resolve_updated_document(
+        {"result": {_UPDATED_DOC_KEY: returned}},
+        current,
+        {"featureId": table["featureId"], "allowDocumentUpdate": True},
+        str(point),
+    )
+    if taken is None:
+        logger.warning(
+            "Kept the document as it was after routing table %s at %s: %s",
+            table["tableId"],
+            point,
+            reason,
+        )
+        return current
+    return taken
+
+
 def _noop(point: Any, document: Any, version: Optional[str] = None) -> Dict[str, Any]:
     """An empty dispatch result.
 
@@ -1845,6 +1877,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                     point,
                 )
                 break
+            current_document = _table_document(answer, current_document, h, point)
             continue
         # Provide args both as the raw list and a flattened {key: value} map for
         # hook convenience. Values are strings; the hook parses as needed.

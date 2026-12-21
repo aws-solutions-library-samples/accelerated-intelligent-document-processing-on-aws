@@ -22,8 +22,9 @@ sends one for each table it runs among a point's Lambda hooks, with
 ``table_id`` and ``hook_results`` (what the hooks before the table returned),
 and the state after the section map sends one for the ``post_extraction``
 tables, with the run's ``$.HookResults``. It answers
-``{decision, reason, rule_id, table_id, stage, tables}``: ``continue``, or
-``rerun`` with ``rerun`` and ``document`` as above. ``tables`` lists each table
+``{decision, reason, rule_id, table_id, stage, tables, document}``: ``continue``,
+or ``rerun`` with ``rerun`` as above. ``document`` carries this call's usage
+(``Routing``) in both, and the run goes on, or ends, with it. ``tables`` lists each table
 evaluated with its own decision, reason and rule, which is how the
 ``post_extraction`` answer names every table rather than the last. A table that
 cannot be evaluated raises, which stops the document, after putting the reason on
@@ -221,6 +222,17 @@ def _handle_at_hook(event, context):
             table_id=event.get("table_id"),
         )
         raise
+    # This call's usage goes on the document whatever the decision, as at the
+    # Review Routing step: the run goes on with the document returned here
+    # (the dispatcher threads it, and so does the state after the section map),
+    # or ends with it.
+    try:
+        document.metering = utils.merge_metering_data(
+            document.metering,
+            utils.calculate_lambda_metering(METERING_CONTEXT, context, start_time),
+        )
+    except Exception as e:
+        logger.warning(f"Failed to add Lambda metering for routing: {str(e)}")
     response = {
         "decision": decision.decision,
         "reason": decision.reason,
@@ -232,13 +244,6 @@ def _handle_at_hook(event, context):
     if decision.decision == RERUN:
         # The run ends here: the document goes to the workflow tracker with this
         # step's usage, as it does from the Review Routing step.
-        try:
-            document.metering = utils.merge_metering_data(
-                document.metering,
-                utils.calculate_lambda_metering(METERING_CONTEXT, context, start_time),
-            )
-        except Exception as e:
-            logger.warning(f"Failed to add Lambda metering for routing: {str(e)}")
         request = request_for(
             decision.start_at, decision.profile, execution_arn, decision.overrides
         )
@@ -251,8 +256,8 @@ def _handle_at_hook(event, context):
             else {},
         )
         response[OUTPUT_KEY] = request.model_dump(mode="json")
-        response["document"] = document.serialize_document(
-            working_bucket, "routing", logger
-        )
+    response["document"] = document.serialize_document(
+        working_bucket, "routing", logger
+    )
     logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
     return response

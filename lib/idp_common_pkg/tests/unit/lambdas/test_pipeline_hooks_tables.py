@@ -337,6 +337,67 @@ class TestTheInvocation:
         ]
         assert out["document"] == _DOC
 
+    def test_a_continue_goes_on_with_the_document_the_table_returned(
+        self, monkeypatch, mod
+    ):
+        """S2-F6: the routing call's usage is on the document it returns, so the
+        hook after the table and the next step get that document."""
+        monkeypatch.setattr(mod, "_WORKING_BUCKET", "work")
+        inbound = {**_DOC, "use_bda": False}
+        metered = {
+            "document_id": "scan.pdf",
+            "s3_uri": "s3://work/compressed_documents/scan.pdf/1_routing_state.json",
+            "compressed": True,
+            "num_pages": 1,
+            "status": "OCR",
+            "sections": [],
+            "config_version": "fast",
+        }
+        answer = {"decision": "continue", "reason": "default_outcome", "rule_id": ""}
+        client, _ = _wire(
+            monkeypatch,
+            mod,
+            _row(hooks=[_hook("after", 30)], tables=[_table(order=20)]),
+            {
+                ROUTING_ARN: _echo({**answer, "document": metered}),
+                "arn:after": _echo({}),
+            },
+        )
+
+        out = _dispatch(mod, document=inbound)
+
+        assert out["document"]["s3_uri"] == metered["s3_uri"]
+        # The run's fields that are not Document fields are kept.
+        assert out["document"]["use_bda"] is False
+        ((_, after),) = [(n, e) for n, e in client.calls if n == "arn:after"]
+        assert after["document"]["s3_uri"] == metered["s3_uri"]
+        # The table's entry records the decision, not the document.
+        assert out["results"][0]["result"] == {
+            "decision": "continue",
+            "reason": "default_outcome",
+            "rule_id": "",
+        }
+
+    def test_a_returned_document_that_is_another_one_is_not_taken(
+        self, monkeypatch, mod
+    ):
+        monkeypatch.setattr(mod, "_WORKING_BUCKET", "work")
+        other = {
+            "document_id": "other.pdf",
+            "s3_uri": "s3://work/compressed_documents/other.pdf/1_routing_state.json",
+            "compressed": True,
+        }
+        _wire(
+            monkeypatch,
+            mod,
+            _row(tables=[_table()]),
+            {ROUTING_ARN: _echo({"decision": "continue", "document": other})},
+        )
+
+        out = _dispatch(mod)
+
+        assert out["document"] == _DOC
+
     def test_a_point_with_no_table_invokes_nothing_new(self, monkeypatch, mod):
         payload = _row(tables=[_table(stage="post_classification")])
         client, row = _wire(monkeypatch, mod, payload, {})
