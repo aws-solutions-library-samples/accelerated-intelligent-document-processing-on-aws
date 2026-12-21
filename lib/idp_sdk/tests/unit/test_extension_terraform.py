@@ -184,6 +184,7 @@ def test_state_is_local_unless_an_s3_location_is_given():
     assert ext.StateLocation.parse("local", "r").backend_tf() is None
     s3 = ext.StateLocation.parse("s3://bkt/ext/x.tfstate", "us-west-2", "locks")
     text = s3.backend_tf()
+    assert text is not None
     assert 'bucket  = "bkt"' in text and 'key     = "ext/x.tfstate"' in text
     assert 'region  = "us-west-2"' in text and 'dynamodb_table = "locks"' in text
 
