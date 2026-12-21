@@ -45,6 +45,7 @@ from idp_common.chat_session_owner import (
 )
 from idp_common.config.hook_only import (
     HookOnlyFeatureRefused,
+    HookOnlyPolicyUnconfirmed,
     refuse_if_active_profile_is_hook_only,
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -201,7 +202,8 @@ def _refuse_if_hook_only(method):
     it: a caller who may not use Agent Chat at all is told that first.
 
     The streaming route calls this before the response is committed and answers
-    409 with the message. ``_handle_turn`` calls it before any agent is built and
+    409 with the message (503 for ``HookOnlyPolicyUnconfirmed``, whose message
+    says to retry). ``_handle_turn`` calls it before any agent is built and
     answers with the message as the turn's reply, which is how the REST path,
     whose resolver has already returned, shows it.
     """
@@ -209,12 +211,14 @@ def _refuse_if_hook_only(method):
     refuse_if_active_profile_is_hook_only(feature)
 
 
-def _answer_hook_only_refusal(event, caller_sub, message):
+def _answer_hook_only_refusal(event, caller_sub, message, status=409):
     """Deliver a hook-only refusal as the turn's reply, with no agent built.
 
     Sent to the stream sink when one is installed, and stored as the assistant
     reply so the polling UI (``getChatMessages``) shows it. On the REST path the
     resolver has stored the user message already (``persistUserMessage`` false).
+    ``status`` is 503 for ``HookOnlyPolicyUnconfirmed``, whose message says to
+    retry: the profile could not be read, rather than being hook-only.
     """
     session_id = event.get("sessionId")
     method = event.get("method", "chat")
@@ -234,7 +238,7 @@ def _answer_hook_only_refusal(event, caller_sub, message):
         message,
         persist_user_message=event.get("persistUserMessage", True),
     )
-    return {"statusCode": 409, "body": message}
+    return {"statusCode": status, "body": message}
 
 
 def _owner_sub(event):
@@ -1380,7 +1384,12 @@ def _handle_turn(event, context):
     try:
         _refuse_if_hook_only(event.get("method", "chat"))
     except HookOnlyFeatureRefused as refused:
-        return _answer_hook_only_refusal(event, caller_sub, str(refused))
+        return _answer_hook_only_refusal(
+            event,
+            caller_sub,
+            str(refused),
+            503 if isinstance(refused, HookOnlyPolicyUnconfirmed) else 409,
+        )
 
     try:
         # Use cached boto3 session for warm Lambda containers (significant performance improvement)

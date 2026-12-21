@@ -638,14 +638,198 @@ def test_without_the_pointer_features_are_refused_naming_the_remedy(
     assert scans == []
 
 
-def test_a_read_error_does_not_stop_the_work(manager, monkeypatch):
-    def broken(self):
-        raise RuntimeError("throttled")
+# ---------------------------------------------------------------------------
+# A failed read (#2765): the last known state, else a retryable refusal
+# ---------------------------------------------------------------------------
 
-    monkeypatch.setattr(ConfigurationManager, "active_version_from_pointer", broken)
+
+def _throttle():
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "Rate exceeded"}},
+        "GetItem",
+    )
+
+
+class _Reads:
+    """Breaks the pointer read, the profile read, or both, while ``broken``."""
+
+    def __init__(self, monkeypatch):
+        self.broken: set[str] = set()
+        self.pointer_reads = 0
+        real_pointer = ConfigurationManager.active_version_from_pointer
+        real_raw = ConfigurationManager.get_raw_configuration
+
+        def pointer(mgr):
+            self.pointer_reads += 1
+            if "pointer" in self.broken:
+                raise _throttle()
+            return real_pointer(mgr)
+
+        def raw(mgr, config_type, version):
+            if "profile" in self.broken:
+                raise _throttle()
+            return real_raw(mgr, config_type, version)
+
+        monkeypatch.setattr(
+            ConfigurationManager, "active_version_from_pointer", pointer
+        )
+        monkeypatch.setattr(ConfigurationManager, "get_raw_configuration", raw)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    import time
+
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    return now
+
+
+def _activate_hooked(manager):
+    body = _compliant()
+    body["saveAsVersion"] = True
+    assert manager.handle_update_custom_configuration(body, "hooked")
+    manager.activate_version("hooked")
+
+
+@pytest.mark.parametrize("which", ["pointer", "profile"])
+def test_a_read_error_with_no_known_state_refuses_retryably(
+    manager, monkeypatch, which
+):
+    """Nothing is known (a cold start): the feature does not run, and the refusal
+    is told apart from a hook-only one and says to retry."""
+    reads = _Reads(monkeypatch)
+    reads.broken = {which}
     hook_only.reset_cache()
+
+    assert hook_only.active_profile_hook_only_state() == hook_only.POLICY_UNCONFIRMED
+    assert hook_only.active_profile_requires_lambda_hook() is True
+    for key in REFUSED_FEATURES:
+        with pytest.raises(hook_only.HookOnlyPolicyUnconfirmed) as excinfo:
+            hook_only.refuse_if_active_profile_is_hook_only(key)
+        assert isinstance(excinfo.value, HookOnlyFeatureRefused)
+        assert excinfo.value.feature_key == key
+        assert excinfo.value.retry_later is True
+        assert "could not confirm the model-routing policy" in str(excinfo.value)
+        assert str(excinfo.value).endswith("retry.")
+        assert "is hook-only" not in str(excinfo.value)
+    with pytest.raises(hook_only.HookOnlyPolicyUnconfirmed):
+        hook_only.refuse_direct_agent_if_active_profile_is_hook_only()
+
+
+def test_an_unconfirmed_state_is_not_cached(manager, monkeypatch, clock):
+    """The next request reads again, so a retry succeeds as soon as the read does."""
+    reads = _Reads(monkeypatch)
+    reads.broken = {"pointer"}
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.POLICY_UNCONFIRMED
+    reads.broken = set()
     assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
     hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+
+
+@pytest.mark.parametrize("which", ["pointer", "profile"])
+def test_a_read_error_with_a_fresh_state_uses_it(manager, monkeypatch, clock, which):
+    """Within the window nothing is read; a direct read of the profile (the
+    multi-document target check, which has no window) uses its last state too."""
+    _activate_hooked(manager)
+    reads = _Reads(monkeypatch)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+    reads.broken = {which}
+    clock[0] += 1
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+    assert hook_only.profile_hook_only_state(manager, "hooked") == (
+        hook_only.HOOK_ONLY_ON
+    )
+
+
+@pytest.mark.parametrize("which", ["pointer", "profile"])
+def test_a_read_error_with_an_expired_state_uses_it(manager, monkeypatch, clock, which):
+    """A deployment with no hook-only profile keeps working through a throttle
+    once any reading has succeeded, however long ago."""
+    reads = _Reads(monkeypatch)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+    reads.broken = {which}
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS * 100
+    before = reads.pointer_reads
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+    assert reads.pointer_reads == before + 1, "an expired state is read again first"
+    hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+    hook_only.refuse_direct_agent_if_active_profile_is_hook_only()
+    # The fallback is reused for a window, not re-read on every request.
+    assert reads.pointer_reads == before + 1
+
+
+@pytest.mark.parametrize("which", ["pointer", "profile"])
+def test_a_hook_only_state_under_a_read_error_still_refuses_as_hook_only(
+    manager, monkeypatch, clock, which
+):
+    _activate_hooked(manager)
+    reads = _Reads(monkeypatch)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+    reads.broken = {which}
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS + 1
+    with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+        hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+    assert type(excinfo.value) is HookOnlyFeatureRefused
+    assert str(excinfo.value) == hook_only.refusal_message("quick_start")
+    with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+        hook_only.refuse_direct_agent_if_active_profile_is_hook_only()
+    assert type(excinfo.value) is HookOnlyFeatureRefused
+
+
+def test_a_successful_read_after_an_expired_state_replaces_it(
+    manager, monkeypatch, clock
+):
+    reads = _Reads(monkeypatch)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+    reads.broken = {"pointer"}
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS + 1
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+
+    _activate_hooked(manager)
+    reads.broken = set()
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS + 1
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+    # And the refreshed state is the one a later failed read falls back on.
+    reads.broken = {"pointer", "profile"}
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS + 1
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+
+
+def test_the_last_state_is_per_profile(manager, monkeypatch, clock):
+    """A profile newly made active whose read fails is not answered with the
+    state of the profile that was active before."""
+    reads = _Reads(monkeypatch)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+    manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(notes="p"), version="p")
+    manager.activate_version("p")
+    reads.broken = {"profile"}
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS + 1
+    assert hook_only.active_profile_hook_only_state() == hook_only.POLICY_UNCONFIRMED
+    assert hook_only.profile_hook_only_state(manager, "p") == (
+        hook_only.POLICY_UNCONFIRMED
+    )
+    assert hook_only.profile_hook_only_state(manager, DEFAULT_VERSION) == (
+        hook_only.HOOK_ONLY_OFF
+    )
+
+
+def test_an_unconfirmed_refusal_is_transient_for_step_functions():
+    """``retry_later`` is the verdict ``is_transient_error`` reads, so a Step
+    Functions task re-raises the unconfirmed refusal as ``TransientError`` and
+    retries it, and does not retry the hook-only refusal."""
+    from idp_common.utils.transient_errors import is_transient_error
+
+    assert is_transient_error(hook_only.HookOnlyPolicyUnconfirmed("quick_start"))
+    assert not is_transient_error(HookOnlyFeatureRefused("quick_start"))
 
 
 @pytest.mark.parametrize(

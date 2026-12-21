@@ -49,10 +49,11 @@ B = {"sub": "bbbbbbbb-0000-4000-8000-000000000002", "email": "b@example.com"}
 
 
 class HTTPException(Exception):
-    def __init__(self, status_code: int, detail: str = ""):
+    def __init__(self, status_code: int, detail: str = "", headers=None):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+        self.headers = headers
 
 
 class _App:
@@ -77,19 +78,24 @@ class _Processor(types.ModuleType):
     """Records every event a route hands it."""
 
     class HookOnlyFeatureRefused(ValueError):
-        pass
+        retry_later = False
+
+    class HookOnlyPolicyUnconfirmed(HookOnlyFeatureRefused):
+        retry_later = True
 
     def __init__(self, name: str):
         super().__init__(name)
         self.events: list[dict] = []
-        # Whether the active profile reads as hook-only, and the methods the
-        # route asked about. The rule itself is tested against both processor
-        # copies in test_hook_only_refusal.py.
-        self.hook_only = False
+        # Whether the active profile reads as hook-only (or "unconfirmed"), and
+        # the methods the route asked about. The rule itself is tested against
+        # both processor copies in test_hook_only_refusal.py.
+        self.hook_only: object = False
         self.hook_only_asked: list[str] = []
 
     def _refuse_if_hook_only(self, method):
         self.hook_only_asked.append(method)
+        if self.hook_only == "unconfirmed":
+            raise self.HookOnlyPolicyUnconfirmed(f"retry: {method}")
         if self.hook_only:
             raise self.HookOnlyFeatureRefused(f"refused: {method}")
 
@@ -370,6 +376,20 @@ def test_a_hook_only_profile_is_a_409_before_the_stream(env, method):
     assert refused.value.status_code == 409
     assert refused.value.detail == f"refused: {method}"
     assert env.agent.hook_only_asked == [method]
+    assert not env.agent.events
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("method", ["chat", "quick_start"])
+def test_an_unconfirmed_policy_is_a_503_before_the_stream(env, method):
+    # #2765: the profile could not be read and nothing is known of it; the turn
+    # does not run, and the status says a retry can succeed.
+    env.agent.hook_only = "unconfirmed"
+    with pytest.raises(HTTPException) as refused:
+        _agent(env, _as(A, groups=("Admin",)), sessionId="s-u", method=method)
+    assert refused.value.status_code == 503
+    assert refused.value.detail == f"retry: {method}"
+    assert refused.value.headers == {"Retry-After": "5"}
     assert not env.agent.events
 
 

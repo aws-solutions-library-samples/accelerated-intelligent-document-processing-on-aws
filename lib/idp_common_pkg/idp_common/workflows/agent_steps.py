@@ -219,9 +219,17 @@ def _refuse_if_hook_only(caller: AgentCaller) -> None:
 
     An agent step calls Bedrock on the stack's agent model, which cannot go
     through a LambdaHook. A scripted step calls no model and is not refused.
+
+    ``HookOnlyPolicyUnconfirmed`` (the profile could not be read and no earlier
+    reading is known) does not refer the case at once: it is raised as it is,
+    and the step function re-raises it as ``TransientError`` (its
+    ``retry_later`` is True), which the compiled task's Retry lists, so the step
+    runs again. Only when the retries run out does the task's Catch record the
+    error and refer the case.
     """
     from ..config.hook_only import (
         HookOnlyFeatureRefused,
+        HookOnlyPolicyUnconfirmed,
         refuse_if_active_profile_is_hook_only,
     )
 
@@ -229,6 +237,8 @@ def _refuse_if_hook_only(caller: AgentCaller) -> None:
         refuse_if_active_profile_is_hook_only(
             "workflow_agent_steps", caller.config_table_name
         )
+    except HookOnlyPolicyUnconfirmed:
+        raise
     except HookOnlyFeatureRefused as e:
         raise _refusal(str(e)) from None
 
