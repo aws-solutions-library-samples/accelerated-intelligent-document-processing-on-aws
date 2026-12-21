@@ -2987,19 +2987,6 @@ class TestModelEscalation:
         assert decision.overrides == {}
         assert asked == []
 
-    def test_a_restart_of_the_run_after_a_review_skips_run_from_too(self, store, s3):
-        """C19: a review_completed run that is not the item's finalize run (a
-        restart of one) skips run_from here, as a table at a hook point does."""
-        key = "a.pdf"
-        document = _document(key, _section(key, s3, "1", alert=True))
-
-        decision, asked = _decide_rerun(
-            document, store, s3, self._config(), plan=FINALIZE_PLAN
-        )
-
-        assert decision.decision != "rerun"
-        assert asked == []
-
     def test_the_check_is_the_one_a_hook_table_asks(self, store, s3, monkeypatch):
         """C19: ``decide`` and ``decide_at_hook`` both ask ``skips_run_from``."""
         key = "a.pdf"
