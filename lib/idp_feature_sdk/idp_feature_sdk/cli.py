@@ -122,9 +122,13 @@ def image_build_options(command):
                     flags[setting] = list(value)
             elif value:
                 flags[setting] = value
+        platform_checkout = kwargs.pop("platform_checkout")
         kwargs["image_request"] = {
             "mirror_flags": flags,
             "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
+            "platform_checkout": (
+                str(platform_checkout) if platform_checkout is not None else None
+            ),
         }
         return command(*args, **kwargs)
 
@@ -142,6 +146,18 @@ def image_build_options(command):
                 "(docs/dependency-mirroring.md)."
             ),
         )(wrapper)
+    wrapper = click.option(
+        "--platform-checkout",
+        "platform_checkout",
+        type=click.Path(file_okay=False, path_type=Path),
+        default=None,
+        help="The IDP accelerator checkout to build the extension's container "
+        "images with (image inventory, pinned base images, first-party packages, "
+        "image bootstrap). Default: IDP_PLATFORM_CHECKOUT, then the nearest "
+        "checkout above the project. A project outside the checkout names its "
+        "image sources relative to the project directory; see 'Out-of-tree "
+        "extensions' in docs/feature-platform-developer-guide.md.",
+    )(wrapper)
     return click.option(
         "--remote-arm64-builder",
         type=click.Choice(["auto", "always", "never"], case_sensitive=False),
@@ -250,8 +266,9 @@ def publish(
     When the template's functions are container images, publish also builds them
     (arm64, with the accelerator's image engine), uploads them as an OCI layout to
     <extension base>/<version>/images/, and stamps their digests and the image
-    bootstrap into the template. The project must then be inside a checkout of
-    the accelerator.
+    bootstrap into the template, with a checkout of the accelerator: the one the
+    project is inside, or the one --platform-checkout / IDP_PLATFORM_CHECKOUT
+    names for a project outside any checkout.
     """
     feature_bucket = _resolve_bucket(bucket_basename, region, make_public=make_public)
     try:
@@ -503,6 +520,7 @@ def publish_pack_cmd(
     "pre-existing bucket's Block Public Access settings are never "
     "weakened unless this flag is set.",
 )
+@image_build_options
 def deploy_pack_cmd(
     wrapper_url: Optional[str],
     from_code: Optional[Path],
@@ -518,6 +536,7 @@ def deploy_pack_cmd(
     extra_params: Optional[str],
     wait: bool,
     make_public: bool,
+    image_request: dict,
 ) -> None:
     """Deploy a vertical-product pack to a fresh CloudFormation stack.
 
@@ -637,6 +656,7 @@ def deploy_pack_cmd(
                     host_template_url=host_template_url,
                     region=region,
                     make_public=make_public,
+                    image_request=image_request,
                 )
                 wrapper_url = result.wrapper_template_url
             except (ManifestError, RuntimeError, ValueError, FileNotFoundError) as exc:

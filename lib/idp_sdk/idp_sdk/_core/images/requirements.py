@@ -8,6 +8,15 @@ resolved by name, because those names on public PyPI belong to unrelated parties
 (``docs/dependency-confusion.md``): the build makes a wheel from the checkout and
 names that wheel by ``file://`` URL instead.
 
+A requirements file may also name one as ``${IDP_PLATFORM_CHECKOUT}/lib/<package>``
+(:data:`PLATFORM_CHECKOUT_PLACEHOLDER`), which says where it is without saying where
+the checkout is. That is the only form an extension project **outside** the
+checkout may use (``platform_dir`` given): a relative path there points into the
+extension's own repository rather than into the checkout the build reads, so it is
+refused instead of being read as the checkout's package of the same name. ``pip``
+and ``uv`` expand ``${IDP_PLATFORM_CHECKOUT}`` from the environment, so the same
+line installs for a local test with the variable set.
+
 Any other path, an editable install, a ``-r``/``-c`` include or an index option in
 the file is refused. Indexes come from the publish settings only, so a requirements
 file cannot send one image's resolution somewhere else; and an include would let a
@@ -22,6 +31,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 REQUIREMENTS_FILE = "requirements.txt"
+#: Names the accelerator checkout in a requirements line, wherever it is.
+PLATFORM_CHECKOUT_VARIABLE = "IDP_PLATFORM_CHECKOUT"
+PLATFORM_CHECKOUT_PLACEHOLDER = "${" + PLATFORM_CHECKOUT_VARIABLE + "}"
+_PLACEHOLDER_LINE = re.compile(
+    r"^" + re.escape(PLATFORM_CHECKOUT_PLACEHOLDER) + r"/lib/(?P<leaf>[^/\[\s]+)/?"
+    r"(?:\[(?P<extras>[^\]]*)\])?$"
+)
 
 _EXTRAS = re.compile(r"^(?P<path>[^\[\s]+?)/?(?:\[(?P<extras>[^\]]*)\])?$")
 
@@ -66,12 +82,28 @@ def first_party_packages(source_dir: Path) -> dict[str, str]:
     return found
 
 
-def read_requirements(source_dir: Path, function_dir: str) -> RequirementSet:
-    """Parse ``<function_dir>/requirements.txt``; an absent file is an empty set."""
+def read_requirements(
+    source_dir: Path, function_dir: str, platform_dir: Path | None = None
+) -> RequirementSet:
+    """Parse ``<function_dir>/requirements.txt``; an absent file is an empty set.
+
+    ``function_dir`` is relative to ``source_dir`` (or absolute). The first-party
+    packages are those of ``platform_dir``, the accelerator checkout, which is
+    ``source_dir`` unless the function belongs to an extension project outside the
+    checkout. A function directory inside ``platform_dir`` keeps the checkout's
+    rules, so its relative first-party paths are read as they always were.
+    """
     path = Path(source_dir) / function_dir / REQUIREMENTS_FILE
     if not path.is_file():
         return RequirementSet((), ())
-    packages = first_party_packages(source_dir)
+    # A function of an out-of-tree project, as opposed to one whose code is the
+    # checkout's (a ${IDP_PLATFORM_CHECKOUT}/ source, which the engine has resolved).
+    out_of_tree = platform_dir is not None and not (
+        path.parent.resolve().is_relative_to(Path(platform_dir).resolve())
+    )
+    packages = first_party_packages(
+        Path(source_dir) if platform_dir is None else Path(platform_dir)
+    )
     third: list[str] = []
     first: dict[str, FirstParty] = {}
     where = f"{function_dir}/{REQUIREMENTS_FILE}"
@@ -85,20 +117,38 @@ def read_requirements(source_dir: Path, function_dir: str) -> RequirementSet:
                 "file may list requirements only (indexes come from the publish "
                 "settings, and includes are not followed)"
             )
-        if line.startswith((".", "/")) or line.startswith("file:"):
-            match = _EXTRAS.match(line)
-            if not match:
-                raise RequirementsError(f"{where}:{number}: cannot read {line!r}")
-            leaf = PurePosixPath(match.group("path")).name
+        placeholder = _PLACEHOLDER_LINE.match(line)
+        if line.startswith("${") and not placeholder:
+            raise RequirementsError(
+                f"{where}:{number}: {line!r} is not a first-party path the build "
+                f"reads; the one variable form is "
+                f"{PLATFORM_CHECKOUT_PLACEHOLDER}/lib/<package>[extras]"
+            )
+        if placeholder or line.startswith((".", "/")) or line.startswith("file:"):
+            if placeholder:
+                leaf = placeholder.group("leaf")
+                raw_extras = placeholder.group("extras")
+            else:
+                if out_of_tree:
+                    raise RequirementsError(
+                        f"{where}:{number}: {line!r} is a path, and this extension "
+                        "project is outside the accelerator checkout, so the path "
+                        "points into the project's own tree rather than into the "
+                        "checkout the build reads; name a first-party package as "
+                        f"{PLATFORM_CHECKOUT_PLACEHOLDER}/lib/<package>[extras]"
+                    )
+                match = _EXTRAS.match(line)
+                if not match:
+                    raise RequirementsError(f"{where}:{number}: cannot read {line!r}")
+                leaf = PurePosixPath(match.group("path")).name
+                raw_extras = match.group("extras")
             if leaf not in packages:
                 raise RequirementsError(
                     f"{where}:{number}: {line!r} is a path to something other than a "
                     f"package under lib/ ({', '.join(sorted(packages))})"
                 )
             extras = tuple(
-                sorted(
-                    {e.strip() for e in (match.group("extras") or "").split(",")} - {""}
-                )
+                sorted({e.strip() for e in (raw_extras or "").split(",")} - {""})
             )
             previous = first.get(leaf)
             merged = tuple(

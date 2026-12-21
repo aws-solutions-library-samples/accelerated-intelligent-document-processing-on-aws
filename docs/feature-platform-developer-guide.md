@@ -1185,19 +1185,24 @@ the other artifacts, so a stack in another account can copy it.
 
 What this needs:
 
-- **The project inside a checkout of the accelerator.** The build reads the image
-  inventory (`scripts/image_inventory.py`), the pinned base images
+- **A checkout of the accelerator.** The build reads the image inventory
+  (`scripts/image_inventory.py`), the pinned base images
   (`images/base-images.lock.json`), the first-party packages a `requirements.txt`
-  names by a path relative to the function's directory (for example
-  `../../../lib/idp_common_pkg[cfn]`), the bootstrap's source and
-  the upgrade neutraliser's image source from the checkout, and
-  `Metadata.IdpImage.source` is a path from its root. `idp-feature-cli init` run
+  names (for example `idp_common_pkg[cfn]`), the bootstrap's source and the
+  upgrade neutraliser's image source from it. By default that is the checkout the
+  project is inside, and then `Metadata.IdpImage.source` is a path from the
+  checkout's root and a first-party package is a path relative to the function's
+  directory (`../../../lib/idp_common_pkg[cfn]`). `idp-feature-cli init` run
   inside the checkout writes those paths, and the bootstrap's `Stacks` entry, for
-  the new project. A project outside a checkout is refused.
+  the new project. A project that is not inside a checkout names one with
+  `--platform-checkout` and uses the path rules in
+  [Out-of-tree extensions](#out-of-tree-extensions-a-repository-of-their-own).
 - **The checkout's `idp_sdk`** (`make setup`, or
   `pip install -e lib/idp_common_pkg -e lib/idp_sdk`, with both on one command
   so that pip never resolves `idp_common` from an index; see
-  [Installing First-Party Packages Safely](dependency-confusion.md)).
+  [Installing First-Party Packages Safely](dependency-confusion.md)). A
+  non-editable install from the checkout (`pip install <checkout>/lib/idp_sdk`)
+  counts too, when its files are byte for byte the checkout's.
   `publish` refuses an `idp_sdk` installed from another tree, because the images
   would then be built by one tree's engine and copied by another tree's
   bootstrap; `IDP_ALLOW_FOREIGN_FIRST_PARTY=1` turns the refusal into a note.
@@ -1210,6 +1215,7 @@ environment variable when it is not given:
 
 | Flag | What it does |
 |---|---|
+| `--platform-checkout PATH` | The accelerator checkout to build with. Default: `IDP_PLATFORM_CHECKOUT`, then the nearest checkout at or above the project. A named directory that is not a checkout is refused, rather than replaced by the one the search would find |
 | `--remote-arm64-builder auto\|always\|never` | Where a `dockerfile`-recipe image (one whose Dockerfile runs arm64 build steps) is built when this host cannot run them: in an AWS CodeBuild arm64 build in the publishing account, staged in the publish bucket (`auto`, the default, or `IDP_REMOTE_ARM64_BUILDER`), always there, or never. See [Images whose build runs arm64 code](deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder) |
 | `--python-index-url`, `--python-extra-index-url`, `--npm-registry`, `--node-mirror`, `--maven-mirror-url` | Package mirrors. `--npm-registry` also applies to the extension's own UI build |
 | `--lambda-python-base-image`, `--lambda-java-base-image`, `--maven-image`, `--lambda-adapter-image`, `--buildkit-image`, `--registry-mirror PREFIX=REPLACEMENT` | Image overrides and registry mirrors. See [Dependency mirroring](dependency-mirroring.md) |
@@ -1217,9 +1223,96 @@ environment variable when it is not given:
 `IDP_SKIP_DOCKERFILE_IMAGES=1` is honoured as in `idp-cli publish`: the
 `dockerfile`-recipe images are not built. An extension that uses one cannot then
 be published at all, because its template would keep a digest token, so `publish`
-refuses it before building or uploading anything. `publish-pack` and
-`deploy --from-code` take the same flags; `deploy-pack --from-code` reads only the
-environment variables. All four need the checkout's `idp_sdk`.
+refuses it before building or uploading anything. `publish-pack`,
+`deploy --from-code` and `deploy-pack --from-code` take the same flags. All four
+need the checkout's `idp_sdk`.
+
+### Out-of-tree extensions (a repository of their own)
+
+An extension does not have to live in the accelerator's repository. A closed-source
+extension, for example, is usually kept in a repository of its own, whose CI clones
+the accelerator next to it or inside it (a gitignored `.platform-checkout/`, say).
+The checkout is then inside the extension's repository, or beside it, rather than
+around it, so the search for the checkout above the project finds nothing. Name it:
+
+```bash
+git clone --depth 1 --branch <release tag> \
+    https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git \
+    .platform-checkout
+pip install .platform-checkout/lib/idp_common_pkg .platform-checkout/lib/idp_sdk \
+    .platform-checkout/lib/idp_feature_sdk          # one command; see dependency-confusion.md
+
+idp-feature-cli publish features/my-ext --platform-checkout .platform-checkout \
+    --bucket-basename <bucket> --region us-east-1
+# or: export IDP_PLATFORM_CHECKOUT=$PWD/.platform-checkout
+```
+
+`publish-pack`, `deploy --from-code` and `deploy-pack --from-code` take the same
+flag. The checkout supplies everything the build reads from a checkout; the project
+supplies its own code. Which of the two a path belongs to is decided by one rule:
+
+> In a project outside the checkout, every path in the template and in an image's
+> `image.json` is relative to the **project directory** (the one holding
+> `feature.yaml`), unless it starts with `${IDP_PLATFORM_CHECKOUT}/`, which makes
+> it relative to the **checkout's root**. Neither kind may lead outside its root.
+
+| Where | Inside the checkout (bundled layout) | Outside the checkout |
+|---|---|---|
+| The template path, as `ImageBootstrap`'s `Stacks` names it | `feature-platform/my-ext/template.yaml` | `template.yaml` |
+| `Metadata.IdpImage.source` of the extension's own code | `feature-platform/my-ext/feature-api` | `feature-api` |
+| `Metadata.IdpImage.source` of code the checkout owns (the upgrade neutraliser) | `src/lambda/upgrade_neutraliser` | `'${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser'` (quoted: a `${...}` value cannot stand unquoted in a YAML flow mapping) |
+| A first-party package in `requirements.txt` | `../../../lib/idp_common_pkg[cfn]` | `${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]` |
+| An image's key in `images.json` | `my-ext/<key>` (the template's directory) | `<featureId>/<key>` (from `feature.yaml`, so a clone under another directory name keys its images the same) |
+
+So the published `images.json`, its content-addressed key and the baked template
+name no machine's checkout and come out the same wherever the checkout and the
+project are; the image digests are the same as for the same code inside the
+checkout. A relative first-party path (`../../lib/...`) is refused in a project
+outside the checkout, because from there it points into the extension's own
+repository rather than into the checkout the image is built from. The
+`${IDP_PLATFORM_CHECKOUT}` form replaces a git-URL pin of `idp_common`
+(`idp_common_pkg @ git+https://...@<sha>`), which the image build refuses as a
+direct reference: the package is built from the named checkout, so the checkout's
+revision is the pin. `pip` also expands `${IDP_PLATFORM_CHECKOUT}` from the
+environment, so the same line installs for a local test with the variable set.
+
+A `dockerfile`-recipe image's `image.json` follows the same rule:
+
+- `context.path` is relative to the `image.json`'s own directory and stays in it,
+  so the build context is always the extension's;
+- a named context in `contexts` is the project's (`"common"`), or the checkout's
+  (`"${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg"`); each is the files git tracks
+  there, as before;
+- an `addFiles` entry's `context` is a file of the build context, or one file of
+  the checkout (`{"to": "/idp/template.yaml", "context":
+  "${IDP_PLATFORM_CHECKOUT}/template.yaml"}`), so an image can take a single file
+  without making the whole checkout a context. In a checkout that is a git
+  repository, a file git ignores is refused; a checkout without git (an unpacked
+  archive) has no ignore rules to apply.
+
+The remote arm64 builder receives the same staged contexts, the checkout's among
+them, so an image whose build runs arm64 code builds remotely from an x86_64 host
+as it does for a bundled extension.
+
+`idp-feature-cli init` run outside a checkout writes a project in this form. The
+upgrade neutraliser block is written by the checkout's script, run from the
+checkout the extension is published with:
+
+```bash
+python3 .platform-checkout/scripts/feature_upgrade_neutraliser.py --write \
+    --template features/my-ext/template.yaml \
+    [--platform-checkout .platform-checkout] \
+    [--released-ref v1.2.0 ...] [--released-backer OldDeployerFunction ...]
+```
+
+Its targets are the template's current custom-resource functions plus those of each
+`--released-ref` (a ref of the extension's own repository) and each
+`--released-backer`, because the released versions of an out-of-tree extension are
+not in the accelerator's tags. With neither, only the current functions are
+targets, so name every released version an installed stack may still run. `--check` instead of `--write` fails while the block
+is stale. `--platform-checkout` (or `IDP_PLATFORM_CHECKOUT`) must name the checkout
+the script belongs to, so that the block and the function it builds come from one
+release.
 
 ### Iterate one extension against a running host (`deploy`)
 

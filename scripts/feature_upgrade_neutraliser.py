@@ -35,12 +35,28 @@ Usage::
     python3 scripts/feature_upgrade_neutraliser.py --write           # the templates
     python3 scripts/feature_upgrade_neutraliser.py --check           # exit 1 if stale
     python3 scripts/feature_upgrade_neutraliser.py --write-snapshot  # the released side
+
+An extension template outside the checkout (an out-of-tree extension, published
+with ``idp-feature-cli publish --platform-checkout``) is written or checked with
+``--template``, run from the checkout it is published with::
+
+    python3 <checkout>/scripts/feature_upgrade_neutraliser.py --write \\
+        --template features/<name>/template.yaml [--platform-checkout <checkout>] \\
+        [--released-ref v1.2.0 ...] [--released-backer RegisterFeatureFunction ...]
+
+Its block names the function source as
+``${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser``, which the publish
+resolves against the named checkout. Its released side is not in this checkout's
+tags: ``--released-ref`` reads the template at a ref of its own repository, and
+``--released-backer`` names a function directly; the template's current
+custom-resource functions are always targets.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -64,6 +80,14 @@ NEUTRALISER_RESOURCES = (
     "UpgradeNeutraliserRole",
     "UpgradeNeutraliserFunction",
     "UpgradeNeutraliser",
+)
+#: The neutraliser's function source, relative to the checkout.
+NEUTRALISER_SOURCE = "src/lambda/upgrade_neutraliser"
+#: Names the checkout when ``--platform-checkout`` does not (as for publish).
+PLATFORM_CHECKOUT_VARIABLE = "IDP_PLATFORM_CHECKOUT"
+#: The same source as an extension template outside the checkout names it.
+OUT_OF_TREE_NEUTRALISER_SOURCE = (
+    image_inventory.PLATFORM_CHECKOUT_PREFIX + NEUTRALISER_SOURCE
 )
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _TEMPLATE = re.compile(r"^(feature-platform/[^/]+)/template\.ya?ml$")
@@ -151,12 +175,16 @@ def snapshot() -> dict[str, list[str]]:
 
 def targets_for(template: str, released: dict[str, list[str]]) -> list[str]:
     directory = template.rsplit("/", 1)[0]
-    current = custom_resource_backers(
-        image_inventory.load_template(template, REPO_ROOT)
-    )
+    current = current_backers(image_inventory.load_template(template, REPO_ROOT))
+    return sorted(set(released.get(directory, [])) | current)
+
+
+def current_backers(document: dict[str, Any]) -> set[str]:
+    """The custom-resource functions of ``document`` the neutraliser targets."""
+    current = custom_resource_backers(document)
     current.discard("UpgradeNeutraliserFunction")
     current.discard("ImageBootstrapFunction")
-    return sorted(set(released.get(directory, [])) | current)
+    return current
 
 
 def waits_for(body: Any) -> bool:
@@ -227,7 +255,12 @@ def _repository(resources: dict[str, Any]) -> str:
     return name
 
 
-def block(template: str, text: str, targets: list[str]) -> str:
+def block(
+    template: str, text: str, targets: list[str], source: str = NEUTRALISER_SOURCE
+) -> str:
+    """The neutraliser's resources for ``text``; ``source`` is its image source,
+    which an extension outside the checkout names through the checkout
+    (:data:`OUT_OF_TREE_NEUTRALISER_SOURCE`)."""
     document = image_inventory.load_text(_without_block(text))
     resources = document.get("Resources") or {}
     params = document.get("Parameters") or {}
@@ -355,7 +388,8 @@ def block(template: str, text: str, targets: list[str]) -> str:
         "    Type: AWS::Serverless::Function",
         "    DependsOn: ImageBootstrap",
         "    Metadata:",
-        "      IdpImage: {source: src/lambda/upgrade_neutraliser, recipe: python}",
+        # A ${...} value must be quoted inside a YAML flow mapping.
+        f"      IdpImage: {{source: {_yaml_scalar(source)}, recipe: python}}",
         '    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"',
         '    # checkov:skip=CKV_AWS_117: "Changes this stack\'s functions only; no VPC resource to reach"',
         '    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"',
@@ -404,6 +438,11 @@ def block(template: str, text: str, targets: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _yaml_scalar(value: str) -> str:
+    """``value`` as a flow-mapping scalar: single-quoted when it holds a ``$``."""
+    return f"'{value}'" if "$" in value else value
+
+
 def _without_block(text: str) -> str:
     if BEGIN not in text:
         return text
@@ -414,11 +453,98 @@ def _without_block(text: str) -> str:
 
 def rendered(template: str, released: dict[str, list[str]]) -> str:
     text = (REPO_ROOT / template).read_text(encoding="utf-8")
+    return _with_block(text, block(template, text, targets_for(template, released)))
+
+
+def _with_block(text: str, new: str) -> str:
     base = _without_block(text)
-    new = block(template, text, targets_for(template, released))
     index = base.index("\nOutputs:")
     head = base[:index].rstrip("\n") + "\n\n"
     return head + new + base[index:]
+
+
+# --------------------------------------------------------------------------- #
+# An extension template outside the checkout
+# --------------------------------------------------------------------------- #
+
+
+def resolve_checkout(named: str | None, environ: dict[str, str]) -> Path:
+    """The accelerator checkout an out-of-tree template's neutraliser is built from.
+
+    ``--platform-checkout``, then ``IDP_PLATFORM_CHECKOUT``, then this script's own
+    checkout, as ``idp-feature-cli publish`` resolves it. It must be this script's
+    checkout: the block is this checkout's, and the image publish builds the
+    function from the named one, so two checkouts would pair one release's block
+    with another release's code.
+    """
+    value = (
+        named if named and named.strip() else environ.get(PLATFORM_CHECKOUT_VARIABLE)
+    )
+    origin = (
+        "--platform-checkout" if named and named.strip() else PLATFORM_CHECKOUT_VARIABLE
+    )
+    if not value or not value.strip():
+        return REPO_ROOT
+    path = Path(value.strip()).expanduser().resolve()
+    if not (path / NEUTRALISER_SOURCE / "index.py").is_file():
+        raise SystemExit(
+            f"{origin} names {path}, which is not a checkout of the IDP accelerator "
+            f"(it has no {NEUTRALISER_SOURCE}/index.py)"
+        )
+    if path != REPO_ROOT.resolve():
+        raise SystemExit(
+            f"{origin} names {path}, but this script is {REPO_ROOT}'s; run "
+            f"python3 {path / 'scripts' / 'feature_upgrade_neutraliser.py'} instead, "
+            "so the block and the function it builds come from one checkout"
+        )
+    return path
+
+
+def released_backers_at(template: Path, refs: list[str]) -> set[str]:
+    """The custom-resource functions of ``template`` at each git ``ref`` of its own
+    repository (an out-of-tree extension's released tags)."""
+    found: set[str] = set()
+    if not refs:
+        return found
+    top = Path(
+        git_revisions.git(template.parent, "rev-parse", "--show-toplevel").strip()
+    )
+    relative = template.resolve().relative_to(top.resolve()).as_posix()
+    for ref in refs:
+        text = git_revisions.show_at(top, ref, relative)
+        if text is None:
+            raise SystemExit(f"{relative} does not exist at {ref}")
+        found |= custom_resource_backers(image_inventory.load_text(text))
+    return found
+
+
+def rendered_out_of_tree(
+    template: Path, released: set[str], source: str = OUT_OF_TREE_NEUTRALISER_SOURCE
+) -> str:
+    """``template`` with its neutraliser block, for an extension outside the checkout.
+
+    The targets are the template's own custom-resource functions plus ``released``
+    (``--released-ref`` and ``--released-backer``); the image source is the
+    checkout's, through ``${IDP_PLATFORM_CHECKOUT}/``, which ``idp-feature-cli
+    publish --platform-checkout`` resolves against the named checkout.
+    """
+    text = template.read_text(encoding="utf-8")
+    targets = sorted(
+        current_backers(image_inventory.load_text(_without_block(text))) | released
+    )
+    return _with_block(text, block(template.name, text, targets, source))
+
+
+def _in_this_checkout(path: Path) -> str | None:
+    """``path`` relative to this checkout when it is inside it, else ``None``.
+
+    Decided by containment, as the publish decides it: a template inside the
+    checkout is never given the out-of-tree block, whatever its path.
+    """
+    try:
+        return path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        return None
 
 
 def released_or_snapshot(check_snapshot: bool = True) -> dict[str, list[str]]:
@@ -438,7 +564,45 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--write", action="store_true")
     group.add_argument("--check", action="store_true")
     group.add_argument("--write-snapshot", action="store_true")
+    parser.add_argument(
+        "--template",
+        action="append",
+        default=[],
+        type=Path,
+        help="An extension template to write or check instead of this checkout's "
+        "own; one outside the checkout gets the out-of-tree block (repeatable)",
+    )
+    parser.add_argument(
+        "--platform-checkout",
+        default=None,
+        help="The checkout the extension is published with (default: "
+        f"{PLATFORM_CHECKOUT_VARIABLE}, then this script's); it must be this "
+        "script's",
+    )
+    parser.add_argument(
+        "--released-ref",
+        action="append",
+        default=[],
+        help="A git ref of an out-of-tree template's own repository holding a "
+        "released version of it, whose custom-resource functions are targets too "
+        "(repeatable)",
+    )
+    parser.add_argument(
+        "--released-backer",
+        action="append",
+        default=[],
+        help="A logical id of a function that backed a custom resource in a "
+        "released version of an out-of-tree template (repeatable)",
+    )
     args = parser.parse_args(argv)
+    if args.template:
+        if args.write_snapshot:
+            parser.error("--write-snapshot reads this checkout's tags; drop --template")
+        return _main_templates(args)
+    if args.released_ref or args.released_backer or args.platform_checkout:
+        parser.error(
+            "--released-ref, --released-backer and --platform-checkout need --template"
+        )
     if args.write_snapshot:
         live = released_backers()
         if live is None:
@@ -473,6 +637,52 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for template in stale if args.write else []:
         print(f"wrote {template}")
+    return 0
+
+
+def _main_templates(args: argparse.Namespace) -> int:
+    """``--write``/``--check`` over the templates ``--template`` names."""
+
+    stale = []
+    released: dict[str, list[str]] | None = None
+    for template in args.template:
+        path = template.resolve()
+        if not path.is_file():
+            print(f"{template} does not exist", file=sys.stderr)
+            return 1
+        relative = _in_this_checkout(path)
+        if relative is not None and not _TEMPLATE.match(relative):
+            print(
+                f"{relative} is inside this checkout but is not "
+                "feature-platform/<name>/template.yaml, the one layout the bundled "
+                "block is written for; move it there, or out of the checkout",
+                file=sys.stderr,
+            )
+            return 1
+        if relative is not None:
+            if args.released_ref or args.released_backer:
+                print(
+                    f"{relative} is this checkout's; its released side comes from "
+                    "the checkout's tags, not --released-ref/--released-backer",
+                    file=sys.stderr,
+                )
+                return 1
+            released = released_or_snapshot() if released is None else released
+            want = rendered(relative, released)
+        else:
+            resolve_checkout(args.platform_checkout, dict(os.environ))
+            backers = released_backers_at(path, args.released_ref) | set(
+                args.released_backer
+            )
+            want = rendered_out_of_tree(path, backers)
+        if path.read_text(encoding="utf-8") != want:
+            stale.append(str(template))
+            if args.write:
+                path.write_text(want, encoding="utf-8")
+                print(f"wrote {template}")
+    if args.check and stale:
+        print("stale: " + ", ".join(stale), file=sys.stderr)
+        return 1
     return 0
 
 

@@ -789,3 +789,137 @@ def test_two_specs_with_the_same_inputs_record_their_cache_entry_at_once(
     # Both writers went through the atomic rename; a direct write of the entry
     # would skip the barrier and pass the checks above while reopening a torn read.
     assert entry_renames == [entries[0], entries[0]], entry_renames
+
+
+# --------------------------------------------------------------------------- #
+# An extension project outside the checkout (BuildOptions.platform_dir)
+# --------------------------------------------------------------------------- #
+
+
+def _out_of_tree(source: Path, where: Path) -> Path:
+    """An extension project at ``where`` with function a's code, outside ``source``.
+
+    Its requirements name the first-party package by the checkout placeholder, and
+    a second image's source is the checkout's own ``functions/b``.
+    """
+    project = where / "my-ext"
+    (project / "api").mkdir(parents=True)
+    shutil.copy(source / "functions" / "a" / "index.py", project / "api" / "index.py")
+    (project / "api" / "requirements.txt").write_text(
+        "requests>=2\n${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[core,docs]\n"
+    )
+    return project
+
+
+OUT_OF_TREE_SPECS = [
+    ImageSpec("my-ext/api", "python", "api", stacks=("template.yaml",)),
+    ImageSpec(
+        "my-ext/shared",
+        "python",
+        "${IDP_PLATFORM_CHECKOUT}/functions/b",
+        command=("other.handler",),
+        stacks=("template.yaml",),
+    ),
+]
+
+
+def test_an_out_of_tree_project_builds_its_code_from_itself_and_the_rest_from_the_checkout(
+    tools, source, tmp_path
+):
+    project = _out_of_tree(source, tmp_path / "elsewhere")
+    report = _build(
+        project, tmp_path, "oot", specs=OUT_OF_TREE_SPECS, platform_dir=source
+    )
+
+    # The first-party wheel is the checkout's, named by the placeholder.
+    wheels = tools("uv", ["build"])
+    assert len(wheels) == 1
+    records = {r["key"]: r for r in report.records}
+    assert len(records["my-ext/api"]["layers"]) == 4  # base, idp_common, deps, code
+    assert records["my-ext/api"]["lock"]["firstParty"] == ["idp_common[core,docs]"]
+    # A checkout source is built from the checkout and recorded as spelled.
+    assert records["my-ext/shared"]["source"] == "${IDP_PLATFORM_CHECKOUT}/functions/b"
+    text = report.images_json.read_text()
+    assert str(source) not in text and str(project) not in text
+
+
+def test_an_out_of_tree_images_json_is_the_same_wherever_the_checkout_and_project_are(
+    tools, source, tmp_path
+):
+    one = _build(
+        _out_of_tree(source, tmp_path / "p1"),
+        tmp_path,
+        "one",
+        specs=OUT_OF_TREE_SPECS,
+        platform_dir=source,
+    )
+    moved = tmp_path / "moved" / "deeper" / "checkout"
+    shutil.copytree(source, moved)
+    two = _build(
+        _out_of_tree(moved, tmp_path / "p2" / "x"),
+        tmp_path,
+        "two",
+        specs=OUT_OF_TREE_SPECS,
+        platform_dir=moved,
+        no_cache=True,
+    )
+    assert one.images_json.read_bytes() == two.images_json.read_bytes()
+
+
+def test_the_same_code_has_the_same_digest_in_tree_and_out_of_tree(
+    tools, source, tmp_path
+):
+    in_tree = _build(
+        source,
+        tmp_path,
+        "in",
+        specs=[ImageSpec("fn-a", "python", "functions/a")],
+    )
+    out_of_tree = _build(
+        _out_of_tree(source, tmp_path / "elsewhere"),
+        tmp_path,
+        "out",
+        specs=[ImageSpec("fn-a", "python", "api")],
+        platform_dir=source,
+        no_cache=True,
+    )
+    assert in_tree.records[0]["digest"] == out_of_tree.records[0]["digest"]
+
+
+def test_a_checkout_source_without_a_platform_dir_is_refused(tools, source, tmp_path):
+    spec = ImageSpec("x", "python", "${IDP_PLATFORM_CHECKOUT}/functions/b")
+    with pytest.raises(BuildError, match="only an extension project outside"):
+        _build(source, tmp_path, "refused", specs=[spec])
+
+
+def test_an_out_of_tree_relative_first_party_path_is_refused(tools, source, tmp_path):
+    project = _out_of_tree(source, tmp_path / "elsewhere")
+    (project / "api" / "requirements.txt").write_text("../../lib/idp_common_pkg\n")
+    with pytest.raises(Exception, match=r"\$\{IDP_PLATFORM_CHECKOUT\}/lib/<package>"):
+        _build(
+            project,
+            tmp_path,
+            "refused",
+            specs=OUT_OF_TREE_SPECS[:1],
+            platform_dir=source,
+        )
+
+
+def test_a_checkout_source_that_leaves_the_checkout_is_refused(tmp_path):
+    """The inventory refuses it first; the engine does too, for a caller that
+    builds its specs without the inventory."""
+    from idp_sdk._core.images import engine
+
+    checkout = tmp_path / "checkout"
+    (checkout / "src").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (checkout / "src" / "linked").symlink_to(tmp_path / "outside")
+    for source in (
+        "${IDP_PLATFORM_CHECKOUT}/../outside",
+        "${IDP_PLATFORM_CHECKOUT}/src/linked",
+    ):
+        with pytest.raises(BuildError, match="leads outside the platform checkout"):
+            engine.resolve_source(source, checkout)
+    assert engine.resolve_source("${IDP_PLATFORM_CHECKOUT}/src", checkout) == str(
+        (checkout / "src").resolve()
+    )

@@ -529,7 +529,11 @@ def test_publish_prints_every_url_the_operator_needs(
             "register_with_simulator": None,
             "simulator_product_code": None,
             # No image flag given: each defaults from its environment.
-            "image_request": {"mirror_flags": {}, "remote_arm64_builder": None},
+            "image_request": {
+                "mirror_flags": {},
+                "remote_arm64_builder": None,
+                "platform_checkout": None,
+            },
         }
     ]
 

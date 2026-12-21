@@ -957,3 +957,66 @@ def test_a_source_outside_the_checkout_is_refused(tmp_path: Path) -> None:
     _write(checkout, "template.yaml", text)
     with pytest.raises(image_inventory.InventoryError, match="inside the checkout"):
         image_inventory.build_inventory(checkout, ["template.yaml"])
+
+
+# --------------------------------------------------------------------------- #
+# An extension project outside the checkout
+# --------------------------------------------------------------------------- #
+
+
+def test_root_templates_says_an_out_of_tree_template_yaml_is_not_the_main_stack(
+    tmp_path: Path,
+) -> None:
+    """An out-of-tree project is read with its own directory as the root, where its
+    template.yaml would otherwise be taken for the main stack's."""
+    project = tmp_path / "my-ext"
+    _write(
+        project, "template.yaml", _feature_text("ImageRepository", "ImageRepository")
+    )
+    with pytest.raises(image_inventory.InventoryError, match="the root stack"):
+        image_inventory.build_inventory(project, ["template.yaml"])
+    images = image_inventory.build_inventory(
+        project, ["template.yaml"], root_templates=()
+    ).images
+    assert {i.scope for i in images if i.form == "digest"} == {"template.yaml"}
+
+
+def test_a_checkout_source_resolves_against_the_platform_root_only(
+    tmp_path: Path,
+) -> None:
+    checkout, project = tmp_path / "checkout", tmp_path / "my-ext"
+    (checkout / "src" / "lambda" / "shared").mkdir(parents=True)
+    text = _feature_text("ImageRepository", "ImageRepository").replace(
+        "source: src/lambda/a",
+        "source: '${IDP_PLATFORM_CHECKOUT}/src/lambda/shared'",
+    )
+    _write(project, "template.yaml", text)
+    inventory = image_inventory.build_inventory(
+        project, ["template.yaml"], root_templates=(), platform_root=checkout
+    )
+    assert "${IDP_PLATFORM_CHECKOUT}/src/lambda/shared" in {
+        i.source for i in inventory.images
+    }
+    # Without a platform root the same spelling names nothing.
+    with pytest.raises(image_inventory.InventoryError, match="does not exist"):
+        image_inventory.build_inventory(project, ["template.yaml"], root_templates=())
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["${IDP_PLATFORM_CHECKOUT}/src/lambda/gone", "${IDP_PLATFORM_CHECKOUT}/../out"],
+)
+def test_a_checkout_source_that_is_missing_or_leaves_the_checkout_is_refused(
+    tmp_path: Path, source: str
+) -> None:
+    checkout, project = tmp_path / "checkout", tmp_path / "my-ext"
+    checkout.mkdir()
+    (tmp_path / "out").mkdir()
+    text = _feature_text("ImageRepository", "ImageRepository").replace(
+        "source: src/lambda/a", f"source: '{source}'"
+    )
+    _write(project, "template.yaml", text)
+    with pytest.raises(image_inventory.InventoryError, match="does not exist"):
+        image_inventory.build_inventory(
+            project, ["template.yaml"], root_templates=(), platform_root=checkout
+        )
