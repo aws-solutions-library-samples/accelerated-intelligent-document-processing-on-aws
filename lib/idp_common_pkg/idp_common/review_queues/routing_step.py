@@ -30,6 +30,7 @@ apart (``RoutingEngineErrors``). A storage failure does raise, so the state retr
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime, timezone
@@ -281,6 +282,11 @@ def _metric(name: str, dimensions: Optional[list] = None) -> None:
     _put_metric(name, dimensions=dimensions)
 
 
+def _error_hash(error: BaseException) -> str:
+    """A short digest of ``error``'s message, logged in place of the message."""
+    return hashlib.sha256(str(error).encode("utf-8", "replace")).hexdigest()[:12]
+
+
 def _log_evaluation_failure(
     table: RoutingTable, error: Exception, event: str, *, run: bool
 ) -> None:
@@ -288,21 +294,23 @@ def _log_evaluation_failure(
 
     An engine failure (``EngineError``) is the engine's or its deployment's, not the
     table's or the document's, so its line carries ``cause=engine``, the engine and the
-    reason (``code``). A run (``run``) logs at ERROR and counts an engine failure in
-    the ``RoutingEngineErrors`` metric, by engine and reason; a test of a table logs
-    at WARNING and counts nothing.
+    reason (``code``). Its message is not logged, nor its traceback: an engine's text
+    can quote a value the table read (a FEEL error naming the value, a Lambda error
+    payload). The line carries ``error_hash`` instead, a digest of the message, so
+    repeats of one failure can be told apart from different ones. A run (``run``)
+    logs at ERROR and counts an engine failure in the ``RoutingEngineErrors`` metric,
+    by engine and reason; a test of a table logs at WARNING and counts nothing.
     """
     level = logging.ERROR if run else logging.WARNING
     if isinstance(error, EngineError):
         logger.log(
             level,
-            "event=%s cause=engine table=%s engine=%s code=%s error=%s",
+            "event=%s cause=engine table=%s engine=%s code=%s error_hash=%s",
             event,
             table.id,
             error.engine,
             error.code,
-            error,
-            exc_info=run,
+            _error_hash(error),
         )
         if run:
             _metric(

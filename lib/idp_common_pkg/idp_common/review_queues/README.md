@@ -356,7 +356,9 @@ which answers alike (see
 [`decision_tables/README.md`](../decision_tables/README.md#the-kie-engine-evaluates-a-table-as-builtin-does)).
 An engine that cannot answer raises `decision_tables.models.EngineError`; `decide`
 then places an unreviewed document in the Default queue (`evaluation_error`), logs
-`cause=engine` with the code, and counts it in `RoutingEngineErrors`. Its
+`cause=engine` with the code and `error_hash`, a digest of the engine's message (the
+message itself can quote a value the table read, so it is not logged), and counts it
+in `RoutingEngineErrors`. Its
 outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as

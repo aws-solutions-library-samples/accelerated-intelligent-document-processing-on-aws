@@ -15,6 +15,7 @@ which is when ``build_reasons`` gives a reason.
 import itertools
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -3086,6 +3087,65 @@ class TestATableOnTheKieEngine:
             if "routing_evaluation" in r.getMessage()
         ]
         assert "cause=engine" in line and "code=INVOKE_FAILED" in line
+
+    def _failed_evaluation(self, text):
+        """The engine compiled the table and the decision failed, its message quoting
+        ``text``, as a FEEL error can quote the value it could not compare."""
+        answer = _kie_answer()
+        answer["decisions"][0].update(
+            status="FAILED", result=None, messages=[{"text": text}]
+        )
+        return answer
+
+    def test_an_engine_error_is_logged_by_code_and_hash_never_by_its_text(
+        self, store, s3, monkeypatch, caplog
+    ):
+        quoted = "123-45-6789"
+        lines = []
+        for key, text in (
+            ("a.pdf", f"cannot compare '{quoted}' with 10000"),
+            ("b.pdf", f"cannot compare '{quoted}' with 10000"),
+            ("c.pdf", "cannot compare '987-65-4321' with 10000"),
+        ):
+            self._engine(monkeypatch, self._failed_evaluation(text))
+            document = _document(key, _section(key, s3, "1", values={"Total": 1}))
+            caplog.clear()
+            with caplog.at_level(logging.DEBUG):
+                _decide(document, store, s3, _config(table=self._table()))
+            for record in caplog.records:
+                assert quoted not in record.getMessage()
+                assert record.exc_info is None and not record.exc_text
+            [line] = [
+                r.getMessage()
+                for r in caplog.records
+                if "routing_evaluation_failed" in r.getMessage()
+            ]
+            lines.append(line)
+
+        assert all("code=EVALUATION_FAILED" in line for line in lines)
+        hashes = [re.search(r"error_hash=([0-9a-f]{12})\b", line) for line in lines]
+        assert all(hashes), lines
+        first, again, other = (match.group(1) for match in hashes if match)
+        # One failure repeated shares its hash; a different message does not.
+        assert first == again != other
+
+    def test_a_test_of_the_table_does_not_log_the_engine_s_text(
+        self, store, s3, monkeypatch, caplog
+    ):
+        self._engine(monkeypatch, self._failed_evaluation("'123-45-6789' is no number"))
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 1}))
+
+        with caplog.at_level(logging.DEBUG):
+            routing_step.test_table(
+                document,
+                _config(table=self._table()),
+                mode="pipeline",
+                store=store,
+                s3=s3,
+            )
+
+        assert not [r for r in caplog.records if "123-45-6789" in r.getMessage()]
 
     def test_a_table_that_cannot_be_read_is_not_an_engine_failure(
         self, store, s3, metrics, caplog

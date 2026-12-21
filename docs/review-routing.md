@@ -1160,8 +1160,11 @@ A `rerun` line also names the step and the profile (`start_at=`, `profile=`). Wi
 overrides it names their keys (`overrides=`), not their values.
 
 A table that could not be evaluated is logged as `event=routing_evaluation_failed`
-with the table and the error. When its engine could not answer, the line also
-carries `cause=engine`, `engine` and `code` (see [Engines](#engines)).
+with the table and the error. When its engine could not answer, the line carries
+`cause=engine`, `engine` and `code` (see [Engines](#engines)), and `error_hash`, a
+digest of the engine's message, in place of the message: an engine's message can
+quote a value the table read. Two lines with the same `error_hash` report the same
+failure.
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
