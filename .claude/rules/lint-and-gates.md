@@ -48,6 +48,21 @@ exemptions are handled, and how CI parity is kept.
   If that queue is longer than the work, batch or parallelise the work, or move
   it somewhere else, such as the dev account or a local run of the same harness.
   Then report the change in your next update instead of asking first.
+- Apply that to work already in flight, not only to new work. At every status
+  check, scheduled wakeup or progress report, list everything that is waiting
+  and what it waits on. That includes a CI run, a deploy slot, another PR's
+  merge, a quota reset or a reply. For each wait, decide again whether it is
+  still the fastest safe path. You have three remedies:
+  - Batch it with other work that needs the same run.
+  - Run the same check locally or in the dev account.
+  - Judge that the run cannot change the answer. Every effect the change can have
+    must already be checked by gates that passed, as a version bump is by its
+    version gates. Then cancel the run, merge on the gates that passed, and say
+    why in a PR comment.
+
+  Also stop work that waits on a merge when it only needs the code. Start it on
+  the branch head instead.
+- Treat a wait you can only explain as "it was already queued" as a defect.
 - Treat a red gate as blocking even though branch protection isn't enforced.
 - When one session manages several PRs, spend GitHub CI once per batch, not once
   per PR, because waiting for a full runner pass on each PR in turn is the
