@@ -330,6 +330,10 @@ _TABLE_RETRY_SECONDS = 10.0
 _TABLE_RETRY_BACKOFF = 2.5
 _TABLE_RETRY_RESERVE_SECONDS = 60.0
 _TRANSIENT_TABLE_ERRORS = frozenset({"TransientError"})
+# The table was evaluated, and the document cannot follow its outcome: a refused
+# run_from, or a review queue (idp_common.review_queues.routing_step.
+# RoutingOutcomeRefused, by the name the function's error carries).
+_REFUSED_TABLE_ERRORS = frozenset({"RoutingOutcomeRefused"})
 
 
 _CONFIG_METADATA_FIELDS = {
@@ -1421,10 +1425,19 @@ def _result_view(point: str, entry: Any) -> List[Dict[str, Any]]:
     ]
 
 
-def _table_failure(table: Dict[str, Any], point: str, why: str) -> HookFatalError:
+def _table_failure(
+    table: Dict[str, Any], point: str, why: str, refused: bool = False
+) -> HookFatalError:
+    """The error that stops the document. ``refused``: the table was evaluated,
+    and the document cannot follow its outcome."""
+    what = (
+        "answered with an outcome the document cannot follow"
+        if refused
+        else "could not be evaluated"
+    )
     return HookFatalError(
-        f"Routing table {table['tableId']} at {point} could not be evaluated, and a "
-        f"routing table fails closed: {why}"
+        f"Routing table {table['tableId']} at {point} {what}, and a routing table "
+        f"fails closed: {why}"
     )
 
 
@@ -1473,7 +1486,7 @@ def _invoke_table(
         "hook_results": prior,
     }
     body = json.dumps(payload, default=str).encode("utf-8")
-    why = ""
+    why, refused = "", False
     for attempt in range(1, _TABLE_ATTEMPTS + 1):
         try:
             resp = _lambda.invoke(
@@ -1499,6 +1512,7 @@ def _invoke_table(
             error_type = parsed.get("errorType") if isinstance(parsed, dict) else None
             message = parsed.get("errorMessage") if isinstance(parsed, dict) else None
             why = f"{error_type or 'Unhandled'}: {message or ''}".strip()
+            refused = error_type in _REFUSED_TABLE_ERRORS
             transient = error_type in _TRANSIENT_TABLE_ERRORS
         logger.warning(
             "Routing table %s at %s, attempt %d of %d: %s",
@@ -1516,7 +1530,7 @@ def _invoke_table(
             why = f"{why} (tried {attempt} times; no time is left to try again)"
             break
         time.sleep(wait)
-    raise _table_failure(table, point, why)
+    raise _table_failure(table, point, why, refused=refused)
 
 
 def _noop(point: Any, document: Any, version: Optional[str] = None) -> Dict[str, Any]:

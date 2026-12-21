@@ -643,6 +643,33 @@ class TestFailsClosed:
         # Not tried again: the answer is not transient.
         assert client.names().count(ROUTING_ARN) == 1
 
+    def test_a_refused_outcome_is_not_reported_as_one_that_could_not_be_evaluated(
+        self, monkeypatch, mod
+    ):
+        """S2-F3: the table was evaluated; its run_from was refused."""
+        inner = (
+            "Routing table 'ocr-quality' at post_ocr runs the document again from "
+            "classification under the profile 'careful', and it cannot: Revision "
+            "r2 of 'careful' has a preprocessing hook"
+        )
+
+        def refused(event):
+            raise _FunctionError("RoutingOutcomeRefused", inner)
+
+        client, _ = _wire(
+            monkeypatch, mod, _row(tables=[_table()]), {ROUTING_ARN: refused}
+        )
+
+        with pytest.raises(mod.HookFatalError) as raised:
+            _dispatch(mod)
+
+        assert str(raised.value) == (
+            "Routing table ocr-quality at postOcr answered with an outcome the "
+            "document cannot follow, and a routing table fails closed: "
+            f"RoutingOutcomeRefused: {inner}"
+        )
+        assert client.names() == [ROUTING_ARN]
+
     def test_a_transient_answer_is_tried_again(self, monkeypatch, mod):
         payload = _row(tables=[_table()])
         answers = [_FunctionError("TransientError", "throttled"), None]

@@ -30,6 +30,7 @@ from idp_common.config.routing_validation import MAX_HOOK_RESULT_BYTES
 from idp_common.review_queues import routing_step
 from idp_common.review_queues.hook_results import HookResults
 from idp_common.review_queues.routing_step import (
+    RoutingOutcomeRefused,
     RoutingTableError,
     decide,
     decide_at_hook,
@@ -234,13 +235,27 @@ class TestFailsClosed:
             "classification under the profile 'careful', and it cannot: The profile "
             "careful does not exist."
         )
+        # Its own type: the dispatcher words it as a refusal (S2-F3).
+        assert type(raised.value) is RoutingOutcomeRefused
 
     def test_a_stored_review_queue_outcome_is_not_followed(self):
         """A save refuses it; a row written some other way stops the document."""
         table = _quality_table(actions=queue_actions("default"))
 
-        with pytest.raises(RoutingTableError, match="only the Review Routing step"):
+        with pytest.raises(RoutingOutcomeRefused, match="only the Review Routing step"):
             _at_hook(_config(table))
+
+    def test_a_table_that_cannot_be_evaluated_is_not_a_refusal(self, monkeypatch):
+        monkeypatch.setattr(
+            routing_step,
+            "evaluate_table",
+            lambda table, values: (_ for _ in ()).throw(ValueError("bad")),
+        )
+
+        with pytest.raises(RoutingTableError) as raised:
+            _at_hook(_config(_quality_table()))
+
+        assert type(raised.value) is RoutingTableError
 
     def test_a_check_that_fails_for_a_moment_is_raised_as_it_is(self):
         """The handler re-raises a transient cause, so the dispatcher tries again."""

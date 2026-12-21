@@ -514,7 +514,9 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
 It fails closed: an evaluation error, a stored `review_queue` outcome and a
 `rerun_check` refusal raise `RoutingTableError`, whose message names the table, the
 stage and the kind of error, and no value the table read (it reaches the execution
-history). A table whose engine could not answer (`EngineError`) is logged with
+history). The last two raise its subclass `RoutingOutcomeRefused`, by whose name
+the pipeline hooks dispatcher reports a table that was evaluated and whose outcome
+the document cannot follow, rather than one that could not be evaluated. A table whose engine could not answer (`EngineError`) is logged with
 `cause=engine` and counted in `RoutingEngineErrors`, as at the Review Routing step,
 and one whose engine could not be called (`kie` `INVOKE_FAILED`) raises
 `TransientError` instead, so the dispatcher or the state tries again. A `run_from`

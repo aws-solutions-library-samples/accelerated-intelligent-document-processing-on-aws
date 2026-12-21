@@ -116,6 +116,7 @@ __all__ = [
     "RERUN",
     "RerunCheck",
     "RoutingDecision",
+    "RoutingOutcomeRefused",
     "RoutingTableError",
     "TableDecision",
     "decide",
@@ -201,6 +202,16 @@ class RoutingTableError(Exception):
 
     The message names the table, the stage and the kind of error, and never a
     value the table read: it reaches the execution history.
+    """
+
+
+class RoutingOutcomeRefused(RoutingTableError):
+    """A table at a hook point was evaluated, and the document cannot follow its
+    outcome: a ``run_from`` the rerun check refuses, or a review queue, which
+    only the Review Routing step can send a document to.
+
+    A type of its own, so the pipeline hooks dispatcher, which reads the error by
+    its name, does not report it as a table that could not be evaluated.
     """
 
 
@@ -1377,7 +1388,7 @@ def decide_at_hook(
         outcome_kind = result.outputs.get(OUTPUT_OUTCOME)
         if outcome_kind == KIND_QUEUE:
             # A save refuses it; a stored one is not followed.
-            raise RoutingTableError(
+            raise RoutingOutcomeRefused(
                 f"Routing table '{table.id}' at {stage} sends the document to a "
                 f"review queue, which only the Review Routing step can do"
             )
@@ -1403,7 +1414,7 @@ def decide_at_hook(
                 ",".join(sorted(overrides)) or "-",
             )
             under = f"under the profile '{target}'" if target else "under its profile"
-            raise RoutingTableError(
+            raise RoutingOutcomeRefused(
                 f"Routing table '{table.id}' at {stage} runs the document again "
                 f"from {start_at or '-'} {under}"
                 f"{' with overrides' if overrides else ''}, and it cannot: "
