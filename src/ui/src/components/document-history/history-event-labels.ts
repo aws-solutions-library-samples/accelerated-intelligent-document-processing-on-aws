@@ -186,6 +186,12 @@ export const historyEventMessageByCode = defineMessages({
     description:
       "Event in a document's history: a routing rule ended the document's run and processed it again from a step, under another configuration profile.",
   },
+  rerun_by_routing_not_run: {
+    id: 'documentHistory.event.rerunByRoutingNotRun',
+    defaultMessage: 'Run again by a routing rule: not started',
+    description:
+      "Event in a document's history: a routing rule asked to process the document again under another configuration profile, and that run was not started (the document was aborted, the profile could no longer be used, or the run failed first).",
+  },
   reprocessed: {
     id: 'documentHistory.event.reprocessed',
     defaultMessage: 'Reprocessed',

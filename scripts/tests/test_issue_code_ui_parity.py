@@ -122,11 +122,13 @@ DOCUMENT_LEVEL_CODE_SITES = {
         "it in the Document's processing_issues through record_mode_issue, never a "
         "section's.",
     ),
-    ("src/lambda/workflow_tracker/index.py", "'routing_rerun_refused'"): (
+    ("src/lambda/workflow_tracker/index.py", "code"): (
         1,
-        "queue_routing_rerun, the error that the run a routing rule asked for was "
-        "refused when the tracker went to queue it; it appends the issue to the "
-        "failed document's processing_issues.",
+        "fail_routing_rerun, the error that the run a routing rule asked for will "
+        "not be queued: routing_rerun_refused (the tracker's check refused it) or "
+        "routing_rerun_unreadable (the request the run left cannot be read), as its "
+        "two callers name it; it appends the issue to the failed document's "
+        "processing_issues.",
     ),
 }
 

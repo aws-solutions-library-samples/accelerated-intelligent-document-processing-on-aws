@@ -83,10 +83,17 @@ def tracker(monkeypatch):
         spec.loader.exec_module(module)
 
         from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.run_plan.routing_rerun import rerun_token
 
         events = []
         ddb_client = MagicMock()
-        row = {"PK": f"doc#{KEY}", "SK": "none", "ObjectKey": KEY}
+        # The row as run 1's routing step left it: the request's routing record.
+        row = {
+            "PK": f"doc#{KEY}",
+            "SK": "none",
+            "ObjectKey": KEY,
+            "RoutingRerun": {"token": rerun_token(EXEC_ARN), "routed_by": {}},
+        }
 
         def _update_item(**kwargs):
             events.append("update_row")
@@ -197,6 +204,12 @@ class TestTheRunThatFollows:
         tracker["module"].handler(_event(_output()), None)
 
         assert _written_status(tracker) == "QUEUED"
+        # Written only while the row is not ABORTED and names no other run.
+        write = tracker["ddb"].update_item.call_args_list[0].kwargs
+        assert write["expression_attribute_values"][":UnlessObjectStatus"] == (
+            "ABORTED"
+        )
+        assert write["expression_attribute_values"][":SameExecution"] == EXEC_ARN
         payload = json.loads(
             tracker["module"].lambda_client.invoke.call_args.kwargs["Payload"]
         )
@@ -234,13 +247,27 @@ class TestARedeliveredEvent:
         tracker["ddb"].update_item.assert_not_called()
         assert result["statusCode"] == 200
 
-    def test_while_the_row_is_this_runs_it_is_written_and_sent_again(self, tracker):
+    def test_while_the_request_is_on_the_row_it_is_written_and_sent_again(
+        self, tracker
+    ):
         """The send names its execution after this one, so no second run starts."""
         tracker["row"]["WorkflowExecutionArn"] = EXEC_ARN
 
         tracker["module"].handler(_event(_output()), None)
 
         assert tracker["events"] == ["update_row", "run_finished", "send", "decrement"]
+
+    def test_once_the_request_was_handled_nothing_is_written(self, tracker):
+        """C2: the row names this run until the run that follows starts, so the
+        removed routing record is what says the request was handled."""
+        tracker["row"]["WorkflowExecutionArn"] = EXEC_ARN
+        tracker["row"].pop("RoutingRerun")
+
+        tracker["module"].handler(_event(_output()), None)
+
+        assert tracker["events"] == ["decrement"]
+        assert tracker["sender"].calls == []
+        tracker["ddb"].update_item.assert_not_called()
 
 
 @pytest.mark.unit
@@ -263,9 +290,16 @@ class TestWhenTheRunCannotBeQueued:
 
         tracker["module"].handler(_event(_output()), None)
 
-        last = tracker["ddb"].update_item.call_args_list[-1].kwargs
+        failing = [
+            call.kwargs
+            for call in tracker["ddb"].update_item.call_args_list
+            if call.kwargs["expression_attribute_values"].get(":ObjectStatus")
+            == "FAILED"
+        ]
+        (last,) = failing
         values = last["expression_attribute_values"]
-        assert values[":ObjectStatus"] == "FAILED"
+        # An abort that landed first is kept.
+        assert values[":UnlessObjectStatus"] == "ABORTED"
         assert any(
             "The profile 'careful' processes in Blueprint mode." in str(value)
             for value in values.values()

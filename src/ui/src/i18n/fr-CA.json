@@ -3907,6 +3907,10 @@
     "message": "Traité de nouveau par une règle d’acheminement",
     "sourceHash": "ac5037433590c964"
   },
+  "documentHistory.event.rerunByRoutingNotRun": {
+    "message": "Traité de nouveau par une règle d’acheminement : non démarré",
+    "sourceHash": "32f5153891df471e"
+  },
   "documentHistory.event.reuploaded": {
     "message": "Téléversé de nouveau",
     "sourceHash": "4b95fc6e1fde0eeb"
