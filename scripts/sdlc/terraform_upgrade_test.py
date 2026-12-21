@@ -201,7 +201,7 @@ WEB_UI_STATIC_FILES = frozenset(
 #: Custom resources whose physical id is the id of the run they start, so an
 #: upgrade that runs them again records a new one, and whose old physical
 #: resource is nothing that persists: a file copy or a settings write.
-#: ``CodeBuildRun`` and ``DockerBuildRun`` are not here: from 0.6.19 their handler
+#: ``CodeBuildRun`` and ``DockerBuildRun`` are not here: from 0.7.0 their handler
 #: (``src/lambda/start_codebuild``) keeps its id on an Update, and the random id
 #: crhelper generated for them before that is accounted for by
 #: :func:`defaulted_physical_id_keys`, so an upgrade to a release that still
@@ -327,7 +327,7 @@ LAMBDA_LOG_STREAM_NAME = re.compile(
 )
 
 #: The id crhelper generates when a handler reports none, or reports ``True``:
-#: ``<stack name>_<logical id>_<8 characters of A-Z0-9>``. Releases before 0.6.19
+#: ``<stack name>_<logical id>_<8 characters of A-Z0-9>``. Releases before 0.7.0
 #: reported it for ``Custom::CodeBuildRun`` and ``Custom::DockerBuild`` on every
 #: run. Matched against the record's own stack and logical id, so a chosen id
 #: that happens to contain underscores is not mistaken for one.
@@ -364,7 +364,7 @@ def defaulted_physical_id_keys(
     Delete did to the deployment's data is in the rest of the snapshot. Derived
     from the records rather than listed by name, so a handler that reports a
     stable id (every packaged custom resource since the vendored
-    ``cfnresponse`` defaults to one, and every crhelper handler since 0.6.19)
+    ``cfnresponse`` defaults to one, and every crhelper handler since 0.7.0)
     is held to it: its record changing is still reported."""
     keys = []
     for key, before in sorted(before_ids.items()):

@@ -1403,7 +1403,7 @@ def test_compare_bucket_accounts_for_a_defaulted_id_in_a_bridge_bucket_only():
 
 # -- a record whose old id was crhelper's random one -------------------------
 #
-# Before 0.6.19 the CodeBuild run resources reported crhelper's generated id,
+# Before 0.7.0 the CodeBuild run resources reported crhelper's generated id,
 # ``<stack>_<logical id>_<8 characters>``, which is new on every run. A record
 # holding one may change; a stable id may not.
 

@@ -1655,10 +1655,10 @@ function reports the id it was sent when it handles an update, and on a create o
 made from the stack name and the resource's logical id, so an update that runs the
 function again replaces nothing. Before 0.6.18 a function that chose no id reported
 its log stream name, which changes between runs; a deployment upgraded from such a
-release keeps that id from then on. Before 0.6.19 the deploy-time build resources
+release keeps that id from then on. Before 0.7.0 the deploy-time build resources
 (`CodeBuildRun`, `DockerBuildRun` and the image repository's `EcrRepositoryCleanup`)
 reported a new random id, `<stack>_<logical id>_<8 characters>`, on every run, so
-an upgrade to such a release replaces them; from 0.6.19 they keep whichever id they
+an upgrade to such a release replaces them; from 0.7.0 they keep whichever id they
 hold, including a random one recorded by an earlier release.
 
 Each role has a `time_sleep.<role>_iam_wait` that its dependants wait on while IAM

@@ -4,7 +4,7 @@
 """Config migration: ``use_bda`` is ``use_aws_blueprints`` (Blueprint mode).
 
 Blueprint mode hands a document to an AWS managed blueprint service, which since
-v0.6.19 is Amazon Bedrock Data Automation or Amazon Textract Insights
+v0.7.0 is Amazon Bedrock Data Automation or Amazon Textract Insights
 (``blueprint_service``). The switch that selected the mode was ``use_bda``, named
 after the one service there used to be; it is now ``use_aws_blueprints``. This
 hop moves the old key to the new one.
