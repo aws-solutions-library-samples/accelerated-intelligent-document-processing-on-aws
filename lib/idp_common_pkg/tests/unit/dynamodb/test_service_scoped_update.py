@@ -36,9 +36,7 @@ def _document():
 def _sent(document, **options):
     client = MagicMock()
     client.update_item.return_value = {"Attributes": {}}
-    DocumentDynamoDBService(dynamodb_client=client).update_document(
-        document, **options
-    )
+    DocumentDynamoDBService(dynamodb_client=client).update_document(document, **options)
     return client.update_item.call_args.kwargs
 
 
