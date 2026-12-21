@@ -645,13 +645,11 @@ How a table at a hook point runs:
   which the web UI shows and `idp-cli status` prints, and the execution history
   names the table too. A hook's `onError` setting doesn't apply to a table, and a
   hook that stops the hooks after it (`skip-remaining`) doesn't stop a table.
-- When the table's engine can't be called for a moment (throttled or timed out),
-  the table is tried again before the document stops: first after 10 seconds,
-  then 2.5 times longer each time, up to 8 times. At `post_extraction` the step
-  tries again on that schedule. At the other points the dispatcher waits between
-  the tries itself, so the point's Lambda hooks don't run again, and it stops
-  trying when its 15-minute limit is near. That gives a table there about 10
-  minutes.
+- When the table's engine can't answer for a moment (throttled, timed out, or its
+  execution environment failed), the table is tried again before the document
+  stops. [Engines](#engines) gives the tries. At the points other than
+  `post_extraction`, the dispatcher makes them itself, so the point's Lambda hooks
+  don't run again.
 - A table that is off (`enabled: false`) is kept and not evaluated. A hook point
   with no table on runs nothing new.
 - Each table a document runs is one call to the Review Routing step's Lambda. The
@@ -1109,21 +1107,33 @@ extracted `12000.1`. `builtin` compares the nearest binary number, which is a
 little off, so that test does not hold there. A test such as `> 10000` gives the
 same answer on both unless the value is exactly the test's number.
 
-With `kie`, the routing step calls the engine's Lambda once per document. When the
-engine cannot answer for a moment, the step is retried first: the call to the
-engine's Lambda failed, or the Lambda's execution environment did (the **Retried**
-column below). The Review Routing step then raises `TransientError`, and the state
-machine runs it again with the backoff of the `RoutingStep` state's retry policy.
-A table at a hook point stops the document instead of falling back, after the tries
-[Tables at hook points](#tables-at-hook-points) describes.
+With `kie`, the Review Routing step's Lambda calls the engine's Lambda once per
+table it evaluates. When the engine can't answer for a moment, the table is tried
+again first: the call to the engine's Lambda failed, or the Lambda's execution
+environment did (the **Retried** column below). The tries wait 10 seconds, then 2.5
+times longer each time, up to 8 times:
 
-When the engine still cannot answer on the step's last attempt, or when it answered
-with a refusal or an error of its own, the document goes to the Default queue with
-the reason `evaluation_error`, as it does for a table that cannot be evaluated. On
-the run after a completed review, the document continues instead, so it isn't held
-for a second review because the table could not be read. The log line carries
-`cause=engine` and a `code`, and the `RoutingEngineErrors` metric counts it on every
-attempt (see [Logs and metrics](#logs-and-metrics)):
+- At the Review Routing step, the step raises `TransientError`, and the state
+  machine runs it again with the `RoutingStep` state's retry policy.
+- At `post_extraction`, the `PostExtractionRoutingStep` state is run again the same
+  way.
+- At the other hook points, the pipeline hooks dispatcher calls the table again
+  itself, so the point's Lambda hooks don't run twice. It stops trying when its
+  15-minute limit is near, which gives a table there about 10 minutes.
+
+When the engine still can't answer after the last try, or answered with a refusal
+or an error of its own, the table can't be evaluated:
+
+- At the Review Routing step, the document goes to the Default queue with the
+  reason `evaluation_error`, as for a table that can't be evaluated. On the run
+  after a completed review, the document continues instead, so it isn't held for a
+  second review because the table couldn't be read.
+- At a hook point, the document ends as `FAILED`, because a table there fails
+  closed (see [Tables at hook points](#tables-at-hook-points)).
+
+A try that fails is logged with `cause=engine` and a `code`, and the
+`RoutingEngineErrors` metric counts it, so one document whose engine was throttled
+can count several times (see [Logs and metrics](#logs-and-metrics)):
 
 | `code` | Meaning | Retried |
 |---|---|---|
@@ -1134,8 +1144,8 @@ attempt (see [Logs and metrics](#logs-and-metrics)):
 | `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
 
 A call that fails for a reason that doesn't pass, such as a missing permission, is
-retried too, so its documents reach the Default queue only after the retries run
-out.
+retried too, so its documents reach the Default queue, or stop, only after the
+retries run out.
 
 The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
 alerts topic.
@@ -1455,8 +1465,9 @@ document again, the answer names no table. A table that
 can't be evaluated logs `event=routing_table_evaluation_failed` with the kind of
 error. When its engine couldn't answer, the line says `cause=engine` with the
 engine and the reason, and `RoutingEngineErrors` counts it, as at the Review
-Routing step. An engine that couldn't be called is tried again before the document
-stops, and each try that fails is logged and counted. A table whose `run_from` the document can't follow logs
+Routing step. An engine that couldn't answer for a moment is tried again before the
+document stops (see [Engines](#engines)), and a try that fails is logged and
+counted. A table whose `run_from` the document can't follow logs
 `event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, with the reason
 in a `routing_table_failed` processing issue, and the execution history names the
 table and the reason. The pipeline hooks dispatcher
@@ -1477,6 +1488,6 @@ rule's id and the kind of error.
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read). Each table counts the references its own conditions read |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
-| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer one call, counted on every attempt. At the Review Routing step the step was retried, or the document went to the Default queue or continued. At a hook point the table was tried again, or the document stopped. One document whose engine was throttled can count several times. `Code` says why (see [Engines](#engines)) |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer one try. The table was tried again, or, after the last try, the document went to the Default queue (or continued after a review) at the Review Routing step and stopped at a hook point. One document whose engine was throttled can count several times. `Code` says why (see [Engines](#engines)) |
 
 The metrics are in the stack's own namespace; see [Monitoring](./monitoring.md#review-routing).
