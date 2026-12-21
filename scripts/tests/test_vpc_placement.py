@@ -180,3 +180,20 @@ def test_the_engine_version_is_republished_when_the_vpc_changes() -> None:
         "leaves the live alias on a version outside it"
     )
     assert "VpcId" not in json.dumps(outside)
+
+
+@pytest.mark.parametrize(
+    "setting", ["DmnEngineBuildHash", "EnableXRayTracing", "LambdaArchitecture"]
+)
+def test_the_engine_version_is_republished_when_its_other_settings_change(setting):
+    """A published version also keeps its code, tracing mode and architecture, so the
+    description names each in both branches: without it, changing the setting leaves
+    the ``live`` alias on a version published with the old one."""
+    version = gate_premises.load_template(ENGINE_TEMPLATE)["Resources"][
+        "DmnEngineFunctionVersion"
+    ]
+    _, in_vpc, outside = version["Properties"]["Description"]["Fn::If"]
+    for branch in (in_vpc, outside):
+        assert f"${{{setting}}}" in json.dumps(branch), (
+            f"the version's description does not name {setting}"
+        )

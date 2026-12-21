@@ -459,8 +459,9 @@ Resources:
         LogGroup: !Ref DmnEngineFunctionLogGroup
 
   # A new version, with a new SnapStart snapshot, whenever the jar, the tracing
-  # setting or the VPC changes: the description carries them, so changing one
-  # replaces the version (a version keeps the configuration it was published with).
+  # setting, the architecture or the VPC changes: the description carries them, so
+  # changing one replaces the version (a version keeps the configuration it was
+  # published with).
   # The VPC is named by its id and security group; a change of subnets alone keeps
   # the published version's subnets until the next replacement, because the subnet
   # list is too long to carry within the description's 256 characters.
@@ -470,8 +471,8 @@ Resources:
       FunctionName: !Ref DmnEngineFunction
       Description: !If
         - DeployInVPC
-        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, vpc ${VpcId} ${LambdaSecurityGroupId}"
-        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}"
+        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}, vpc ${VpcId} ${LambdaSecurityGroupId}"
+        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}"
 
   DmnEngineFunctionAlias:
     Type: AWS::Lambda::Alias

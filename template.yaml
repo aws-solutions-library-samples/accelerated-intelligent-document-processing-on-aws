@@ -1210,9 +1210,10 @@ Parameters:
     AllowedValues: ['true', 'false']
     Description: >-
       Set to 'true' to create the workflows stack (nested/workflows): case-level
-      workflows that run documents, DMN decisions and people as one case, and the
-      DMN decision engine they use. 'false' (default) creates none of it and leaves
-      the rest of the stack unchanged. See docs/workflows-design.md.
+      workflows that run documents, DMN decisions and people as one case. Their
+      decision steps call the DMN decision engine, which the stack creates whether
+      or not this is on. 'false' (default) creates no workflows stack and leaves the
+      rest of the stack unchanged. See docs/workflows-design.md.
 
   FeaturePlatformSimulatorEndpoint:
     Type: String
