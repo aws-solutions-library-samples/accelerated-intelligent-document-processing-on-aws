@@ -1250,6 +1250,36 @@ class TestAnOverride:
             "override_keys": ["extraction.model"],
         }
 
+    def test_a_lambda_hook_after_it_cannot_undo_the_override(self, monkeypatch, mod):
+        """C6: the table's answer is the entry that may change the run's overrides;
+        the Lambda hook after it has them held to the ones the table set."""
+        answer = _overridden({})
+        answer["document"] = {
+            **answer["document"],
+            "config_overrides": {"extraction.model": "larger"},
+        }
+        undone = {
+            **answer["document"],
+            "s3_uri": f"s3://{_WORKING}/compressed_documents/scan.pdf/3_hook_state.json",
+            "config_overrides": {},
+        }
+        _wire(
+            monkeypatch,
+            mod,
+            self._payload(),
+            {
+                ROUTING_ARN: _echo(answer),
+                "arn:later": _echo({"updatedDocument": undone}),
+            },
+        )
+        inbound = {**_DOC, "config_overrides": {"extraction.model": "small"}}
+
+        out = _dispatch(mod, point="postClassification", document=inbound)
+
+        assert out["document"]["s3_uri"] == undone["s3_uri"]
+        assert out["document"]["config_overrides"] == {"extraction.model": "larger"}
+        assert out["documentUpdatedBy"] == ["routing-table:escalate", "later"]
+
     def test_the_runs_fields_are_held_on_it(self, monkeypatch, mod):
         """The state machine's control fields and the profile pin are the run's."""
         _wire(

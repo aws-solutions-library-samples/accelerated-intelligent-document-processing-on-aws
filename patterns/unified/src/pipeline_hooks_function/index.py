@@ -122,11 +122,15 @@ whatever the hooks around it declare, and a policy check counts it as a gate.
 A table that answers `rerun` ends the point there: later entries do not run,
 and the result carries `routing` (the decision, the document and the `rerun`
 request), which the state machine's Check<Point>Routing Choice reads to end
-the run as the Review Routing step's `rerun` does. A table whose `override`
-outcome changed the settings of the steps still to run answers `continue` with
-the document that carries them: it becomes the document the later entries and
-the next step see, as a hook's `updatedDocument` does, and the result records
-the keys it changed. A point with no enabled table invokes nothing new.
+the run as the Review Routing step's `rerun` does. A table that answers
+`continue` returns the document with the call's usage on it, which becomes the
+document the later entries and the next step see, as a hook's `updatedDocument`
+does (`_table_document`). After an `override` outcome it also carries the
+settings of the steps still to run (`config_overrides`), the result records the
+keys it changed, and a document the dispatcher refuses then stops the document.
+A table's answer is the only entry whose document may change the run's
+overrides: a Lambda hook's has them held (`_hold_run_overrides`). A point with
+no enabled table invokes nothing new.
 """
 
 from __future__ import annotations
