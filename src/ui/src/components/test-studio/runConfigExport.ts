@@ -20,8 +20,11 @@ export interface RunConfig {
   config: unknown;
 }
 
-/** Why the export has nothing to open: the fetch failed, or the run has no configuration. */
-export type RunConfigProblem = 'fetchFailed' | 'noConfig';
+/**
+ * Why the export did not happen: opening it found nothing (the fetch failed, or the
+ * run has no configuration), or writing the file from the open dialog failed.
+ */
+export type RunConfigProblem = 'fetchFailed' | 'noConfig' | 'exportFailed';
 
 /** What opening the export found: the run's configuration, or why there is none. */
 export type RunConfigLoad =

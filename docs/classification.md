@@ -984,7 +984,8 @@ the document.
 A reply that is not JSON gets one re-prompt asking for the JSON only. A reply that is
 JSON but not an object holding a `segments` list, or whose every segment is unusable
 (a required key missing, unreadable or reversed page numbers, a `type` that is not
-text, or no page of the document covered), gets the same re-prompt,
+text, or no page of the document covered), or that holds a number too long to read
+(over 4,300 digits) or nesting too deep, gets the same re-prompt,
 with a line naming the keys each segment must carry. A window makes at most one such
 re-prompt, so if the second reply is unusable in either way the window fails with an
 error saying so. A reply with no segments at all, and a reply cut off at

@@ -34,6 +34,7 @@ import io
 import json
 import logging
 import pickle
+import sys
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -2414,6 +2415,28 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert "cut off at max_tokens" in failure
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
 
+    def test_a_cut_off_reply_holding_a_number_too_long_to_read_is_not_re_prompted(
+        self,
+    ):
+        """The decoder refuses the number before it reaches the cut, so the reply
+        raises ValueError rather than JSONDecodeError; it is still cut off."""
+        truncated = (
+            '{"segments": [{"ordinal_start_page": '
+            + "1" * (sys.get_int_max_str_digits() + 1)
+            + ', "ordinal_end'
+        )
+        result, calls = self._classify(
+            [
+                _reply_text(truncated, 300, stop_reason="max_tokens"),
+                _reply_text(self.TWO_SEGMENTS, 700),
+            ]
+        )
+
+        assert len(calls) == 1
+        assert result.status == Status.FAILED
+        assert any("cut off at max_tokens" in e for e in result.errors)
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
+
 
 def _segments_text(*segments: Any) -> str:
     return json.dumps({"segments": list(segments)})
@@ -2685,6 +2708,23 @@ _WRONG_SHAPE = {
     "an overflowing page number": (
         '{"segments": [{"ordinal_start_page": 1e400, "ordinal_end_page": 4,'
         ' "type": "invoice"}]}'
+    ),
+    # Valid JSON the decoder refuses with ValueError (more digits than
+    # sys.get_int_max_str_digits()) or RecursionError (nesting); both used to
+    # fail the window unmetered, with no re-prompt.
+    "an integer too long to read": (
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": '
+        + "1" * (sys.get_int_max_str_digits() + 1)
+        + ', "type": "invoice"}]}'
+    ),
+    "an integer too long to read, fenced": (
+        "```json\n"
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": '
+        + "1" * (sys.get_int_max_str_digits() + 1)
+        + ', "type": "invoice"}]}\n```'
+    ),
+    "nesting deeper than the recursion limit": (
+        '{"segments": ' + "[" * 100_000 + "]" * 100_000 + "}"
     ),
 }
 
