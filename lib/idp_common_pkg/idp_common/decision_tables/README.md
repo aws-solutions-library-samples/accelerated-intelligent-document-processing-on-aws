@@ -276,7 +276,12 @@ When the engine cannot answer, `evaluate` raises `EngineError`, with `engine` an
 `code`: `NOT_CONFIGURED` (no function is named), `INVOKE_FAILED` (the call failed),
 `EVALUATION_FAILED` (the decision did not evaluate), or the engine's refusal,
 `EngineRefusal`, with the engine's code (`MODEL_REFUSED`, `COMPILE_FAILED`,
-`BAD_REQUEST`, `ENGINE_ERROR`). `KieEngine.evaluate_model`, which workflow decision
+`BAD_REQUEST`, `ENGINE_ERROR`). `retry_later` says whether the same call can succeed
+in a moment: true for `INVOKE_FAILED`, and for an `ENGINE_ERROR` whose Lambda
+`errorType` starts `Runtime.` (the engine's execution environment failed); false for
+the rest, including the engine's own unhandled exception and a timeout. It is the
+attribute `idp_common.utils.transient_errors` reads, so `is_transient_error` agrees
+with it. `KieEngine.evaluate_model`, which workflow decision
 steps call, raises as before: `EngineRefusal` for a refusal, and the call's own error
 otherwise.
 

@@ -895,18 +895,30 @@ little off, so that test does not hold there. A test such as `> 10000` gives the
 same answer on both unless the value is exactly the test's number.
 
 With `kie`, the routing step calls the engine's Lambda once per document. When the
-engine cannot answer, the document goes to the Default queue with the reason
-`evaluation_error`, as it does for a table that cannot be evaluated. The log line
-carries `cause=engine` and a `code`, and the `RoutingEngineErrors` metric counts it
-(see [Logs and metrics](#logs-and-metrics)):
+engine cannot answer for a moment, the step is retried first: the call to the
+engine's Lambda failed, or the Lambda's execution environment did (the **Retried**
+column below). The Review Routing step then raises `TransientError`, and the state
+machine runs it again with the backoff of the `RoutingStep` state's retry policy.
 
-| `code` | Meaning |
-|---|---|
-| `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) |
-| `INVOKE_FAILED` | The call to the engine's Lambda failed, for example throttled or timed out |
-| `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory |
-| `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table |
-| `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it |
+When the engine still cannot answer on the step's last attempt, or when it answered
+with a refusal or an error of its own, the document goes to the Default queue with
+the reason `evaluation_error`, as it does for a table that cannot be evaluated. On
+the run after a completed review, the document continues instead, so it isn't held
+for a second review because the table could not be read. The log line carries
+`cause=engine` and a `code`, and the `RoutingEngineErrors` metric counts it on every
+attempt (see [Logs and metrics](#logs-and-metrics)):
+
+| `code` | Meaning | Retried |
+|---|---|---|
+| `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) | No |
+| `INVOKE_FAILED` | The call to the engine's Lambda failed, for example throttled or timed out | Yes |
+| `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory | Only when its execution environment failed (an `errorType` starting `Runtime.`, such as a process that exited) |
+| `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table | No |
+| `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
+
+A call that fails for a reason that doesn't pass, such as a missing permission, is
+retried too, so its documents reach the Default queue only after the retries run
+out.
 
 The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
 alerts topic.
@@ -1164,7 +1176,8 @@ with the table and the error. When its engine could not answer, the line carries
 `cause=engine`, `engine` and `code` (see [Engines](#engines)), and `error_hash`, a
 digest of the engine's message, in place of the message: an engine's message can
 quote a value the table read. Two lines with the same `error_hash` report the same
-failure.
+failure. `retry=true` says the step raised for the state machine to retry it, and
+`retry=false` that the document went to the Default queue or continued.
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
@@ -1178,6 +1191,6 @@ rule's id and the kind of error.
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
-| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer, so the document went to the Default queue. `Code` says why (see [Engines](#engines)) |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer, counted on every attempt: the step was retried, or the document went to the Default queue or continued. `Code` says why (see [Engines](#engines)) |
 
 The metrics are in the stack's own namespace; see [Monitoring](./monitoring.md#review-routing).

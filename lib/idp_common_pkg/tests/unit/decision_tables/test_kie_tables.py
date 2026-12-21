@@ -8,6 +8,8 @@ What the real engine answers for these models is tested against its recorded res
 pinned: the model's shape, the readings each value is sent as, and the errors.
 """
 
+import io
+import json
 from decimal import Decimal
 
 import pytest
@@ -300,8 +302,92 @@ class TestWhenTheEngineCannotAnswer:
             KieEngine(invoke=_Engine(answer)).evaluate(TABLE, {"total": 1})
         assert raised.value.code == CODE_EVALUATION_FAILED
 
+    def test_a_failed_call_can_be_tried_again(self):
+        """The call did not reach the engine: the same call can succeed in a moment,
+        and the shared transient classifier reads the same verdict."""
+        from idp_common.utils.transient_errors import is_transient_error
+
+        with pytest.raises(EngineError) as raised:
+            KieEngine(invoke=_Engine(ConnectionError("no route"))).evaluate(
+                TABLE, {"total": 1}
+            )
+        assert raised.value.retry_later is True
+        assert is_transient_error(raised.value)
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            {"ok": False, "error": {"code": "COMPILE_FAILED", "message": "no"}},
+            {"ok": False, "error": {"code": "MODEL_REFUSED", "message": "no"}},
+            _answer(None, status="FAILED"),
+        ],
+        ids=["compile-failed", "model-refused", "evaluation-failed"],
+    )
+    def test_a_refusal_or_a_failed_decision_cannot(self, answer):
+        from idp_common.utils.transient_errors import is_transient_error
+
+        with pytest.raises(EngineError) as raised:
+            KieEngine(invoke=_Engine(answer)).evaluate(TABLE, {"total": 1})
+        assert raised.value.retry_later is False
+        assert not is_transient_error(raised.value)
+
+    def test_no_engine_function_cannot_either(self, monkeypatch):
+        monkeypatch.delenv("IDP_DMN_ENGINE_FUNCTION", raising=False)
+        with pytest.raises(EngineError) as raised:
+            KieEngine().evaluate(TABLE, {"total": 1})
+        assert raised.value.retry_later is False
+
     def test_a_table_the_translation_refuses_is_not_an_engine_error(self):
         table = TABLE.model_copy(update={"rules": [_rule("r", "x > 1")]})
         with pytest.raises(DecisionTableError) as raised:
             KieEngine(invoke=_Engine(_answer("x"))).evaluate(table, {})
         assert not isinstance(raised.value, EngineError)
+
+
+class _LambdaClient:
+    """A Lambda client whose invoke answers with a function error."""
+
+    def __init__(self, payload: bytes):
+        self.payload = payload
+
+    def invoke(self, **kwargs):
+        return {"FunctionError": "Unhandled", "Payload": io.BytesIO(self.payload)}
+
+
+class TestALambdaFunctionError:
+    """``ENGINE_ERROR``: the engine's Lambda failed. It can be tried again only when
+    the execution environment failed (``errorType`` ``Runtime.*``): the engine's own
+    unhandled exception fails the same way again, and a timeout is not retried."""
+
+    def _raised(self, monkeypatch, payload: bytes) -> EngineRefusal:
+        import boto3
+
+        monkeypatch.setattr(boto3, "client", lambda *a, **k: _LambdaClient(payload))
+        with pytest.raises(EngineRefusal) as raised:
+            KieEngine(function_name="engine").evaluate(TABLE, {"total": 1})
+        assert raised.value.code == "ENGINE_ERROR"
+        return raised.value
+
+    @pytest.mark.parametrize("error_type", ["Runtime.ExitError", "Runtime.Unknown"])
+    def test_a_failed_environment_can_be_tried_again(self, monkeypatch, error_type):
+        payload = json.dumps(
+            {"errorType": error_type, "errorMessage": "Runtime exited"}
+        ).encode()
+        assert self._raised(monkeypatch, payload).retry_later is True
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            json.dumps(
+                {"errorType": "java.lang.NullPointerException", "errorMessage": "x"}
+            ).encode(),
+            json.dumps(
+                {"errorType": "Sandbox.Timedout", "errorMessage": "Task timed out"}
+            ).encode(),
+            b"not json",
+            json.dumps(["Runtime.ExitError"]).encode(),
+        ],
+        ids=["unhandled-exception", "timeout", "not-json", "not-an-object"],
+    )
+    def test_anything_else_cannot(self, monkeypatch, payload):
+        assert self._raised(monkeypatch, payload).retry_later is False

@@ -358,8 +358,12 @@ An engine that cannot answer raises `decision_tables.models.EngineError`; `decid
 then places an unreviewed document in the Default queue (`evaluation_error`), logs
 `cause=engine` with the code and `error_hash`, a digest of the engine's message (the
 message itself can quote a value the table read, so it is not logged), and counts it
-in `RoutingEngineErrors`. Its
-outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
+in `RoutingEngineErrors`. While the state has retries left (`retry_engine_errors`,
+which the routing handler reads from the state's `$$.State.RetryCount` and its
+`TransientError` retrier's limit), an `EngineError` with `retry_later` (a failed call,
+or an engine environment that failed) raises `TransientError` instead, with a message
+naming the engine and the code only, so the state retries before the fallback. The
+table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as
 their defaults. A table with a `run_from` action has the outputs `start_at` and

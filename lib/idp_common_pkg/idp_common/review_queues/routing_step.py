@@ -25,7 +25,11 @@ the review item and never logged.
 unreviewed document then goes to the Default queue, which is the safe side. That
 includes a table whose engine could not answer (``kie``, when its Lambda is not
 configured, cannot be called or refuses the table), which is logged and counted
-apart (``RoutingEngineErrors``). A storage failure does raise, so the state retries.
+apart (``RoutingEngineErrors``). An engine that could not answer for a moment (the
+call failed, or the engine's environment did: ``EngineError.retry_later``) raises
+``TransientError`` instead while the state has retries left
+(``retry_engine_errors``), so the state retries before the document falls back. A
+storage failure does raise, so the state retries.
 """
 
 from __future__ import annotations
@@ -288,7 +292,12 @@ def _error_hash(error: BaseException) -> str:
 
 
 def _log_evaluation_failure(
-    table: RoutingTable, error: Exception, event: str, *, run: bool
+    table: RoutingTable,
+    error: Exception,
+    event: str,
+    *,
+    run: bool,
+    retrying: bool = False,
 ) -> None:
     """Log why ``table`` was not evaluated, and say when its engine could not answer.
 
@@ -297,20 +306,23 @@ def _log_evaluation_failure(
     reason (``code``). Its message is not logged, nor its traceback: an engine's text
     can quote a value the table read (a FEEL error naming the value, a Lambda error
     payload). The line carries ``error_hash`` instead, a digest of the message, so
-    repeats of one failure can be told apart from different ones. A run (``run``)
-    logs at ERROR and counts an engine failure in the ``RoutingEngineErrors`` metric,
-    by engine and reason; a test of a table logs at WARNING and counts nothing.
+    repeats of one failure can be told apart from different ones. ``retry`` says
+    whether the step raises for the state to retry (``retrying``) or falls back. A
+    run (``run``) logs at ERROR and counts an engine failure in the
+    ``RoutingEngineErrors`` metric, by engine and reason, on every attempt; a test of
+    a table logs at WARNING and counts nothing.
     """
     level = logging.ERROR if run else logging.WARNING
     if isinstance(error, EngineError):
         logger.log(
             level,
-            "event=%s cause=engine table=%s engine=%s code=%s error_hash=%s",
+            "event=%s cause=engine table=%s engine=%s code=%s error_hash=%s retry=%s",
             event,
             table.id,
             error.engine,
             error.code,
             _error_hash(error),
+            "true" if retrying else "false",
         )
         if run:
             _metric(
@@ -760,13 +772,16 @@ def decide(
     output_bucket: Optional[str] = None,
     now: Optional[datetime] = None,
     rerun_check: Optional[RerunCheck] = None,
+    retry_engine_errors: bool = False,
 ) -> RoutingDecision:
     """Decide what the run does after policy rule validation.
 
     ``run_plan`` is the ``runPlan`` block of the execution input, or ``None``
     for a run that has none. ``rerun_check`` says whether the document can run
     again from a step under a profile (``RerunCheck``); without one a ``run_from``
-    outcome is not checked here.
+    outcome is not checked here. ``retry_engine_errors`` says whether the state
+    retries a ``TransientError`` this attempt raises (the handler reads it from the
+    state's retry count); see the last paragraph.
 
     In this order:
 
@@ -802,7 +817,11 @@ def decide(
 
     A table or a document that cannot be evaluated places an unreviewed document
     in the Default queue, and lets a document whose review was just completed
-    continue.
+    continue. An engine that could not answer for a moment (``retry_later``: the
+    call failed, or the engine's environment did) is the exception while
+    ``retry_engine_errors`` is true: ``decide`` raises ``TransientError``, so the
+    state retries, and writes nothing. On the last attempt, or for a refusal or a
+    table that did not evaluate, it falls back as above.
     """
     if is_test_studio_document(document):
         return _done(CONTINUE, REASON_TEST_STUDIO)
@@ -869,7 +888,12 @@ def decide(
         target = str(result.outputs.get(OUTPUT_PROFILE) or "")
         overrides = overrides_of(result.outputs.get(OUTPUT_OVERRIDES))
     except Exception as error:  # noqa: BLE001 — a table or a document it cannot read
-        _log_evaluation_failure(table, error, "routing_evaluation_failed", run=True)
+        retrying = retry_engine_errors and _retry_later(error)
+        _log_evaluation_failure(
+            table, error, "routing_evaluation_failed", run=True, retrying=retrying
+        )
+        if retrying and isinstance(error, EngineError):
+            raise _transient_engine_error(table, error) from None
         if finalizing and item is not None:
             # The review was just completed: do not hold the document for a
             # second one because the table could not be read.
@@ -1056,6 +1080,26 @@ def decide(
 #: ``RunKind.ROUTING_RERUN`` (``idp_common.run_plan.models``, not imported: the
 #: run plan block carries the value).
 _ROUTING_RERUN = "routing_rerun"
+
+
+def _retry_later(error: Exception) -> bool:
+    """Whether ``error`` is an engine that could not answer for a moment."""
+    return isinstance(error, EngineError) and error.retry_later
+
+
+def _transient_engine_error(table: RoutingTable, error: EngineError) -> Exception:
+    """What ``decide`` raises for the state to retry an engine that could not answer.
+
+    Its message names the engine and the code only. Step Functions records the
+    message in the execution's history, and the engine's own text can quote a value
+    the table read, so the ``EngineError`` is not its cause either.
+    """
+    from idp_common.utils.transient_errors import TransientError
+
+    return TransientError(
+        RuntimeError(f"the {error.engine} engine could not answer ({error.code})"),
+        where=f"routing table '{table.id}'",
+    )
 
 
 def _rerun_refusal(

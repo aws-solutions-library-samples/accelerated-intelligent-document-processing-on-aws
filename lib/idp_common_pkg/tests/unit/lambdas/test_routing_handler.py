@@ -59,14 +59,14 @@ FINALIZE_PLAN = {
 }
 
 
-def _event(doc, execution_input="absent"):
-    event = {"execution_arn": EXEC, "document": doc.to_dict()}
+def _event(doc, execution_input="absent", more=None):
+    event = {"execution_arn": EXEC, "document": doc.to_dict(), **(more or {})}
     if execution_input != "absent":
         event["execution_input"] = execution_input
     return event
 
 
-def _run(env, doc, execution_input="absent", *, cfg=None, **swaps):
+def _run(env, doc, execution_input="absent", *, cfg=None, event=None, **swaps):
     """Run the handler; returns (response, the configuration reads)."""
     reads = []
 
@@ -81,7 +81,9 @@ def _run(env, doc, execution_input="absent", *, cfg=None, **swaps):
     )
     attributes.update(swaps)
     with swapped(routing_index, **attributes):
-        response = routing_index.handler(_event(doc, execution_input), LAMBDA_CONTEXT)
+        response = routing_index.handler(
+            _event(doc, execution_input, event), LAMBDA_CONTEXT
+        )
     return response, reads
 
 
@@ -317,6 +319,34 @@ class TestMetering:
         assert "gb_seconds" in metering["Routing/lambda/duration"]
         # What the document carried is kept.
         assert metering["Extraction/bedrock/m"] == {"inputTokens": 7}
+
+
+class TestTheEngineRetry:
+    """``decide`` retries an engine that could not answer only while the state will:
+    the state passes its retry count and its ``TransientError`` retrier's limit."""
+
+    @pytest.mark.parametrize(
+        "more, retries_left",
+        [
+            ({"retry_count": 0, "transient_retry_limit": 8}, True),
+            ({"retry_count": 7, "transient_retry_limit": 8}, True),
+            ({"retry_count": 8, "transient_retry_limit": 8}, False),
+            ({"retry_count": 9, "transient_retry_limit": 8}, False),
+            ({"transient_retry_limit": 8}, False),
+            ({"retry_count": 0}, False),
+            ({}, False),
+            ({"retry_count": False, "transient_retry_limit": True}, False),
+            ({"retry_count": "0", "transient_retry_limit": 8}, False),
+        ],
+    )
+    def test_decide_is_told_whether_the_state_retries(
+        self, review_env, more, retries_left
+    ):
+        decide, calls = _spy()
+
+        _run(review_env, document(section(review_env, "1")), decide=decide, event=more)
+
+        assert calls[0][2]["retry_engine_errors"] is retries_left
 
 
 class TestFailures:

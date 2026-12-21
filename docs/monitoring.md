@@ -494,8 +494,10 @@ The other values are listed in
 it can hold extracted values. A routing table that cannot be evaluated is logged as
 `event=routing_evaluation_failed` with the error, and the document goes to the
 Default queue rather than past review. When the table's engine could not answer,
-the line carries `cause=engine` and a `code`, and the `RoutingEngineErrors` metric
-counts it (see [Engines](review-routing.md#engines)).
+the line carries `cause=engine`, a `code`, `error_hash` in place of the engine's
+message and `retry`, which says whether the step is retried first, and the
+`RoutingEngineErrors` metric counts it on every attempt (see
+[Engines](review-routing.md#engines)).
 
 The step that applies a completed review (`ApplyReviewChangesFunction`) logs to
 `/<StackName>-PATTERNSTACK-<id>/lambda/ApplyReviewChangesFunction`. Both names come
