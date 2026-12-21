@@ -691,6 +691,51 @@ def _neutralisers() -> List[Tuple[str, str, Set[Resolver]]]:
     return found
 
 
+SOURCE_RELEASES = "scripts/upgrade_source_releases.json"
+
+
+def _old_copies_denied_by_name(
+    template: str, holder: str, targets: Set[Resolver]
+) -> List[str]:
+    """Previous-release names of ``targets`` that one of ``holder``'s name Denies
+    matches. The probe needs the old copy invocable, and a name Deny broad enough to
+    reach it (a glob, or a rename back to the old name) would refuse the probe while
+    every check on the current copy still passed. The old names are the ones each
+    supported release's template gave the function, from the release snapshot."""
+    if not targets:
+        return []
+    assert template == PARENT, (
+        f"{template}: a feature stack's resolver target has no release snapshot here; "
+        "teach this check where its previous-release names are recorded"
+    )
+    releases = json.loads((REPO / SOURCE_RELEASES).read_text())["releases"]
+    old: Set[str] = set()
+    for record in releases.values():
+        functions = record.get("backingFunctions") or {}
+        for _, logical_id in targets:
+            name = (functions.get(logical_id) or {}).get("functionName")
+            if name:
+                name = name.replace("${AWS::StackName}", STACK)
+                old.add(name.replace("${StackName}", STACK))
+    assert old, f"non-vacuity: {SOURCE_RELEASES} names no old copy of {targets}"
+    statements = _holder_statements(template).get(holder) or []
+    hits = []
+    for stmt in statements:
+        if stmt.get("Effect") != "Deny" or stmt.get("Condition"):
+            continue
+        if not any(_invokes(a) for a in role_grants._as_list(stmt["Action"])):
+            continue
+        for resource in role_grants._as_list(stmt.get("Resource") or []):
+            glob = _function_glob(_name_pattern(template, resource))
+            if glob is None:
+                continue
+            regex = "".join(
+                ".*" if c == "*" else "." if c == "?" else re.escape(c) for c in glob
+            )
+            hits += [f"{name} (by {glob})" for name in old if re.fullmatch(regex, name)]
+    return sorted(hits)
+
+
 def test_a_neutraliser_can_probe_the_old_copy_of_each_resolver_target():
     """The upgrade neutraliser invokes every previous-release function it shims, and
     its role carries the resolver Deny. A target that is also a resolver must be left
@@ -724,6 +769,9 @@ def test_a_neutraliser_can_probe_the_old_copy_of_each_resolver_target():
             mine["current copies not denied by name"] = sorted(
                 f"{t}:{lid}" for t, lid in targets - grant["name_denied"]
             )
+        denied_old = _old_copies_denied_by_name(template, holder, targets)
+        if denied_old:
+            mine["previous-release copies a name Deny covers"] = denied_old
         if grant["effective"]:
             mine["live resolvers it can invoke"] = sorted(
                 f"{t}:{lid}" for t, lid in grant["effective"]
