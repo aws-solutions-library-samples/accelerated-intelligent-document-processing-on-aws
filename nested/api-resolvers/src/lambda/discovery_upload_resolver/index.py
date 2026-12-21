@@ -809,27 +809,25 @@ def _multi_doc_source_buckets():
     )
 
 
-def _target_profile_is_hook_only(version):
-    """Whether the profile discovery would save into is hook-only.
+def _target_profile_hook_only_state(version):
+    """The hook-only state of the profile discovery would save into.
 
     The same rule, and the same ``GetItem``-only read, as the active profile's
     check (``hook_only.profile_hook_only_state``): a profile with nothing stored
     of its own follows ``default``, and a missing ``default`` counts as hook-only.
-    A read error reads as not hook-only, with a WARNING, as the active profile's
-    reading does: the pipeline reads the same profile and fails there.
+    A failed read answers with the last state read for that profile, or
+    ``POLICY_UNCONFIRMED`` when none was, which refuses with "retry". With no
+    configuration table there is no profile to read, as for the active profile's
+    check, so the answer is ``HOOK_ONLY_OFF``.
     """
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.config.hook_only import HOOK_ONLY_OFF, profile_hook_only_state
 
     try:
-        return (
-            profile_hook_only_state(ConfigurationManager(), version) != HOOK_ONLY_OFF
-        )
-    except Exception as e:  # noqa: BLE001 - any failure reads as not hook-only
-        logger.warning(
-            "event=hook_only_target_profile_unreadable reason=%s", type(e).__name__
-        )
-        return False
+        manager = ConfigurationManager()
+    except ValueError:  # no configuration table name: no profile to read
+        return HOOK_ONLY_OFF
+    return profile_hook_only_state(manager, version)
 
 
 def _refuse_multi_doc_if_hook_only(version):
@@ -843,19 +841,29 @@ def _refuse_multi_doc_if_hook_only(version):
     Raised as a plain ``ValueError``: the dispatcher maps a resolver error to a
     status by its class NAME, and only ``ValueError`` and ``KeyError`` are a 400;
     ``HookOnlyFeatureRefused`` by name would be a generic 500 with the message
-    lost.
+    lost. ``HookOnlyPolicyUnconfirmed`` (the state could not be read, and none is
+    known) is the exception: it is raised as it is, and the dispatcher maps that
+    name to 503, so the caller can tell "retry" from "turned off".
     """
     from idp_common.config.hook_only import (
+        HOOK_ONLY_OFF,
+        POLICY_UNCONFIRMED,
         REQUIRE_LAMBDA_HOOK_SETTING,
         HookOnlyFeatureRefused,
+        HookOnlyPolicyUnconfirmed,
         refuse_if_active_profile_is_hook_only,
     )
 
     try:
         refuse_if_active_profile_is_hook_only("multi_document_discovery")
+    except HookOnlyPolicyUnconfirmed:
+        raise
     except HookOnlyFeatureRefused as e:
         raise ValueError(str(e)) from None
-    if _target_profile_is_hook_only(version):
+    state = _target_profile_hook_only_state(version)
+    if state == POLICY_UNCONFIRMED:
+        raise HookOnlyPolicyUnconfirmed("multi_document_discovery")
+    if state != HOOK_ONLY_OFF:
         logger.info(
             "event=hook_only_feature_refused feature=multi_document_discovery "
             "target=profile"

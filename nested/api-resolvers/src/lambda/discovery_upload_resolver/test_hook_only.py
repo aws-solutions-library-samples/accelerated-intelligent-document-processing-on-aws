@@ -142,13 +142,55 @@ def test_with_neither_profile_hook_only_the_pipeline_starts(world):
     world["clear"].assert_called_once()
 
 
-def test_an_unreadable_target_profile_does_not_refuse(world, monkeypatch):
-    def unreadable(self, version, revision=None):
-        raise RuntimeError("no table")
+def _unreadable(self, version, revision=None):
+    raise RuntimeError("throttled")
 
-    monkeypatch.setattr(ConfigurationManager, "get_merged_configuration", unreadable)
-    world["start"]("mine")
-    world["sfn"].start_execution.assert_called_once()
+
+def test_an_unreadable_target_profile_with_no_known_state_is_a_retryable_refusal(
+    world, monkeypatch
+):
+    """#2765: the target cannot be read and nothing is known of it, so the start
+    is refused under the name the dispatcher maps to 503, saying to retry."""
+    world["target"]["mine"] = {"model_routing": {"require_lambda_hook": False}}
+    monkeypatch.setattr(ConfigurationManager, "get_merged_configuration", _unreadable)
+    with pytest.raises(hook_only.HookOnlyPolicyUnconfirmed) as refused:
+        world["start"]("mine")
+    assert type(refused.value).__name__ == "HookOnlyPolicyUnconfirmed"
+    assert "could not confirm the model-routing policy" in str(refused.value)
+    _nothing_happened(world)
+
+
+@pytest.mark.parametrize("hooked", [False, True])
+def test_an_unreadable_target_profile_uses_its_last_known_state(
+    world, monkeypatch, hooked
+):
+    world["target"]["mine"] = {"model_routing": {"require_lambda_hook": hooked}}
+    module = world["module"]
+    assert module._target_profile_hook_only_state("mine") == (
+        hook_only.HOOK_ONLY_ON if hooked else hook_only.HOOK_ONLY_OFF
+    )
+    monkeypatch.setattr(ConfigurationManager, "get_merged_configuration", _unreadable)
+    if hooked:
+        with pytest.raises(ValueError) as refused:
+            world["start"]("mine")
+        assert type(refused.value) is ValueError
+        assert "'mine'" in str(refused.value)
+        _nothing_happened(world)
+    else:
+        assert world["start"]("mine")["status"] == "QUEUED"
+
+
+def test_an_unconfirmed_active_profile_is_a_retryable_refusal(world, monkeypatch):
+    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "config-table")
+
+    def throttled(self):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr(ConfigurationManager, "active_version_from_pointer", throttled)
+    hook_only.reset_cache()
+    with pytest.raises(hook_only.HookOnlyPolicyUnconfirmed):
+        world["start"]("mine")
+    _nothing_happened(world)
 
 
 @pytest.mark.parametrize("stored", [None, {}, {"config_format_version": "0.10"}])

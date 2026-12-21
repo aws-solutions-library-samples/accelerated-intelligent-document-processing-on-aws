@@ -634,6 +634,10 @@ CLIENT_ERROR_TYPES: Dict[str, int] = {
     "Conflict": 409,
     "ModelRefused": 400,
     "UnknownOperation": 404,
+    # idp_common.config.hook_only: whether the configuration profile is hook-only
+    # could not be read and is not known, so the feature did not run; a retry can
+    # succeed. Not the hook-only refusal itself, which resolvers raise as a 400.
+    "HookOnlyPolicyUnconfirmed": 503,
 }
 
 

@@ -874,7 +874,8 @@ entries:
       refuses before building the model, so none of the agents above sends a prompt to
       Bedrock then (config/hook_only.py,
       refuse_direct_agent_if_active_profile_is_hook_only; a failed read of the
-      active profile counts as not hook-only);
+      active profile answers with the last state read for it, and refuses with
+      HookOnlyPolicyUnconfirmed when none is known);
       scripts/tests/test_strands_agents_hook_only.py fails on a Strands agent whose
       model is not built here or on the hook.
     reads: [nothing]
