@@ -197,7 +197,10 @@ A routing rule has:
 Routing rules are tried in the order they are listed, and the first match decides.
 Put the specific routing rules first: one placed after a routing rule that matches
 every document it would match can never decide, and the Routing Rules tab lists
-such routing rules under **Routing rules that can never match**.
+such routing rules under **Routing rules that can never match**. A routing rule that
+runs the document again doesn't count here: the run it asks for, and the run after a
+review, skip it (see [Running a document again](#running-a-document-again)), so the
+routing rules after it still match there.
 
 A "No review" routing rule is how you exempt documents from a later one. For
 example, a first routing rule "document class is `Receipt` → No review" keeps
@@ -826,7 +829,9 @@ step's, and those at [hook points](#tables-at-hook-points). A save from it loses
 table.
 
 Open **Configuration**, choose the profile, and open the **Routing Rules** tab,
-after **Policy Schema**. It shows one box per table, in the order the tables run.
+after **Policy Schema**. It shows one box per table, in the order the tables run. A
+table that is off keeps its place, and the tables stay where they are while you type
+an order.
 A table's header holds its label, **Runs after**, its **Order** at a hook point
 that reads one, and an on and off switch. **Add routing table** adds one. The
 hook lists of OCR, Classification, Extraction and Policy rule validation in
@@ -923,7 +928,10 @@ the copy is saved.
 | *Review Routing is off for this profile, so no document is held for review and these routing rules are not evaluated.*, with **Open Processing Settings** | The profile's [Review Routing switch](#the-review-routing-switch) is off | Everyone |
 | *The Default review queue is off, so routing rules are not evaluated and documents use the document-page review flow.*, with a link to **Review Management** | The Default queue is disabled (see [When the Default queue is off](./human-review.md#when-the-default-queue-is-off)) | Admins |
 | *Tests a policy rule result; policy rule validation is off*, on a routing rule | A condition or the reason of that routing rule reads a policy rule result, and policy rule validation is off for the profile or the profile has no policies | Everyone |
-| **Routing rules that can never match** | A routing rule comes after one that matches every document it would match | Everyone |
+| **Routing rules that can never match** | A routing rule comes after one that matches every document it would match, other than one that runs the document again | Everyone |
+| **Routing rules that cannot run at this step** | A routing rule reads an input that has no value at its table's step, or has an outcome a table there cannot take, as after a table is moved to another step | Everyone |
+| *No table runs at the Review Routing step, so that step uses the built-in routing rules.* | Every table of the profile runs at another step | Everyone |
+| *This profile uses Blueprint mode, which does not reach …* | A table, on or off, is set to run after OCR, classification or extraction in a Blueprint mode profile, which the server refuses | Everyone |
 | **Queues that do not exist** | A routing rule or the default outcome names a queue that is not a review queue | Admins |
 
 **When a profile is saved.** A save is accepted, with a warning, when it leaves a
@@ -958,7 +966,8 @@ The routing rules copied unchanged from 'source-profile' do not pass the save ch
 
 **Test on a document** on the Routing Rules tab runs the Review Routing step's
 table, as it is shown on the tab including unsaved changes, on a document that has
-already been processed. A table at a hook point has no test.
+already been processed. A table that is off is tested as if it were on, so you can
+try a table before you switch it on. A table at a hook point has no test.
 Enter the document's key and choose **Test**. The result shows:
 
 - the decision (**Held for review** or **No review: processing continues**);
