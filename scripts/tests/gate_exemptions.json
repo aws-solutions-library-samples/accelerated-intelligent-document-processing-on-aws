@@ -3759,6 +3759,17 @@
         2740
       ],
       "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
+    },
+    "scripts/tests/test_harness_user_invites.py::INVITE_EMAIL_ALLOWLIST": {
+      "kind": "exemption",
+      "memberKind": "a tracked, non-test Python file under scripts/ or the SDK that calls the stack's createUser operation, or writes a users-table user row without source, with the number of such sites it holds",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "turnsOff": "test_harness_user_invites.py's refusal of a createUser operation call or an unmarked users-table user row, for the pinned number of sites in each listed file. It never turns off the refusal of a direct admin_create_user or admin-create-user without SUPPRESS, which no list can excuse.",
+      "reason": "Each member is a path that needs the product's own createUser, and so an emailed Cognito invitation, for a reason stated beside it in the constant: the RBAC matrix cell that tests createUser itself (and makes the real create only on the nightly primary run), the tenancy command that exercises the API's tenant validation, the Terraform migration and upgrade seeds whose verify phase checks a row the previous release's own code wrote, and the UX persona setup that needs the product's row. Why JUDGEMENT: whether a path needs the product's create rather than a suppressed AdminCreateUser is a reading of what the step tests, which no predicate can compute. Each member's count is pinned, so a new site in a listed file fails until it is recorded, and a listed file with fewer sites fails until its count comes down.",
+      "ratchet": "count-pinned",
+      "ratchetEvidence": "scripts/tests/test_harness_user_invites.py"
     }
   }
 }
