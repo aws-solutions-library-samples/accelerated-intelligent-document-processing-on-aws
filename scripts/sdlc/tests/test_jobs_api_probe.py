@@ -682,3 +682,70 @@ def test_the_probe_invokes_through_the_single_attempt_client():
     probe.lam_invoke = _Invoker()
     assert probe.invoke({}) == []
     assert calls == ["idp-jobsprobe-t"]
+
+
+class _InvokeOnly:
+    """The single-attempt client: anything but invoke is a control-plane call on it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def invoke(self, **kwargs):
+        self.calls.append(kwargs["FunctionName"])
+        return {"Payload": io.BytesIO(b'{"responses": []}')}
+
+
+class _TwoLambdaSession:
+    """Separate fakes for the retrying and the single-attempt Lambda clients."""
+
+    def __init__(self, control=None):
+        self.control = control or _FakeLambda(propagation_failures=0)
+        self.invoker = _InvokeOnly()
+        self.clients = {"iam": _FakeIam(), "ec2": _FakeEc2()}
+
+    def client(self, name, **kwargs):
+        if name != "lambda":
+            return self.clients[name]
+        single = _retries(kwargs) == {"total_max_attempts": 1}
+        return self.invoker if single else self.control
+
+
+def test_every_control_plane_call_goes_through_the_retrying_client(monkeypatch):
+    """The incident's shape: a control-plane call on the single-attempt client fails
+    on the first throttle. The single-attempt fake has only invoke, so create, wait,
+    detach or delete routed to it raises here."""
+    monkeypatch.setattr(jap.time, "sleep", lambda s: None)
+    session = _TwoLambdaSession()
+    probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
+    probe.create()
+    probe.invoke({})
+    assert probe.delete() == []
+    assert [c[0] for c in session.control.calls] == [
+        "create_function",
+        "update_function_configuration",
+        "delete_function",
+    ]
+    assert session.invoker.calls == [probe.name]
+
+
+def test_a_create_that_landed_before_its_retry_is_still_torn_down(monkeypatch):
+    """With retries, CreateFunction can succeed, lose its response, and meet its own
+    function on the retry (ResourceConflictException). The function exists, so the
+    probe goes on and its teardown deletes it."""
+    from botocore.exceptions import ClientError
+
+    class _ConflictOnce(_FakeLambda):
+        def create_function(self, **kwargs):
+            self.calls.append(("create_function", kwargs))
+            raise ClientError(
+                {"Error": {"Code": "ResourceConflictException", "Message": "exists"}},
+                "CreateFunction",
+            )
+
+    monkeypatch.setattr(jap.time, "sleep", lambda s: None)
+    session = _TwoLambdaSession(control=_ConflictOnce(propagation_failures=0))
+    probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
+    probe.create()
+    assert probe.function_created
+    assert probe.delete() == []
+    assert [c[0] for c in session.control.calls][-1] == "delete_function"

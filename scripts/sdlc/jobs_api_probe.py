@@ -90,9 +90,10 @@ _HANDLER_FILE = Path(__file__).resolve().parent / "jobs_api_probe_handler.py"
 
 #: Seconds to keep retrying CreateFunction while a new role propagates in IAM.
 ROLE_PROPAGATION_TIMEOUT_SECONDS = 120
-#: IAM and Lambda control-plane calls: adaptive client-side rate limiting and ten
-#: attempts, so an account-wide throttle (TooManyRequestsException, Throttling)
-#: delays the probe rather than failing it.
+#: Every client but the invoke's: adaptive client-side rate limiting and ten
+#: retries (eleven attempts), so an account-wide throttle
+#: (TooManyRequestsException, Throttling) delays the probe rather than failing
+#: it. A waiter does not retry a throttled poll itself, so its client must.
 THROTTLE_RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 
 
@@ -433,7 +434,7 @@ class Probe:
             "lambda",
             config=Config(read_timeout=180, retries={"total_max_attempts": 1}),
         )
-        self.ec2 = session.client("ec2")
+        self.ec2 = session.client("ec2", config=THROTTLE_RETRY_CONFIG)
         self.stack_name = stack_name
         self.wiring = wiring
         # idp-* is the prefix the CI role may create roles and functions under.
@@ -479,8 +480,12 @@ class Probe:
                 )
                 break
             except ClientError as e:
-                # A new role is not usable by Lambda until IAM has propagated it.
                 code_name = e.response.get("Error", {}).get("Code")
+                # A retried CreateFunction whose first attempt landed meets the
+                # function it made: it exists, so record it for the teardown.
+                if code_name == "ResourceConflictException":
+                    break
+                # A new role is not usable by Lambda until IAM has propagated it.
                 if code_name != "InvalidParameterValueException" or (
                     time.monotonic() > deadline
                 ):
@@ -573,15 +578,19 @@ def run(stack_name, session=None, probe_factory=Probe):
     """Exercise the deployed Jobs API from its VPC; return a validator result."""
     session = session or boto3.session.Session()
     region = session.region_name
-    identity = session.client("sts").get_caller_identity()
+    identity = session.client("sts", config=THROTTLE_RETRY_CONFIG).get_caller_identity()
     account_id = identity["Account"]
     partition = identity["Arn"].split(":")[1]
-    wiring = stack_wiring(session.client("cloudformation"), stack_name)
+    wiring = stack_wiring(
+        session.client("cloudformation", config=THROTTLE_RETRY_CONFIG), stack_name
+    )
     base_url, headers = target(
-        session.client("ec2"), wiring["endpoint"], wiring["vpce_id"]
+        session.client("ec2", config=THROTTLE_RETRY_CONFIG),
+        wiring["endpoint"],
+        wiring["vpce_id"],
     )
     token = mint_token(
-        session.client("cognito-idp"),
+        session.client("cognito-idp", config=THROTTLE_RETRY_CONFIG),
         wiring["user_pool_id"],
         wiring["client_id"],
         region,

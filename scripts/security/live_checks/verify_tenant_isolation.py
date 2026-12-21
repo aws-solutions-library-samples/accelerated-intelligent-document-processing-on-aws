@@ -49,7 +49,9 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 PROFILE_A, PROFILE_B = "tivA-default", "tivB-default"
-#: The uploader roles' IAM calls: adaptive client-side rate limiting and ten attempts.
+#: The harness's control-plane clients (IAM, STS, CloudFormation, KMS): adaptive
+#: client-side rate limiting and ten retries. A waiter does not retry a throttled
+#: poll itself, so its client must.
 IAM_RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 TENANT_A, TENANT_B = "tiv-a", "tiv-b"
 PREFIX_A, PREFIX_B = "tenancy-verify/a/", "tenancy-verify/b/"
@@ -164,8 +166,8 @@ def _access_points(
     # the primary suite and the other probes; adaptive retries ride out a throttle
     # in the role setup and in the cleanup rather than turning it into a failed row.
     iam = boto3.client("iam", config=IAM_RETRY_CONFIG)
-    sts = boto3.client("sts", region_name=region)
-    cfn = boto3.client("cloudformation", region_name=region)
+    sts = boto3.client("sts", region_name=region, config=IAM_RETRY_CONFIG)
+    cfn = boto3.client("cloudformation", region_name=region, config=IAM_RETRY_CONFIG)
     caller = sts.get_caller_identity()["Arn"]
     suffix = uuid.uuid4().hex[:8]
     roles = {}
@@ -227,9 +229,9 @@ def _access_points(
     key_id = resources.get("CustomerManagedEncryptionKey")
     # The resource's physical id is the key id; an IAM policy needs the ARN.
     key_arn = (
-        boto3.client("kms", region_name=region).describe_key(KeyId=key_id)[
-            "KeyMetadata"
-        ]["Arn"]
+        boto3.client("kms", region_name=region, config=IAM_RETRY_CONFIG).describe_key(
+            KeyId=key_id
+        )["KeyMetadata"]["Arn"]
         if key_id
         else None
     )

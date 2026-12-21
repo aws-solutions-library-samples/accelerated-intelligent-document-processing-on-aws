@@ -84,7 +84,8 @@ class _StopAfterClients(Exception):
 
 def test_the_uploader_roles_iam_client_rides_out_a_throttle(monkeypatch):
     """IAM's mutating-call rate is account-wide and CI shares the account with the
-    primary suite and the other probes. With boto3's default (legacy, 3 retries) a
+    primary suite and the other probes. With botocore's default retries (3
+    attempts) a
     throttled DeleteRolePolicy in the cleanup turned a run whose every check passed
     into a failed one, so the uploader roles' client must use adaptive retries."""
     module = _harness()
@@ -101,6 +102,9 @@ def test_the_uploader_roles_iam_client_rides_out_a_throttle(monkeypatch):
     monkeypatch.setattr(module.boto3, "client", client)
     with pytest.raises(_StopAfterClients):
         module._access_points(None, "idp-s", "us-east-1", [], [])
-    retries = built["iam"]["config"].retries
-    assert retries["mode"] == "adaptive", retries
-    assert retries["max_attempts"] >= 10, retries
+    # CloudFormation too: its waiters do not retry a throttled poll themselves, and a
+    # throttled one in the cleanup fails the run the same way.
+    for name in ("iam", "sts", "cloudformation"):
+        retries = built[name]["config"].retries
+        assert retries["mode"] == "adaptive", (name, retries)
+        assert retries["max_attempts"] >= 10, (name, retries)
