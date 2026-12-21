@@ -269,6 +269,15 @@ to the original, which the shim's handler name encodes after `idp_upgrade_shim.h
 (`_d` stands for `.`, `_s` for `/`, `_m` for `-` and `__` for `_`, so
 `idp_upgrade_shim.h_index_dhandler` is `index.handler`).
 
+The upgrade to v0.7.0 changes the encryption of the feature platform's
+installed-features table (`InstalledFeaturesTable`) to an AWS KMS key, and DynamoDB
+limits how many times a table's encryption can change in a day. A successful upgrade
+uses one change, but each attempt that rolls back uses two: one for the update and one
+for the rollback. After two rolled-back attempts, DynamoDB can refuse a further attempt
+for up to six hours, and the update then rolls back again with a message that encryption
+mode changes are limited. If that happens, wait until the time the message names, then
+retry the upgrade.
+
 ## CodeBuild log groups of earlier releases
 
 Until v0.6.15 the web UI build, the pattern image build and the multi-document
