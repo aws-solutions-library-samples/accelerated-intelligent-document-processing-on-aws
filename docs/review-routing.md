@@ -1599,7 +1599,9 @@ event=routing_decision stage=post_classification table=long-documents decision=c
 ```
 
 The point's `$.HookResults` entry lists the same keys (`override_keys`) and says
-the document was updated. An override that doesn't apply logs
+the document was updated. At `post_extraction`, `$.RoutingResult` lists them on the
+table that set them, in `tables`, and the keys of all the tables at the top of the
+answer. An override that doesn't apply logs
 `event=routing_table_override_refused`, with its keys, and the document ends as
 `FAILED`.
 

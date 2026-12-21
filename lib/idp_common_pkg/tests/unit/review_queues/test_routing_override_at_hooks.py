@@ -209,6 +209,34 @@ class TestTheMergeOrder:
             "second",
         ]
 
+    def test_each_table_is_credited_with_the_keys_it_changed(self):
+        """S1-F1 for overrides: one post_extraction call evaluates several tables,
+        so the answer credits each key to its table rather than to the call."""
+        first = _table(
+            "first",
+            stage="post_extraction",
+            actions=_override({"summarization.model": HAIKU, "summarization.top_k": 5}),
+        )
+        plain = _table("plain", stage="post_extraction", actions=[])
+        second = _table(
+            "second",
+            stage="post_extraction",
+            actions=_override({"summarization.model": SONNET}),
+        )
+
+        decision = _at_hook(_config(first, plain, second), stage="post_extraction")
+
+        assert decision.table_id == ""
+        assert sorted(decision.overrides) == [
+            "summarization.model",
+            "summarization.top_k",
+        ]
+        assert [(entry.table_id, entry.override_keys) for entry in decision.tables] == [
+            ("first", ["summarization.model", "summarization.top_k"]),
+            ("plain", None),
+            ("second", ["summarization.model"]),
+        ]
+
     def test_a_run_from_after_an_override_carries_its_own_overrides_only(self):
         override = _table(
             "first",

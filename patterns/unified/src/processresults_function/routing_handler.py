@@ -33,9 +33,11 @@ tables, with the run's ``$.HookResults``. It answers
 or ``rerun`` with ``rerun`` as above. ``document`` carries this call's usage
 (``Routing``) in both, and the run goes on, or ends, with it. ``tables`` lists each table
 evaluated with its own decision, reason and rule, which is how the
-``post_extraction`` answer names every table rather than the last. A ``continue``
-whose ``override`` outcomes changed the settings of later steps also carries
-``override_keys``, their keys without values, and its ``document``
+``post_extraction`` answer names every table rather than the last. A table whose
+``override`` outcome changed the settings of later steps names their keys there
+(``override_keys``), so each key is credited to the table that changed it. A
+``continue`` with such outcomes also carries ``override_keys``, the keys of all of
+them without values, and its ``document``
 carries the settings (``config_overrides``); the document history gets an
 ``overridden_by_routing`` entry for each outcome. A table that
 cannot be evaluated raises, which stops the document, after putting the reason on
@@ -294,7 +296,7 @@ def _handle_at_hook(event, context):
         "rule_id": decision.rule_id,
         "table_id": decision.table_id,
         "stage": decision.stage,
-        "tables": [entry.model_dump() for entry in decision.tables],
+        "tables": [entry.model_dump(exclude_none=True) for entry in decision.tables],
     }
     if decision.decision == RERUN:
         # The run ends here: the document goes to the workflow tracker with this

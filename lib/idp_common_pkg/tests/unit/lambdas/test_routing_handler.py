@@ -995,6 +995,20 @@ class TestAtAHookPoint:
         assert entry.event == "overridden_by_routing"
         assert entry.details["override_keys"] == ["extraction.model"]
 
+    def test_the_answer_credits_the_keys_to_the_table_that_changed_them(
+        self, review_env
+    ):
+        """$.RoutingResult: each table in ``tables`` names its own keys, and a table
+        with no override outcome names none."""
+        cfg = self._override_config({"extraction.model": _OVERRIDE_MODEL})
+
+        response, _ = self._call(review_env, _hook_event(document()), cfg=cfg)
+
+        [entry] = response["tables"]
+        assert entry["table_id"] == response["table_id"]
+        assert entry["override_keys"] == ["extraction.model"]
+        assert _OVERRIDE_MODEL not in json.dumps(response["tables"])
+
     def test_an_override_without_a_history_store_still_continues(self, review_env):
         cfg = self._override_config({"summarization.enabled": False})
 

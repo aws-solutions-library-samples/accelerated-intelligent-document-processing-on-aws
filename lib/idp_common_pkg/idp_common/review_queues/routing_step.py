@@ -244,6 +244,10 @@ class TableDecision(BaseModel):
     reason: str
     #: The rule that matched; empty when none did.
     rule_id: str = ""
+    #: For an ``override`` outcome: the keys of the settings this table changed,
+    #: without values (they stay on the document and in the routing record).
+    #: ``None`` for any other outcome, so a dump without ``None`` leaves it out.
+    override_keys: Optional[List[str]] = None
 
 
 class RoutingDecision(BaseModel):
@@ -265,7 +269,8 @@ class RoutingDecision(BaseModel):
     #: For ``rerun``: the step the document runs again from, the profile (``""``
     #: keeps the document's) and the settings changed for that run. For
     #: ``continue`` at a hook stage: the settings ``override`` outcomes changed
-    #: for the steps still to run, merged in table order.
+    #: for the steps still to run, merged in table order (``tables`` credits each
+    #: table with its own keys).
     start_at: str = ""
     profile: str = ""
     overrides: Dict[str, Any] = Field(default_factory=dict)
@@ -1260,10 +1265,19 @@ def _table_decided(
     rule_id: str,
     **rerun: Any,
 ) -> TableDecision:
-    """What one table decided, logged and counted as its own decision."""
+    """What one table decided, logged and counted as its own decision.
+
+    A ``continue`` with ``overrides`` is an ``override`` outcome: the table is
+    credited with the keys it changed (``TableDecision.override_keys``).
+    """
     _log_hook_decision(stage, table_id, decision, reason, rule_id, **rerun)
+    changed = rerun.get("overrides") if decision == CONTINUE else None
     return TableDecision(
-        table_id=table_id, decision=decision, reason=reason, rule_id=rule_id
+        table_id=table_id,
+        decision=decision,
+        reason=reason,
+        rule_id=rule_id,
+        override_keys=sorted(changed) if changed else None,
     )
 
 
@@ -1456,7 +1470,8 @@ def decide_at_hook(
        ``rule`` when any table's rule matched.
     5. An ``override`` outcome's settings are checked as a save checks them,
        from the first step still to run after ``stage``, and merged over the
-       ones before it, key by key. When no table answers ``run_from``, they are
+       ones before it, key by key; its entry in ``tables`` names the keys it
+       changed (``override_keys``). When no table answers ``run_from``, they are
        merged over the document's ``config_overrides`` (the run plan's, and those
        of tables at earlier points), checked against the configuration as a
        whole, and set on the document; the answer is ``continue``, with them and

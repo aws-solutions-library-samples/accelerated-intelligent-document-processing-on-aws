@@ -390,7 +390,7 @@ class TestTheTablesAfterTheSectionMap:
             _config(matches, misses), stage="post_extraction", table_id=None
         )
 
-        assert [t.model_dump() for t in decision.tables] == [
+        assert [t.model_dump(exclude_none=True) for t in decision.tables] == [
             {
                 "table_id": "t-any",
                 "decision": "continue",
