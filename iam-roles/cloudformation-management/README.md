@@ -245,6 +245,14 @@ action — so the call is denied.
   boundary in the request), but CloudFormation does not guarantee it will set the
   boundary on a role before it edits that role's policies, so a single update can
   still fail on the role it has not reached yet.
+- **The same denial on a role that is already deleted.** A deleted role carries no
+  boundary either, so the same statement refuses `iam:DeleteRolePolicy` (and
+  `iam:DetachRolePolicy`) on it with `AccessDenied` instead of `NoSuchEntity`.
+  CloudFormation can make such a call when it retries during IAM throttling, after
+  the role itself has gone, and a stack delete then ends `DELETE_FAILED` on a role
+  that no longer exists. Nothing is left behind except the stack record: run the
+  stack delete again and it completes, because CloudFormation reads the role, finds
+  it gone and moves on.
 
 #### B. The IDP stack name does not match `ManagedStackNamePrefix`
 

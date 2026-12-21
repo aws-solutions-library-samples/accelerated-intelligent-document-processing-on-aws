@@ -735,6 +735,15 @@ after it, so you get both. Before this, `--force-delete-all` printed "Stack dele
 failed!" and exited 0, so a CI teardown job could not tell a stack that failed to delete
 from one that deleted cleanly.
 
+A stack deleted through the solution's CloudFormation service role can end
+`DELETE_FAILED` with `AccessDenied` on `iam:DeleteRolePolicy` for a role that has
+already been deleted. It happens while IAM is throttling the account: CloudFormation
+retries a call after the role is gone, and the service role allows that action only on
+roles that carry its permissions boundary, which a deleted role no longer does. Run the
+same `idp-cli delete` again; CloudFormation finds the role gone and the deletion
+completes. See
+[the service role's notes](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/README.md#a-existing-roles-carry-no-permissions-boundary).
+
 **Resources Always Cleaned Up (with `--wait` or `--force-delete-all`):**
 - IAM custom policies (containing stack name)
 - IAM permissions boundary policies

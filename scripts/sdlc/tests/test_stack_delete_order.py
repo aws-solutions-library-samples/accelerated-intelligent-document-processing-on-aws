@@ -561,3 +561,200 @@ def test_a_client_that_cannot_be_built_is_not_a_deleted_stack(
     outcome = cbd._confirm_stack_deleted(STACK)
     assert not outcome.deleted and outcome.status == "UNKNOWN"
     assert "no credentials" in outcome.reason
+
+
+# --------------------------------------------------------------------------- #
+# A delete that failed only on roles already deleted is retried once
+# --------------------------------------------------------------------------- #
+
+NESTED_ARN = (
+    "arn:aws:cloudformation:us-east-1:123456789012:stack/"
+    f"{STACK}-APIRESOLVERSTACK-1ABC/0ddacc20"
+)
+ROLE = f"{STACK}-A-TestResultsResolverFuncti-fkmPP3WcJPRv"
+DENIED = (
+    "User: arn:aws:sts::123456789012:assumed-role/x/AWSCloudFormation is not "
+    "authorized to perform: iam:DeleteRolePolicy on resource: role "
+    f"{ROLE} because no identity-based policy allows the iam:DeleteRolePolicy action"
+)
+
+
+def _event(stack, logical, kind, status, physical=""):
+    return {
+        "StackName": stack,
+        "LogicalResourceId": logical,
+        "ResourceType": kind,
+        "ResourceStatus": status,
+        "PhysicalResourceId": physical,
+    }
+
+
+class _Events:
+    """describe_stack_events, newest first, for the parent and one nested stack."""
+
+    def __init__(self, nested_failures, earlier_parent_failure=None):
+        self.pages = {
+            STACK: [
+                _event(STACK, STACK, "AWS::CloudFormation::Stack", "DELETE_FAILED"),
+                _event(
+                    STACK,
+                    "APIRESOLVERSTACK",
+                    "AWS::CloudFormation::Stack",
+                    "DELETE_FAILED",
+                    NESTED_ARN,
+                ),
+                _event(
+                    STACK, STACK, "AWS::CloudFormation::Stack", "DELETE_IN_PROGRESS"
+                ),
+            ]
+            + ([earlier_parent_failure] if earlier_parent_failure else []),
+            NESTED_ARN: [
+                _event(
+                    "nested", "nested", "AWS::CloudFormation::Stack", "DELETE_FAILED"
+                )
+            ]
+            + nested_failures
+            + [
+                _event(
+                    "nested",
+                    "nested",
+                    "AWS::CloudFormation::Stack",
+                    "DELETE_IN_PROGRESS",
+                )
+            ],
+        }
+
+    def describe_stack_events(self, StackName, NextToken=None):  # noqa: N803
+        return {"StackEvents": self.pages[StackName]}
+
+
+class _NoSuchEntity(Exception):
+    def __init__(self):
+        super().__init__("An error occurred (NoSuchEntity) when calling GetRole")
+        self.response = {"Error": {"Code": "NoSuchEntity"}}
+
+
+class _Iam:
+    def __init__(self, existing=()):
+        self.existing = set(existing)
+        self.reads = []
+
+    def get_role(self, RoleName):  # noqa: N803
+        self.reads.append(RoleName)
+        if RoleName not in self.existing:
+            raise _NoSuchEntity()
+        return {"Role": {"RoleName": RoleName}}
+
+
+def _role_failed(physical=ROLE):
+    return _event(
+        "nested",
+        "TestResultsResolverFunctionRole",
+        "AWS::IAM::Role",
+        "DELETE_FAILED",
+        physical,
+    )
+
+
+def test_a_failure_only_on_a_deleted_role_in_a_nested_stack_is_retryable(ts):
+    iam = _Iam()
+    roles = ts.deleted_roles_behind_delete_failure(
+        _Events([_role_failed(), _role_failed()]), iam, STACK
+    )
+    assert roles == [ROLE]
+    assert iam.reads == [ROLE]  # read once, though the role failed twice
+
+
+def test_a_role_that_still_exists_is_not_retryable(ts):
+    assert (
+        ts.deleted_roles_behind_delete_failure(
+            _Events([_role_failed()]), _Iam(existing=[ROLE]), STACK
+        )
+        is None
+    )
+
+
+def test_any_other_failed_resource_is_not_retryable(ts):
+    bucket = _event("nested", "Bucket", "AWS::S3::Bucket", "DELETE_FAILED", "b")
+    assert (
+        ts.deleted_roles_behind_delete_failure(
+            _Events([_role_failed(), bucket]), _Iam(), STACK
+        )
+        is None
+    )
+
+
+def test_a_failure_from_an_earlier_delete_attempt_is_not_read(ts):
+    """Only the latest attempt counts: an older bucket failure before the parent's
+    DELETE_IN_PROGRESS does not stop a retry the current failure qualifies for."""
+    older = _event(STACK, "Bucket", "AWS::S3::Bucket", "DELETE_FAILED", "b")
+    roles = ts.deleted_roles_behind_delete_failure(
+        _Events([_role_failed()], earlier_parent_failure=older), _Iam(), STACK
+    )
+    assert roles == [ROLE]
+
+
+def test_no_failure_to_read_is_not_retryable(ts):
+    assert ts.deleted_roles_behind_delete_failure(_Events([]), _Iam(), STACK) is None
+
+
+class _FailsOnceAccount(_Account):
+    """The first delete ends DELETE_FAILED on a role already gone; the next one
+    completes, as CloudFormation does once it reads the role as deleted."""
+
+    def __init__(self):
+        super().__init__(steps=1)
+        self.deletes = 0
+
+    def run_command(self, cmd, **kw):
+        if "idp-cli delete" in cmd:
+            self.deletes += 1
+        return super().run_command(cmd, **kw)
+
+    def describe_stacks(self, StackName):  # noqa: N803
+        if self.main == "DELETE_IN_PROGRESS" and self.deletes == 1:
+            self.events.append("read main (DELETE_IN_PROGRESS)")
+            self.main, self.main_reason = "DELETE_FAILED", DENIED
+            return {
+                "Stacks": [
+                    {
+                        "StackName": STACK,
+                        "StackStatus": self.main,
+                        "StackStatusReason": self.main_reason,
+                    }
+                ]
+            }
+        return super().describe_stacks(StackName)
+
+
+def test_a_delete_that_failed_on_a_deleted_role_is_retried_once_and_completes(
+    cbd, account, monkeypatch
+):
+    acct = account(_FailsOnceAccount())
+    asked = []
+    monkeypatch.setattr(
+        cbd,
+        "_deleted_roles_behind_delete_failure",
+        lambda stack: asked.append(stack) or [ROLE],
+    )
+
+    findings = cbd.cleanup_stack({"stack_name": STACK})
+
+    assert asked == [STACK]
+    assert acct.deletes == 2
+    assert findings == [] and findings.stack_deleted is True
+    assert acct.main is None and acct.iam_stack is None
+    assert acct.events[-1] == "delete -iam (main None)"
+
+
+def test_a_delete_failure_that_does_not_qualify_is_not_retried(
+    cbd, account, monkeypatch
+):
+    acct = account(_FailsOnceAccount())
+    monkeypatch.setattr(cbd, "_deleted_roles_behind_delete_failure", lambda s: None)
+
+    findings = cbd.cleanup_stack({"stack_name": STACK})
+
+    assert acct.deletes == 1
+    assert findings.stack_deleted is False
+    assert acct.iam_stack == "CREATE_COMPLETE"

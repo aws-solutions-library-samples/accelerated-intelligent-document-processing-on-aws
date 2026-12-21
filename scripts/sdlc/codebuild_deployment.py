@@ -9589,6 +9589,21 @@ def _confirm_stack_deleted(stack_name):
         )
 
 
+def _deleted_roles_behind_delete_failure(stack_name):
+    """`teardown_sweeps.deleted_roles_behind_delete_failure` with this run's clients.
+
+    Never raises: anything it cannot read means "do not retry", and the stack's
+    DELETE_FAILED stays a finding.
+    """
+    try:
+        cf = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
+        iam = boto3.client("iam", config=_THROTTLE_RETRY_CONFIG)
+        return teardown_sweeps.deleted_roles_behind_delete_failure(cf, iam, stack_name)
+    except Exception as e:  # noqa: BLE001
+        print(f"[{stack_name}] could not read why the delete failed: {e}")
+        return None
+
+
 def cleanup_stack(result):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
@@ -9663,6 +9678,23 @@ def cleanup_stack(result):
 
     # Outside the block above on purpose, so nothing in it can skip the check.
     deletion = _confirm_stack_deleted(stack_name)
+    if deletion.status == "DELETE_FAILED":
+        gone = _deleted_roles_behind_delete_failure(stack_name)
+        if gone:
+            # Once, straight away: the failure was on roles already deleted, so a
+            # second delete reads them as gone and completes.
+            print(
+                f"[{stack_name}] ↻ delete failed only on role(s) already deleted "
+                f"({', '.join(gone)}); deleting the stack once more"
+            )
+            retry = run_command(
+                f"idp-cli delete --stack-name {stack_name} --force --empty-buckets --force-delete-all --wait",
+                check=False,
+                timeout=3 * 3600,
+            )
+            if retry.returncode != 0:
+                print(f"[{stack_name}] ⚠️ idp-cli delete exited {retry.returncode}")
+            deletion = _confirm_stack_deleted(stack_name)
     stack_finding = ""
     if deletion.deleted:
         print(f"[{stack_name}] ✅ stack deleted (DELETE_COMPLETE)")
