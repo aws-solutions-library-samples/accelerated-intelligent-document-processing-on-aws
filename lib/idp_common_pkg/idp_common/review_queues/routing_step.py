@@ -1769,6 +1769,11 @@ def override_history_entries(
     the routing rule, the keys it changed and its routing record (which holds the
     values it read and set, as ``rerun_by_routing`` does). Keyed on the execution
     and the table, so each outcome of a run is one entry.
+
+    The entry has no run id. A run's id (``document_versions.build_run_id``) is
+    built from the time the run ends, so it does not exist while the run goes on;
+    the entry reads as a ``run_finished`` of a run that did not succeed does, with
+    no run, and the execution is in its ``source_id``.
     """
     from idp_common.document_history import DocumentHistoryEntry
 
@@ -1788,7 +1793,6 @@ def override_history_entries(
                 HISTORY_OVERRIDE_EVENT,
                 source="run",
                 source_id=f"{execution_arn}/{record.stage}/{record.table_id}",
-                run_id=execution_arn or None,
                 details={k: v for k, v in details.items() if v is not None},
             )
         )

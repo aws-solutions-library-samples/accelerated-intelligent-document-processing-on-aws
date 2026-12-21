@@ -74,7 +74,9 @@ the `ReviewResultEntry` just recorded. `field_edited` carries `section_id`, `cha
 (`[{"field", "from", "to"}]`), `change_count`, `history_id` and `baseline` (whether
 the evaluation baseline changed too). `overridden_by_routing` carries `stage`,
 `table_id`, `rule_id`, `rule_label`, `override_keys` (the keys it changed) and
-`routed_by`, the routing record with the values it read and set. An entry written from an existing dict marks
+`routed_by`, the routing record with the values it read and set. It has no
+`run_id`: a run's id is built from the time the run ends, and the entry is written
+while the run goes on. An entry written from an existing dict marks
 that dict with `historyId`, and a queue history item it mirrors with `Mirrored`.
 
 ## Field edits
