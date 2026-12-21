@@ -277,6 +277,17 @@ describe('a tested outcome that runs the document again', () => {
     expect(screen.queryByText('No review: processing continues')).toBeNull();
   });
 
+  it('names no review queue, as the document goes to none', async () => {
+    graphql.mockResolvedValue(answer(RERUN));
+    renderPanel();
+
+    await test();
+
+    const pairs = createWrapper(document.body).findExpandableSection()!.findContent().findKeyValuePairs()!;
+    const labels = pairs.findItems().map((item) => item.findLabel()!.getElement().textContent);
+    expect(labels).not.toContain('Review queue');
+  });
+
   it('names no profile when the document keeps its own, and no overrides when there are none', async () => {
     graphql.mockResolvedValue(answer({ ...RERUN, startAt: 'classification', profile: '', overrides: null }));
     renderPanel();
@@ -313,6 +324,7 @@ describe('a tested outcome that runs the document again', () => {
     expect(decision()).toEqual({ icon: 'outcome-icon-override', text: 'Override summarization.enabled' });
     expect(screen.getByRole('img', { name: 'Settings changed' })).toBeTruthy();
     expect(screen.queryByText('No review: processing continues')).toBeNull();
+    expect(screen.queryByText('Review queue')).toBeNull();
   });
 
   it('keeps the decision of a queue outcome as it was', async () => {
@@ -323,6 +335,7 @@ describe('a tested outcome that runs the document again', () => {
 
     expect(screen.getByText('Held for review')).toBeTruthy();
     expect(decision().icon).toBeUndefined();
+    expect(screen.getByText('Review queue')).toBeTruthy();
   });
 });
 

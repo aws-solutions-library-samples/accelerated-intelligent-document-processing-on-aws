@@ -296,10 +296,16 @@ const RoutingTestPanel = ({ routing, note, queueName, onResult }: RoutingTestPan
                   label: intl.formatMessage(messages.ruleLabel),
                   value: result.matchedRuleId ? result.ruleLabel || result.matchedRuleId : intl.formatMessage(messages.ruleDefault),
                 },
-                {
-                  label: intl.formatMessage(messages.queueLabel),
-                  value: result.outcomeKind === 'queue' && queue ? queueName(queue) : intl.formatMessage(messages.queueNone),
-                },
+                // An outcome that runs the document again or changes settings sends it to no
+                // queue, so the row would only say None.
+                ...(outcome
+                  ? []
+                  : [
+                      {
+                        label: intl.formatMessage(messages.queueLabel),
+                        value: result.outcomeKind === 'queue' && queue ? queueName(queue) : intl.formatMessage(messages.queueNone),
+                      },
+                    ]),
                 ...(result.fallbackReason
                   ? [{ label: intl.formatMessage(messages.fallbackLabel), value: fallbackText(result.fallbackReason) }]
                   : []),
