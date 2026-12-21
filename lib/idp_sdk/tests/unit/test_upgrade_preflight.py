@@ -341,13 +341,14 @@ def test_the_supported_release_floor(lam, description, refused):
 
 def test_a_development_build_reads_as_its_release():
     """A stack built from ``develop`` reports ``v<next>.devN``; the pre-flight
-    reads it as that release, so it is past every index step and newer than the
-    last published release rather than older than it."""
+    reads it as that release, so it is above the supported floor and newer than
+    the last published release rather than older than it."""
     version = upgrade.parse_version(
         "AWS GenAI IDP Accelerator (uksb-r8evguc4p9) (SO9027) (v0.7.0.dev1)"
     )
     assert version is not None
     assert version == (0, 7, 0)
+    assert version >= tuple(int(p) for p in upgrade.SUPPORTED_FROM.split("."))
     assert version >= (0, 6, 14)
     assert version > (0, 6, 18)
 

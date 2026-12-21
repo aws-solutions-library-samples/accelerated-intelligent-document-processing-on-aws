@@ -201,11 +201,10 @@ WEB_UI_STATIC_FILES = frozenset(
 #: Custom resources whose physical id is the id of the run they start, so an
 #: upgrade that runs them again records a new one, and whose old physical
 #: resource is nothing that persists: a file copy or a settings write.
-#: ``CodeBuildRun`` and ``DockerBuildRun`` are not here: from 0.7.0 their handler
-#: (``src/lambda/start_codebuild``) keeps its id on an Update, and the random id
-#: crhelper generated for them before that is accounted for by
-#: :func:`defaulted_physical_id_keys`, so an upgrade to a release that still
-#: rotates it is not reported while a stable id is held to. Each is listed by its
+#: ``CodeBuildRun`` and ``DockerBuildRun`` are not here: up to 0.6.18 they
+#: reported the random id crhelper generates, which
+#: :func:`defaulted_physical_id_keys` accounts for, and 0.7.0 declares neither
+#: (its images are built when it is published). Each is listed by its
 #: logical id before and after 0.7.0 renamed it (``G2``): an upgrade from an earlier
 #: release forgets the old record, which then stays as it was, and creates the new
 #: one, which is an added object and not judged; an upgrade from 0.7.0 on rewrites
@@ -327,9 +326,9 @@ LAMBDA_LOG_STREAM_NAME = re.compile(
 )
 
 #: The id crhelper generates when a handler reports none, or reports ``True``:
-#: ``<stack name>_<logical id>_<8 characters of A-Z0-9>``. Releases before 0.7.0
+#: ``<stack name>_<logical id>_<8 characters of A-Z0-9>``. Releases up to 0.6.18
 #: reported it for ``Custom::CodeBuildRun`` and ``Custom::DockerBuild`` on every
-#: run. Matched against the record's own stack and logical id, so a chosen id
+#: run; 0.7.0 declares neither. Matched against the record's own stack and logical id, so a chosen id
 #: that happens to contain underscores is not mistaken for one.
 CRHELPER_GENERATED_SUFFIX = re.compile(r"_[A-Z0-9]{8}")
 
@@ -363,9 +362,8 @@ def defaulted_physical_id_keys(
     it after the Update cannot be pointed at anything by it, and what that
     Delete did to the deployment's data is in the rest of the snapshot. Derived
     from the records rather than listed by name, so a handler that reports a
-    stable id (every packaged custom resource since the vendored
-    ``cfnresponse`` defaults to one, and every crhelper handler since 0.7.0)
-    is held to it: its record changing is still reported."""
+    stable id (every packaged custom resource, since the vendored
+    ``cfnresponse`` defaults to one) is held to it: its record changing is still reported."""
     keys = []
     for key, before in sorted(before_ids.items()):
         after = after_ids.get(key)
