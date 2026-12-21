@@ -675,6 +675,58 @@ class TestFailsClosed:
 
         assert client.names() == [ROUTING_ARN] * mod._TABLE_ATTEMPTS
 
+    def test_a_transient_failure_waits_on_the_post_extraction_schedule(
+        self, monkeypatch, mod
+    ):
+        """C20: 10 s, then 2.5 times longer each time, as the state retries."""
+        waits = []
+        monkeypatch.setattr(mod.time, "sleep", waits.append)
+        _wire(
+            monkeypatch,
+            mod,
+            _row(tables=[_table()]),
+            {ROUTING_ARN: lambda event: (_ for _ in ()).throw(ConnectionError("x"))},
+        )
+
+        with pytest.raises(mod.HookFatalError):
+            _dispatch(mod)
+
+        assert waits == [10.0 * 2.5**n for n in range(mod._TABLE_RETRIES)]
+
+    def test_it_stops_waiting_when_the_dispatcher_is_out_of_time(
+        self, monkeypatch, mod
+    ):
+        """The waits stay inside the dispatcher's own timeout, with a reserve."""
+        clock = {"left": 100.0}
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            clock["left"] -= seconds
+
+        class _Context:
+            def get_remaining_time_in_millis(self):
+                return int(clock["left"] * 1000)
+
+        monkeypatch.setattr(mod.time, "sleep", sleep)
+        client, _ = _wire(
+            monkeypatch,
+            mod,
+            _row(tables=[_table()]),
+            {ROUTING_ARN: lambda event: (_ for _ in ()).throw(ConnectionError("x"))},
+        )
+
+        with pytest.raises(mod.HookFatalError, match="no time is left"):
+            mod.lambda_handler(
+                {"hookPoint": "postOcr", "document": _DOC, "executionArn": "a"},
+                _Context(),
+            )
+
+        # 100 s left: a 10 s wait leaves 90 and a 25 s one 65, over the 60 s
+        # reserve; a 62.5 s one would leave 2.5, so the third attempt is the last.
+        assert waits == [10.0, 25.0]
+        assert client.names() == [ROUTING_ARN] * 3
+
     def test_an_answer_with_no_decision_fails_closed(self, monkeypatch, mod):
         payload = _row(tables=[_table()])
         _wire(monkeypatch, mod, payload, {ROUTING_ARN: _echo({"hello": 1})})

@@ -315,8 +315,20 @@ _RESULT_POINTS = ("preprocessing", "postOcr", "postClassification", "postRuleVal
 # function re-raises a transient cause under `TransientError`, and an invoke that
 # did not complete (throttled, a service fault) raises in the client. Anything
 # else is an answer, and a table that cannot be evaluated fails closed.
-_TABLE_ATTEMPTS = 3
-_TABLE_RETRY_SECONDS = 1.0
+#
+# The schedule is PostExtractionRoutingStep's TransientError retrier in
+# statemachine/workflow.asl.json (10 s, then 2.5 times longer each time, 8 times),
+# so a table at a hook point is not given up on sooner than one after the section
+# map. The dispatcher waits between attempts itself rather than raising for the
+# hook state to retry: a state retry would run the point's Lambda hooks again,
+# and they are not guaranteed idempotent. So the dispatcher's own 15 minutes bound
+# it, and it stops waiting once a wait would leave less than the reserve.
+# patterns/unified/tests/test_workflow_transient_retry.py holds the two equal.
+_TABLE_RETRIES = 8
+_TABLE_ATTEMPTS = 1 + _TABLE_RETRIES
+_TABLE_RETRY_SECONDS = 10.0
+_TABLE_RETRY_BACKOFF = 2.5
+_TABLE_RETRY_RESERVE_SECONDS = 60.0
 _TRANSIENT_TABLE_ERRORS = frozenset({"TransientError"})
 
 
@@ -1416,17 +1428,36 @@ def _table_failure(table: Dict[str, Any], point: str, why: str) -> HookFatalErro
     )
 
 
+def _table_wait(attempt: int) -> float:
+    """The wait after the ``attempt``-th failed attempt, on the state's schedule."""
+    return _TABLE_RETRY_SECONDS * _TABLE_RETRY_BACKOFF ** (attempt - 1)
+
+
+def _seconds_left(context: Any) -> Optional[float]:
+    """The invocation's time left, or None when there is no Lambda context."""
+    remaining = getattr(context, "get_remaining_time_in_millis", None)
+    if not callable(remaining):
+        return None
+    try:
+        return float(remaining()) / 1000.0
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _invoke_table(
     table: Dict[str, Any],
     event: Dict[str, Any],
     point: str,
     document: Any,
     prior: List[Dict[str, Any]],
+    context: Any = None,
 ) -> Dict[str, Any]:
     """Have the Review Routing function evaluate one table; its answer.
 
-    A transient failure is tried again, up to `_TABLE_ATTEMPTS` times. Any other
-    failure, and a transient one that outlasts the attempts, raises
+    A transient failure is tried again on the post_extraction state's schedule
+    (`_TABLE_RETRIES` times, waits from `_table_wait`), while the invocation has
+    time for the wait and `_TABLE_RETRY_RESERVE_SECONDS` more. Any other failure,
+    and a transient one that outlasts the attempts, raises
     :class:`HookFatalError`. The error is named by its type and message only:
     the function's message names no value the table read, and its stack trace
     is not copied into the execution history.
@@ -1477,10 +1508,14 @@ def _invoke_table(
             _TABLE_ATTEMPTS,
             why,
         )
-        if not transient:
+        if not transient or attempt == _TABLE_ATTEMPTS:
             break
-        if attempt < _TABLE_ATTEMPTS:
-            time.sleep(_TABLE_RETRY_SECONDS * attempt)
+        wait = _table_wait(attempt)
+        left = _seconds_left(context)
+        if left is not None and left - wait < _TABLE_RETRY_RESERVE_SECONDS:
+            why = f"{why} (tried {attempt} times; no time is left to try again)"
+            break
+        time.sleep(wait)
     raise _table_failure(table, point, why)
 
 
@@ -1580,7 +1615,7 @@ def _policy_check(
     }
 
 
-def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
+def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     point = event.get("hookPoint")
     inbound_document = event.get("document")
     policy_check = event.get("policyCheck") is True
@@ -1682,6 +1717,7 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
                 str(point),
                 current_document,
                 _prior_hook_results(event.get("hookResults"), str(point), results),
+                context,
             )
             results.append(
                 {
