@@ -217,7 +217,13 @@ class TestNamedClientErrorsKeepTheirType:
 
     @pytest.mark.parametrize(
         ("error_type", "status"),
-        [("Conflict", 409), ("ModelRefused", 400), ("UnknownOperation", 404)],
+        [
+            ("Conflict", 409),
+            ("ModelRefused", 400),
+            ("UnknownOperation", 404),
+            # The hook-only policy could not be read (#2765): retry.
+            ("HookOnlyPolicyUnconfirmed", 503),
+        ],
     )
     def test_a_named_client_error_keeps_its_type(
         self, idx, monkeypatch, error_type, status

@@ -674,13 +674,52 @@ class HookOnlyFeatureRefused(ValueError):
         super().__init__(message)
 
 
+#: The refusal while the hook-only state cannot be read and none is known.
+POLICY_UNCONFIRMED_MESSAGE = (
+    "{name} did not run: could not confirm the model-routing policy "
+    f"({REQUIRE_LAMBDA_HOOK_SETTING}) of the configuration profile; retry."
+)
+
+
+class HookOnlyPolicyUnconfirmed(HookOnlyFeatureRefused):
+    """The hook-only state could not be read, and none is known: refused, retryably.
+
+    A read of the profile failed (a throttle, a network error) before any reading
+    of it succeeded in this process, so whether it is hook-only is not known and
+    the feature does not run (:data:`POLICY_UNCONFIRMED`). A subclass of
+    :class:`HookOnlyFeatureRefused`, so a route that catches only that still
+    refuses; a route that can say "retry" catches this first. ``retry_later`` is
+    True, so ``is_transient_error`` reports it as transient and a Step Functions
+    task re-raised as ``TransientError`` is retried. The REST dispatcher maps this
+    class *name* to HTTP 503 (``CLIENT_ERROR_TYPES``), so a resolver lets it
+    propagate rather than re-raising it as a ``ValueError``.
+    """
+
+    retry_later = True
+
+    def __init__(self, feature_key: Optional[str]):
+        self.feature_key = feature_key
+        self.pointer_missing = False
+        self.default_missing = False
+        ValueError.__init__(
+            self, POLICY_UNCONFIRMED_MESSAGE.format(name=_feature_name(feature_key))
+        )
+
+
 #: How long a reading of the active profile is reused. Short, because an Admin
-#: who activates a hook-only profile expects the features to stop.
+#: who activates a hook-only profile expects the features to stop. A reading
+#: older than this is read again; it is kept, as the last known state, for when
+#: that read fails.
 ACTIVE_PROFILE_TTL_SECONDS = 15.0
 
 #: What a reading of the active profile found.
 HOOK_ONLY_ON = "hook_only"
 HOOK_ONLY_OFF = "not_hook_only"
+#: The state could not be read (a throttle, a network error) and no earlier
+#: reading of that profile is known, for example on a cold start. Refused with
+#: :class:`HookOnlyPolicyUnconfirmed`, which says to retry. Never cached, so the
+#: next request reads again.
+POLICY_UNCONFIRMED = "policy_unconfirmed"
 #: The stack has no active-profile pointer, so which profile is active cannot be
 #: read without scanning the configuration table, which these per-request checks
 #: never do. Treated as hook-only: refusing is never the wrong direction.
@@ -706,19 +745,21 @@ POINTER_MISSING_MESSAGE = (
     "(Configuration Profiles, Set as active), then retry."
 )
 
+#: The active profile's last reading per configuration table:
+#: ``(fresh_until, state)``. An entry past ``fresh_until`` is read again, and
+#: kept as the last known state for when that read fails.
 _cache: dict[str, tuple[float, str]] = {}
 _cache_lock = threading.Lock()
 
+#: The last state a read of each profile found, per ``(table, profile)``. Kept
+#: for when a later read of that profile fails. No freshness: a read that works
+#: always replaces it.
+_profile_states: dict[tuple[str, str], str] = {}
+_profile_states_lock = threading.Lock()
 
-def profile_hook_only_state(manager: Any, version: str) -> str:
-    """The hook-only state of profile ``version``, read with ``GetItem`` only.
 
-    A profile with nothing stored of its own (no record, or a record with no
-    settings, :func:`is_empty_profile_body`) is ``default`` in every respect, so
-    ``default`` is read for it, as the Configuration page shows it and as its
-    first save starts from. :data:`DEFAULT_PROFILE_MISSING` when ``default``
-    itself cannot be found. Read errors are raised to the caller.
-    """
+def _read_profile_state(manager: Any, version: str) -> str:
+    """:func:`profile_hook_only_state` without the fallback: read errors raise."""
     from .constants import CONFIG_TYPE_CONFIG, DEFAULT_VERSION
 
     raw = manager.get_raw_configuration(CONFIG_TYPE_CONFIG, version)
@@ -741,43 +782,71 @@ def profile_hook_only_state(manager: Any, version: str) -> str:
     return HOOK_ONLY_ON if requires_lambda_hook(config) else HOOK_ONLY_OFF
 
 
+def profile_hook_only_state(manager: Any, version: str) -> str:
+    """The hook-only state of profile ``version``, read with ``GetItem`` only.
+
+    A profile with nothing stored of its own (no record, or a record with no
+    settings, :func:`is_empty_profile_body`) is ``default`` in every respect, so
+    ``default`` is read for it, as the Configuration page shows it and as its
+    first save starts from. :data:`DEFAULT_PROFILE_MISSING` when ``default``
+    itself cannot be found.
+
+    A read that fails (a throttle, a network error) answers with the last state
+    a read of this profile found in this process, however old, and
+    :data:`POLICY_UNCONFIRMED` when none did. It never raises a read error, and
+    it answers :data:`HOOK_ONLY_OFF` for a profile it could not read only when an
+    earlier read of that profile found it.
+    """
+    key = (str(getattr(manager, "table_name", "") or ""), version)
+    try:
+        state = _read_profile_state(manager, version)
+    except Exception as e:  # noqa: BLE001 - answered with the last known state, or refused
+        with _profile_states_lock:
+            known = _profile_states.get(key)
+        logger.warning(
+            "event=hook_only_state_unreadable setting=%s version=%s reason=%s "
+            "answer=%s",
+            REQUIRE_LAMBDA_HOOK_SETTING,
+            version,
+            type(e).__name__,
+            known or POLICY_UNCONFIRMED,
+        )
+        return known or POLICY_UNCONFIRMED
+    with _profile_states_lock:
+        _profile_states[key] = state
+    return state
+
+
 def _read_active_state(table: str, region: Optional[str] = None) -> str:
     """The active profile's hook-only state, read with ``GetItem`` only.
 
     The active-profile pointer names the profile; that profile is then read by
-    key and resolved against ``default`` (more ``GetItem`` calls). No ``Scan``:
-    without the pointer the answer is :data:`ACTIVE_PROFILE_UNKNOWN`. A failed
-    read (throttle, network) is :data:`HOOK_ONLY_OFF` with a WARNING, as for any
-    other setting read from the active profile, so a transient error never stops
-    the work.
+    key and resolved against ``default`` (more ``GetItem`` calls,
+    :func:`profile_hook_only_state`). No ``Scan``: without the pointer the answer
+    is :data:`ACTIVE_PROFILE_UNKNOWN`. A failed read of the pointer is raised to
+    :func:`active_profile_hook_only_state`, which answers with the last known
+    state; a failed read of the profile is answered by
+    :func:`profile_hook_only_state`.
     """
-    try:
-        from .configuration_manager import ConfigurationManager
+    from .configuration_manager import ConfigurationManager
 
-        manager = ConfigurationManager(table_name=table, region=region)
-        version = manager.active_version_from_pointer()
-        if version is None:
-            logger.warning(
-                "event=active_profile_pointer_missing setting=%s: no active-profile "
-                "pointer; features with no hook path are refused until a profile "
-                "is activated",
-                REQUIRE_LAMBDA_HOOK_SETTING,
-            )
-            return ACTIVE_PROFILE_UNKNOWN
-        return profile_hook_only_state(manager, version)
-    except Exception as e:  # noqa: BLE001 - logged; a read error never stops the work
+    manager = ConfigurationManager(table_name=table, region=region)
+    version = manager.active_version_from_pointer()
+    if version is None:
         logger.warning(
-            "event=active_profile_setting_fallback setting=%s reason=%s",
+            "event=active_profile_pointer_missing setting=%s: no active-profile "
+            "pointer; features with no hook path are refused until a profile "
+            "is activated",
             REQUIRE_LAMBDA_HOOK_SETTING,
-            type(e).__name__,
         )
-        return HOOK_ONLY_OFF
+        return ACTIVE_PROFILE_UNKNOWN
+    return profile_hook_only_state(manager, version)
 
 
 def active_profile_hook_only_state(
     config_table_name: Optional[str] = None, region: Optional[str] = None
 ) -> str:
-    """:data:`HOOK_ONLY_ON`, :data:`HOOK_ONLY_OFF` or :data:`ACTIVE_PROFILE_UNKNOWN`.
+    """The active profile's state: :data:`HOOK_ONLY_ON`, :data:`HOOK_ONLY_OFF`, or why neither is known.
 
     ``region`` is the table's region; None (inside a Lambda) is the function's
     own ``AWS_REGION``.
@@ -788,6 +857,14 @@ def active_profile_hook_only_state(
     gets :data:`HOOK_ONLY_OFF` without any read. Only ``GetItem`` is ever called,
     so the per-request routes that use this cost a few key reads per cache window
     whatever the table holds.
+
+    When the read fails (a throttle, a network error) the last known state is the
+    answer, however long ago it was read, and it is reused for another window
+    rather than read again on every request. With no state known, for example on
+    a cold start, the answer is :data:`POLICY_UNCONFIRMED`, which is not cached,
+    so the next request reads again. Besides those two, the answer may be
+    :data:`ACTIVE_PROFILE_UNKNOWN` (no active-profile pointer) or
+    :data:`DEFAULT_PROFILE_MISSING`; every answer but :data:`HOOK_ONLY_OFF` refuses.
     """
     import os
     import time
@@ -800,7 +877,25 @@ def active_profile_hook_only_state(
         cached = _cache.get(table)
         if cached is not None and now < cached[0]:
             return cached[1]
-        state = _read_active_state(table, region)
+        try:
+            state = _read_active_state(table, region)
+        except Exception as e:  # noqa: BLE001 - answered with the last known state, or refused
+            known = cached[1] if cached is not None else None
+            logger.warning(
+                "event=active_profile_setting_unreadable setting=%s reason=%s "
+                "answer=%s",
+                REQUIRE_LAMBDA_HOOK_SETTING,
+                type(e).__name__,
+                known or POLICY_UNCONFIRMED,
+            )
+            if known is None:
+                return POLICY_UNCONFIRMED
+            state = known
+        if state == POLICY_UNCONFIRMED:
+            # The profile could not be read and nothing is known of it. Not
+            # cached, and an earlier reading (of the profile that was active
+            # before) is left as it was.
+            return state
         _cache[table] = (now + ACTIVE_PROFILE_TTL_SECONDS, state)
         return state
 
@@ -810,9 +905,10 @@ def active_profile_requires_lambda_hook(
 ) -> bool:
     """Whether the features with no hook path must be refused now.
 
-    True when the active profile is hook-only, and when the stack has no
-    active-profile pointer (:data:`ACTIVE_PROFILE_UNKNOWN`), because then it is
-    not known that the active profile is not.
+    True when the active profile is hook-only, and when that is not known to be
+    false: no active-profile pointer (:data:`ACTIVE_PROFILE_UNKNOWN`), no
+    ``default`` profile (:data:`DEFAULT_PROFILE_MISSING`), or a read that failed
+    with no earlier reading to fall back on (:data:`POLICY_UNCONFIRMED`).
     """
     return active_profile_hook_only_state(config_table_name) != HOOK_ONLY_OFF
 
@@ -824,28 +920,51 @@ def _feature_name(feature_key: Optional[str]) -> str:
     return name[0].upper() + name[1:]
 
 
+def _refusal(
+    feature_key: Optional[str], config_table_name: Optional[str]
+) -> Optional[HookOnlyFeatureRefused]:
+    """The exception that refuses ``feature_key`` now, or None when it may run.
+
+    The state is read once, so the refusal and its message come from the same
+    reading. A state that is not :data:`HOOK_ONLY_OFF` refuses at once. For
+    :data:`HOOK_ONLY_OFF`, which is either cached or needed no read,
+    :func:`active_profile_requires_lambda_hook` is asked as well, so the
+    predicate the rest of the stack uses has the last word.
+    """
+    state = active_profile_hook_only_state(config_table_name)
+    if state == HOOK_ONLY_OFF and not active_profile_requires_lambda_hook(
+        config_table_name
+    ):
+        return None
+    logger.info(
+        "event=hook_only_feature_refused feature=%s state=%s",
+        feature_key or "agent",
+        state,
+    )
+    if state == POLICY_UNCONFIRMED:
+        return HookOnlyPolicyUnconfirmed(feature_key)
+    return HookOnlyFeatureRefused(
+        feature_key,
+        pointer_missing=state == ACTIVE_PROFILE_UNKNOWN,
+        default_missing=state == DEFAULT_PROFILE_MISSING,
+    )
+
+
 def refuse_if_active_profile_is_hook_only(
     feature_key: str, config_table_name: Optional[str] = None
 ) -> None:
     """Raise :class:`HookOnlyFeatureRefused` when the active profile is hook-only.
 
     Also when the stack has no active-profile pointer, with a message naming the
-    remedy (activate a profile once).
+    remedy (activate a profile once), and :class:`HookOnlyPolicyUnconfirmed` (a
+    subclass, saying to retry) when the profile could not be read and no earlier
+    reading is known.
     """
     if feature_key not in REFUSED_FEATURES:
         raise KeyError(feature_key)
-    if not active_profile_requires_lambda_hook(config_table_name):
-        return
-    # The same cached reading, for which message to give.
-    state = active_profile_hook_only_state(config_table_name)
-    logger.info(
-        "event=hook_only_feature_refused feature=%s state=%s", feature_key, state
-    )
-    raise HookOnlyFeatureRefused(
-        feature_key,
-        pointer_missing=state == ACTIVE_PROFILE_UNKNOWN,
-        default_missing=state == DEFAULT_PROFILE_MISSING,
-    )
+    refused = _refusal(feature_key, config_table_name)
+    if refused is not None:
+        raise refused
 
 
 def refuse_direct_agent_if_active_profile_is_hook_only(
@@ -855,26 +974,23 @@ def refuse_direct_agent_if_active_profile_is_hook_only(
 
     Called where every Strands agent's Bedrock model is built, so an agent a
     route did not refuse (a new one, or one reached by a path the route checks do
-    not cover) still makes no direct call while the active profile is hook-only.
+    not cover) still makes no direct call while the active profile is hook-only,
+    or while that cannot be confirmed (:class:`HookOnlyPolicyUnconfirmed`).
     """
-    if not active_profile_requires_lambda_hook(config_table_name):
-        return
-    state = active_profile_hook_only_state(config_table_name)
-    logger.info("event=hook_only_feature_refused feature=agent state=%s", state)
-    raise HookOnlyFeatureRefused(
-        None,
-        pointer_missing=state == ACTIVE_PROFILE_UNKNOWN,
-        default_missing=state == DEFAULT_PROFILE_MISSING,
-    )
+    refused = _refusal(None, config_table_name)
+    if refused is not None:
+        raise refused
 
 
 def refuse_direct_agent_model_for_hook_only_profile(config: Any, model_id: str) -> None:
     """Raise :class:`HookOnlyFeatureRefused` when ``config`` is hook-only and ``model_id`` is not the hook.
 
     For a Strands agent built for one known profile (agentic extraction and
-    agentic policy discovery, multi-document discovery's analysis agent), rather
-    than for the active one :func:`refuse_direct_agent_if_active_profile_is_hook_only`
-    reads. The save-time check already refuses a hook-only profile whose model
+    agentic policy discovery), rather than for the active one
+    :func:`refuse_direct_agent_if_active_profile_is_hook_only` reads.
+    Multi-document discovery's analysis agent does not use this: its handler
+    refuses the job's profile whatever the model, through
+    :func:`profile_hook_only_state`. The save-time check already refuses a hook-only profile whose model
     settings name Bedrock, so this is reached only by a profile stored without
     that check; it is here so that such a profile still makes no direct call.
     """
@@ -893,6 +1009,8 @@ def reset_cache() -> None:
     """Forget every cached reading (tests, and a process that just activated one)."""
     with _cache_lock:
         _cache.clear()
+    with _profile_states_lock:
+        _profile_states.clear()
 
 
 # ---------------------------------------------------------------------------

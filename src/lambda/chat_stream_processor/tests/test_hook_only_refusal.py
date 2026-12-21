@@ -71,6 +71,30 @@ def test_a_rest_chat_turn_is_refused_with_the_message_as_its_reply(
     assert [m["role"] for m in _stored(turn, "s-rest")] == ["assistant"]
 
 
+def test_an_unconfirmed_policy_refuses_the_turn_as_a_503_saying_retry(
+    turn, monkeypatch
+):
+    """#2765: the profile could not be read and nothing is known of it. The turn
+    does not run, and its reply says to retry rather than that the profile is
+    hook-only."""
+    hook_only.reset_cache()
+    monkeypatch.setattr(
+        hook_only,
+        "active_profile_hook_only_state",
+        lambda config_table_name=None, region=None: hook_only.POLICY_UNCONFIRMED,
+    )
+    try:
+        result = turn.processor.handler(
+            _event(A, "s-unc", persistUserMessage=False), None
+        )
+    finally:
+        hook_only.reset_cache()
+    message = str(hook_only.HookOnlyPolicyUnconfirmed("agent_companion_chat"))
+    assert result == {"statusCode": 503, "body": message}
+    assert turn.factory.calls == []
+    assert _assistant_replies(turn, "s-unc") == [message]
+
+
 def test_a_quick_start_turn_is_refused_as_quick_start(turn, hook_only_active):
     result = turn.processor.handler(
         _admin("s-qs", method="quick_start", persistUserMessage=False), None

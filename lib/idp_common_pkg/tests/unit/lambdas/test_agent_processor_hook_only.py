@@ -103,6 +103,37 @@ def test_an_agent_analysis_job_is_failed_with_the_companion_chat_message(
 
 
 @pytest.mark.unit
+def test_an_unconfirmed_policy_is_retried_then_failed_as_a_503(job, monkeypatch):
+    """#2765: the profile could not be read and nothing is known of it. Retried
+    like a transient failure; no agent is built; the stored message says retry."""
+    monkeypatch.setattr(
+        hook_only,
+        "active_profile_hook_only_state",
+        lambda config_table_name=None, region=None: hook_only.POLICY_UNCONFIRMED,
+    )
+    result = job["run"]([ERROR_ANALYZER])
+    message = str(hook_only.HookOnlyPolicyUnconfirmed("error_analyzer"))
+    assert result == {"statusCode": 503, "body": message}
+    assert job["statuses"] == [("PROCESSING", None), ("FAILED", message)]
+    assert job["built"] == []
+
+
+@pytest.mark.unit
+def test_an_unconfirmed_policy_that_clears_on_a_retry_runs_the_job(job, monkeypatch):
+    answers = [hook_only.POLICY_UNCONFIRMED]
+    monkeypatch.setattr(
+        hook_only,
+        "active_profile_hook_only_state",
+        lambda config_table_name=None, region=None: (
+            answers.pop(0) if answers else hook_only.HOOK_ONLY_OFF
+        ),
+    )
+    job["hook_only"] = False
+    job["run"]([ERROR_ANALYZER])
+    assert job["built"], "the second attempt builds the agent"
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("agent_ids", "kind"),
     [([ERROR_ANALYZER], "agent"), ([ANALYTICS, ERROR_ANALYZER], "orchestrator")],
