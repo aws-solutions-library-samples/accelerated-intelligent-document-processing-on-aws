@@ -2554,7 +2554,10 @@ def apply_dynamic_args(ops, ctx, tokens):
     #
     # A per-run address makes the assertion the same one every time: an allowed
     # role creates, a disallowed role gets the dispatcher's 403. The user is then
-    # torn down with the harness's own, because it now carries its prefix.
+    # torn down with the harness's own, because it now carries its prefix. That
+    # holds for the real create; with REAL_CREATE_ENV=0 (every CI run but the
+    # nightly primary) the allowed role is refused by the resolver's own format
+    # check instead, with 400, and nothing is created.
     if "createUser" in ops:
         args = dict(ops["createUser"].get("args") or {})
         if real_create_requested():
@@ -3293,6 +3296,12 @@ def write_report(report_dir, ctx, results, known_gaps, stamp, account):
                 "timestamp": stamp,
                 "git_sha": _git_sha(),
                 "circuit_breaker_enabled": ctx.get("circuit_breaker", False),
+                # Which createUser[Admin] call ran: "real" (a user was created,
+                # 200) or "validation-only" (refused by the resolver's format
+                # check, 400), so a snapshot built from this report says why.
+                "create_user_mode": (
+                    "real" if real_create_requested() else "validation-only"
+                ),
                 "totals": {
                     "checks": len(results),
                     "passed": len(parts["pass"]),

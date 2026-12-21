@@ -162,6 +162,30 @@ nightly schedule or on request.
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, in parallel shards), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to the catalogue's dollar cap and deadline inside a 60-minute job |
 | **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 3-hour job |
 
+**The RBAC matrix makes its real `createUser` create on the nightly only.** The
+`createUser[Admin]` cell in `scripts/test_api_rbac.py` (Step 12) can either create a
+real user, which sends a Cognito invitation email, or send an address the resolver's
+own format check rejects before any write, which still exercises the dispatcher's
+authorization and reads 400 for the allowed role. The CI account's daily quota for
+invitation emails is small (about a dozen, measured from CloudTrail), so the real
+create runs once a day.
+
+| Pipeline | `IDP_RBAC_REAL_CREATE` | createUser[Admin] |
+|---|---|---|
+| Nightly primary schedule | `true`, as a schedule variable | real create (200) |
+| Any other schedule, the manual button, a merge request | not set | validation-only (400) |
+| Any schedule, with `IDP_RBAC_REAL_CREATE=true` set as a **project or group** CI/CD variable | `true`, inherited | real create, on every schedule |
+| `make api-test` by hand | unset | real create |
+
+The rule is `rbac_real_create_requested` in `scripts/sdlc/integration_test_deployment.py`
+(the variable **and** `CI_PIPELINE_SOURCE == "schedule"`), recorded as
+`rbac_real_create` in `ci_run_options.json`; Step 12 passes `IDP_RBAC_REAL_CREATE=1` or
+`0` to the harness, and a missing options file is `0`. The report's `meta.json` records
+which ran, as `create_user_mode`. The variable is a setting on the nightly schedule
+(**Build › Pipeline schedules**), not in this repository; while it is not set, no CI
+run makes the real create. `scripts/tests/test_harness_user_invites.py` refuses a new
+harness path that creates users with an emailed invitation unless it is listed.
+
 **The deployment-variant probes (ZAP DAST, WAF, API Gateway GLOBAL and PRIVATE
 hosting, Jobs API, tenant isolation) run on their own weekly scheduled pipeline**, not on the nightly,
 not on a manually clicked deploy, and not on a merge request. The nightly runs the

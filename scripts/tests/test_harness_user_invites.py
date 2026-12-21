@@ -25,6 +25,17 @@ create and pins how many such sites the file holds, so a new one in a listed fil
 still fails. Scanned: every tracked, non-test ``.py`` file under ``scripts/`` and the
 SDK (``lib/idp_sdk/idp_sdk``), which the harness drives; parsed, not grepped, so a
 mention in a comment or a docstring is not a site.
+
+What it recognises, and so what it does not: a direct ``admin_create_user`` call by
+that name; a CLI ``admin-create-user`` in a list or tuple literal or passed to any
+call as separate string arguments; the literal operation name ``createUser``; and a
+dict literal that is a users-table user row (a ``USER#`` ``PK`` with fields beyond
+the key, or ``userId`` and ``email``) whose ``source`` is not exactly ``"cognito"``.
+It does not see a boto3 method reached through a variable or ``getattr``, a CLI
+command written as one shell string, an operation name built at run time, a row
+built key by key, or the matrix's own operation list in
+``scripts/api_rbac_expectations.yaml``. It is a tripwire for the ordinary shapes,
+not a proof that nothing else sends an invitation.
 """
 
 from __future__ import annotations
@@ -42,8 +53,8 @@ pytestmark = pytest.mark.unit
 REPO = gate_premises.REPO_ROOT
 SCANNED_ROOTS = ("scripts/", "lib/idp_sdk/idp_sdk/")
 CREATE_OPERATION = "createUser"
-#: The keys that make a dict literal a users-table user row (what user_sync reads).
-USER_ROW_KEYS = {"userId", "email", "persona"}
+#: The keys that make a dict literal a users-table user row, besides a USER# PK.
+USER_ROW_KEYS = {"userId", "email"}
 
 #: Files allowed to cause emailed invitations, each with why and how many sites it
 #: holds (``createUser`` operation names plus user rows without ``source``). The
@@ -59,11 +70,19 @@ INVITE_EMAIL_ALLOWLIST: Dict[str, Tuple[int, str]] = {
         "before any write. The sites are the operation's name in apply_dynamic_args.",
     ),
     "lib/idp_sdk/idp_sdk/_core/tenancy_verify.py": (
-        1,
+        2,
         "`idp-cli tenancy verify` (a product command) creates its users through the "
         "stack's own createUser on purpose, so the run exercises the API's tenant "
         "validation rather than writing rows directly. The harness runs it in the "
-        "weekly tenant-isolation probe only: two invitations a week.",
+        "weekly tenant-isolation probe only: two invitations a week. The second "
+        "site is the command's own record of each user it created "
+        "(email and userId), which the scan reads as a row shape.",
+    ),
+    "scripts/security/live_checks/verify_execution_scope.py": (
+        1,
+        "Writes USER# rows to a throwaway table the script creates itself with "
+        "the UsersTable key schema (its TABLE_NAME, not a stack's table), which "
+        "has no stream to user_sync, so no account is created from them.",
     ),
     "scripts/sdlc/terraform_migration_test.py": (
         1,
@@ -125,6 +144,57 @@ def _keyword(call: ast.Call, name: str):
     return None
 
 
+def _strings(nodes) -> List[str]:
+    return [
+        n.value
+        for n in nodes
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
+
+
+def _cli_create_unsuppressed(values: List[str]) -> bool:
+    """A CLI argument sequence naming admin-create-user without SUPPRESS."""
+    if "admin-create-user" not in values:
+        return False
+    i = values.index("--message-action") if "--message-action" in values else -1
+    return i < 0 or i + 1 >= len(values) or values[i + 1] != "SUPPRESS"
+
+
+def _text(node) -> str:
+    """The literal text of a string or f-string node, '' for anything else."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            v.value
+            for v in node.values
+            if isinstance(v, ast.Constant) and isinstance(v.value, str)
+        )
+    if isinstance(node, ast.Dict):  # a DynamoDB typed value, {"S": ...}
+        for k, v in zip(node.keys, node.values):
+            if isinstance(k, ast.Constant) and k.value == "S":
+                return _text(v)
+    return ""
+
+
+def _is_user_row(node: ast.Dict) -> Tuple[bool, bool]:
+    """``(is a users-table user row, marked source "cognito")``.
+
+    A row is what src/lambda/user_sync acts on: a ``PK`` beginning ``USER#``, or the
+    ``userId`` and ``email`` a user row carries. It is left alone only when ``source``
+    is exactly ``"cognito"``, the value user_sync compares with.
+    """
+    fields = {
+        k.value: v
+        for k, v in zip(node.keys, node.values)
+        if isinstance(k, ast.Constant)
+    }
+    if set(fields) <= {"PK", "SK"}:
+        return False, False  # a key, for a read or a delete, not a row
+    is_row = _text(fields.get("PK")).startswith("USER#") or USER_ROW_KEYS <= set(fields)
+    return is_row, _text(fields.get("source")) == "cognito"
+
+
 def scan(path: str, source: str) -> Dict[str, List[int]]:
     """``{"unsuppressed": [lines], "operation": [lines], "row": [lines]}``."""
     tree = ast.parse(source, filename=path)
@@ -144,26 +214,18 @@ def scan(path: str, source: str) -> Dict[str, List[int]]:
                     isinstance(action, ast.Constant) and action.value == "SUPPRESS"
                 ):
                     out["unsuppressed"].append(node.lineno)
+            # A CLI create passed to a helper as separate arguments.
+            if _cli_create_unsuppressed(_strings(node.args)):
+                out["unsuppressed"].append(node.lineno)
         elif isinstance(node, (ast.List, ast.Tuple)):
-            values = [
-                e.value
-                for e in node.elts
-                if isinstance(e, ast.Constant) and isinstance(e.value, str)
-            ]
-            if "admin-create-user" in values:
-                i = (
-                    values.index("--message-action")
-                    if "--message-action" in values
-                    else -1
-                )
-                if i < 0 or i + 1 >= len(values) or values[i + 1] != "SUPPRESS":
-                    out["unsuppressed"].append(node.lineno)
+            if _cli_create_unsuppressed(_strings(node.elts)):
+                out["unsuppressed"].append(node.lineno)
         elif isinstance(node, ast.Constant) and node.value == CREATE_OPERATION:
             if id(node) not in docstrings:
                 out["operation"].append(node.lineno)
         elif isinstance(node, ast.Dict):
-            keys = {k.value for k in node.keys if isinstance(k, ast.Constant)}
-            if USER_ROW_KEYS <= keys and "source" not in keys:
+            is_row, marked = _is_user_row(node)
+            if is_row and not marked:
                 out["row"].append(node.lineno)
     return out
 
@@ -240,6 +302,12 @@ def test_invitation_sending_paths_are_listed_with_their_count():
         ),
         ("api(url, token, 'createUser', {})\n", "operation"),
         ("row = {'userId': 'x', 'email': 'e', 'persona': 'Author'}\n", "row"),
+        (
+            "aws.run('cognito-idp', 'admin-create-user', '--username', 'u')\n",
+            "unsuppressed",
+        ),
+        ("row = {'PK': {'S': f'USER#{u}'}, 'SK': {'S': 'x'}, 'v': 1}\n", "row"),
+        ("row = {'userId': 'x', 'email': 'e', 'source': 'api'}\n", "row"),
     ],
 )
 def test_the_scan_catches_each_shape(snippet, kind):
@@ -252,6 +320,9 @@ def test_the_scan_catches_each_shape(snippet, kind):
         "c.admin_create_user(UserPoolId='p', MessageAction='SUPPRESS')\n",
         "args = ['admin-create-user', '--message-action', 'SUPPRESS']\n",
         "row = {'userId': 'x', 'email': 'e', 'persona': 'A', 'source': 'cognito'}\n",
+        "row = {'PK': {'S': 'USER#1'}, 'email': 'e', 'source': {'S': 'cognito'}}\n",
+        "key = {'PK': {'S': 'USER#1'}, 'SK': {'S': 'USER#1'}}\n",
+        "aws.run('admin-create-user', '--message-action', 'SUPPRESS')\n",
         "def f():\n    '''createUser'''\n",
         "# createUser\n",
     ],
