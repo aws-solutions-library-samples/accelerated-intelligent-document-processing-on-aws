@@ -416,3 +416,20 @@ def test_the_real_scaffold_outside_the_checkout_plans_with_platform_checkout(
             "${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser"
         ),
     }
+
+
+def test_requirements_under_node_modules_are_left_alone(tmp_path: Path) -> None:
+    """A bundler's own vendored files are not the project's requirements."""
+    from idp_feature_sdk.scaffold import _retarget_first_party_requirements
+
+    vendored = tmp_path / "feature-ui" / "node_modules" / "pkg" / "requirements.txt"
+    vendored.parent.mkdir(parents=True)
+    vendored.write_text("../../../lib/idp_common_pkg\n", encoding="utf-8")
+    own = tmp_path / "ui-deployer" / "requirements.txt"
+    own.parent.mkdir()
+    own.write_text("../../../lib/idp_common_pkg[cfn]\n", encoding="utf-8")
+
+    _retarget_first_party_requirements(tmp_path)
+
+    assert vendored.read_text() == "../../../lib/idp_common_pkg\n"
+    assert own.read_text() == "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]\n"

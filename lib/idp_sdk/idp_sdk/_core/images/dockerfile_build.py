@@ -606,12 +606,12 @@ def stage_added_files(
             if path.is_symlink() or not path.resolve().is_relative_to(root):
                 raise BuildError(
                     f"{descriptor.source}/{DESCRIPTOR}: addFiles names {value}, "
-                    "which is a link or leads outside the platform checkout"
+                    "which is a link or leads outside its root"
                 )
             if not path.is_file():
                 raise BuildError(
                     f"{descriptor.source}/{DESCRIPTOR}: addFiles names {value}, "
-                    "which is not a file of the platform checkout"
+                    "which is not a file of its root"
                 )
             data = path.read_bytes()
         elif kind == "context":

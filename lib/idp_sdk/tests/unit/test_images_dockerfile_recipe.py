@@ -758,3 +758,33 @@ def test_an_out_of_tree_dockerfile_image_has_the_same_key_wherever_the_checkout_
     ]
     assert keys[0] == keys[1] and len(keys[0]) == 1
     assert one.images_json.read_bytes() == two.images_json.read_bytes()
+
+
+def test_a_host_without_git_ignores_nothing(tmp_path, monkeypatch):
+    def no_git(*_args, **_kwargs):
+        raise OSError("git: not found")
+
+    monkeypatch.setattr(subprocess, "run", no_git)
+    assert dockerfile_build._ignored_by_git(tmp_path, "anything") is False
+
+
+def test_a_checkout_file_is_checked_again_when_it_is_staged(checkout, tmp_path):
+    """Read at plan time and copied later: a file swapped for a link, or removed,
+    in between is refused rather than copied."""
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    descriptor = dockerfile_build.read_descriptor(project, "agent", checkout)
+    staged_from = checkout / "template.yaml"
+
+    staged_from.unlink()
+    staged_from.symlink_to(tmp_path / "elsewhere.yaml")
+    (tmp_path / "elsewhere.yaml").write_text("host file\n")
+    with pytest.raises(BuildError, match="a link or leads outside its root"):
+        dockerfile_build.stage_added_files(
+            descriptor, project / "agent", tmp_path / "c"
+        )
+
+    staged_from.unlink()
+    with pytest.raises(BuildError, match="not a file of its root"):
+        dockerfile_build.stage_added_files(
+            descriptor, project / "agent", tmp_path / "c"
+        )
