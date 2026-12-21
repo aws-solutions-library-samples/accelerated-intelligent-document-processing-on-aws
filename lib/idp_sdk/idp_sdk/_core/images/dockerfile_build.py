@@ -332,6 +332,15 @@ def read_descriptor(
             where,
             f"context.path {relative!r} is not a directory",
         )
+        # A link can lead out where '..' cannot: the build context is what the
+        # descriptor's directory holds, once links are followed.
+        _require(
+            (Path(source_dir) / context_path)
+            .resolve()
+            .is_relative_to((Path(source_dir) / source).resolve()),
+            where,
+            f"context.path {relative!r} leads outside the descriptor's directory",
+        )
     else:
         raise BuildError(f"{where}: context must be {{'git': ...}} or {{'path': ...}}")
 
@@ -370,6 +379,14 @@ def read_descriptor(
             (Path(source_dir) / rel).is_dir(),
             where,
             f"contexts.{name} {rel!r} is not a directory of the "
+            + ("checkout" if platform_dir is None else "extension project"),
+        )
+        _require(
+            (Path(source_dir) / rel)
+            .resolve()
+            .is_relative_to(Path(source_dir).resolve()),
+            where,
+            f"contexts.{name} {rel!r} leads outside the "
             + ("checkout" if platform_dir is None else "extension project"),
         )
         contexts.append((str(name), rel))

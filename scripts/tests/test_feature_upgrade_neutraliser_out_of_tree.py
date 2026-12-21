@@ -161,3 +161,30 @@ def test_the_out_of_tree_options_need_a_template() -> None:
     for option in ("--released-ref", "--released-backer", "--platform-checkout"):
         with pytest.raises(SystemExit):
             fun.main(["--check", option, "x"])
+
+
+def test_a_template_inside_the_checkout_in_another_layout_is_refused(
+    monkeypatch, capsys
+) -> None:
+    """Inside the checkout is decided by containment, as the publish decides it: a
+    template there that is not feature-platform/<name>/template.yaml is refused
+    rather than given the out-of-tree block."""
+    _clear(monkeypatch)
+    legacy = (
+        REPO_ROOT
+        / "scratch"
+        / "xo-neutraliser-probe"
+        / "subscription-features"
+        / "feature-platform"
+        / "my-ext"
+    )
+    legacy.mkdir(parents=True, exist_ok=True)
+    try:
+        template = legacy / "template.yaml"
+        before = fun._without_block(SAMPLE.read_text(encoding="utf-8"))
+        template.write_text(before)
+        assert fun.main(["--write", "--template", str(template)]) == 1
+        assert "is inside this checkout" in capsys.readouterr().err
+        assert template.read_text() == before
+    finally:
+        shutil.rmtree(REPO_ROOT / "scratch" / "xo-neutraliser-probe")

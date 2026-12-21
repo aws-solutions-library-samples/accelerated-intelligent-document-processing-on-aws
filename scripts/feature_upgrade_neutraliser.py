@@ -536,12 +536,15 @@ def rendered_out_of_tree(
 
 
 def _in_this_checkout(path: Path) -> str | None:
-    """``path`` relative to this checkout, if it is one of its extension templates."""
+    """``path`` relative to this checkout when it is inside it, else ``None``.
+
+    Decided by containment, as the publish decides it: a template inside the
+    checkout is never given the out-of-tree block, whatever its path.
+    """
     try:
-        relative = path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+        return path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
     except ValueError:
         return None
-    return relative if _TEMPLATE.match(relative) else None
 
 
 def released_or_snapshot(check_snapshot: bool = True) -> dict[str, list[str]]:
@@ -648,6 +651,14 @@ def _main_templates(args: argparse.Namespace) -> int:
             print(f"{template} does not exist", file=sys.stderr)
             return 1
         relative = _in_this_checkout(path)
+        if relative is not None and not _TEMPLATE.match(relative):
+            print(
+                f"{relative} is inside this checkout but is not "
+                "feature-platform/<name>/template.yaml, the one layout the bundled "
+                "block is written for; move it there, or out of the checkout",
+                file=sys.stderr,
+            )
+            return 1
         if relative is not None:
             if args.released_ref or args.released_backer:
                 print(

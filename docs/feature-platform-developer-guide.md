@@ -1262,7 +1262,7 @@ supplies its own code. Which of the two a path belongs to is decided by one rule
 | `Metadata.IdpImage.source` of the extension's own code | `feature-platform/my-ext/feature-api` | `feature-api` |
 | `Metadata.IdpImage.source` of code the checkout owns (the upgrade neutraliser) | `src/lambda/upgrade_neutraliser` | `'${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser'` (quoted: a `${...}` value cannot stand unquoted in a YAML flow mapping) |
 | A first-party package in `requirements.txt` | `../../../lib/idp_common_pkg[cfn]` | `${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]` |
-| An image's key in `images.json` | `my-ext/<key>` (the template's directory) | `my-ext/<key>` (the project directory's name) |
+| An image's key in `images.json` | `my-ext/<key>` (the template's directory) | `<featureId>/<key>` (from `feature.yaml`, so a clone under another directory name keys its images the same) |
 
 So the published `images.json`, its content-addressed key and the baked template
 name no machine's checkout and come out the same wherever the checkout and the
@@ -1286,7 +1286,9 @@ A `dockerfile`-recipe image's `image.json` follows the same rule:
 - an `addFiles` entry's `context` is a file of the build context, or one file of
   the checkout (`{"to": "/idp/template.yaml", "context":
   "${IDP_PLATFORM_CHECKOUT}/template.yaml"}`), so an image can take a single file
-  without making the whole checkout a context. A file git ignores is refused.
+  without making the whole checkout a context. In a checkout that is a git
+  repository, a file git ignores is refused; a checkout without git (an unpacked
+  archive) has no ignore rules to apply.
 
 The remote arm64 builder receives the same staged contexts, the checkout's among
 them, so an image whose build runs arm64 code builds remotely from an x86_64 host
@@ -1306,7 +1308,8 @@ python3 .platform-checkout/scripts/feature_upgrade_neutraliser.py --write \
 Its targets are the template's current custom-resource functions plus those of each
 `--released-ref` (a ref of the extension's own repository) and each
 `--released-backer`, because the released versions of an out-of-tree extension are
-not in the accelerator's tags. `--check` instead of `--write` fails while the block
+not in the accelerator's tags. With neither, only the current functions are
+targets, so name every released version an installed stack may still run. `--check` instead of `--write` fails while the block
 is stale. `--platform-checkout` (or `IDP_PLATFORM_CHECKOUT`) must name the checkout
 the script belongs to, so that the block and the function it builds come from one
 release.

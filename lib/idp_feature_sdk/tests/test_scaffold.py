@@ -433,3 +433,25 @@ def test_requirements_under_node_modules_are_left_alone(tmp_path: Path) -> None:
 
     assert vendored.read_text() == "../../../lib/idp_common_pkg\n"
     assert own.read_text() == "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]\n"
+
+
+def test_only_the_neutralisers_source_is_named_through_the_checkout(
+    fake_repo: Path, tmp_path: Path
+) -> None:
+    """A project directory of the scaffold's that happens to be called src/ is the
+    project's own code, not the checkout's."""
+    template_dir = fake_repo / "subscription-features/feature-platform/feature-template"
+    (template_dir / "template.yaml").write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/src/")
+        + _CHECKOUT_FUNCTION,
+        encoding="utf-8",
+    )
+    target = tmp_path / "elsewhere" / "docs-by-status"
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    assert "{source: src/feature-api, recipe: python}" in text
+    assert "source: '${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser'" in text

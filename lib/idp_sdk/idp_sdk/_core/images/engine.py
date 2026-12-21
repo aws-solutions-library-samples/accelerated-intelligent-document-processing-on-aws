@@ -334,7 +334,13 @@ def resolve_source(source: str, platform_dir: Path | None) -> str:
             f"the image source {source} names the platform checkout, which only an "
             "extension project outside the checkout may do"
         )
-    return str(Path(platform_dir).resolve() / source[len(PLATFORM_CHECKOUT_PREFIX) :])
+    root = Path(platform_dir).resolve()
+    resolved = (root / source[len(PLATFORM_CHECKOUT_PREFIX) :]).resolve()
+    if not resolved.is_relative_to(root):
+        raise BuildError(
+            f"the image source {source} leads outside the platform checkout"
+        )
+    return str(resolved)
 
 
 def _validate(

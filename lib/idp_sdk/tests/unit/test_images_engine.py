@@ -903,3 +903,23 @@ def test_an_out_of_tree_relative_first_party_path_is_refused(tools, source, tmp_
             specs=OUT_OF_TREE_SPECS[:1],
             platform_dir=source,
         )
+
+
+def test_a_checkout_source_that_leaves_the_checkout_is_refused(tmp_path):
+    """The inventory refuses it first; the engine does too, for a caller that
+    builds its specs without the inventory."""
+    from idp_sdk._core.images import engine
+
+    checkout = tmp_path / "checkout"
+    (checkout / "src").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    (checkout / "src" / "linked").symlink_to(tmp_path / "outside")
+    for source in (
+        "${IDP_PLATFORM_CHECKOUT}/../outside",
+        "${IDP_PLATFORM_CHECKOUT}/src/linked",
+    ):
+        with pytest.raises(BuildError, match="leads outside the platform checkout"):
+            engine.resolve_source(source, checkout)
+    assert engine.resolve_source("${IDP_PLATFORM_CHECKOUT}/src", checkout) == str(
+        (checkout / "src").resolve()
+    )

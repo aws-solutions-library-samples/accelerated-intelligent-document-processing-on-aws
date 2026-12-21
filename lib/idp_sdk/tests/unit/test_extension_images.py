@@ -869,3 +869,59 @@ def test_the_two_spellings_of_the_variable_name_agree():
     assert extension_images.PLATFORM_CHECKOUT_VARIABLE == "IDP_PLATFORM_CHECKOUT"
     assert requirements.PLATFORM_CHECKOUT_PLACEHOLDER == "${IDP_PLATFORM_CHECKOUT}"
     assert engine.PLATFORM_CHECKOUT_PREFIX == "${IDP_PLATFORM_CHECKOUT}/"
+
+
+# --------------------------------------------------------------------------- #
+# Review follow-ups: the scope, provenance data files, the checkout's origin
+# --------------------------------------------------------------------------- #
+
+
+def test_the_out_of_tree_scope_is_the_feature_id_whatever_the_directory_is_called(
+    tmp_path,
+):
+    checkout = tmp_path / "platform"
+    make_checkout(checkout)
+    keys = []
+    for name in ("my-ext", "my-ext-ci-clone"):
+        project = make_out_of_tree(tmp_path / name)
+        renamed = project.parent / name
+        project.rename(renamed)
+        (renamed / "feature.yaml").write_text("featureId: the-ext\nversion: 1.0.0\n")
+        keys.append(sorted(s.key for s in _oot(renamed, checkout).plan()))
+    assert keys[0] == keys[1] == ["the-ext/api", "the-ext/worker"]
+
+
+def test_without_a_feature_id_the_scope_is_the_directory_name(outside):
+    checkout, project = outside
+    (project / "feature.yaml").write_text("displayName: x\n")
+    assert _oot(project, checkout).scope == "my-ext"
+
+
+def test_an_installed_copy_with_a_changed_data_file_is_another_tree(tmp_path):
+    source, installed = tmp_path / "src" / "pkg", tmp_path / "site" / "pkg"
+    for root in (source, installed):
+        root.mkdir(parents=True)
+        (root / "m.py").write_text("X = 1\n")
+        (root / "schema.json").write_text("{}\n")
+    (source / "README.md").write_text("not shipped\n")  # source-only: allowed
+    assert extension_images.same_package_sources(installed, source)
+    (installed / "schema.json").write_text('{"changed": true}\n')
+    assert not extension_images.same_package_sources(installed, source)
+    (installed / "schema.json").write_text("{}\n")
+    (installed / "extra.json").write_text("{}\n")  # shipped but not in the tree
+    assert not extension_images.same_package_sources(installed, source)
+
+
+def test_a_refusal_names_the_environment_variable_that_chose_the_checkout(
+    project, tmp_path
+):
+    other = tmp_path / "other-checkout"
+    make_checkout(other)
+    environ = {**FOREIGN_TREE_ENV, "IDP_PLATFORM_CHECKOUT": str(other)}
+    images = _oot(project, environ=environ)
+    assert images.checkout_origin == "IDP_PLATFORM_CHECKOUT"
+    with pytest.raises(
+        extension_images.ExtensionImageError,
+        match="the one IDP_PLATFORM_CHECKOUT names",
+    ):
+        images.plan()

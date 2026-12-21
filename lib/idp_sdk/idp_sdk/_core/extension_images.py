@@ -60,8 +60,8 @@ bootstrap's source are all read from it. It is ``--platform-checkout``, then
   own that clones the accelerator beside or inside itself): they are relative to
   the **project directory**, the one holding ``feature.yaml`` (``template.yaml``,
   ``feature-api``), and must stay inside it; the images are keyed
-  ``<project directory name>/<key>``, as a bundled extension's are keyed by its
-  directory. None of it names the checkout, so ``images.json``, its
+  ``<featureId>/<key>`` (``feature.yaml``), so a clone under another directory
+  name keys them the same. None of it names the checkout, so ``images.json``, its
   content-addressed key and the baked template are the same wherever the checkout
   is. A first-party package is named ``${IDP_PLATFORM_CHECKOUT}/lib/<package>``
   (``images/requirements.py``) and built from the checkout.
@@ -191,25 +191,56 @@ def resolve_checkout(
     return found
 
 
+#: The manifest an extension project's identity is read from.
+FEATURE_MANIFEST = "feature.yaml"
+
+
+def project_scope(project_dir: Path) -> str:
+    """The image-key scope of a project outside the checkout: its ``featureId``.
+
+    Read from ``feature.yaml``, so it is a property of the repository rather than
+    of the directory name a clone happens to have; a project without one (a
+    caller of the SDK that is not ``idp-feature-cli``) falls back to its
+    directory's name.
+    """
+    manifest = Path(project_dir) / FEATURE_MANIFEST
+    if manifest.is_file():
+        try:
+            document = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as error:
+            raise ExtensionImageError(f"cannot read {manifest}: {error}") from None
+        feature_id = document.get("featureId") if isinstance(document, dict) else None
+        if isinstance(feature_id, str) and feature_id.strip():
+            return feature_id.strip()
+    return Path(project_dir).resolve().name
+
+
 def same_package_sources(installed: Path, source: Path) -> bool:
-    """Whether ``installed`` holds exactly ``source``'s Python files, byte for byte.
+    """Whether ``installed`` is a byte-for-byte install of the package at ``source``.
 
     How a non-editable install (``pip install <checkout>/lib/idp_sdk``) is told
-    apart from a different tree's ``idp_sdk``: the same ``.py`` files under the same
-    relative names, and no others. Bytecode caches are ignored.
+    apart from a different tree's ``idp_sdk``: every ``.py`` file of ``source`` is
+    installed under the same relative name, and every file installed (package data
+    included) is the same bytes as ``source``'s. A file of ``source`` that the
+    package does not ship is not required. Bytecode caches are ignored.
     """
 
-    def python_files(root: Path) -> Dict[str, Path]:
+    def files(root: Path, pattern: str) -> Dict[str, Path]:
         return {
             p.relative_to(root).as_posix(): p
-            for p in root.rglob("*.py")
-            if "__pycache__" not in p.relative_to(root).parts
+            for p in root.rglob(pattern)
+            if p.is_file()
+            and "__pycache__" not in p.relative_to(root).parts
+            and p.suffix != ".pyc"
         }
 
     if not source.is_dir() or not installed.is_dir():
         return False
-    ours, theirs = python_files(installed), python_files(source)
-    if not theirs or ours.keys() != theirs.keys():
+    ours, theirs = files(installed, "*"), files(source, "*")
+    source_modules = {name for name in theirs if name.endswith(".py")}
+    if not source_modules or not source_modules <= ours.keys():
+        return False
+    if not ours.keys() <= theirs.keys():
         return False
     return all(ours[name].read_bytes() == theirs[name].read_bytes() for name in ours)
 
@@ -270,6 +301,14 @@ class ExtensionImages:
             self.project_dir, self.request.platform_checkout, self.environ
         )
         self.checkout = checkout
+        #: What chose the checkout: the flag, the environment, or the search.
+        self.checkout_origin = (
+            "--platform-checkout"
+            if (self.request.platform_checkout or "").strip()
+            else PLATFORM_CHECKOUT_VARIABLE
+            if (self.environ.get(PLATFORM_CHECKOUT_VARIABLE) or "").strip()
+            else "search"
+        )
         #: Whether the project is outside the checkout, so that its paths are
         #: named relative to the project rather than to the checkout.
         self.out_of_tree = not self.project_dir.is_relative_to(checkout)
@@ -286,9 +325,15 @@ class ExtensionImages:
             raise ExtensionImageError(
                 f"{self.template_path} is not inside {where}"
             ) from None
-        #: An extension's images are keyed by its template's directory in images.json
-        #: (for a template at the root of an out-of-tree project, the project's).
-        self.scope = self.template_path.parent.name
+        #: An extension's images are keyed ``<scope>/<key>`` in images.json: inside
+        #: the checkout by its template's directory, as a bundled extension's are;
+        #: outside it by its ``featureId``, which the repository holds, so the keys
+        #: do not change with the name the project was cloned under.
+        self.scope = (
+            project_scope(self.project_dir)
+            if self.out_of_tree
+            else self.template_path.parent.name
+        )
         self.layout_dir = self.project_dir / LAYOUT_DIR
         self.work_dir = self.project_dir / WORK_DIR
         self.specs: List[Any] = []
@@ -364,6 +409,11 @@ class ExtensionImages:
                     f" (the project is outside the checkout {self.checkout}, so its "
                     "template's Metadata.IdpImage.source and ImageBootstrap Stacks "
                     f"are relative to the project directory, {self.project_dir})"
+                )
+            if self.out_of_tree and self.checkout_origin == PLATFORM_CHECKOUT_VARIABLE:
+                message += (
+                    f"; the checkout is the one {PLATFORM_CHECKOUT_VARIABLE} names, "
+                    "which takes the place of a checkout the project is inside"
                 )
             raise ExtensionImageError(message) from None
         skipped = [s.key for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]

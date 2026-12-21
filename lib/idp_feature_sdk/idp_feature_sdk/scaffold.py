@@ -171,7 +171,7 @@ def _retarget_image_sources(
         # project names through the checkout placeholder, quoted because a ${...}
         # value cannot stand unquoted in a YAML flow mapping.
         text = re.sub(
-            r"source: (src/[^,}\s]+)",
+            r"source: (src/lambda/upgrade_neutraliser)(?=[,}\s])",
             lambda m: f"source: '{CHECKOUT_SOURCE_PREFIX}{m.group(1)}'",
             text,
         )

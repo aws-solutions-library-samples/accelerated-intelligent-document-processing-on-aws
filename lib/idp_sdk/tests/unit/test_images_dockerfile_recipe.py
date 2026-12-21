@@ -788,3 +788,37 @@ def test_a_checkout_file_is_checked_again_when_it_is_staged(checkout, tmp_path):
         dockerfile_build.stage_added_files(
             descriptor, project / "agent", tmp_path / "c"
         )
+
+
+@pytest.mark.parametrize("which", ["named context", "context.path"])
+def test_a_project_relative_context_linked_out_of_its_root_is_refused(
+    checkout, tmp_path, which
+):
+    """'..' is refused when the descriptor is read; a link to a directory outside
+    is refused too, rather than staged with what it reaches."""
+    secret = tmp_path / "host-secret"
+    secret.mkdir()
+    (secret / "credentials").write_text("key\n")
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    if which == "named context":
+        (project / "shared").symlink_to(secret)
+        _descriptor(project / "agent", contexts={"shared": "shared"})
+        message = "leads outside the extension project"
+    else:
+        (project / "agent" / "ctx").symlink_to(secret)
+        _descriptor(project / "agent", context={"path": "ctx"}, contexts={})
+        message = "leads outside the descriptor's directory"
+    with pytest.raises(BuildError, match=message):
+        dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_an_in_tree_named_context_linked_out_of_the_checkout_is_refused(
+    checkout, tmp_path
+):
+    secret = tmp_path / "host-secret"
+    secret.mkdir()
+    (secret / "credentials").write_text("key\n")
+    (checkout / "lib" / "linked").symlink_to(secret)
+    _descriptor(checkout / "features/f/runtime", contexts={"pkg": "lib/linked"})
+    with pytest.raises(BuildError, match="leads outside the checkout"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
