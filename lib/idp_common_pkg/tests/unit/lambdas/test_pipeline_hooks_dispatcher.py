@@ -690,7 +690,9 @@ def test_compressed_reference_update_passes_through(monkeypatch):
     out = mod.lambda_handler(
         {"hookPoint": "postClassification", "document": inbound}, None
     )
-    assert out["document"] == new_ref
+    # The run's overrides are held on the wrapper, which decompress reads them
+    # from, so a body the hook wrote cannot add any: {} when the run has none.
+    assert out["document"] == {**new_ref, "config_overrides": {}}
     assert out["documentUpdatedBy"] == ["f"]
     assert out["results"][0]["documentUpdated"] is True
     # The bulky document is stripped from the recorded result (SFN history size).

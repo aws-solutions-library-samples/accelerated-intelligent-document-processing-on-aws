@@ -1656,6 +1656,17 @@ def _approvals_only(queue_id):
     return QueueInfo(queue_id, "Approvals", True) if queue_id == "approvals" else None
 
 
+def _link_project(manager, profile):
+    """Link a blueprint project to ``profile``, as a blueprint sync does."""
+    manager.table.update_item(
+        Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#{profile}"},
+        UpdateExpression="SET BdaProjectArn = :arn",
+        ExpressionAttributeValues={
+            ":arn": f"arn:aws:bedrock:us-east-1:123456789012:data-automation-project/{profile}"
+        },
+    )
+
+
 def _run_from_delta(profile="detailed", start_at="extraction"):
     return {
         "routing": {
@@ -1678,6 +1689,14 @@ class TestRunFromAtTheWriteBoundary:
             CONFIG_TYPE_CONFIG,
             IDPConfig(use_aws_blueprints=True),
             version="blueprints",
+        )
+        _link_project(manager, "blueprints")
+        # Selects Blueprint mode with no project linked: its documents run in
+        # Pipeline mode, and a run decides so (run_plan.mode).
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(use_aws_blueprints=True),
+            version="unlinked",
         )
         manager.save_configuration(
             CONFIG_TYPE_CONFIG,
@@ -1715,6 +1734,38 @@ class TestRunFromAtTheWriteBoundary:
 
         saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
         assert saved.routing.tables[0].rules[0].id != "rerun"
+
+    def test_a_blueprint_profile_with_no_project_runs_in_pipeline_mode(self, profiles):
+        """S2-F1: the save decides the mode as the run does."""
+        profiles.handle_update_custom_configuration(
+            _run_from_delta("unlinked"), version=PROFILE
+        )
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        assert saved.routing.tables[0].rules[0].id == "rerun"
+
+    def test_this_profile_with_no_project_runs_in_pipeline_mode(self, profiles):
+        """Its own Blueprint flag with no project linked: Pipeline-mode starts
+        and Pipeline-mode profiles are accepted, as at run time."""
+        profiles.handle_update_custom_configuration(
+            {"use_aws_blueprints": True, **_run_from_delta(start_at="classification")},
+            version=PROFILE,
+        )
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        assert saved.routing.tables[0].rules[0].id == "rerun"
+
+    def test_this_profile_with_a_project_runs_in_blueprint_mode(self, profiles):
+        _link_project(profiles, PROFILE)
+
+        with pytest.raises(ConfigurationValidationError, match="Blueprint mode"):
+            profiles.handle_update_custom_configuration(
+                {
+                    "use_aws_blueprints": True,
+                    **_run_from_delta(start_at="classification"),
+                },
+                version=PROFILE,
+            )
 
     def test_a_profile_outside_the_callers_scope_is_refused(self, profiles):
         with pytest.raises(ConfigurationValidationError, match="cannot use it"):

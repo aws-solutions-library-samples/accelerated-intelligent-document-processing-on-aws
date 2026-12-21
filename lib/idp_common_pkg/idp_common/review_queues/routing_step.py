@@ -109,6 +109,7 @@ __all__ = [
     "RERUN",
     "RerunCheck",
     "RoutingDecision",
+    "skips_run_from",
     "decide",
     "evaluate_table",
     "fallback_text",
@@ -218,6 +219,20 @@ def routing_table(config: Any) -> RoutingTable:
         ):
             return table
     return RoutingTable()
+
+
+def skips_run_from(run_plan: Optional[Mapping[str, Any]], *, finalizing: bool) -> bool:
+    """Whether this run evaluates its tables with their ``run_from`` outcomes skipped.
+
+    A document runs again once per chain. The run a ``run_from`` outcome asked
+    for (kind ``routing_rerun``) skips them, and so does the run after a
+    completed review (kind ``review_completed``, or the review item's finalize
+    execution with no plan), so a reviewed document is not extracted again under
+    another profile. A send-back and a reprocess start a new chain, and
+    evaluate them. Every decider asks this, so they agree.
+    """
+    kind = (run_plan or {}).get("kind")
+    return finalizing or kind in _CHAIN_CONTINUES
 
 
 def without_run_from(table: RoutingTable) -> RoutingTable:
@@ -857,8 +872,7 @@ def decide(
         return _done(CONTINUE, REASON_DEFAULT_QUEUE_OFF)
 
     table = routing_table(config)
-    run_kind = (run_plan or {}).get("kind")
-    if finalizing or run_kind == _ROUTING_RERUN:
+    if skips_run_from(run_plan, finalizing=finalizing):
         table = without_run_from(table)
     # One reader for the whole decision: what the table reads also serves the
     # reason's placeholders and the failed policy rules. On the run after a
@@ -916,7 +930,19 @@ def decide(
         unavailable = _rerun_refusal(rerun_check, start_at, target, overrides)
         if unavailable:
             # The safe side, as for a table that cannot be evaluated: a person
-            # looks at the document. The reason says why it is there.
+            # looks at the document. The reason says why it is there. The table
+            # was evaluated: its outcome was refused, which the log says apart
+            # from an evaluation that failed. The refusal names profiles and
+            # steps only, never a value the table read.
+            logger.warning(
+                "event=routing_rerun_refused table=%s rule=%s start_at=%s "
+                "profile=%s overrides=%s; placing the document in the Default queue",
+                table.id,
+                rule_id or "-",
+                start_at or "-",
+                target or "-",
+                ",".join(sorted(overrides)) or "-",
+            )
             outcome_kind, outcome_queue = KIND_QUEUE, DEFAULT_QUEUE_ID
             fallback_reason = FALLBACK_RERUN_UNAVAILABLE
         else:
@@ -1077,9 +1103,11 @@ def decide(
     )
 
 
-#: ``RunKind.ROUTING_RERUN`` (``idp_common.run_plan.models``, not imported: the
-#: run plan block carries the value).
-_ROUTING_RERUN = "routing_rerun"
+#: The run kinds that continue a chain, so skip ``run_from`` outcomes:
+#: ``RunKind.ROUTING_RERUN`` and ``RunKind.REVIEW_COMPLETED``
+#: (``idp_common.run_plan.models``, not imported: the run plan block carries the
+#: value).
+_CHAIN_CONTINUES = frozenset({"routing_rerun", "review_completed"})
 
 
 def _retry_later(error: Exception) -> bool:

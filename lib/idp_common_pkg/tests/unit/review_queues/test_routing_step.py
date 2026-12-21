@@ -2683,6 +2683,45 @@ class TestRunFrom:
         assert asked == []
         assert store.get_item(key).state == "FINALIZING"
 
+    def test_a_review_completed_run_skips_run_from_rules_without_its_item(
+        self, store, s3
+    ):
+        """C19: the run after a completed review continues its chain whether or
+        not it is the item's finalize execution (a restart of one is not)."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(_run_from())
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=FINALIZE_PLAN)
+
+        assert decision.decision != "rerun"
+        assert asked == []
+
+    def test_a_refused_outcome_is_logged_apart_from_an_evaluation_error(
+        self, store, s3, caplog
+    ):
+        """S2-F3: the table was evaluated; its run_from outcome was refused."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        secret = "ZETA-CORP-771"
+        why = f"The profile 'careful' could not be read. {secret}"
+
+        with caplog.at_level(logging.WARNING, logger=routing_step.__name__):
+            _decide_rerun(
+                document,
+                store,
+                s3,
+                _rerun_config(_run_from()),
+                check=lambda start_at, profile, overrides: why,
+            )
+
+        (line,) = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert line.startswith("event=routing_rerun_refused table=")
+        assert "rule=rescan start_at=extraction profile=careful" in line
+        assert "evaluat" not in line and secret not in line
+
     def test_a_profile_the_document_cannot_run_under_holds_it_in_default(
         self, store, s3
     ):
@@ -2955,6 +2994,27 @@ class TestModelEscalation:
 
         assert (decision.decision, decision.reason) == ("continue", "default_outcome")
         assert asked == []
+
+
+class TestOncePerChain:
+    """C19: one predicate, which every decider asks."""
+
+    @pytest.mark.parametrize(
+        ("kind", "finalizing", "skips"),
+        [
+            ("routing_rerun", False, True),
+            ("review_completed", False, True),
+            ("reprocess", True, True),
+            ("reprocess", False, False),
+            ("sent_back", False, False),
+            ("new_upload", False, False),
+            (None, False, False),
+        ],
+    )
+    def test_which_runs_skip_run_from(self, kind, finalizing, skips):
+        plan = {"kind": kind} if kind else None
+
+        assert routing_step.skips_run_from(plan, finalizing=finalizing) is skips
 
 
 class TestWithoutRunFrom:

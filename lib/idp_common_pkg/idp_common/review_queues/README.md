@@ -428,11 +428,14 @@ log line (`reason=`):
    failure is logged and reads as no queue.
 6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
-   (`superseded_no_review`). On a run whose plan kind is `routing_rerun`, and on the
-   run after a review, the table is evaluated with its `run_from` outcomes skipped
-   (`without_run_from`): a routing rule with one is left out and evaluation goes on
-   to the next, and a default outcome with one is no review. So a document runs
-   again once per chain, and a reviewed document is not extracted again.
+   (`superseded_no_review`). On a run whose plan kind is `routing_rerun` or
+   `review_completed`, and on the item's finalize run, the table is evaluated with
+   its `run_from` outcomes skipped (`without_run_from`): a routing rule with one is
+   left out and evaluation goes on to the next, and a default outcome with one is
+   no review. So a document runs again once per chain, and a reviewed document is
+   not extracted again. `skips_run_from(run_plan, finalizing=...)` is that test;
+   every decider asks it, so they agree. A send-back and a reprocess start a new
+   chain.
    A `run_from` outcome asks `rerun_check(start_at, profile, overrides)` (the
    handler builds it with `run_plan.routing_rerun.rerun_check`). The overrides
    come from the table's `overrides` output (`routing_dmn.overrides_of`). With no
@@ -442,8 +445,9 @@ log line (`reason=`):
    earlier run is withdrawn (`superseded_rerun`). The decision line names the
    override keys, not their values. With one, the document goes to the Default queue with
    `fallback_reason = rerun_unavailable`, a generated reason that says why, and the
-   decision reason `rerun_unavailable`. A check that raises is re-raised, so the
-   state retries.
+   decision reason `rerun_unavailable`, and the refusal is logged at WARNING as
+   `event=routing_rerun_refused`, apart from a table that could not be evaluated.
+   A check that raises is re-raised, so the state retries.
 7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why

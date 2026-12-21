@@ -105,6 +105,7 @@ the workflow over a bad update:
 | `id` / `input_key` / `input_bucket` / `output_bucket` are immutable | The tracking-table row and output S3 prefixes are keyed off them |
 | `sections` in a compressed reference must be a list of section-id strings | The workflow's `ProcessSections` Map iterates it directly |
 | `config_version` and `config_revision` (the document's configuration profile and its revision) are preserved | They pick the configuration later steps load, and `config_version` resolves hooks for the rest of the pipeline |
+| `config_overrides` (the settings a routing rule changed for the run) are preserved | They change the configuration later steps load. The compressed wrapper carries them as `Document.compress` writes them, `Document.decompress` takes them from the wrapper, and the dispatcher holds the wrapper and an inline body to the run's own, `{}` on a wrapper when the run has none, so a body a hook wrote cannot add any |
 | A compressed ref's `s3_uri` must be under `compressed_documents/` in the working bucket | `Document.decompress()` discards the URI's bucket and reads the key against the consumer's own working bucket, so an unconstrained URI is a key-injection vector |
 | Inline documents capped at 5 MB | Bounded by Lambda's 6 MB response limit |
 
