@@ -50,6 +50,7 @@ pytestmark = pytest.mark.unit
 PREVIOUS_RELEASE = "0.6.18"
 PREVIOUS_HOST_EXPORTS = REPO / "scripts" / "tests" / "previous_host_exports.json"
 HOST_TEMPLATE = "feature-platform/main-stack-extensions/template.yaml"
+WORKFLOWS_TEMPLATE = "nested/workflows/template.yaml"
 #: The exports whose value this release changes, by suffix after the host's name.
 CHANGING_EXPORTS = (
     "RegisterFeatureFunctionArn",
@@ -772,9 +773,218 @@ def test_the_neutraliser_may_change_only_this_stacks_target_functions(template):
 # --------------------------------------------------------------------------- #
 
 
+# --------------------------------------------------------------------------- #
+# Host values: the Parameter Store set every host publishes for its extensions
+# --------------------------------------------------------------------------- #
+
+sys.path.insert(0, str(REPO / "lib" / "idp_feature_sdk"))
+from idp_feature_sdk import host_values  # noqa: E402
+
+_HOST_VALUE_NAME = re.compile(
+    r"^/idp/\$\{(?:MainStackName|StackName|AWS::StackName)\}/(?P<x>[A-Za-z0-9]+)$"
+)
+ROOT_HOST_VALUES = (
+    "ApplicationWebUrl",
+    "HostVersion",
+    "HttpApiFieldFunctionMapParameterName",
+)
+
+
+def host_value_parameters(read) -> Dict[str, Dict[str, Any]]:
+    """``{name: {"template", "logical_id", "body"}}`` of every ``/idp/<host>/<name>``
+    parameter in the host tree ``read`` reads (the root and its nested stacks)."""
+    found: Dict[str, Dict[str, Any]] = {}
+    root = read("template.yaml")
+    templates = ["template.yaml"]
+    for body in (root.get("Resources") or {}).values():
+        if (body or {}).get("Type") != "AWS::CloudFormation::Stack":
+            continue
+        url = str(((body or {}).get("Properties") or {}).get("TemplateURL") or "")
+        match = re.match(r"^\./(.+?)/\.aws-sam/packaged\.ya?ml$", url)
+        if match:
+            templates.append(f"{match.group(1)}/template.yaml")
+    for template in templates:
+        for logical_id, body in (read(template).get("Resources") or {}).items():
+            if (body or {}).get("Type") != "AWS::SSM::Parameter":
+                continue
+            name = _sub_text(((body or {}).get("Properties") or {}).get("Name"))
+            match = _HOST_VALUE_NAME.match(name or "")
+            if match:
+                assert match.group("x") not in found, f"{match.group('x')} twice"
+                found[match.group("x")] = {
+                    "template": template,
+                    "logical_id": logical_id,
+                    "body": body,
+                }
+    return found
+
+
+def current_host_values() -> Dict[str, Dict[str, Any]]:
+    return host_value_parameters(lambda path: image_inventory.load_template(path, REPO))
+
+
+def tagged_host_values(release: str) -> Optional[Set[str]]:
+    """The host-value names at ``v<release>``, or None in a clone without the tag."""
+
+    def read(path: str) -> Dict[str, Any]:
+        text = subprocess.run(
+            ["git", "-C", str(REPO), "show", f"v{release}:{path}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return image_inventory.load_text(text)
+
+    try:
+        return set(host_value_parameters(read)) - {host_values.CONTRACT_VERSION_NAME}
+    except subprocess.CalledProcessError:
+        return None
+
+
+def previous_host_values() -> Set[str]:
+    data = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))
+    assert data["release"] == PREVIOUS_RELEASE
+    return set(data["hostValues"])
+
+
+def test_the_host_publishes_exactly_the_contract():
+    published = set(current_host_values())
+    expected = set(host_values.HOST_VALUE_NAMES) | {host_values.CONTRACT_VERSION_NAME}
+    assert published == expected, (
+        f"missing {sorted(expected - published)}, not in the contract "
+        f"{sorted(published - expected)}; the contract is "
+        "idp_feature_sdk.host_values.HOST_VALUE_NAMES"
+    )
+
+
+def test_the_host_publishes_the_contract_version_the_sdk_reads():
+    body = current_host_values()[host_values.CONTRACT_VERSION_NAME]["body"]
+    assert str(body["Properties"]["Value"]) == host_values.CONTRACT_VERSION
+    # Unconditional within the Feature Platform stack: an installer reads its
+    # presence as "this host publishes the set".
+    assert "Condition" not in body
+
+
+@pytest.mark.parametrize("name", sorted(host_values.HOST_VALUE_NAMES))
+def test_each_host_value_is_a_plain_standard_string(name):
+    properties = current_host_values()[name]["body"]["Properties"]
+    assert properties["Type"] == "String", "no host value is a secret"
+    assert properties.get("Tier", "Standard") == "Standard"
+
+
+@pytest.mark.parametrize(
+    "name", sorted(set(host_values.HOST_VALUE_NAMES) - set(ROOT_HOST_VALUES))
+)
+def test_a_host_value_with_an_export_has_the_exports_value_and_condition(name):
+    """The parameter and the export it replaces carry the same value under the same
+    condition, so an extension reads the same thing whichever source it is given."""
+    entry = current_host_values()[name]
+    assert entry["template"] in (HOST_TEMPLATE, WORKFLOWS_TEMPLATE)
+    outputs = image_inventory.load_template(entry["template"], REPO)["Outputs"]
+    (output,) = [
+        body
+        for body in outputs.values()
+        if _sub_text(((body or {}).get("Export") or {}).get("Name"))
+        in (f"${{MainStackName}}-{name}", f"${{StackName}}-{name}")
+    ]
+    assert entry["body"]["Properties"]["Value"] == output["Value"]
+    assert entry["body"].get("Condition") == output.get("Condition")
+
+
+@pytest.mark.parametrize("name", ROOT_HOST_VALUES)
+def test_the_root_host_values_exist_with_the_feature_platform(name):
+    entry = current_host_values()[name]
+    assert entry["template"] == "template.yaml"
+    assert entry["body"].get("Condition") == "IsFeaturePlatformEnabled"
+
+
+def test_the_web_url_host_value_is_the_web_url_output():
+    root = image_inventory.load_template("template.yaml", REPO)
+    value = current_host_values()["ApplicationWebUrl"]["body"]["Properties"]["Value"]
+    assert value == root["Outputs"]["ApplicationWebURL"]["Value"]
+
+
+def test_the_host_version_host_value_is_the_stamped_release():
+    value = current_host_values()["HostVersion"]["body"]["Properties"]["Value"]
+    assert value == "<VERSION>"
+
+
+def test_the_headless_transform_removes_the_root_host_values():
+    from idp_sdk._core import template_transform
+
+    removed = template_transform.HeadlessTemplateTransformer.__new__(
+        template_transform.HeadlessTemplateTransformer
+    )
+    template_transform.HeadlessTemplateTransformer.__init__(removed)
+    for name in ROOT_HOST_VALUES:
+        logical_id = current_host_values()[name]["logical_id"]
+        assert logical_id in removed.feature_platform_resources, logical_id
+
+
+def test_the_previous_host_values_snapshot_matches_its_tag():
+    tagged = tagged_host_values(PREVIOUS_RELEASE)
+    if tagged is None:
+        pytest.skip(f"no v{PREVIOUS_RELEASE} tag in this clone; the snapshot is used")
+    assert tagged == previous_host_values(), (
+        f"{PREVIOUS_HOST_EXPORTS.name} differs from v{PREVIOUS_RELEASE}'s templates; "
+        "run python3 scripts/tests/test_feature_stack_host_contract.py --write"
+    )
+
+
+def test_the_host_values_are_append_only_against_the_previous_release():
+    """No host value the previous release published is gone or renamed.
+
+    CloudFormation refuses to delete an export another stack imports, and does not
+    refuse deleting a parameter an extension reads: this is what stands in for
+    that. While the previous release is 0.6.18, which published none, there is
+    nothing to compare against and the check passes by construction; it binds from
+    the release after the first that publishes the set.
+    """
+    gone = sorted(previous_host_values() - set(host_values.HOST_VALUE_NAMES))
+    assert not gone, (
+        f"{gone} were published by {PREVIOUS_RELEASE} and are not now; host values "
+        "are append-only within contract version "
+        f"{host_values.CONTRACT_VERSION}"
+    )
+
+
+@pytest.mark.parametrize("template", FEATURES)
+def test_every_extension_template_reads_host_values_through_the_contract(template):
+    document = host_values.load_template(REPO / template)
+    problems = host_values.template_problems(document)
+    assert not problems, f"{template}: " + "; ".join(problems)
+
+
+@pytest.mark.parametrize("template", FEATURES)
+def test_no_extension_template_imports_a_host_export_outside_a_pair(template):
+    """The in-repo form of the rule, counted on the raw text, so a spelling the
+    checker's parser misses still fails here: every host import is a pair's."""
+    text = (REPO / template).read_text(encoding="utf-8")
+    imports = len(re.findall(r"Fn::ImportValue", text))
+    pairs = len(
+        re.findall(
+            r"HostValuesFromSsm, !Sub '\{\{resolve:ssm:/idp/\$\{MainStackName\}/"
+            r"[A-Za-z0-9]+\}\}', \{ 'Fn::ImportValue'",
+            text,
+        )
+    )
+    comments = len(re.findall(r"#.*Fn::ImportValue", text))
+    assert imports - comments == pairs, (
+        f"{template}: {imports - comments} Fn::ImportValue against {pairs} pairs"
+    )
+
+
+def test_a_feature_with_functions_registers_the_values_it_reads():
+    for template in WITH_FUNCTIONS:
+        document = host_values.load_template(REPO / template)
+        registered = host_values.registered_host_values(document)
+        assert list(registered) == ["RegisterFeatureResourceG2"], template
+
+
 def _write() -> int:
     tagged = tagged_host_exports(PREVIOUS_RELEASE)
-    if tagged is None:
+    tagged_values = tagged_host_values(PREVIOUS_RELEASE)
+    if tagged is None or tagged_values is None:
         print(f"no v{PREVIOUS_RELEASE} tag; fetch the tags first", file=sys.stderr)
         return 1
     PREVIOUS_HOST_EXPORTS.write_text(
@@ -788,6 +998,7 @@ def _write() -> int:
                     "scripts/tests/test_feature_stack_host_contract.py --write"
                 ),
                 "exports": sorted(tagged),
+                "hostValues": sorted(tagged_values),
             },
             indent=2,
         )

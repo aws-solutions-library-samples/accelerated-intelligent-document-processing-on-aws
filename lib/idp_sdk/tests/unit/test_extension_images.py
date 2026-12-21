@@ -604,3 +604,324 @@ def test_the_operation_refusals_are_sdk_validation_errors(tmp_path):
     with pytest.raises(IDPValidationError, match="<LEFT_TOKEN>"):
         _publish_operations().refuse_unresolved_tokens("a: <LEFT_TOKEN>\n", "t.yaml")
     _publish_operations().refuse_unresolved_tokens("a: b\n", "t.yaml")
+
+
+# --------------------------------------------------------------------------- #
+# An extension project outside the checkout (--platform-checkout)
+# --------------------------------------------------------------------------- #
+
+OOT_TEMPLATE = (
+    extension_template(stacks="template.yaml")
+    .replace("source: feature-platform/my-ext/api", "source: api")
+    .replace("source: feature-platform/my-ext/worker", "source: worker")
+)
+
+
+def make_out_of_tree(where: Path, template_text: str = OOT_TEMPLATE) -> Path:
+    """An extension project at ``<where>/my-ext``, with project-relative paths."""
+    project = where / "my-ext"
+    for name in ("api", "worker"):
+        (project / name).mkdir(parents=True)
+        (project / name / "index.py").write_text("def handler(e, c): return e\n")
+    (project / "template.yaml").write_text(template_text)
+    return project
+
+
+@pytest.fixture
+def outside(tmp_path):
+    """``(checkout, project)``: a checkout and an extension repository beside it."""
+    checkout = tmp_path / "platform"
+    make_checkout(checkout)
+    return checkout, make_out_of_tree(tmp_path / "ext-repo" / "features")
+
+
+def _oot(project, checkout=None, environ=None, logs=None):
+    return extension_images.ExtensionImages(
+        project,
+        project / "template.yaml",
+        extension_images.ImageBuildRequest(
+            platform_checkout=None if checkout is None else str(checkout)
+        ),
+        environ=FOREIGN_TREE_ENV if environ is None else environ,
+        log=(logs.append if logs is not None else lambda _line: None),
+    )
+
+
+def test_a_named_checkout_plans_an_out_of_tree_project_by_project_relative_paths(
+    outside,
+):
+    checkout, project = outside
+    images = _oot(project, checkout)
+    specs = images.plan()
+
+    assert images.checkout == checkout.resolve() and images.out_of_tree
+    assert images.template == "template.yaml"
+    # The project's own template.yaml is the extension's, not a main stack.
+    assert sorted(s.key for s in specs) == ["my-ext/api", "my-ext/worker"]
+    assert {s.source for s in specs} == {"api", "worker"}
+    assert {s.stacks for s in specs} == {("template.yaml",)}
+
+
+def test_the_environment_variable_names_the_checkout_and_the_flag_beats_it(
+    outside, tmp_path
+):
+    checkout, project = outside
+    environ = {**FOREIGN_TREE_ENV, "IDP_PLATFORM_CHECKOUT": str(checkout)}
+    assert _oot(project, environ=environ).checkout == checkout.resolve()
+    # A flag naming a checkout wins over an environment variable that names none.
+    wrong = {**FOREIGN_TREE_ENV, "IDP_PLATFORM_CHECKOUT": str(tmp_path / "nothing")}
+    assert _oot(project, checkout, environ=wrong).checkout == checkout.resolve()
+
+
+@pytest.mark.parametrize("by", ["flag", "environment"])
+def test_a_named_directory_that_is_not_a_checkout_is_refused_not_passed_over(
+    project, tmp_path, by
+):
+    # project is inside a checkout, which the walk would find; the name still wins.
+    named = tmp_path / "not-a-checkout"
+    named.mkdir()
+    if by == "flag":
+        call = lambda: _oot(project, named)  # noqa: E731
+    else:
+        environ = {**FOREIGN_TREE_ENV, "IDP_PLATFORM_CHECKOUT": str(named)}
+        call = lambda: _oot(project, environ=environ)  # noqa: E731
+    with pytest.raises(extension_images.ExtensionImageError, match="not a checkout"):
+        call()
+
+
+def test_an_out_of_tree_project_with_no_checkout_named_is_refused_naming_the_flag(
+    outside,
+):
+    _checkout, project = outside
+    with pytest.raises(
+        extension_images.ExtensionImageError, match="--platform-checkout"
+    ) as raised:
+        _oot(project)
+    assert "IDP_PLATFORM_CHECKOUT" in str(raised.value)
+
+
+def test_a_template_outside_the_out_of_tree_project_is_refused(outside, tmp_path):
+    checkout, project = outside
+    stray = tmp_path / "stray.yaml"
+    stray.write_text(OOT_TEMPLATE)
+    with pytest.raises(extension_images.ExtensionImageError, match="extension project"):
+        extension_images.ExtensionImages(
+            project,
+            stray,
+            extension_images.ImageBuildRequest(platform_checkout=str(checkout)),
+            environ=FOREIGN_TREE_ENV,
+        )
+
+
+def test_an_out_of_tree_source_may_not_leave_the_project(outside):
+    checkout, project = outside
+    (project.parent / "shared").mkdir()
+    (project / "template.yaml").write_text(
+        OOT_TEMPLATE.replace("source: worker", "source: ../shared")
+    )
+    with pytest.raises(
+        extension_images.ExtensionImageError, match="relative to the project"
+    ):
+        _oot(project, checkout).plan()
+
+
+def test_an_out_of_tree_bootstrap_names_the_project_relative_template(outside):
+    checkout, project = outside
+    (project / "template.yaml").write_text(
+        OOT_TEMPLATE.replace("- template.yaml", "- features/my-ext/template.yaml")
+    )
+    with pytest.raises(
+        extension_images.ExtensionImageError, match=r"set Stacks to \[template.yaml\]"
+    ):
+        _oot(project, checkout).plan()
+
+
+def test_a_checkout_source_is_kept_as_spelled_and_must_exist_in_the_checkout(
+    outside,
+):
+    checkout, project = outside
+    (checkout / "src" / "lambda" / "shared").mkdir(parents=True)
+    (checkout / "src" / "lambda" / "shared" / "index.py").write_text("X = 1\n")
+    text = OOT_TEMPLATE.replace(
+        "source: worker", "source: '${IDP_PLATFORM_CHECKOUT}/src/lambda/shared'"
+    )
+    (project / "template.yaml").write_text(text)
+    specs = {s.key: s for s in _oot(project, checkout).plan()}
+    assert specs["my-ext/worker"].source == "${IDP_PLATFORM_CHECKOUT}/src/lambda/shared"
+
+    (project / "template.yaml").write_text(text.replace("lambda/shared", "lambda/gone"))
+    with pytest.raises(extension_images.ExtensionImageError, match="lambda/gone"):
+        _oot(project, checkout).plan()
+
+
+def test_the_out_of_tree_plan_is_the_same_wherever_the_checkout_and_project_are(
+    tmp_path,
+):
+    def planned(base):
+        checkout = base / "a" / "platform"
+        make_checkout(checkout)
+        project = make_out_of_tree(base / "b" / "c")
+        return [
+            (s.key, s.source, s.stacks, s.users)
+            for s in sorted(_oot(project, checkout).plan(), key=lambda s: s.key)
+        ]
+
+    assert planned(tmp_path / "one") == planned(tmp_path / "two" / "deeper")
+
+
+def test_the_out_of_tree_build_reads_sources_from_the_project_and_the_rest_from_the_checkout(
+    outside,
+):
+    checkout, project = outside
+    images = _oot(project, checkout)
+    images.plan()
+    images.settings = extension_images.mirror_settings({}, {})
+    engine = FakeEngine()
+    images.build(region="us-west-2", bucket=BUCKET, build=engine)
+
+    ((_specs, options),) = engine.calls
+    assert Path(options.source_dir) == project.resolve()
+    assert Path(options.platform_dir) == checkout.resolve()
+    assert Path(options.store_dir) == project / ".aws-sam" / "images" / "oci"
+
+
+def test_an_in_tree_build_passes_no_separate_platform_dir(project):
+    images = _built(project)
+    assert images.out_of_tree is False
+
+
+def test_the_out_of_tree_bake_names_the_project_relative_layout_and_no_checkout(
+    outside,
+):
+    checkout, project = outside
+    images = _oot(project, checkout)
+    images.plan()
+    images.settings = extension_images.mirror_settings({}, {})
+    images.build(region="us-west-2", bucket=BUCKET, build=FakeEngine())
+
+    baked = images.bake(
+        (project / "template.yaml").read_text(),
+        bucket=BUCKET,
+        extension_base=BASE,
+        version=VERSION,
+    )
+    assert image_publish.unresolved_tokens(baked) == []
+    assert str(checkout) not in baked and str(project) not in baked
+    listed = json.loads((images.layout_dir / "images.json").read_text())
+    assert {tuple(r["stacks"]) for r in listed["images"]} == {("template.yaml",)}
+
+
+def test_an_installed_copy_of_the_checkouts_idp_sdk_passes_the_provenance_check(
+    outside,
+):
+    checkout, project = outside
+    running = Path(extension_images.__file__).resolve().parent.parent
+    # The fixture holds a few of its files already; the install is the whole package.
+    shutil.rmtree(checkout / "lib" / "idp_sdk" / "idp_sdk")
+    shutil.copytree(
+        running,
+        checkout / "lib" / "idp_sdk" / "idp_sdk",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    logs = []
+    _oot(project, checkout, environ={}, logs=logs)
+    assert logs == []  # accepted outright, not through the override
+
+    edited = checkout / "lib" / "idp_sdk" / "idp_sdk" / "__init__.py"
+    edited.write_text(edited.read_text() + "\n# a different tree\n")
+    with pytest.raises(extension_images.ExtensionImageError, match="byte-for-byte"):
+        _oot(project, checkout, environ={})
+
+
+def test_same_package_sources_compares_names_and_bytes(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    for root in (a, b):
+        (root / "pkg" / "__pycache__").mkdir(parents=True)
+        (root / "pkg" / "m.py").write_text("X = 1\n")
+    (a / "pkg" / "__pycache__" / "stray.py").write_text("ignored\n")
+    assert extension_images.same_package_sources(a / "pkg", b / "pkg")
+    (b / "pkg" / "extra.py").write_text("Y = 2\n")
+    assert not extension_images.same_package_sources(a / "pkg", b / "pkg")
+    (b / "pkg" / "extra.py").unlink()
+    (b / "pkg" / "m.py").write_text("X = 2\n")
+    assert not extension_images.same_package_sources(a / "pkg", b / "pkg")
+    assert not extension_images.same_package_sources(a / "pkg", tmp_path / "none")
+
+
+def test_the_operation_passes_the_named_checkout_through(outside, monkeypatch):
+    checkout, project = outside
+    monkeypatch.setenv(extension_images.FOREIGN_OVERRIDE_VARIABLE, "1")
+    monkeypatch.setenv("BUILDKIT_IMAGE", "placeholder")
+    monkeypatch.delenv("IDP_PLATFORM_CHECKOUT", raising=False)
+    images = _publish_operations().extension_images(
+        str(project),
+        str(project / "template.yaml"),
+        platform_checkout=str(checkout),
+        engine=FakeEngine(),
+    )
+    assert images.checkout == checkout.resolve()
+    assert images.template == "template.yaml"
+
+
+def test_the_two_spellings_of_the_variable_name_agree():
+    from idp_sdk._core.images import engine, requirements
+
+    assert extension_images.PLATFORM_CHECKOUT_VARIABLE == "IDP_PLATFORM_CHECKOUT"
+    assert requirements.PLATFORM_CHECKOUT_PLACEHOLDER == "${IDP_PLATFORM_CHECKOUT}"
+    assert engine.PLATFORM_CHECKOUT_PREFIX == "${IDP_PLATFORM_CHECKOUT}/"
+
+
+# --------------------------------------------------------------------------- #
+# Review follow-ups: the scope, provenance data files, the checkout's origin
+# --------------------------------------------------------------------------- #
+
+
+def test_the_out_of_tree_scope_is_the_feature_id_whatever_the_directory_is_called(
+    tmp_path,
+):
+    checkout = tmp_path / "platform"
+    make_checkout(checkout)
+    keys = []
+    for name in ("my-ext", "my-ext-ci-clone"):
+        project = make_out_of_tree(tmp_path / name)
+        renamed = project.parent / name
+        project.rename(renamed)
+        (renamed / "feature.yaml").write_text("featureId: the-ext\nversion: 1.0.0\n")
+        keys.append(sorted(s.key for s in _oot(renamed, checkout).plan()))
+    assert keys[0] == keys[1] == ["the-ext/api", "the-ext/worker"]
+
+
+def test_without_a_feature_id_the_scope_is_the_directory_name(outside):
+    checkout, project = outside
+    (project / "feature.yaml").write_text("displayName: x\n")
+    assert _oot(project, checkout).scope == "my-ext"
+
+
+def test_an_installed_copy_with_a_changed_data_file_is_another_tree(tmp_path):
+    source, installed = tmp_path / "src" / "pkg", tmp_path / "site" / "pkg"
+    for root in (source, installed):
+        root.mkdir(parents=True)
+        (root / "m.py").write_text("X = 1\n")
+        (root / "schema.json").write_text("{}\n")
+    (source / "README.md").write_text("not shipped\n")  # source-only: allowed
+    assert extension_images.same_package_sources(installed, source)
+    (installed / "schema.json").write_text('{"changed": true}\n')
+    assert not extension_images.same_package_sources(installed, source)
+    (installed / "schema.json").write_text("{}\n")
+    (installed / "extra.json").write_text("{}\n")  # shipped but not in the tree
+    assert not extension_images.same_package_sources(installed, source)
+
+
+def test_a_refusal_names_the_environment_variable_that_chose_the_checkout(
+    project, tmp_path
+):
+    other = tmp_path / "other-checkout"
+    make_checkout(other)
+    environ = {**FOREIGN_TREE_ENV, "IDP_PLATFORM_CHECKOUT": str(other)}
+    images = _oot(project, environ=environ)
+    assert images.checkout_origin == "IDP_PLATFORM_CHECKOUT"
+    with pytest.raises(
+        extension_images.ExtensionImageError,
+        match="the one IDP_PLATFORM_CHECKOUT names",
+    ):
+        images.plan()

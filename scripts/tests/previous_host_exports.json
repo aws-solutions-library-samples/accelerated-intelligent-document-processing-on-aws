@@ -33,5 +33,6 @@
     "WorkflowsIamApiUrl",
     "WorkflowsTableName",
     "WorkingBucketName"
-  ]
+  ],
+  "hostValues": []
 }

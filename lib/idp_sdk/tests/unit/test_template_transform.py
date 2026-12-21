@@ -805,3 +805,27 @@ def test_headless_drops_the_key_policys_cloudfront_statement():
     kept = result["Resources"].get("CustomerManagedEncryptionKey")
     assert kept is not None
     assert "cloudfront." not in json.dumps(kept["Properties"]["KeyPolicy"])
+
+
+def test_headless_removes_the_root_host_values_and_leaves_none():
+    """The main template writes three host values for extensions itself
+    (ApplicationWebUrl, HostVersion, HttpApiFieldFunctionMapParameterName); the
+    rest are in FeaturePlatformStack. Headless removes the platform, so it removes
+    all three, which also read CloudFrontDistribution and APIRESOLVERSTACK, and no
+    /idp/<stack>/<Name> parameter of the contract survives."""
+    template = _load_real_template_plain()
+    # Read before transforming: apply_transforms edits the template in place.
+    host_values = {
+        name
+        for name, body in template["Resources"].items()
+        if body.get("Type") == "AWS::SSM::Parameter" and name.startswith("HostValue")
+    }
+    t = HeadlessTemplateTransformer()
+    result = t.apply_transforms(template)
+    assert host_values == {
+        "HostValueApplicationWebUrlParameter",
+        "HostValueHostVersionParameter",
+        "HostValueHttpApiFieldFunctionMapParameterNameParameter",
+    }
+    assert not host_values & set(result["Resources"])
+    assert host_values <= t.all_resources_to_remove

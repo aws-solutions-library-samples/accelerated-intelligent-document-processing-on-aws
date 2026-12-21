@@ -26,8 +26,18 @@ General template rules are in [infrastructure.md](infrastructure.md).
   (`ui-deployer/`). It invokes the host's fixed-name functions,
   `<MainStackName>-fp-register-feature` and its two siblings, falls back to their
   export on an older host, and uploads the UI bundle to the host's Web UI bucket.
-- Discover other host resources from `<MainStackName>-*` exports, and authorize a
-  feature API against the host's Cognito User Pool.
+- Read every host value through the pair
+  `!If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/<Name>}}', { 'Fn::ImportValue': !Sub '${MainStackName}-<Name>' }]`,
+  with a `HostValueSource` parameter (`exports` by default, or `ssm`) and the
+  `HostValuesFromSsm` condition, so the feature installs on a Terraform host and on
+  the previous host release. The names are `HOST_VALUE_NAMES` in
+  `lib/idp_feature_sdk/idp_feature_sdk/host_values.py`.
+- List the host values the feature reads, at deploy time and at run time, in the
+  `HostValues` property of its `RegisterFeature` custom resource.
+- Add a host value only by appending it to `HOST_VALUE_NAMES` and publishing it from
+  the host as an `AWS::SSM::Parameter` at `/idp/<host>/<Name>`, with the same value
+  and condition as its export where it has one.
+- Authorize a feature API against the host's Cognito User Pool.
 - Make every feature function an arm64 container image. The feature stack carries
   its own image repository, `ImageBootstrap` and `UpgradeNeutraliser`; regenerate
   the neutraliser with `python3 scripts/feature_upgrade_neutraliser.py --write`
@@ -51,6 +61,9 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Import the host's `<MainStackName>-RegisterFeatureFunctionArn` export or its two
   siblings, or `<MainStackName>-DmnEngineFunctionArn`. An importing stack blocks
   the host's upgrade.
+- Import a host export outside the host-value pair, or reference a host value's
+  parameter outside it.
+- Remove or rename a host value. They are append-only within a contract version.
 - Register a feature anywhere except through the host's `InstalledFeatures`
   registration, or write to the host's Web UI bucket directly.
 - Construct a `Document` from scratch in a hook. Doing so drops metering, errors
@@ -62,7 +75,8 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Hand-edit the vendored `pii-anonymizer` tree. Re-sync it through its skill.
 
 ## Verify with
-- `idp-feature-cli validate ./<feature>` and `idp-feature-cli build ./<feature>`
+- `idp-feature-cli validate ./<feature>` (which checks the host-value contract) and
+  `idp-feature-cli build ./<feature>`
 - `cd lib/idp_feature_sdk && python -m pytest -q`
 - `scripts/tests/test_lambda_log_groups.py` and `make cfn-lint`
 - `scripts/tests/test_feature_stack_host_contract.py` and

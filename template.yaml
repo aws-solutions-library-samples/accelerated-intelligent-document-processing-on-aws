@@ -1789,7 +1789,7 @@ Metadata:
   # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
   # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
   # template changes what either transform has to remove or rewrite.
-  IdpTransformFormat: 1
+  IdpTransformFormat: 2
   cfn-lint:
     config:
       ignore_checks:
@@ -4701,6 +4701,46 @@ Resources:
           - UseEgressSecurityGroup
           - !Ref EgressSecurityGroupId
           - !Ref AWS::NoValue
+
+  # Host values for extensions that only this template can write: the Feature
+  # Platform stack cannot take the web endpoint, which APIRESOLVERSTACK serves and
+  # which depends on it. The rest of the set (/idp/<stack>/<Name>, String) is in
+  # feature-platform/main-stack-extensions/template.yaml; the contract is
+  # idp_feature_sdk.host_values. Extensions read these at run time.
+  HostValueApplicationWebUrlParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsFeaturePlatformEnabled
+    Properties:
+      Name: !Sub '/idp/${AWS::StackName}/ApplicationWebUrl'
+      Type: String
+      Description: Host value ApplicationWebUrl for extensions (the ApplicationWebURL output).
+      Value: !If
+        - UseCloudFrontHosting
+        - !Sub "https://${CloudFrontDistribution.DomainName}/"
+        - !Sub "${APIRESOLVERSTACK.Outputs.HttpApiEndpoint}/"
+
+  # Stamped at publish, so the template, and with it this value, changes on every
+  # release; an upgrade rewrites it.
+  HostValueHostVersionParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsFeaturePlatformEnabled
+    Properties:
+      Name: !Sub '/idp/${AWS::StackName}/HostVersion'
+      Type: String
+      Description: Host value HostVersion for extensions (this host's release).
+      Value: "<VERSION>"
+
+  # A pointer, not the map: the map is an Advanced-tier parameter of up to 8,192
+  # bytes, and its keys are resolver field names, which are not part of the
+  # contract. The pointer is.
+  HostValueHttpApiFieldFunctionMapParameterNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsFeaturePlatformEnabled
+    Properties:
+      Name: !Sub '/idp/${AWS::StackName}/HttpApiFieldFunctionMapParameterName'
+      Type: String
+      Description: Host value HttpApiFieldFunctionMapParameterName for extensions (the name of the resolver routing map parameter).
+      Value: !GetAtt APIRESOLVERSTACK.Outputs.HttpApiFieldFunctionMapParameterName
   # === Feature Platform (optional) - END =================================
 
   # CustomerManagedKmsKeyArn is a creation-time choice. This check refuses an
@@ -20427,6 +20467,9 @@ Resources:
         - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeployerLogGroup, !Ref AWS::NoValue]
         - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeploymentG2, !Ref AWS::NoValue]
         - !If [IsFeaturePlatformEnabled, !Ref FeaturePlatformStack, !Ref AWS::NoValue]
+        - !If [IsFeaturePlatformEnabled, !Ref HostValueApplicationWebUrlParameter, !Ref AWS::NoValue]
+        - !If [IsFeaturePlatformEnabled, !Ref HostValueHostVersionParameter, !Ref AWS::NoValue]
+        - !If [IsFeaturePlatformEnabled, !Ref HostValueHttpApiFieldFunctionMapParameterNameParameter, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTracker, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTrackerDLQ, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTrackerDLQPolicy, !Ref AWS::NoValue]

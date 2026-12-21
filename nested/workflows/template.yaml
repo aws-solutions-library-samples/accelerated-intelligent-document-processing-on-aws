@@ -165,6 +165,59 @@ Conditions:
     !Or [!Equals [!Ref LogLevel, "DEBUG"], !Equals [!Ref LogLevel, "INFO"]]
 
 Resources:
+  # Host values for extensions that call the Workflow API
+  # (idp_feature_sdk.host_values): one String parameter per value at
+  # /idp/<StackName>/<Name>, each with the value of the <StackName>-<Name>
+  # export of the same name, which stays for extensions that import it. A
+  # Terraform host has no exports. Append-only within contract version 1.
+  HostValueCasesTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${StackName}/CasesTableName'
+      Type: String
+      Description: Host value CasesTableName for extensions (same value as the export).
+      Value: !Ref CasesTable
+
+  HostValuePoliciesTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${StackName}/PoliciesTableName'
+      Type: String
+      Description: Host value PoliciesTableName for extensions (same value as the export).
+      Value: !Ref PoliciesTable
+
+  HostValueWorkflowsApiUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${StackName}/WorkflowsApiUrl'
+      Type: String
+      Description: Host value WorkflowsApiUrl for extensions (same value as the export).
+      Value: !Ref HostApiUrl
+
+  HostValueWorkflowsIamApiIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${StackName}/WorkflowsIamApiId'
+      Type: String
+      Description: Host value WorkflowsIamApiId for extensions (same value as the export).
+      Value: !Ref WorkflowsIamApi
+
+  HostValueWorkflowsIamApiUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${StackName}/WorkflowsIamApiUrl'
+      Type: String
+      Description: Host value WorkflowsIamApiUrl for extensions (same value as the export).
+      Value: !Sub "https://${WorkflowsIamApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1"
+
+  HostValueWorkflowsTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${StackName}/WorkflowsTableName'
+      Type: String
+      Description: Host value WorkflowsTableName for extensions (same value as the export).
+      Value: !Ref WorkflowsTable
+
   ###########################################################################
   # The engine function, a published SnapStart version, and the `live` alias
   # callers invoke.

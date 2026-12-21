@@ -1077,12 +1077,16 @@ Two optional things use CloudFormation's API:
   a deployment that has the label also needs read access to it
   (`cloudformation:DescribeStacks`).
 - **Feature-platform extensions** (see [Feature Platform](./feature-platform.md)),
-  which install as CloudFormation stacks of their own. The extension templates in this
-  repository read the main deployment's values through CloudFormation exports
-  (`Fn::ImportValue` of `<stack name>-...`), and the Terraform module creates no
-  CloudFormation exports, so those imports have nothing to resolve to. Installing an
-  extension on a Terraform deployment has not been tested. `EnableFeaturePlatform`
-  set to `false` removes the platform.
+  which install as CloudFormation stacks of their own. The module creates no
+  CloudFormation exports. It does create the Parameter Store values extensions read,
+  `/idp/<stack name>/<Name>` (the
+  [host values](./feature-platform-developer-guide.md#2-implement-the-host-contract)),
+  with the same names and values a CloudFormation deployment has, and
+  `idp-feature-cli deploy` installs an extension of this release there with
+  `HostValueSource=ssm`. It refuses an extension that reads exports only, which
+  includes every extension of 0.6.18 or earlier. Installing an extension stack still
+  calls CloudFormation, so it is not possible where `cloudformation:*` is denied.
+  `EnableFeaturePlatform` set to `false` removes the platform.
 
 The CloudFormation custom resources in the templates do not need CloudFormation: the
 module's bridge function calls their handlers itself. Nor do the deployment's Lambda

@@ -47,14 +47,30 @@ template's repository-relative path, from ``SourceBucket``, into the extension's
 base (``[<prefix>/]extensions/<id>``), so the grant covers this version's layout and
 every earlier version's, which an update's garbage collection reads.
 
-The project must be inside a checkout of this repository: the inventory, the base
-image pins, the first-party packages a requirements file names by path
-(``lib/idp_common_pkg``), the bootstrap's source and the upgrade neutraliser's
-image source are all read from it, and an image source is named relative to its
-root. The ``idp_sdk`` that runs this must be that checkout's, or the images would be
-built by one tree's engine and copied by another tree's bootstrap;
-``IDP_ALLOW_FOREIGN_FIRST_PARTY=1`` downgrades that refusal to a note, as it does
-for the test suites' provenance guard.
+The build needs a checkout of this repository: the inventory, the base image pins,
+the first-party packages a requirements file names (``lib/idp_common_pkg``) and the
+bootstrap's source are all read from it. It is ``--platform-checkout``, then
+``IDP_PLATFORM_CHECKOUT``, then the nearest checkout at or above the project
+(:func:`resolve_checkout`). Where the project is decides how its paths are named:
+
+* **Inside the checkout** (a bundled-style project): the template path, every
+  ``Metadata.IdpImage.source`` and the bootstrap's ``Stacks`` are relative to the
+  checkout's root (``feature-platform/<name>/template.yaml``), as before.
+* **Outside it** (an out-of-tree extension, for instance in a repository of its
+  own that clones the accelerator beside or inside itself): they are relative to
+  the **project directory**, the one holding ``feature.yaml`` (``template.yaml``,
+  ``feature-api``), and must stay inside it; the images are keyed
+  ``<featureId>/<key>`` (``feature.yaml``), so a clone under another directory
+  name keys them the same. None of it names the checkout, so ``images.json``, its
+  content-addressed key and the baked template are the same wherever the checkout
+  is. A first-party package is named ``${IDP_PLATFORM_CHECKOUT}/lib/<package>``
+  (``images/requirements.py``) and built from the checkout.
+
+The ``idp_sdk`` that runs this must be that checkout's, or the images would be
+built by one tree's engine and copied by another tree's bootstrap: it is inside the
+checkout, or a byte-for-byte install of its ``lib/idp_sdk`` (a non-editable
+``pip install``). ``IDP_ALLOW_FOREIGN_FIRST_PARTY=1`` downgrades that refusal to a
+note, as it does for the test suites' provenance guard.
 """
 
 from __future__ import annotations
@@ -84,6 +100,10 @@ WORK_DIR = Path(".aws-sam") / "images" / "work"
 BOOTSTRAP_TYPE = "Custom::IdpImageBootstrap"
 #: Downgrades the provenance refusal to a note (``scripts/tests/first_party_provenance.py``).
 FOREIGN_OVERRIDE_VARIABLE = "IDP_ALLOW_FOREIGN_FIRST_PARTY"
+#: Names the accelerator checkout when ``--platform-checkout`` does not.
+PLATFORM_CHECKOUT_VARIABLE = "IDP_PLATFORM_CHECKOUT"
+#: The checkout's ``idp_sdk`` package, which the running one must be.
+CHECKOUT_SDK_PACKAGE = Path("lib") / "idp_sdk" / "idp_sdk"
 _AFFIRMATIVE = ("1", "true", "yes", "y", "on")
 
 
@@ -118,13 +138,111 @@ def declares_images(text: str) -> bool:
     )
 
 
+def is_checkout(path: Path) -> bool:
+    """Whether ``path`` is a checkout of this repository (:data:`CHECKOUT_MARKERS`)."""
+    return all((Path(path) / marker).is_file() for marker in CHECKOUT_MARKERS)
+
+
 def find_checkout(start: Path) -> Optional[Path]:
     """The nearest directory at or above ``start`` that is a checkout of this repository."""
     start = Path(start).resolve()
     for candidate in (start, *start.parents):
-        if all((candidate / marker).is_file() for marker in CHECKOUT_MARKERS):
+        if is_checkout(candidate):
             return candidate
     return None
+
+
+def resolve_checkout(
+    project_dir: Path, named: Optional[str], environ: Mapping[str, str]
+) -> Path:
+    """The accelerator checkout an extension's images are built with.
+
+    ``named`` (``--platform-checkout``) first, then ``IDP_PLATFORM_CHECKOUT``, then
+    the nearest checkout at or above the project (:func:`find_checkout`). A named
+    directory that is not a checkout is refused rather than passed over, so a
+    mistyped path is not silently replaced by whatever checkout the walk finds.
+    """
+    for value, origin in (
+        (named, "--platform-checkout"),
+        (environ.get(PLATFORM_CHECKOUT_VARIABLE), PLATFORM_CHECKOUT_VARIABLE),
+    ):
+        if value is None or not str(value).strip():
+            continue
+        path = Path(str(value).strip()).expanduser().resolve()
+        if not is_checkout(path):
+            raise ExtensionImageError(
+                f"{origin} names {path}, which is not a checkout of the IDP "
+                "accelerator (it has no "
+                + " or ".join(m.as_posix() for m in CHECKOUT_MARKERS)
+                + ")"
+            )
+        return path
+    found = find_checkout(project_dir)
+    if found is None:
+        raise ExtensionImageError(
+            f"{Path(project_dir).resolve()} is not inside a checkout of the IDP "
+            "accelerator, and its template names container images. The image build "
+            "reads the image inventory, the pinned base images, the first-party "
+            "packages and the image bootstrap from a checkout: name one with "
+            f"--platform-checkout <path> or {PLATFORM_CHECKOUT_VARIABLE}=<path> "
+            "(see 'Out-of-tree extensions' in docs/feature-platform-developer-"
+            "guide.md), or move the project into the checkout"
+        )
+    return found
+
+
+#: The manifest an extension project's identity is read from.
+FEATURE_MANIFEST = "feature.yaml"
+
+
+def project_scope(project_dir: Path) -> str:
+    """The image-key scope of a project outside the checkout: its ``featureId``.
+
+    Read from ``feature.yaml``, so it is a property of the repository rather than
+    of the directory name a clone happens to have; a project without one (a
+    caller of the SDK that is not ``idp-feature-cli``) falls back to its
+    directory's name.
+    """
+    manifest = Path(project_dir) / FEATURE_MANIFEST
+    if manifest.is_file():
+        try:
+            document = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as error:
+            raise ExtensionImageError(f"cannot read {manifest}: {error}") from None
+        feature_id = document.get("featureId") if isinstance(document, dict) else None
+        if isinstance(feature_id, str) and feature_id.strip():
+            return feature_id.strip()
+    return Path(project_dir).resolve().name
+
+
+def same_package_sources(installed: Path, source: Path) -> bool:
+    """Whether ``installed`` is a byte-for-byte install of the package at ``source``.
+
+    How a non-editable install (``pip install <checkout>/lib/idp_sdk``) is told
+    apart from a different tree's ``idp_sdk``: every ``.py`` file of ``source`` is
+    installed under the same relative name, and every file installed (package data
+    included) is the same bytes as ``source``'s. A file of ``source`` that the
+    package does not ship is not required. Bytecode caches are ignored.
+    """
+
+    def files(root: Path, pattern: str) -> Dict[str, Path]:
+        return {
+            p.relative_to(root).as_posix(): p
+            for p in root.rglob(pattern)
+            if p.is_file()
+            and "__pycache__" not in p.relative_to(root).parts
+            and p.suffix != ".pyc"
+        }
+
+    if not source.is_dir() or not installed.is_dir():
+        return False
+    ours, theirs = files(installed, "*"), files(source, "*")
+    source_modules = {name for name in theirs if name.endswith(".py")}
+    if not source_modules or not source_modules <= ours.keys():
+        return False
+    if not ours.keys() <= theirs.keys():
+        return False
+    return all(ours[name].read_bytes() == theirs[name].read_bytes() for name in ours)
 
 
 @dataclass
@@ -141,6 +259,10 @@ class ImageBuildRequest:
     mirror_flags: Dict[str, Any] = field(default_factory=dict)
     remote_arm64_builder: Optional[str] = None
     jobs: Optional[int] = None
+    #: ``--platform-checkout``: the accelerator checkout to build with, when the
+    #: project is not inside it (``IDP_PLATFORM_CHECKOUT``, then the nearest
+    #: checkout above the project).
+    platform_checkout: Optional[str] = None
 
 
 def mirror_settings(flags: Mapping[str, Any], environ: Mapping[str, str]):
@@ -175,25 +297,43 @@ class ExtensionImages:
         self.progress = progress
         #: The image engine, ``images.build_images`` unless a test replaces it.
         self.engine = engine
-        checkout = find_checkout(self.project_dir)
-        if checkout is None:
-            raise ExtensionImageError(
-                f"{self.project_dir} is not inside a checkout of the IDP accelerator, "
-                "and its template names container images. The image build reads the "
-                "image inventory, the pinned base images, the first-party packages "
-                "and the image bootstrap from the checkout, and an image source is "
-                "named relative to its root, so move the extension project into the "
-                "checkout (idp-feature-cli init does that when it is run there)"
-            )
+        checkout = resolve_checkout(
+            self.project_dir, self.request.platform_checkout, self.environ
+        )
         self.checkout = checkout
+        #: What chose the checkout: the flag, the environment, or the search.
+        self.checkout_origin = (
+            "--platform-checkout"
+            if (self.request.platform_checkout or "").strip()
+            else PLATFORM_CHECKOUT_VARIABLE
+            if (self.environ.get(PLATFORM_CHECKOUT_VARIABLE) or "").strip()
+            else "search"
+        )
+        #: Whether the project is outside the checkout, so that its paths are
+        #: named relative to the project rather than to the checkout.
+        self.out_of_tree = not self.project_dir.is_relative_to(checkout)
+        #: The root the template path, image sources and ``Stacks`` are relative to.
+        self.source_root = self.project_dir if self.out_of_tree else checkout
         try:
-            self.template = self.template_path.relative_to(checkout).as_posix()
+            self.template = self.template_path.relative_to(self.source_root).as_posix()
         except ValueError:
+            where = (
+                f"the extension project {self.project_dir}"
+                if self.out_of_tree
+                else f"the checkout {checkout}"
+            )
             raise ExtensionImageError(
-                f"{self.template_path} is not inside the checkout {checkout}"
+                f"{self.template_path} is not inside {where}"
             ) from None
-        #: An extension's images are keyed by its template's directory in images.json.
-        self.scope = Path(self.template).parent.name
+        #: An extension's images are keyed ``<scope>/<key>`` in images.json: inside
+        #: the checkout by its template's directory, as a bundled extension's are;
+        #: outside it by its ``featureId``, which the repository holds, so the keys
+        #: do not change with the name the project was cloned under.
+        self.scope = (
+            project_scope(self.project_dir)
+            if self.out_of_tree
+            else self.template_path.parent.name
+        )
         self.layout_dir = self.project_dir / LAYOUT_DIR
         self.work_dir = self.project_dir / WORK_DIR
         self.specs: List[Any] = []
@@ -210,11 +350,16 @@ class ExtensionImages:
         here = Path(__file__).resolve()
         if here.is_relative_to(self.checkout):
             return
+        installed = here.parent.parent
+        if same_package_sources(installed, self.checkout / CHECKOUT_SDK_PACKAGE):
+            return
         message = (
-            f"the idp_sdk running this publish is {here.parent.parent}, which is not "
-            f"the checkout the extension is in ({self.checkout}); install the "
-            "checkout's packages with `make setup`, or pin PYTHONPATH to its lib/ "
-            "package roots"
+            f"the idp_sdk running this publish is {installed}, which is not "
+            f"from the checkout the images are built with ({self.checkout}): it is "
+            "neither inside it nor a byte-for-byte install of its "
+            f"{CHECKOUT_SDK_PACKAGE.as_posix()}; install the checkout's packages "
+            "with `make setup` (or `pip install <checkout>/lib/idp_sdk`), or pin "
+            "PYTHONPATH to its lib/ package roots"
         )
         override = (self.environ.get(FOREIGN_OVERRIDE_VARIABLE) or "").strip().lower()
         if override in _AFFIRMATIVE:
@@ -234,20 +379,43 @@ class ExtensionImages:
 
         try:
             module = load_inventory_module(self.checkout)
-            root_closure = (
-                module.root_stack_templates(self.checkout)
-                if (self.checkout / module.ROOT_TEMPLATE).is_file()
-                else []
-            )
-            if self.template in root_closure:
-                raise ExtensionImageError(
-                    f"{self.template} is part of the main stack; publish it with "
-                    "idp-cli publish"
+            if self.out_of_tree:
+                # Outside the checkout no template is the main stack's, and the
+                # images are keyed by the scope rather than by a directory the
+                # project-relative template path does not have.
+                specs = specs_from_inventory(
+                    self.project_dir,
+                    [self.template],
+                    inventory_dir=self.checkout,
+                    key_scope=self.scope,
                 )
-            specs = specs_from_inventory(self.checkout, [self.template])
-            document = module.load_template(self.template, self.checkout)
-        except (BuildError, ValueError, OSError) as error:
-            raise ExtensionImageError(str(error)) from None
+            else:
+                root_closure = (
+                    module.root_stack_templates(self.checkout)
+                    if (self.checkout / module.ROOT_TEMPLATE).is_file()
+                    else []
+                )
+                if self.template in root_closure:
+                    raise ExtensionImageError(
+                        f"{self.template} is part of the main stack; publish it "
+                        "with idp-cli publish"
+                    )
+                specs = specs_from_inventory(self.checkout, [self.template])
+            document = module.load_template(self.template, self.source_root)
+        except (BuildError, ValueError, OSError, yaml.YAMLError) as error:
+            message = str(error)
+            if self.out_of_tree:
+                message += (
+                    f" (the project is outside the checkout {self.checkout}, so its "
+                    "template's Metadata.IdpImage.source and ImageBootstrap Stacks "
+                    f"are relative to the project directory, {self.project_dir})"
+                )
+            if self.out_of_tree and self.checkout_origin == PLATFORM_CHECKOUT_VARIABLE:
+                message += (
+                    f"; the checkout is the one {PLATFORM_CHECKOUT_VARIABLE} names, "
+                    "which takes the place of a checkout the project is inside"
+                )
+            raise ExtensionImageError(message) from None
         skipped = [s.key for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
         if skipped and image_publish.dockerfile_images_skipped(self.environ):
             raise ExtensionImageError(
@@ -351,7 +519,8 @@ class ExtensionImages:
             report = (build or self.engine or build_images)(
                 self.specs,
                 BuildOptions(
-                    source_dir=self.checkout,
+                    source_dir=self.source_root,
+                    platform_dir=self.checkout if self.out_of_tree else None,
                     work_dir=self.work_dir,
                     store_dir=self.layout_dir,
                     settings=self.settings,
@@ -508,6 +677,9 @@ __all__ = [
     "ImageBuildRequest",
     "declares_images",
     "find_checkout",
+    "is_checkout",
     "mirror_settings",
     "refuse_unresolved_tokens",
+    "resolve_checkout",
+    "same_package_sources",
 ]

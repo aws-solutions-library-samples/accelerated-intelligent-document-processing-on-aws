@@ -762,6 +762,7 @@ class PublishOperation:
         log=None,
         progress=None,
         engine=None,
+        platform_checkout: Optional[str] = None,
     ):
         """The image build of one extension template, as ``idp-cli publish`` does it.
 
@@ -779,8 +780,10 @@ class PublishOperation:
         extension's UI build uses the same mirrors.
 
         Args:
-            project_dir: The extension project (holding ``feature.yaml``), inside a
-                checkout of the accelerator when the template names images.
+            project_dir: The extension project (holding ``feature.yaml``). Inside a
+                checkout of the accelerator, its template's image sources are named
+                relative to the checkout's root; outside one, relative to the
+                project directory.
             template_path: The extension's source template.
             mirror_flags: ``{setting: value}`` for the mirror settings of
                 ``idp-cli publish`` (``python_index_url``, ``registry_mirrors``, ...);
@@ -791,6 +794,9 @@ class PublishOperation:
             log: Called with each progress line.
             progress: Called with each line of a remote arm64 build's log.
             engine: Replaces the image engine (tests only).
+            platform_checkout: The accelerator checkout to build with
+                (``--platform-checkout``). Default: ``IDP_PLATFORM_CHECKOUT``, then
+                the nearest checkout at or above ``project_dir``.
 
         Raises:
             IDPValidationError: The extension's images cannot be published: see
@@ -804,6 +810,7 @@ class PublishOperation:
             mirror_flags=dict(mirror_flags or {}),
             remote_arm64_builder=remote_arm64_builder,
             jobs=jobs,
+            platform_checkout=platform_checkout,
         )
         content = ext.template_content(Path(template_path).read_text(encoding="utf-8"))
         if not ext.declares_images(content):
