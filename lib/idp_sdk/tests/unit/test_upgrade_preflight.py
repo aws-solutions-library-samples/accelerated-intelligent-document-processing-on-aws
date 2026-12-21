@@ -331,11 +331,40 @@ def test_a_stack_that_cannot_start_an_update_is_refused(lam, status):
         ("IDP (v0.5.16)", False),
         ("IDP (v0.6.18)", False),
         ("IDP (v0.6.19.dev2)", False),
+        ("IDP (v0.7.0.dev1)", False),
     ],
 )
 def test_the_supported_release_floor(lam, description, refused):
     plan = _run(lam, description=description)
     assert (not plan.ok) is refused, plan.refusals
+
+
+def test_a_development_build_reads_as_its_release():
+    """A stack built from ``develop`` reports ``v<next>.devN``; the pre-flight
+    reads it as that release, so it is above the supported floor and newer than
+    the last published release rather than older than it."""
+    version = upgrade.parse_version(
+        "AWS GenAI IDP Accelerator (uksb-r8evguc4p9) (SO9027) (v0.7.0.dev1)"
+    )
+    assert version is not None
+    assert version == (0, 7, 0)
+    assert version >= tuple(int(p) for p in upgrade.SUPPORTED_FROM.split("."))
+    assert version >= (0, 6, 14)
+    assert version > (0, 6, 18)
+
+
+@pytest.mark.parametrize(
+    "deployed, target, backwards",
+    [
+        ("IDP (v0.6.18)", (0, 7, 0), False),
+        ("IDP (v0.7.0.dev1)", (0, 7, 0), False),
+        ("IDP (v0.7.0.dev1)", (0, 6, 18), True),
+    ],
+)
+def test_moving_back_a_release_is_noted(lam, deployed, target, backwards):
+    plan = _run(lam, facts=_facts(version=target), description=deployed)
+    noted = any("older than the deployed release" in n for n in plan.notes)
+    assert noted is backwards, plan.notes
 
 
 def test_an_unreadable_release_is_a_note(lam):
