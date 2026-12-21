@@ -679,7 +679,13 @@ describe('another role', () => {
     const onChange = await renderTab({ readOnly: true });
     const onTab = within(tab().getElement());
 
-    expect(table().findBodyCell(1, column('Enabled'))!.findToggle()!.findNativeInput().getElement().disabled).toBe(true);
+    // Read-only, as the table's own switch is, so the two look the same.
+    const ruleSwitch = table().findBodyCell(1, column('Enabled'))!.findToggle()!.findNativeInput();
+    // Cloudscape marks a read-only switch aria-disabled and leaves it enabled.
+    expect(ruleSwitch.getElement().getAttribute('aria-disabled')).toBe('true');
+    expect(ruleSwitch.getElement().disabled).toBe(false);
+    act(() => ruleSwitch.click());
+    expect(ruleSwitch.getElement().checked).toBe(true);
     fireEvent.click(onTab.getByRole('radio', { name: 'Send to a review queue' }));
     expect((onTab.getByRole('radio', { name: 'No review' }) as HTMLInputElement).checked).toBe(true);
     expect((onTab.getByRole('spinbutton') as HTMLInputElement).disabled).toBe(true);

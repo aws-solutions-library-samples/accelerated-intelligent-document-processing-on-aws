@@ -510,6 +510,20 @@ describe('a condition on a yes or no input', () => {
   });
 });
 
+describe('a table read by another role', () => {
+  it('shows its order as text, and its switch read-only like the switch of a routing rule', async () => {
+    await renderTab({ readOnly: true });
+    const header = widget('OCR quality').findHeader()!;
+
+    expect(header.findInput()).toBeNull();
+    expect(within(header.getElement()).getByText('20')).toBeTruthy();
+    expect(header.findToggle()!.findNativeInput().getElement().getAttribute('aria-disabled')).toBe('true');
+    const [rule] = widget('review-routing').findContent().findTable()!.findRows();
+    const ruleSwitch = rule.findToggle()!.findNativeInput().getElement();
+    expect([ruleSwitch.getAttribute('aria-disabled'), ruleSwitch.disabled]).toEqual(['true', false]);
+  });
+});
+
 describe('the buttons of each table', () => {
   it('name the table they act on, so that each has its own name', async () => {
     await renderTab();

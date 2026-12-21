@@ -1010,7 +1010,8 @@ const RoutingTableEditor = ({
       cell: (row) => (
         <Toggle
           checked={row.rule.enabled}
-          disabled={readOnly}
+          // Read-only like the table's switch, so the two look the same to a reader.
+          readOnly={readOnly}
           ariaLabel={intl.formatMessage(messages.enabledAria, { id: row.rule.id })}
           onChange={({ detail }) =>
             setRules(rules.map((rule, index) => (index === row.index ? { ...rule, enabled: detail.checked } : rule)))
@@ -1071,21 +1072,25 @@ const RoutingTableEditor = ({
       {usesOrder(table.stage) && (
         <>
           <Box variant="awsui-key-label">{intl.formatMessage(messages.orderLabel)}</Box>
-          <div style={{ width: 90 }}>
-            <Input
-              type="number"
-              inputMode="numeric"
-              value={order}
-              readOnly={readOnly}
-              invalid={!orderValid}
-              ariaLabel={intl.formatMessage(messages.orderLabel)}
-              onChange={({ detail }) => {
-                setOrder(detail.value);
-                const parsed = Number(detail.value);
-                if (detail.value.trim() && Number.isInteger(parsed)) onChange(setTableOrder(routing, tableIndex, parsed));
-              }}
-            />
-          </div>
+          {/* A reader sees the order as text: a read-only field looks like one to type in. */}
+          {readOnly ? (
+            <Box>{intl.formatNumber(tableOrder(table))}</Box>
+          ) : (
+            <div style={{ width: 90 }}>
+              <Input
+                type="number"
+                inputMode="numeric"
+                value={order}
+                invalid={!orderValid}
+                ariaLabel={intl.formatMessage(messages.orderLabel)}
+                onChange={({ detail }) => {
+                  setOrder(detail.value);
+                  const parsed = Number(detail.value);
+                  if (detail.value.trim() && Number.isInteger(parsed)) onChange(setTableOrder(routing, tableIndex, parsed));
+                }}
+              />
+            </div>
+          )}
         </>
       )}
       <Toggle
