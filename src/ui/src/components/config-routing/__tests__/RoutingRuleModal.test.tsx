@@ -220,6 +220,21 @@ describe('the dialog', () => {
     expect(description()).toBe("The name a document's history shows when it matches.");
   });
 
+  it('asks before the page is left while it holds a change, and not before', () => {
+    renderModal({ rule: RULE });
+    const leave = (): boolean => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(leave()).toBe(false);
+    act(() => {
+      fireEvent.change(modal().findContent().findAll('input')[1].getElement(), { target: { value: 'Renamed' } });
+    });
+    expect(leave()).toBe(true);
+  });
+
   it('names its close button apart from the Close of a read-only dialog', () => {
     renderModal({ rule: RULE, readOnly: true });
 

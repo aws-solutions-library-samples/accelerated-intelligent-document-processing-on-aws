@@ -2277,6 +2277,9 @@ const ConfigBuilder = ({
                 {
                   id: 'routing',
                   label: <FormattedMessage {...messages.routingTab} />,
+                  // Kept mounted once shown, so an open routing rule dialog, a label being
+                  // edited and the last test on a document survive a change of tab.
+                  contentRenderStrategy: 'lazy' as const,
                   content: (
                     <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
                       <RoutingLayout

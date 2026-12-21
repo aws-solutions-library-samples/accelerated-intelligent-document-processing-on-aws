@@ -15479,6 +15479,10 @@
     "defaultMessage": "The configuration was not saved",
     "description": "Heading of the error shown in the routing rule dialog when the server refused the configuration because of this routing rule."
   },
+  "routing.ruleModal.unsavedDraft": {
+    "defaultMessage": "The routing rule dialog has changes that are not in the table yet. Are you sure you want to leave?",
+    "description": "Browser confirmation when the user leaves the configuration page (a link, Back, closing the tab) while the routing rule dialog holds edits not yet kept with Save routing rule."
+  },
   "routing.ruleModal.viewHeader": {
     "defaultMessage": "Routing rule {id}",
     "description": "Title of the dialog that shows a routing rule to a user who cannot change it. {id} is the id of the routing rule."

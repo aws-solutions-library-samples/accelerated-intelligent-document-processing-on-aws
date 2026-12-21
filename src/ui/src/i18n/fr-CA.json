@@ -15479,6 +15479,10 @@
     "message": "La configuration n’a pas été enregistrée",
     "sourceHash": "77e95411d4707aab"
   },
+  "routing.ruleModal.unsavedDraft": {
+    "message": "La boîte de dialogue de la règle d’acheminement contient des modifications qui ne sont pas encore dans la table. Voulez-vous vraiment quitter cette page?",
+    "sourceHash": "96a9037201c74bdc"
+  },
   "routing.ruleModal.viewHeader": {
     "message": "Règle d’acheminement {id}",
     "sourceHash": "75157bfb4318b606"

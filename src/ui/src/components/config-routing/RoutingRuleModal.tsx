@@ -30,6 +30,7 @@ import {
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
+import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import ReasonField, { byteLength } from './ReasonField';
 import RoutingConditionsEditor, { conditionProblems } from './RoutingConditionsEditor';
 import RoutingOutcomeEditor, { type QueueChoice } from './RoutingOutcomeEditor';
@@ -68,6 +69,7 @@ const messages = defineMessages<{
   labelDescriptionHook: NoMessageValues;
   labelTooLong: { readonly max: number };
   closeAria: NoMessageValues;
+  unsavedDraft: NoMessageValues;
   enabledLabel: NoMessageValues;
   enabledDescription: NoMessageValues;
   enabledOn: NoMessageValues;
@@ -168,6 +170,12 @@ const messages = defineMessages<{
     id: 'routing.ruleModal.labelTooLong',
     defaultMessage: 'Use at most {max, number} bytes.',
     description: 'Error under the label field of a routing rule when the label is longer than the server takes. {max} is the limit.',
+  },
+  unsavedDraft: {
+    id: 'routing.ruleModal.unsavedDraft',
+    defaultMessage: 'The routing rule dialog has changes that are not in the table yet. Are you sure you want to leave?',
+    description:
+      'Browser confirmation when the user leaves the configuration page (a link, Back, closing the tab) while the routing rule dialog holds edits not yet kept with Save routing rule.',
   },
   closeAria: {
     id: 'routing.ruleModal.closeAria',
@@ -305,6 +313,14 @@ const RoutingRuleModal = ({
   const [submitted, setSubmitted] = useState(false);
   // Counts the times the dialog opened: the conditions editor starts afresh each time.
   const [opened, setOpened] = useState(0);
+
+  // Leaving the page loses the dialog's edits, which are not in the form yet, so it asks
+  // first while the dialog holds a change. A change of tab keeps the dialog: the tab stays
+  // mounted.
+  const initial = rule ?? newRule(stage);
+  const changed =
+    visible && !readOnly && (JSON.stringify(draft) !== JSON.stringify(initial) || !sameOutcome(outcome, outcomeOf(initial.actions)));
+  useUnsavedChangesGuard(changed, intl.formatMessage(messages.unsavedDraft));
 
   // A fresh copy each time the dialog opens, for the routing rule it opens on.
   useEffect(() => {

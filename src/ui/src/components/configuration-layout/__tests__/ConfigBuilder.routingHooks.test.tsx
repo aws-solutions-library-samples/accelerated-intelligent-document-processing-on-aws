@@ -369,3 +369,46 @@ describe('the dialog that adds a routing table to a step', () => {
     expect(within(modal.getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
   });
 });
+
+describe('a change of tab while the Routing Rules tab holds edits not yet in the form', () => {
+  const tabTo = (id: string): void => {
+    act(() => wrapper().findTabs()!.findTabLinkById(id)!.click());
+  };
+
+  it('keeps an open routing rule dialog and what was typed in it', async () => {
+    renderPage();
+    tabTo('routing');
+    await act(async () => {});
+    fireEvent.click(document.querySelector('[aria-label="Add routing rule to escalate"]')!);
+    const visibleModal = () =>
+      wrapper()
+        .findAllModals()
+        .find((candidate) => candidate.isVisible());
+    act(() => {
+      fireEvent.change(visibleModal()!.findContent().findAll('input')[0].getElement(), { target: { value: 'kept-draft' } });
+    });
+
+    // A tab changes under the dialog when the page's URL does, as browser Back does.
+    tabTo('configuration');
+    tabTo('routing');
+
+    expect(visibleModal()).toBeTruthy();
+    expect((visibleModal()!.findContent().findAll('input')[0].getElement() as HTMLInputElement).value).toBe('kept-draft');
+  });
+
+  it('keeps a table label being edited', async () => {
+    renderPage();
+    tabTo('routing');
+    await act(async () => {});
+    const labelField = (): HTMLInputElement => document.querySelector('input[aria-label="Table label"]')!;
+    fireEvent.click(document.querySelector('[aria-label="Edit the label of escalate"]')!);
+    act(() => {
+      fireEvent.change(labelField(), { target: { value: 'Escalate on low confidence' } });
+    });
+
+    tabTo('configuration');
+    tabTo('routing');
+
+    expect(labelField().value).toBe('Escalate on low confidence');
+  });
+});
