@@ -14,6 +14,7 @@ from typing import Optional
 import click
 from rich.console import Console
 
+from . import host_values
 from .manifest import ManifestError, load_manifest
 from .parameters import parse_parameters
 from .publisher import FeaturePublisher
@@ -178,6 +179,20 @@ def validate(project_dir: Path) -> None:
         console.print(f"  Marketplace productCode: {manifest.marketplace.productCode}")
     if manifest.capabilities:
         console.print(f"  capabilities: {', '.join(manifest.capabilities)}")
+    template_path = project_dir / manifest.template.path
+    if template_path.is_file():
+        document = host_values.load_template(template_path)
+        problems = host_values.template_problems(document)
+        if problems:
+            console.print(
+                f"[red]✗ {manifest.template.path} and the host-value contract:"
+            )
+            for problem in problems:
+                console.print(f"[red]  - {problem}[/red]")
+            sys.exit(1)
+        read = sorted(host_values.host_values_read(document))
+        if read:
+            console.print(f"  host values: {', '.join(read)}")
 
 
 @main.command()
@@ -698,7 +713,8 @@ def deploy_pack_cmd(
     "--host-stack-name",
     required=True,
     help="Name of the running IDP main (host) stack to install this feature "
-    "into. The feature template Fn::ImportValue's this stack's exports.",
+    "into. The feature stack reads its values, from Parameter Store on a host of "
+    "0.7.0 or later and from its exports on an earlier one.",
 )
 @click.option(
     "--region",
@@ -837,17 +853,29 @@ def deploy_cmd(
 
     cfn = boto3.client("cloudformation", region_name=region)
 
-    # 1. Validate the host stack exists up front — the feature template
-    #    Fn::ImportValue's its exports, so a missing/typo'd host fails opaquely.
+    # 1. Validate the host up front, or a missing or misspelt host fails opaquely
+    #    in the feature stack. A host of 0.7.0 or later publishes its values in
+    #    Parameter Store (/idp/<host>/...), read with ssm:GetParameter alone; a
+    #    Terraform host has no CloudFormation stack (or only its label stack), and
+    #    one of an earlier release is known by its stack.
+    try:
+        contract_version = host_values.published_contract_version(
+            boto3.client("ssm", region_name=region), host_stack_name
+        )
+    except host_values.HostValueSourceError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        sys.exit(1)
     try:
         host = _describe_one(cfn, host_stack_name)
     except Exception as exc:  # botocore ClientError other than not-found
         console.print(f"[red]✗ Could not describe host stack: {exc}[/red]")
         sys.exit(1)
-    if host is None:
+    if host is None and contract_version is None:
         console.print(
-            f"[red]✗ Host stack {host_stack_name!r} not found in {region}. "
-            f"Pass an existing IDP main stack via --host-stack-name.[/red]"
+            f"[red]✗ Host {host_stack_name!r} not found in {region}: no "
+            f"CloudFormation stack of that name and no "
+            f"{host_values.contract_version_parameter(host_stack_name)}. Pass an "
+            f"existing IDP host via --host-stack-name.[/red]"
         )
         sys.exit(1)
 
@@ -882,7 +910,11 @@ def deploy_cmd(
         # this feature declares a productCode, create + publish the product in the
         # simulator now so the admin can Subscribe immediately after install with
         # no manual seeding. Best-effort (see _seed_simulator_product).
-        sim_endpoint = _host_stack_value(host, "FeaturePlatformSimulatorEndpoint")
+        sim_endpoint = (
+            _host_stack_value(host, "FeaturePlatformSimulatorEndpoint")
+            if host
+            else None
+        )
         if sim_endpoint:
             _seed_simulator_product(
                 simulator_endpoint=sim_endpoint,
@@ -928,23 +960,50 @@ def deploy_cmd(
 
     # Optional overrides — gate each on the template actually declaring it, so
     # we never submit a param the template doesn't expose (a hard CFN
-    # "Parameters do not exist in template" error). Only inspect the template
-    # when at least one override was passed.
+    # "Parameters do not exist in template" error). The template's parameters are
+    # always needed, because whether it declares HostValueSource decides where it
+    # reads host values: --from-code reads them from the local template it just
+    # published (no AWS call), --template-url asks CloudFormation once.
     optional = {
         "FeatureDisplayName": feature_display_name,
         "LogLevel": log_level,
         "PermissionsBoundaryArn": permissions_boundary_arn,
     }
-    if any(v is not None for v in optional.values()):
+    if from_code:
+        local = from_code / load_manifest(from_code).template.path
+        expected = set(
+            (host_values.load_template(local).get("Parameters") or {}).keys()
+        )
+    else:
         try:
             validation = cfn.validate_template(TemplateURL=template_url)
         except Exception as exc:
             console.print(f"[red]✗ Failed to validate feature template: {exc}[/red]")
             sys.exit(1)
         expected = {p["ParameterKey"] for p in validation.get("Parameters") or []}
-        for key, value in optional.items():
-            if value is not None and key in expected:
-                params.append({"ParameterKey": key, "ParameterValue": value})
+    for key, value in optional.items():
+        if value is not None and key in expected:
+            params.append({"ParameterKey": key, "ParameterValue": value})
+
+    # Where the extension reads host values: ssm on a host that publishes them
+    # (CloudFormation or Terraform alike), exports on a CloudFormation host of an
+    # earlier release, and a refusal on a Terraform host that publishes none,
+    # which has no exports to fall back to (idp_feature_sdk.host_values).
+    try:
+        source = host_values.choose_source(
+            host=host_stack_name,
+            template_accepts_source=host_values.SOURCE_PARAMETER in expected,
+            contract_version=contract_version,
+            host_stack=host,
+        )
+    except host_values.HostValueSourceError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        sys.exit(1)
+    if source is not None:
+        params.append(
+            {"ParameterKey": host_values.SOURCE_PARAMETER, "ParameterValue": source}
+        )
+        console.print(f"  Host values: read from {source} ({host_stack_name})")
 
     # 4. Create-or-update the feature stack.
     console.rule(f"[bold]Deploying feature stack {feature_stack}…[/bold]")

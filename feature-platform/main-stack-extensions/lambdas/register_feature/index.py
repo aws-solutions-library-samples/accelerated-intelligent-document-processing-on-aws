@@ -109,6 +109,85 @@ _OPTIONAL_FIELDS = (
     "licenseMode",
 )
 
+#: A host value name (idp_feature_sdk.host_values.HOST_VALUE_NAMES); this function
+#: ships without that package, so only the shape is checked. Membership is not:
+#: a name this host does not publish already failed the extension's deployment.
+_HOST_VALUE_NAME = re.compile(r"^[A-Za-z0-9]{1,64}$")
+_MAX_HOST_VALUES = 64
+_ARTIFACT_FIELD = re.compile(r"^[A-Za-z0-9._/+=@-]{1,1024}$")
+#: What DescribeStacks returns in place of a NoEcho parameter's value.
+_NO_ECHO = "****"
+_PARAMETER_KEY = re.compile(r"^[A-Za-z0-9]{1,255}$")
+#: CloudFormation's limit on a template's parameters.
+_MAX_PARAMETERS = 200
+
+
+def _host_value_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """`hostValues`: the host values the extension reads, recorded so the host can
+    tell which installed extensions a change to one would affect. Absent from an
+    extension published before 0.7.0, which is recorded as not having said."""
+    raw = payload.get("hostValues")
+    if raw is None:
+        return {}
+    if not isinstance(raw, list) or len(raw) > _MAX_HOST_VALUES:
+        raise ValueError(
+            f"hostValues must be a list of at most {_MAX_HOST_VALUES} host value names"
+        )
+    bad = [v for v in raw if not (isinstance(v, str) and _HOST_VALUE_NAME.match(v))]
+    if bad:
+        raise ValueError(f"hostValues holds names that are not host value names: {bad}")
+    return {"hostValues": sorted(set(raw))} if raw else {}
+
+
+def _parameters(raw: Any) -> Dict[str, Any]:
+    """The stack parameters the extension read from its own stack
+    (idp_common.cfn.registration.stack_parameters), validated by shape."""
+    if not isinstance(raw, dict):
+        raise ValueError("artifact.parameters must be a map of values and noEcho")
+    values = raw.get("values") or {}
+    no_echo = raw.get("noEcho") or []
+    if not isinstance(values, dict) or not all(
+        isinstance(k, str) and _PARAMETER_KEY.match(k) and isinstance(v, str)
+        for k, v in values.items()
+    ):
+        raise ValueError(
+            "artifact.parameters.values must map parameter keys to strings"
+        )
+    if not isinstance(no_echo, list) or not all(
+        isinstance(k, str) and _PARAMETER_KEY.match(k) for k in no_echo
+    ):
+        raise ValueError("artifact.parameters.noEcho must list parameter keys")
+    if len(values) + len(no_echo) > _MAX_PARAMETERS:
+        raise ValueError(f"artifact.parameters holds more than {_MAX_PARAMETERS} keys")
+    leaked = sorted(k for k, v in values.items() if v == _NO_ECHO)
+    if leaked:
+        raise ValueError(f"artifact.parameters.values holds masked values for {leaked}")
+    return {"values": dict(values), "noEcho": sorted(set(no_echo))}
+
+
+def _artifact_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """`artifact`: where the extension was installed from, for an installer that
+    re-applies it after a host update. The template at `<prefix>/template.yaml` is
+    version-free, so `version` records which release was installed, and
+    `parameters` the values the stack was deployed with (a NoEcho one by key only).
+    """
+    raw = payload.get("artifact")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("artifact must be a map of bucket, prefix and version")
+    artifact: Dict[str, Any] = {}
+    for key in ("bucket", "prefix", "version"):
+        value = raw.get(key)
+        if not (isinstance(value, str) and _ARTIFACT_FIELD.match(value)):
+            raise ValueError(f"artifact.{key} is missing or not a plain S3 name")
+        artifact[key] = value
+    artifact["templateKey"] = f"{artifact['prefix'].rstrip('/')}/template.yaml"
+    if raw.get("parameters") is not None:
+        artifact["parameters"] = _parameters(raw["parameters"])
+    return {"artifact": artifact}
+
+
 # Mirrors _LICENSE_MODES in check_feature_entitlement. An unrecognised value is
 # dropped rather than persisted: the row is the highest-priority input to the
 # host's authority resolution, so letting a typo through would silently pick an
@@ -313,6 +392,8 @@ def _register(payload: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
     )
     # Validated before anything is written: a rejected registration stores nothing.
     service_role_fields = _service_role_fields(payload, context, existing, now)
+    host_value_fields = _host_value_fields(payload)
+    artifact_fields = _artifact_fields(payload)
 
     item: Dict[str, Any] = {
         "featureId": payload["featureId"],
@@ -351,6 +432,8 @@ def _register(payload: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
         item.pop("licenseMode")
 
     item.update(service_role_fields)
+    item.update(host_value_fields)
+    item.update(artifact_fields)
     table.put_item(Item=item)
     logger.info(
         "Registered feature %s v%s (stack %s)",

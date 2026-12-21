@@ -3201,6 +3201,13 @@ STDERR:
                 "listingUrl": manifest.marketplace.listingUrl,
             },
         }
+        # hostValueSources, from the template's HostValueSource parameter: a host
+        # of 0.7.0 or later then passes HostValueSource=ssm at install.
+        from idp_feature_sdk import host_values
+
+        manifest_data.update(
+            host_values.manifest_fields(host_values.load_template_text(baked_text))
+        )
         _put(
             json.dumps(manifest_data, indent=2, sort_keys=True).encode("utf-8"),
             f"{version_root}/manifest.json",

@@ -47,7 +47,11 @@ _PUBLISHED_FEATURE_TEMPLATE = (
     "  MainStackName: {Type: String}\n"
     "  FeatureBucket: {Type: String}\n"
     "Resources:\n"
-    "  Dummy: {Type: AWS::SNS::Topic}\n"
+    "  Dummy:\n"
+    "    Type: AWS::SNS::Topic\n"
+    # ValidateTemplate (moto) refuses a template with an unused parameter.
+    "    Properties:\n"
+    "      DisplayName: {'Fn::Join': ['-', [{Ref: MainStackName}, {Ref: FeatureBucket}]]}\n"
 )
 
 

@@ -113,6 +113,10 @@ _CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
 _CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
 _DEFAULT_CUSTOMER_IDENTIFIER = os.environ.get("DEFAULT_CUSTOMER_IDENTIFIER", "")
 _MAIN_STACK_NAME = os.environ.get("MAIN_STACK_NAME", "")
+# idp_feature_sdk.host_values.SOURCE_PARAMETER and SOURCE_SSM; this function ships
+# without that package.
+_HOST_VALUE_SOURCE_PARAMETER = "HostValueSource"
+_HOST_VALUE_SOURCE_SSM = "ssm"
 _INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 _ADMIN_GROUP = os.environ.get("ADMIN_GROUP", "Admin")
 
@@ -480,6 +484,14 @@ def _parameters_for_feature(
         for k, v in defaults.items():
             if isinstance(v, (str, int, float, bool)):
                 params[str(k)] = str(v)
+        # This host publishes its values in Parameter Store (/idp/<host>/...), so an
+        # extension whose template can read them there is told to. The publisher
+        # writes hostValueSources from the template's HostValueSource parameter;
+        # an extension without it keeps reading exports, which this host also has.
+        # Applied after defaultParameters, so a manifest cannot point it back.
+        sources = manifest.get("hostValueSources") or []
+        if isinstance(sources, list) and _HOST_VALUE_SOURCE_SSM in sources:
+            params[_HOST_VALUE_SOURCE_PARAMETER] = _HOST_VALUE_SOURCE_SSM
     # Defensive: drop params the template no longer declares (baked instead),
     # so passing them via the URL can't produce "Parameters: [X] do not exist
     # in the template" in the CFN console.

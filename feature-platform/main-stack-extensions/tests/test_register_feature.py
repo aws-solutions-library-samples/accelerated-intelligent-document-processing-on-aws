@@ -520,3 +520,90 @@ def test_unregister_removes_the_service_role_registration(
         make_appsync_event("unregisterFeature", {"featureId": "docs-by-status"}), None
     )
     assert _row(installed_features_table) is None
+
+
+# --------------------------------------------------------------------------- #
+# hostValues and artifact: what an installer needs after a host update
+# --------------------------------------------------------------------------- #
+
+_ARTIFACT = {
+    "bucket": "idp-artifacts-us-east-1",
+    "prefix": "idp/0.7.0/extensions/docs-by-status",
+    "version": "0.2.6",
+    "parameters": {
+        "values": {"MainStackName": "IDP", "HostValueSource": "ssm"},
+        "noEcho": ["ApiKey"],
+    },
+}
+
+
+def test_the_host_values_and_artifact_are_recorded(
+    monkeypatch, installed_features_table, load_lambda
+):
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    payload = {
+        **VALID_INPUT,
+        "hostValues": ["WebUIBucketName", "UserPoolId", "WebUIBucketName"],
+        "artifact": _ARTIFACT,
+    }
+    mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
+    row = _row(installed_features_table)
+    assert row["hostValues"] == ["UserPoolId", "WebUIBucketName"]
+    assert row["artifact"] == {
+        "bucket": "idp-artifacts-us-east-1",
+        "prefix": "idp/0.7.0/extensions/docs-by-status",
+        "version": "0.2.6",
+        "templateKey": "idp/0.7.0/extensions/docs-by-status/template.yaml",
+        "parameters": {
+            "values": {"MainStackName": "IDP", "HostValueSource": "ssm"},
+            "noEcho": ["ApiKey"],
+        },
+    }
+
+
+def test_a_registration_without_them_records_neither(
+    monkeypatch, installed_features_table, load_lambda
+):
+    """An extension published before 0.7.0 sends neither, and the row then holds
+    neither: absent means "did not say", which a later check must not read as
+    "reads nothing"."""
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    mod.handler(make_appsync_event("registerFeature", {"input": VALID_INPUT}), None)
+    row = _row(installed_features_table)
+    assert "hostValues" not in row and "artifact" not in row
+
+
+@pytest.mark.parametrize(
+    "field, value, fragment",
+    [
+        ("hostValues", "WebUIBucketName", "must be a list"),
+        ("hostValues", ["Web UI"], "not host value names"),
+        ("hostValues", ["x"] * 65, "at most 64"),
+        ("artifact", "s3://b/k", "must be a map"),
+        ("artifact", {**_ARTIFACT, "bucket": ""}, "artifact.bucket"),
+        ("artifact", {**_ARTIFACT, "version": "1 2"}, "artifact.version"),
+        (
+            "artifact",
+            {**_ARTIFACT, "parameters": {"values": {"K": 1}}},
+            "parameters.values",
+        ),
+        (
+            "artifact",
+            {**_ARTIFACT, "parameters": {"values": {"K": "****"}}},
+            "masked values",
+        ),
+        (
+            "artifact",
+            {**_ARTIFACT, "parameters": {"values": {}, "noEcho": "K"}},
+            "parameters.noEcho",
+        ),
+    ],
+)
+def test_a_malformed_record_rejects_the_registration(
+    monkeypatch, installed_features_table, load_lambda, field, value, fragment
+):
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    payload = {**VALID_INPUT, field: value}
+    with pytest.raises(ValueError, match=fragment):
+        mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
+    assert _row(installed_features_table) is None

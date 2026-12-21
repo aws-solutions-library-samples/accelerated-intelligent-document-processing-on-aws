@@ -154,8 +154,112 @@ members:
 creates an HTTP API + Lambda and outputs the endpoint. The ui-deployer writes it
 to `InstalledFeatures.featureApiEndpoint`, and the host passes it to your UI as
 `FeatureContext.featureApiEndpoint`. Authorize the API against the main stack's
-Cognito User Pool (`Fn::ImportValue: <MainStackName>-UserPoolId`); the UI gets a
-fresh token via `context.getAuthToken()`.
+Cognito User Pool (the host value `UserPoolId`, below); the UI gets a fresh token
+via `context.getAuthToken()`.
+
+**Host values** — the host publishes the values an extension needs, such as its
+User Pool, its bucket names and its encryption key, as String parameters in AWS
+Systems Manager Parameter Store, one per value:
+
+```text
+/idp/<MainStackName>/<Name>            for example /idp/IDP/UserPoolId
+/idp/<MainStackName>/ContractVersion   1
+```
+
+`<Name>` is the suffix of the host's `<MainStackName>-<Name>` CloudFormation export
+of the same value. A host keeps those exports for compatibility, but a host deployed
+with Terraform has none, so the parameters are the source every host has. The
+names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
+[`lib/idp_feature_sdk/idp_feature_sdk/host_values.py`](../lib/idp_feature_sdk/idp_feature_sdk/host_values.py):
+
+| Names | Present |
+| --- | --- |
+| `UserPoolId`, `UserPoolClientId`, `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `TrackingTableName`, `TrackingTableArn`, `ConfigurationTableName`, `ConfigurationTableArn`, `ConfigurationBucketName`, `InputBucketName`, `OutputBucketName`, `WorkingBucketName`, `DiscoveryBucketName`, `TestSetBucketName`, `UsersTableName`, `UsersTableArn` | On every host with the Feature Platform |
+| `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
+| `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
+| `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
+
+No value is a secret, so every parameter is a plain String in the standard tier.
+The host's function ARNs are not in the set: find those functions at run time,
+as the deployer does (below).
+
+A template reads each value through this pair, and declares the parameter and
+condition that select a branch. CloudFormation evaluates only the branch the
+condition selects: the other branch's dynamic reference is not resolved, and its
+import is not recorded.
+
+```yaml
+Parameters:
+  HostValueSource:
+    Type: String
+    Default: exports
+    AllowedValues: [exports, ssm]
+Conditions:
+  HostValuesFromSsm: !Equals [!Ref HostValueSource, ssm]
+Resources:
+  FeatureApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If
+        - HostValuesFromSsm
+        - !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}'
+        - { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+```
+
+The default is `exports` because a host of 0.6.18 or earlier publishes no
+parameters, and its installer never passes `HostValueSource`; with that default an
+extension of this release still installs and updates there. The installers of this
+release pass `ssm` when the host publishes the set:
+
+- `idp-feature-cli deploy` reads `/idp/<host>/ContractVersion` with
+  `ssm:GetParameter`, which needs no CloudFormation access. When the parameter is
+  there it passes `ssm`, whether the host is a CloudFormation or a Terraform
+  deployment. When it is absent it passes `exports` to a CloudFormation host, and
+  refuses a Terraform host, which has no exports to read instead.
+- The host's own install and update links pass `ssm` when the extension's
+  published `manifest.json` lists `hostValueSources: [exports, ssm]`, which the
+  publishers write from the template's `HostValueSource` parameter.
+
+CloudFormation resolves a `{{resolve:ssm:...}}` reference on every create and
+update of the stack, with the deploying principal's credentials. That principal
+(or the CloudFormation service role) needs `ssm:GetParameters` on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`. The
+extension's own roles need no SSM grant for values the template reads. A function
+that reads a value at run time needs `ssm:GetParameter` on that value's parameter
+only. A template may hold at most 60 dynamic references, so at most 60 pairs.
+
+The `RegisterFeature` custom resource lists the values the template reads in a
+`HostValues` property, and the deployer sends them with the registration, with the
+published artifact the stack came from (bucket, version-free prefix, version and
+the stack's parameters, a NoEcho one by key only). The host records both in the
+extension's `InstalledFeatures` row. List a value your functions read at run time
+there too, since no pair shows it. `idp_common.cfn.registration` builds both
+fields. A host of 0.6.18 ignores them.
+
+`idp-feature-cli validate` checks a template against all of this, with
+`idp_feature_sdk.host_values.template_problems`: it refuses an `Fn::ImportValue` of a
+`${MainStackName}-` export outside a pair, a dynamic reference to a host value
+outside one, a pair whose two branches name different values, a name outside the
+contract, a `HostValueSource` declared any other way, more than 60 dynamic
+references, and a `HostValues` list that omits a value the template reads.
+
+The names are append-only within contract version 1: a later host release does not
+remove or rename one. CloudFormation refuses to delete an export another stack
+imports, and it does not refuse deleting a parameter, so this rule is what stands in
+for that. `scripts/tests/test_feature_stack_host_contract.py` compares the host's
+set with the previous release's. The previous release, 0.6.18, published none, so
+until a release that publishes the set has been tagged that comparison has nothing
+to compare against and passes by construction.
+
+⚠️ **CloudFormation no longer stops a host value changing under an `ssm`-mode
+extension.** An export another stack imports cannot change value, so a host update
+that would have replaced, for example, the web UI bucket used to fail. A parameter
+can change, and an extension holds the value it resolved at its last create or
+update until it is updated again. A pre-flight that names the installed extensions
+reading a value an update changes, and an installer that re-applies them, is being
+added by a follow-up change before 0.7.0 ships; until then, update the extensions
+after a host update that replaces one of the resources above. The `HostValues` and
+`artifact` records exist for that check.
 
 **Registration** — `template.yaml` must include the `RegisterFeature` custom
 resource (provided by the scaffold's `ui-deployer/`) that invokes the host's
@@ -215,9 +319,9 @@ bucket with its deployment key, so the role that copies your bundle into
 `features/<featureId>/` must hold `kms:GenerateDataKey` (for each upload) and
 `kms:Decrypt` (for a multipart copy) on that key, beside its `s3:PutObject`.
 Without them the copy is refused and the feature's install or update fails.
-The host exports the key's ARN as `<MainStackName>-CustomerManagedEncryptionKeyArn`,
-and hosts from earlier releases export it too, so adding the grant does not tie a
-feature to a newer host. The scaffold's `UiDeployerRole` carries it; a feature started from an earlier
+The key's ARN is the host value `CustomerManagedEncryptionKeyArn`, which hosts from
+earlier releases export too, so adding the grant does not tie a feature to a newer
+host. The scaffold's `UiDeployerRole` carries it; a feature started from an earlier
 scaffold adds the statement to the policy that grants the bucket write:
 
 ```yaml
@@ -225,7 +329,7 @@ scaffold adds the statement to the policy that grants the bucket write:
                 Action:
                   - kms:GenerateDataKey
                   - kms:Decrypt
-                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+                Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 ```
 
 Validate the manifest against the schema any time:
@@ -983,34 +1087,37 @@ an active profile with no `default` to fall back to: no active configuration fai
 This pairs naturally with pipeline hooks: ship the configuration the vertical
 needs *and* the hook that reacts to its results.
 
-### Host exports for features that read processing results
+### Host values for features that read processing results
 
-Features that read pipeline output import these host exports (in addition to
-the always-available `<MainStackName>-TrackingTableName` and
-`-CustomerManagedEncryptionKeyArn`):
+Features that read pipeline output read these host values (in addition to
+`TrackingTableName` and `CustomerManagedEncryptionKeyArn`), each through the pair
+described under [Host values](#2-implement-the-host-contract):
 
-| Export                              | For                                                            |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `<MainStackName>-OutputBucketName`  | Reading processed-document results (e.g. consolidated summaries) |
-| `<MainStackName>-WorkingBucketName` | Loading the compressed document payload a pipeline hook receives |
-| `<MainStackName>-DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
+| Host value            | For                                                            |
+| --------------------- | -------------------------------------------------------------- |
+| `OutputBucketName`    | Reading processed-document results (e.g. consolidated summaries) |
+| `WorkingBucketName`   | Loading the compressed document payload a pipeline hook receives |
+| `DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
 
-### Host exports and registration for features that call the Workflow API
+### Host values and registration for features that call the Workflow API
 
-A feature whose backend calls the [Workflow API](workflows-api.md) imports these exports.
-They are produced by the host's workflows stack and exist only when the host is deployed
-with `EnableWorkflows=true`, so a feature that imports them cannot be installed on a host
-without workflows:
+A feature whose backend calls the [Workflow API](workflows-api.md) reads these host
+values. The host's workflows stack publishes them, as both parameters and exports, only
+when the host is deployed with `EnableWorkflows=true`, so a feature that reads them
+cannot be installed on a host without workflows:
 
-| Export                                    | For                                                                   |
-| ----------------------------------------- | --------------------------------------------------------------------- |
-| `<MainStackName>-WorkflowsApiUrl`         | Base URL of the host REST API: `POST {url}/op/{operation}` with a signed-in user's Cognito token |
-| `<MainStackName>-WorkflowsIamApiUrl`      | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
-| `<MainStackName>-WorkflowsIamApiId`       | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
-| `<MainStackName>-WorkflowsTableName`      | Read-only access to workflow definitions and rule sets                |
-| `<MainStackName>-CasesTableName`          | Read-only access to the case store                                    |
-| `<MainStackName>-PoliciesTableName`       | Read-only access to policy records and running totals                 |
-| `<MainStackName>-DmnEngineFunctionArn`    | Invoking the DMN engine's `live` alias directly                       |
+| Host value           | For                                                                   |
+| -------------------- | --------------------------------------------------------------------- |
+| `WorkflowsApiUrl`    | Base URL of the host REST API: `POST {url}/op/{operation}` with a signed-in user's Cognito token |
+| `WorkflowsIamApiUrl` | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
+| `WorkflowsIamApiId`  | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
+| `WorkflowsTableName` | Read-only access to workflow definitions and rule sets                |
+| `CasesTableName`     | Read-only access to the case store                                    |
+| `PoliciesTableName`  | Read-only access to policy records and running totals                 |
+
+The host also exports `<MainStackName>-DmnEngineFunctionArn`, the DMN engine's `live`
+alias, which is not a host value: this release changes its value, and an extension that
+imports it blocks the host's upgrade. Find the function at run time instead.
 
 An IAM grant is not enough to call the IAM route: the calling role also needs a
 registered **service role**. Declare the service roles the feature needs in

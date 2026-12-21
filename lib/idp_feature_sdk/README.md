@@ -56,7 +56,8 @@ pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 ## CLI
 
 ```bash
-# Validate a feature project in-place
+# Validate a feature project in-place: feature.yaml against its schema, and
+# template.yaml against the host-value contract (idp_feature_sdk.host_values)
 idp-feature-cli validate ./my-feature
 
 # Build artifacts into ./my-feature/dist/

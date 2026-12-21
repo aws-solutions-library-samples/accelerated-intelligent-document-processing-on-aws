@@ -521,6 +521,42 @@ An `idp-cli` of v0.6.18 or earlier running a plain `idp-cli deploy` (no transfor
 the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the stack's own
 `ImageBootstrapPreflight` still refuses the export case at the start of the update.
 
+## Extensions read host values from Parameter Store
+
+A v0.7.0 main stack with the Feature Platform publishes the values extensions read, such
+as its User Pool, its bucket names and its key, as String parameters at
+`/idp/<StackName>/<Name>`, plus `/idp/<StackName>/ContractVersion` (`1`). `<Name>` is the
+suffix of the `<StackName>-<Name>` export of the same value, and the exports stay, so an
+extension of v0.6.18 or earlier keeps working. The list of names is in the
+[developer guide](./feature-platform-developer-guide.md#2-implement-the-host-contract).
+
+- **The v0.7.0 extensions take a `HostValueSource` parameter**, `exports` (the default) or
+  `ssm`, and read every host value from the source it names. The default is `exports`
+  because a v0.6.18 main stack publishes no parameters and its install links pass no
+  value, which is what keeps the upgrade order above working: a v0.7.0 extension updated
+  on a v0.6.18 main stack reads its exports.
+- **The v0.7.0 installers pass `ssm`.** `idp-feature-cli deploy` does when the host has
+  `/idp/<StackName>/ContractVersion`, and the v0.7.0 web UI's **Install** and **Update**
+  links do for an extension that accepts it. An extension updated before the main stack
+  therefore keeps reading exports until it is next updated after the main stack.
+  **Action:** after updating the main stack, update each extension again (from its page,
+  or with `idp-feature-cli deploy`), so that it reads the parameters and no longer holds
+  imports of the main stack's exports.
+- **The deploying principal needs `ssm:GetParameters`** on
+  `parameter/idp/<StackName>/*`, because CloudFormation resolves the values with its
+  credentials. The example CloudFormation service role grants it. **Action:** if you
+  install extensions with a role of your own, add the grant.
+- ⚠️ **An extension reading parameters does not stop a main-stack update that changes
+  one.** An imported export cannot change value, so CloudFormation refused such an
+  update; a parameter can, and the extension keeps the value it resolved until it is
+  updated. **Action:** after a main-stack update that replaces a resource whose name or
+  ARN is a host value (a bucket, a table, the User Pool or its client, the key), update
+  every installed extension.
+- **A Terraform deployment of v0.7.0 publishes the same parameters**, and has no exports.
+  `idp-feature-cli deploy` installs a v0.7.0 extension there with `HostValueSource=ssm`,
+  and refuses an extension that reads exports only, and a Terraform deployment of an
+  earlier release, which publishes no parameters.
+
 ## Terraform
 
 - **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0

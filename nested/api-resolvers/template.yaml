@@ -6027,6 +6027,13 @@ Outputs:
     Description: Base URL of the REST API transport (stage 'api')
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api"
 
+  HttpApiFieldFunctionMapParameterName:
+    Description: >-
+      Name of the SSM parameter holding the REST API's resolver routing map, which
+      the main stack publishes to extensions as the host value
+      HttpApiFieldFunctionMapParameterName.
+    Value: !Ref HttpApiFieldFunctionMapParam
+
   TestResultsResolverFunctionArn:
     Description: ARN of the Test Results Resolver Lambda function
     Value: !GetAtt TestResultsResolverFunction.Arn

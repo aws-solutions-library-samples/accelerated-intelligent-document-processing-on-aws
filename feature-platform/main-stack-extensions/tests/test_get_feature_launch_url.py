@@ -647,3 +647,34 @@ def test_an_installed_extension_left_out_of_the_catalog_is_not_found(
     )
     with pytest.raises(mod.ResourceNotFound, match="decision-model-decider"):
         mod.handler(event, None)
+
+
+# The host value source an install is given (idp_feature_sdk.host_values).
+
+
+@pytest.mark.parametrize(
+    "manifest, expected",
+    [
+        ({"hostValueSources": ["exports", "ssm"]}, "ssm"),
+        # An extension published before the switch: its template has no
+        # HostValueSource, so passing one would be a hard CloudFormation refusal.
+        ({}, None),
+        (None, None),
+        ({"hostValueSources": ["exports"]}, None),
+        ({"hostValueSources": "ssm"}, None),
+        # The host decides, not the manifest: a default cannot point it back.
+        (
+            {
+                "hostValueSources": ["exports", "ssm"],
+                "defaultParameters": {"HostValueSource": "exports"},
+            },
+            "ssm",
+        ),
+    ],
+)
+def test_the_host_tells_an_extension_that_accepts_it_to_read_ssm(
+    monkeypatch, mock_stack, load_lambda, manifest, expected
+):
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    params = mod._parameters_for_feature("x", "1.0.0", manifest, "bkt")
+    assert params.get("HostValueSource") == expected

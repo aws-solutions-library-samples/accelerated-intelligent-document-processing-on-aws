@@ -1005,13 +1005,17 @@ Extensions nav section is empty (apart from the Browse catalog link, whose page
 reports no extensions). Three things to know before turning it off:
 
 - **Delete any installed extension stacks first.** They are separate stacks
-  outside the main stack's dependency graph, and they hold `Fn::ImportValue`
-  references to host exports (`<StackName>-WebUIBucketName`,
-  `-UserPoolId`, …). Turning the platform off deletes the nested
-  stack that produces those, and CloudFormation does not allow an export another
-  stack imports to go away — the wording for the delete case is `Cannot delete
-  export <name> as it is in use by <stack>` — so while an extension is installed
-  the update fails and rolls back.
+  outside the main stack's dependency graph, and they read the host's values
+  (`WebUIBucketName`, `UserPoolId`, …). One installed with `HostValueSource=exports`
+  holds `Fn::ImportValue` references to the host's exports; turning the platform
+  off deletes the nested stack that produces those, and CloudFormation does not
+  allow an export another stack imports to go away — the wording for the delete
+  case is `Cannot delete export <name> as it is in use by <stack>` — so the update
+  fails and rolls back. One installed with `HostValueSource=ssm` reads the host's
+  Parameter Store values instead, which the update deletes without any refusal:
+  the extension keeps running on the values it resolved, and its next update fails
+  because they are gone. See
+  [host values](feature-platform-developer-guide.md#2-implement-the-host-contract).
 - **Extension stacks own their own data, and deleting them destroys it.** Their
   DynamoDB tables and buckets are part of the extension stack, so a `delete-stack`
   takes any configuration and history the extension stored with it. Export

@@ -252,3 +252,17 @@ older host, where that name does not exist, reads the ARN from the host's export
 `ListExports`, which takes no lock. `invoke_resolver(function, field_name, arguments)`
 sends the resolver event shape the host functions parse. The module uses only the
 standard library and boto3; `tests/unit/cfn/test_host_functions.py` holds its rules.
+
+## What a registration records (`idp_common.cfn.registration`)
+
+An extension's `RegisterFeature` handler adds two fields to its `registerFeature` call,
+which the host stores in the extension's `InstalledFeatures` row and a host before 0.7.0
+ignores. `registration.host_values(request.properties)` is the custom resource's
+`HostValues` property: the host values (`/idp/<host>/<Name>` in Parameter Store) the
+extension reads, which `idp-feature-cli validate` checks against the template.
+`registration.artifact(stack_id=..., bucket=..., prefix=..., version=...)` is where the
+stack came from (bucket, version-free prefix and version) and the stack's parameters,
+read with `DescribeStacks` on the stack itself, a NoEcho one by key only; when they
+cannot be read the field carries no parameters rather than failing the registration.
+An installer that re-applies extensions after a host update reads both.
+`tests/unit/cfn/test_registration.py` holds its rules.
