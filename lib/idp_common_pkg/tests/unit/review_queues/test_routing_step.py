@@ -2966,8 +2966,8 @@ class TestModelEscalation:
         document = _document(key, _section(key, s3, "1", alert=True))
         asked = []
 
-        def recorded(item, execution_arn, run_plan):
-            asked.append((execution_arn, run_plan))
+        def recorded(run_plan, *, finalizing):
+            asked.append((run_plan, finalizing))
             return True
 
         monkeypatch.setattr(routing_step, "skips_run_from", recorded)
@@ -2975,7 +2975,7 @@ class TestModelEscalation:
         decision, _ = _decide_rerun(document, store, s3, self._config())
 
         assert decision.decision != "rerun"
-        assert asked == [(ARN, PLAN)]
+        assert asked == [(PLAN, False)]
 
     def test_the_run_that_follows_continues_when_the_alerts_are_gone(self, store, s3):
         key = "a.pdf"

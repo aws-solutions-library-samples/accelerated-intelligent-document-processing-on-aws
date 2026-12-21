@@ -296,6 +296,20 @@ def runs_tables_at(document: Any, config: Any, stage: str) -> bool:
     return not is_test_studio_document(document) and bool(hook_tables(config, stage))
 
 
+def skips_run_from(run_plan: Optional[Mapping[str, Any]], *, finalizing: bool) -> bool:
+    """Whether this run evaluates its tables with their ``run_from`` outcomes skipped.
+
+    A document runs again once per chain. The run a ``run_from`` outcome asked
+    for (kind ``routing_rerun``) skips them, and so does the run after a
+    completed review (kind ``review_completed``, or the review item's finalize
+    execution with no plan), so a reviewed document is not extracted again under
+    another profile. A send-back and a reprocess start a new chain, and
+    evaluate them. Every decider asks this, so they agree.
+    """
+    kind = (run_plan or {}).get("kind")
+    return finalizing or kind in _CHAIN_CONTINUES
+
+
 def without_run_from(table: RoutingTable) -> RoutingTable:
     """``table`` with its ``run_from`` outcomes skipped.
 
@@ -918,7 +932,7 @@ def decide(
     table = routing_table(config)
     if table is None:
         return _done(CONTINUE, REASON_TABLE_OFF)
-    if skips_run_from(item, execution_arn, run_plan):
+    if skips_run_from(run_plan, finalizing=finalizing):
         table = without_run_from(table)
     # One reader for the whole decision: what the table reads also serves the
     # reason's placeholders and the failed policy rules. On the run after a
@@ -1135,29 +1149,7 @@ def decide(
 #: ``RunKind.ROUTING_RERUN`` and ``RunKind.REVIEW_COMPLETED``
 #: (``idp_common.run_plan.models``, not imported: the run plan block carries the
 #: value).
-_ROUTING_RERUN = "routing_rerun"
-_REVIEW_COMPLETED = "review_completed"
-
-
-def skips_run_from(
-    item: Optional[ReviewItemRecord],
-    execution_arn: str,
-    run_plan: Optional[Mapping[str, Any]],
-) -> bool:
-    """Whether this run evaluates its tables with ``run_from`` skipped: a document
-    runs again once per chain, and a reviewed document is not extracted again.
-
-    True on the run a ``run_from`` outcome asked for (``routing_rerun``) and on the
-    run after a completed review: the item's finalize run, or a run of kind
-    ``review_completed`` that is not it (a restart of one). ``decide`` and
-    ``decide_at_hook`` both ask this, so the Review Routing step and a table at a
-    hook point skip ``run_from`` on the same runs.
-    """
-    kind = (run_plan or {}).get("kind")
-    return _is_finalize_run(item, execution_arn) or kind in (
-        _ROUTING_RERUN,
-        _REVIEW_COMPLETED,
-    )
+_CHAIN_CONTINUES = frozenset({"routing_rerun", "review_completed"})
 
 
 def _log_hook_decision(
@@ -1428,7 +1420,9 @@ def decide_at_hook(
     item: Optional[ReviewItemRecord] = (
         store.get_item(document.input_key) if store is not None else None
     )
-    skip_run_from = skips_run_from(item, execution_arn, run_plan)
+    skip_run_from = skips_run_from(
+        run_plan, finalizing=_is_finalize_run(item, execution_arn)
+    )
     reader = InputReader(
         document, config, mode, s3, MAX_WORKERS, hook_results=hook_results
     )

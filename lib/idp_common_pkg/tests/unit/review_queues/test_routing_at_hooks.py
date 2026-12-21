@@ -280,8 +280,8 @@ class TestWhatIsNotEvaluated:
         ``decide``)."""
         asked = []
 
-        def recorded(item, execution_arn, run_plan):
-            asked.append((execution_arn, run_plan))
+        def recorded(run_plan, *, finalizing):
+            asked.append((run_plan, finalizing))
             return True
 
         monkeypatch.setattr(routing_step, "skips_run_from", recorded)
@@ -289,7 +289,7 @@ class TestWhatIsNotEvaluated:
         decision = _at_hook(_config(_quality_table()), run_plan=PLAN)
 
         assert decision.decision == "continue"
-        assert asked == [(ARN, PLAN)]
+        assert asked == [(PLAN, False)]
 
     def test_a_test_studio_document_is_not_routed(self, monkeypatch):
         monkeypatch.setattr(routing_step, "evaluate_table", None)  # never called
