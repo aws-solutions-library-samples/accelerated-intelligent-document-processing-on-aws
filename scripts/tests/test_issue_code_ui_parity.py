@@ -128,6 +128,16 @@ DOCUMENT_LEVEL_CODE_SITES = {
         "refused when the tracker went to queue it; it appends the issue to the "
         "failed document's processing_issues.",
     ),
+    (
+        "lib/idp_common_pkg/idp_common/review_queues/routing_step.py",
+        "TABLE_FAILED_ISSUE",
+    ): (
+        1,
+        "record_table_failure, the error that a routing table at a hook point "
+        "stopped the document; it appends the issue to the tracking row's "
+        "document-level ProcessingIssues, as a table at a hook point holds no "
+        "section to hang it on.",
+    ),
 }
 
 
