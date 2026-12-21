@@ -526,8 +526,10 @@ How the run uses them:
   revision the document is pinned to. The stored profile doesn't change.
 - `summarization.enabled: false` makes the summarization step skip, as a profile
   with summarization off does.
-- A later run uses the profile's settings. That includes a reprocess, and the run
-  that finishes a review of the run that follows.
+- A later run uses the profile's settings. That includes a reprocess, also of a
+  run that failed with the overrides, and the run that finishes a review of the
+  run that follows. A reprocess starts a new chain, so the routing rule can run
+  the document again with its overrides.
 - The document's row records the overrides of its current run (`ConfigOverrides`),
   and the run's record keeps them after a later run.
 - The logs name the keys of the overrides, not their values.

@@ -3859,6 +3859,10 @@
     "message": "Non démarré : la demande laissée par le traitement n’a pas pu être lue.",
     "sourceHash": "6734e39bf9bbb905"
   },
+  "documentHistory.detail.overrideKeys": {
+    "message": "Paramètres modifiés : {keys}",
+    "sourceHash": "44358b94ee0704a9"
+  },
   "documentHistory.detail.pages": {
     "message": "Pages : {pages}",
     "sourceHash": "2467e992e38c5240"
