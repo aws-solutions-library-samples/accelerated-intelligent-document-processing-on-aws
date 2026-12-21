@@ -108,3 +108,24 @@ def test_the_uploader_roles_iam_client_rides_out_a_throttle(monkeypatch):
         retries = built[name]["config"].retries
         assert retries["mode"] == "adaptive", (name, retries)
         assert retries["max_attempts"] >= 10, (name, retries)
+
+
+def test_the_mapping_store_lookup_rides_out_a_throttle(monkeypatch):
+    """The prefix-mapping lookup lists the host stack's resources through its own
+    CloudFormation client, which must retry the same way the others do."""
+    module = _harness()
+    built = {}
+
+    class _Cfn:
+        def get_paginator(self, name):
+            raise _StopAfterClients
+
+    def client(name, **kwargs):
+        built[name] = kwargs
+        return _Cfn()
+
+    monkeypatch.setattr(module.boto3, "client", client)
+    with pytest.raises(_StopAfterClients):
+        module._mapping_store("idp-s", "us-east-1")
+    retries = built["cloudformation"]["config"].retries
+    assert retries["mode"] == "adaptive" and retries["max_attempts"] >= 10, retries

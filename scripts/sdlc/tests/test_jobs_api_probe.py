@@ -749,3 +749,37 @@ def test_a_create_that_landed_before_its_retry_is_still_torn_down(monkeypatch):
     assert probe.function_created
     assert probe.delete() == []
     assert [c[0] for c in session.control.calls][-1] == "delete_function"
+
+
+def test_a_role_create_that_landed_before_its_retry_is_still_used_and_torn_down(
+    monkeypatch,
+):
+    """With retries, CreateRole can succeed, lose its response, and meet its own role
+    on the retry (EntityAlreadyExists). The name is this probe's own, so the probe
+    reads the role back, goes on, and deletes it at teardown."""
+    from botocore.exceptions import ClientError
+
+    class _ExistsOnce(_FakeIam):
+        def create_role(self, **kwargs):
+            self.calls.append(("create_role", kwargs))
+            raise ClientError(
+                {"Error": {"Code": "EntityAlreadyExists", "Message": "exists"}},
+                "CreateRole",
+            )
+
+        def get_role(self, **kwargs):
+            self.calls.append(("get_role", kwargs))
+            return {
+                "Role": {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{kwargs['RoleName']}"}
+            }
+
+    monkeypatch.setattr(jap.time, "sleep", lambda s: None)
+    session = _TwoLambdaSession()
+    session.clients["iam"] = _ExistsOnce()
+    probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
+    probe.create()
+    assert probe.role_created
+    created = [c for c in session.control.calls if c[0] == "create_function"]
+    assert created[-1][1]["Role"].endswith(f":role/{probe.name}")
+    assert probe.delete() == []
+    assert [c[0] for c in session.clients["iam"].calls][-1] == "delete_role"

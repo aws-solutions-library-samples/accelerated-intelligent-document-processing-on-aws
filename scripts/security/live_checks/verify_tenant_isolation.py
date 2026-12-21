@@ -133,7 +133,7 @@ def _mapping_store(stack: str, region: str):
     """The stack's prefix-mapping store, found the way the SDK finds its tables."""
     from idp_common.config.prefix_mappings import PrefixMappingStore
 
-    cfn = boto3.client("cloudformation", region_name=region)
+    cfn = boto3.client("cloudformation", region_name=region, config=IAM_RETRY_CONFIG)
     table = None
     for page in cfn.get_paginator("list_stack_resources").paginate(StackName=stack):
         for r in page["StackResourceSummaries"]:

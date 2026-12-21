@@ -3358,7 +3358,14 @@ failing too. A run's own teardown, `cleanup_stack`, applies the same order:
 after `idp-cli delete` it reads the main stack's status back with a bounded
 wait, deletes the `-iam` stack only when the main stack is confirmed gone, and
 otherwise keeps it and reports a teardown finding naming the stack, its status
-and the reason, which fails that run. The kept `-iam` stack is then the reaper's
+and the reason, which fails that run. One `DELETE_FAILED` is retried first, once
+and straight away: when every resource that failed to delete in that attempt,
+nested stacks followed, is an IAM role that no longer exists
+(`teardown_sweeps.deleted_roles_behind_delete_failure`). That is the shape a
+throttled CloudFormation retry of `iam:DeleteRolePolicy` leaves after the role is
+gone, which the service role refuses because a deleted role carries no
+permissions boundary; a second delete completes it, and a finding after a failed
+retry says a second delete was made. The kept `-iam` stack is then the reaper's
 to delete once the main stack is gone.
 
 **One stack is left standing at any age: `idp-ux-nightly`**, the name reserved

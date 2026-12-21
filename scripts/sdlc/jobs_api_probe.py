@@ -452,7 +452,14 @@ class Probe:
         }
         if self.wiring.get("boundary_arn"):
             role_kwargs["PermissionsBoundary"] = self.wiring["boundary_arn"]
-        role_arn = self.iam.create_role(**role_kwargs)["Role"]["Arn"]
+        try:
+            role_arn = self.iam.create_role(**role_kwargs)["Role"]["Arn"]
+        except ClientError as e:
+            # A retried CreateRole whose first attempt landed meets its own role;
+            # the name is this probe's random one, so the role is ours.
+            if e.response.get("Error", {}).get("Code") != "EntityAlreadyExists":
+                raise
+            role_arn = self.iam.get_role(RoleName=self.name)["Role"]["Arn"]
         self.role_created = True
         self.iam.put_role_policy(
             RoleName=self.name,
