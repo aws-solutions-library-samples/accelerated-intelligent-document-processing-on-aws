@@ -473,11 +473,17 @@ namespace:
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document: a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read | Check the routing rule against the profile's classes and Policy Schema; **Test on a document** on the Routing Rules tab names the reference |
 | `RoutingPlacementLimit` | A reviewed document was sent to a queue again more times in a row than `routing.max_consecutive_placements` allows, and continued without another review | Add `reviewed = false` to the routing rule that keeps matching, or raise the limit |
 | `RoutingRerunRefused` (published by the workflow tracker) | The run a routing rule's `run_from` outcome asked for could not be queued, because the profile it names changed after the Review Routing step checked it. The document ends as `FAILED`, with the reason on the document | Check the profile the routing rule names, then reprocess the document |
+| `RoutingRerunUnreadable` (published by the workflow tracker) | A run ended for a `run_from` outcome, and the workflow tracker could not read the request it left, so it queued nothing. The document ends as `FAILED` (`routing_rerun_unreadable`). The likely cause is a stack update in progress, with the pattern stack newer than the main stack | Finish the stack update, then reprocess the document |
+| `JobFinalizeFailed` (published by the workflow tracker) | A /Jobs API file whose `run_from` run was not queued could not be finished, or the job it completed could not be handed to the job tracker for its results zip | Check the workflow tracker's log for `Could not finish job file`, which names the file |
 | `RoutingReasonFallback` (dimension `Cause`: `no_reason`, `render_error`) | A document was given the generated reason: its routing rule has no reason of its own (`no_reason`), or that reason could not be filled in for the document (`render_error`) | `no_reason` is informational; write a reason on the routing rule to replace the generated text. For `render_error`, find the routing rule in the `event=routing_reason_render_failed` log line and check its placeholders |
 
 Each decision is also one log line, `event=routing_decision decision=… reason=… rule=…
 queue=… reason_source=…`, in `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`.
-`reason` says why the step decided as it did. A document that was not held because
+The line is written at `INFO`, so a stack at the default `LogLevel` of `WARN` doesn't
+write it (see [`LogLevel`](#loglevel--what-warn-turns-off)). At `WARN`, count
+decisions with the `RoutingDecisions` metric, and read one document's decision as
+`$.RoutingResult` in its Step Functions execution history. `reason` says why the step
+decided as it did. A document that was not held because
 routing rules are not evaluated is logged with one of:
 
 | `reason` | Why no document is held |
@@ -492,7 +498,11 @@ The other values are listed in
 `fallback` for a held document, and the reason the reviewer reads is never logged:
 it can hold extracted values. A routing table that cannot be evaluated is logged as
 `event=routing_evaluation_failed` with the error, and the document goes to the
-Default queue rather than past review.
+Default queue rather than past review. A `run_from` outcome the step refuses is
+logged apart from that, as `event=routing_rerun_refused` with the table, the rule,
+the step and the profile. Both are `WARNING` lines, so a stack at `WARN` writes them.
+A routing record whose run was not queued is logged by the workflow tracker as
+`event=routing_rerun_not_run` with the reason.
 
 The step that applies a completed review (`ApplyReviewChangesFunction`) logs to
 `/<StackName>-PATTERNSTACK-<id>/lambda/ApplyReviewChangesFunction`. Both names come
@@ -766,7 +776,7 @@ The solution creates centralized logging across all components:
 - `/aws/lambda/OCRFunction`: OCR processing logs and errors
 - `/aws/lambda/ClassificationFunction`: Classification processing logs
 - `/aws/lambda/ExtractionFunction`: Extraction processing logs
-- `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`: Review Routing decisions, one line per document
+- `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`: Review Routing decisions, one line per document at `LogLevel` `INFO` or `DEBUG`
 - `/<StackName>-PATTERNSTACK-<id>/lambda/ApplyReviewChangesFunction`: The step that applies a completed review
 - `/aws/lambda/TrackingFunction`: Document tracking and status logs
 - The REST API's access logs and the dispatcher Lambda's log group: Web UI API activity (the dispatcher is the single entry point for every UI query and mutation)
@@ -803,13 +813,18 @@ in the Lambda console. A value set there lasts only until the next stack update,
 which rewrites the function's environment from the template, so set it again after
 an update.
 
-Four things you may be used to seeing are absent at `WARN`, and each comes back
-only by setting `LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
+What you may be used to seeing that is absent at `WARN` comes back only by setting
+`LogLevel=INFO` (or `DEBUG`) and accepting the exposure above:
 
 - **Per-stage progress lines.** The `INFO` messages many operators use to follow
   one document through OCR, classification, extraction and assessment. Errors and
   warnings are still logged, and document status is still visible in the Web UI
   and the tracking table.
+- **Review Routing decisions.** The `event=routing_decision` line, one per
+  decision at the Review Routing step. The `RoutingDecisions` metric counts them at
+  any level, and a document's own decision is `$.RoutingResult` in its execution
+  history. A refused `run_from` outcome and a table that cannot be evaluated are
+  `WARNING` lines and are still written.
 - **The Web UI REST API access log.** Access logging on the API Gateway stage is
   only configured when `LogLevel` is `INFO` or `DEBUG` (finding API-GW-006). It
   records request metadata only, never bodies, but it is the only trace of
