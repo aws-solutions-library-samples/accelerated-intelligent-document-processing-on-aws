@@ -514,6 +514,68 @@ describe('a routing table at post_extraction', () => {
   });
 });
 
+describe('a profile with no table at the Review Routing step', () => {
+  // Its one table, review-routing, was moved to OCR; the step then runs the built-in rules.
+  const MOVED = profile({
+    hitl: { enabled: true },
+    routing: {
+      tables: [
+        {
+          id: 'review-routing',
+          stage: 'post_ocr',
+          rules: [
+            rule('poor-scan', 'Poor scan', '', { actions: [{ type: 'run_from', start_at: 'classification', profile: 'plain-text' }] }),
+          ],
+          default_outcome: { actions: [] },
+        },
+      ],
+    },
+  });
+  const BUILT_IN = [rule('builtin-confidence-alerts', 'Confidence alerts', 'default')];
+  const graph = buildWorkflowGraph(MOVED, { showDisabled: false, builtInRules: BUILT_IN });
+  const columnOf = (decision: string) => graph.columns.find((column) => column.decision === decision)?.rows;
+
+  it("keeps the moved table's rows in its own column, apart from those of the Review Routing step", () => {
+    expect(columnOf('table:review-routing')).toEqual(['rule:review-routing:0', 'default:review-routing']);
+    const atReviewRouting = columnOf('review_routing') ?? [];
+    expect(atReviewRouting.filter((row) => columnOf('table:review-routing')?.includes(row))).toEqual([]);
+    expect(new Set(graph.nodes.map((node) => node.id)).size).toBe(graph.nodes.length);
+  });
+
+  it('draws the built-in routing rules at the Review Routing step, which runs them there', () => {
+    const [hold, ...rows] = columnOf('review_routing') ?? [];
+
+    expect(hold).toMatch(/^hold:/);
+    expect(rows.map((row) => say(nodeOf(graph, row).title))).toEqual(['1 · Confidence alerts', 'Default outcome']);
+    expect(say(nodeOf(graph, rows[0]).outcome)).toBe('→ default');
+    expect(edgesOf(graph, 'queue')).toEqual([[rows[0], 'queue:default']]);
+  });
+
+  it('draws its default outcome alone when the built-in rules are not known', () => {
+    const [, ...rows] = buildWorkflowGraph(MOVED, { showDisabled: false }).columns.find(
+      (column) => column.decision === 'review_routing',
+    )!.rows;
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatch(/^default:/);
+  });
+
+  it('keeps the rows of a table whose id is the key the Review Routing step uses', () => {
+    const named = buildWorkflowGraph(
+      profile({
+        hitl: { enabled: true },
+        routing: { tables: [{ id: 'built-in', stage: 'post_ocr', rules: [], default_outcome: { actions: [] } }] },
+      }),
+      { showDisabled: false, builtInRules: BUILT_IN },
+    );
+
+    const ocrRows = named.columns.find((column) => column.decision === 'table:built-in')?.rows ?? [];
+    const routingRows = named.columns.find((column) => column.decision === 'review_routing')?.rows ?? [];
+    expect(ocrRows).toEqual(['default:built-in']);
+    expect(routingRows.some((row) => ocrRows.includes(row))).toBe(false);
+  });
+});
+
 describe('a configuration it cannot fully read', () => {
   it.each([[null], [undefined], [{}], [{ routing: 'x', ocr: 5, classification: [], summarization: { postHook: 'x' } }]])(
     'still draws the main line from %j',

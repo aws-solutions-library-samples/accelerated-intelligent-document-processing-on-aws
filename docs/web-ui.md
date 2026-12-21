@@ -702,7 +702,9 @@ settings on the page, unsaved changes included, and changes nothing.
   post-step hooks come right after the step, and the postprocessing hook comes last.
 - **Review Routing** is a decision. Under it are the hold conditions, the routing rules
   in the order they are tried, and the default outcome. A routing rule has an arrow to
-  its review queue, and a queue appears once.
+  its review queue, and a queue appears once. When no table of the profile runs at the
+  Review Routing step, the step runs the built-in routing rules, and they are drawn
+  there.
 - The review of a held document follows. **Complete** applies the corrections and runs
   policy rules and routing again. **Send back** processes the document again from
   classification. **Reject** ends it.
