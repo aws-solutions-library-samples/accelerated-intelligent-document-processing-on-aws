@@ -217,11 +217,23 @@ release pass `ssm` when the host publishes the set:
   deployment. When it is absent it passes `exports` to a CloudFormation host, and
   refuses a Terraform host, which has no exports to read instead.
 - The host's own install and update links pass `ssm` when the extension's
-  published `manifest.json` lists `hostValueSources: [exports, ssm]`, which the
-  publishers write from the template's `HostValueSource` parameter.
+  catalog entry lists `hostValueSources: [exports, ssm]`. `idp-cli publish` writes
+  it into an open-source extension's entry from the template's `HostValueSource`
+  parameter. A Marketplace extension's entry in `extensions-marketplace.yaml`
+  states it, as it states `workflowServiceRoles`, because the publish never sees
+  that template: add `hostValueSources: [exports, ssm]` once the published release
+  declares `HostValueSource`, and not before, because CloudFormation refuses a
+  parameter the template lacks. The publishers also write the field into each
+  release's `manifest.json`.
 
-CloudFormation resolves a `{{resolve:ssm:...}}` reference on every create and
-update of the stack, with the deploying principal's credentials. That principal
+CloudFormation resolves a `{{resolve:ssm:...}}` reference with the deploying
+principal's credentials when it creates the resource, and again on an update only
+when the property's text in the template changes. Measured on throwaway stacks:
+switching a property between a literal and a reference that resolves to the same
+value changes nothing, so moving an installed extension from `exports` to `ssm`
+replaces none of its resources; and an update whose template leaves the property's
+text as it was keeps the value resolved earlier, even when other resources in the
+stack change and the parameter's value has changed since. That principal
 (or the CloudFormation service role) needs `ssm:GetParameters` on
 `arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`. The
 extension's own roles need no SSM grant for values the template reads. A function
@@ -254,12 +266,19 @@ to compare against and passes by construction.
 ⚠️ **CloudFormation no longer stops a host value changing under an `ssm`-mode
 extension.** An export another stack imports cannot change value, so a host update
 that would have replaced, for example, the web UI bucket used to fail. A parameter
-can change, and an extension holds the value it resolved at its last create or
-update until it is updated again. A pre-flight that names the installed extensions
-reading a value an update changes, and an installer that re-applies them, is being
-added by a follow-up change before 0.7.0 ships; until then, update the extensions
-after a host update that replaces one of the resources above. The `HostValues` and
-`artifact` records exist for that check.
+can change, and nothing in this release detects it: an `ssm`-mode extension keeps
+the value it resolved, and, as measured above, updating it with the same template
+does not pick up the new one. After a host update that replaces one of the
+resources above, uninstall each extension that reads its value (its `hostValues`
+in `InstalledFeatures` names them) and install it again. The `HostValues` and
+`artifact` records are what a check for this needs.
+
+⚠️ **Nothing stops the host being deleted under an `ssm`-mode extension either.**
+CloudFormation refuses to delete a stack whose exports another stack imports, so
+a host with `exports`-mode extensions cannot be deleted while they are installed.
+An `ssm`-mode extension holds no import, so the host's deletion succeeds and
+leaves the extension stack pointing at resources that are gone. Uninstall the
+extensions before deleting the host.
 
 **Registration** — `template.yaml` must include the `RegisterFeature` custom
 resource (provided by the scaffold's `ui-deployer/`) that invokes the host's

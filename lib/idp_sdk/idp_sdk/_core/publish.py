@@ -2722,6 +2722,28 @@ STDERR:
             sys.exit(1)
         return {"workflowServiceRoles": sorted(raw)}
 
+    def _marketplace_host_value_sources(self, item):
+        """``{"hostValueSources": ["exports", "ssm"]}`` for one marketplace entry, or
+        ``{}``.
+
+        The seller states it, as for ``workflowServiceRoles``, because this publish
+        never sees a marketplace extension's template. Declare it only for a
+        published release whose template declares ``HostValueSource``: the host
+        passes that parameter at install, and CloudFormation refuses a parameter
+        the template lacks. Anything but exactly the two sources is a hard error.
+        """
+        raw = item.get("hostValueSources")
+        if raw is None or raw == []:
+            return {}
+        if not isinstance(raw, list) or sorted(raw) != ["exports", "ssm"]:
+            self.log_error(
+                f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                f"{item.get('featureId')!r} has hostValueSources={raw!r}; it must "
+                "be [exports, ssm], or absent for a template without HostValueSource."
+            )
+            sys.exit(1)
+        return {"hostValueSources": ["exports", "ssm"]}
+
     def _load_marketplace_features(self):
         """Load + normalize the curated marketplace extension list.
 
@@ -2798,6 +2820,9 @@ STDERR:
                     # The Workflow API service roles the extension declares; the
                     # host's registerFeature refuses a request beyond them.
                     **self._marketplace_workflow_service_roles(item),
+                    # Whether the extension's template accepts HostValueSource=ssm,
+                    # which the host then passes at install.
+                    **self._marketplace_host_value_sources(item),
                     # Schema 1.1: explicit per-region bucket + version-free
                     # template key. Always present (possibly empty) so the host
                     # reads exactly one shape.
@@ -3028,7 +3053,24 @@ STDERR:
             "artifactPrefix": f"{self.prefix}/extensions/{manifest.featureId}",
         }
         catalog_entry.update(self._oss_workflow_service_roles(manifest))
+        catalog_entry.update(self._oss_host_value_sources(feature_dir, manifest))
         return file_list, catalog_entry
+
+    @staticmethod
+    def _oss_host_value_sources(feature_dir, manifest):
+        """``{"hostValueSources": ["exports", "ssm"]}`` when the extension's template
+        declares ``HostValueSource``, or ``{}``.
+
+        The host's getFeatureLaunchUrl reads it from the catalog entry and then
+        passes ``HostValueSource=ssm`` at install; without it the template's
+        default, ``exports``, applies (idp_feature_sdk.host_values).
+        """
+        from idp_feature_sdk import host_values
+
+        template = Path(feature_dir) / manifest.template.path
+        if not template.is_file():
+            return {}
+        return host_values.manifest_fields(template)
 
     @staticmethod
     def _oss_workflow_service_roles(manifest):

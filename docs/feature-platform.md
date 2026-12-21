@@ -1033,7 +1033,10 @@ All feature-platform resources carry `DeletionPolicy: Delete`, including the
 DDB table and the auto-created feature bucket, so the stack tears down
 cleanly. Any feature stacks the admin launched separately must be deleted by
 the admin (they live in the same account but are outside the main stack's
-dependency graph).
+dependency graph). Delete them first: an extension installed with
+`HostValueSource=ssm` holds no import of the main stack's exports, so nothing
+stops the main stack's deletion while it is installed, and it is left pointing at
+resources that no longer exist.
 
 ## Authoring a feature
 

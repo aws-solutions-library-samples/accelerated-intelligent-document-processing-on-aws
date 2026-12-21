@@ -44,9 +44,10 @@ longer refuses that change the way it refuses deleting an imported export.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple, Union
 
 #: The contract version a host publishes as ``/idp/<host>/ContractVersion``.
 CONTRACT_VERSION = "1"
@@ -223,13 +224,47 @@ def _import_name(node: Any) -> Optional[str]:
     return argument if isinstance(argument, str) else repr(argument)
 
 
+#: What the public functions below accept: a loaded template, or the path of one.
+TemplateArg = Union[Dict[str, Any], str, "os.PathLike[str]"]
+
+
+def as_document(template: TemplateArg) -> Dict[str, Any]:
+    """A loaded template, from a document or from the path of a template file.
+
+    A ``str`` is read as a path, never as template text (use
+    :func:`load_template_text` for that), so a misspelt path is an error rather
+    than an empty template that passes every check.
+    """
+    if isinstance(template, dict):
+        return template
+    if isinstance(template, (str, os.PathLike)):
+        path = Path(template)
+        try:
+            found = path.is_file()
+        except (OSError, ValueError):  # a name too long, or one holding a NUL
+            found = False
+        if not found:
+            shown = str(template)
+            raise FileNotFoundError(
+                f"no template file at {shown[:120]!r}"
+                + ("..." if len(shown) > 120 else "")
+                + "; for template text, pass load_template_text(text)"
+            )
+        return load_template(path)
+    raise TypeError(
+        "expected a loaded template (dict) or the path of a template file, not "
+        f"{type(template).__name__}"
+    )
+
+
 # --------------------------------------------------------------------------- #
 # The contract
 # --------------------------------------------------------------------------- #
 
 
-def declares_source_parameter(document: Dict[str, Any]) -> bool:
+def declares_source_parameter(document: TemplateArg) -> bool:
     """Whether the template accepts ``HostValueSource`` with an ``ssm`` value."""
+    document = as_document(document)
     parameter = ((document or {}).get("Parameters") or {}).get(SOURCE_PARAMETER)
     if not isinstance(parameter, dict):
         return False
@@ -241,15 +276,17 @@ def declares_source_parameter(document: Dict[str, Any]) -> bool:
 MANIFEST_FIELD = "hostValueSources"
 
 
-def manifest_fields(document: Dict[str, Any]) -> Dict[str, Any]:
+def manifest_fields(document: TemplateArg) -> Dict[str, Any]:
     """The fields a publisher adds to manifest.json for this template."""
+    document = as_document(document)
     if declares_source_parameter(document):
         return {MANIFEST_FIELD: list(SOURCES)}
     return {}
 
 
-def host_values_read(document: Dict[str, Any]) -> Set[str]:
+def host_values_read(document: TemplateArg) -> Set[str]:
     """The contract names a template reads through a well-formed pair."""
+    document = as_document(document)
     names: Set[str] = set()
     for pair in _pairs(document):
         if pair[0] is not None and pair[0] == pair[1]:
@@ -281,8 +318,9 @@ def _pair_of(node: Any) -> Iterator[Tuple[Optional[str], Optional[str]]]:
     )
 
 
-def template_problems(document: Dict[str, Any]) -> List[str]:
+def template_problems(document: TemplateArg) -> List[str]:
     """Every way the template departs from the host-value contract; empty if none."""
+    document = as_document(document)
     problems: List[str] = []
     resources_and_outputs = {
         "Resources": (document or {}).get("Resources") or {},
@@ -364,8 +402,9 @@ def template_problems(document: Dict[str, Any]) -> List[str]:
     return problems
 
 
-def registered_host_values(document: Dict[str, Any]) -> Dict[str, Any]:
+def registered_host_values(document: TemplateArg) -> Dict[str, Any]:
     """``{logical id: HostValues}`` of every resource that declares the property."""
+    document = as_document(document)
     out: Dict[str, Any] = {}
     for logical_id, body in ((document or {}).get("Resources") or {}).items():
         properties = (body or {}).get("Properties") if isinstance(body, dict) else None
@@ -485,9 +524,15 @@ def published_contract_version(ssm: Any, host: str) -> Optional[str]:
         code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
         if code == "ParameterNotFound":
             return None
+        if code.startswith("AccessDenied"):
+            hint = (
+                f"; the installing principal needs ssm:GetParameter on "
+                f"parameter{ROOT}/{host}/*"
+            )
+        else:
+            hint = "; retry, since an unreadable set is not read as an absent one"
         raise HostValueSourceError(
-            f"cannot read {name} ({code or type(exc).__name__}); the installing "
-            f"principal needs ssm:GetParameter on parameter{ROOT}/{host}/*"
+            f"cannot read {name} ({code or type(exc).__name__}){hint}"
         ) from exc
     return str((response.get("Parameter") or {}).get("Value") or "")
 

@@ -118,8 +118,10 @@ _ARTIFACT_FIELD = re.compile(r"^[A-Za-z0-9._/+=@-]{1,1024}$")
 #: What DescribeStacks returns in place of a NoEcho parameter's value.
 _NO_ECHO = "****"
 _PARAMETER_KEY = re.compile(r"^[A-Za-z0-9]{1,255}$")
-#: CloudFormation's limit on a template's parameters.
+#: CloudFormation's limits on a template's parameters and on one parameter's value
+#: (4,096 bytes), which together keep the row well under DynamoDB's 400 KB item.
 _MAX_PARAMETERS = 200
+_MAX_PARAMETER_VALUE = 4096
 
 
 def _host_value_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -159,6 +161,12 @@ def _parameters(raw: Any) -> Dict[str, Any]:
         raise ValueError("artifact.parameters.noEcho must list parameter keys")
     if len(values) + len(no_echo) > _MAX_PARAMETERS:
         raise ValueError(f"artifact.parameters holds more than {_MAX_PARAMETERS} keys")
+    long_values = sorted(k for k, v in values.items() if len(v) > _MAX_PARAMETER_VALUE)
+    if long_values:
+        raise ValueError(
+            f"artifact.parameters.values holds values longer than "
+            f"{_MAX_PARAMETER_VALUE} characters for {long_values}"
+        )
     leaked = sorted(k for k, v in values.items() if v == _NO_ECHO)
     if leaked:
         raise ValueError(f"artifact.parameters.values holds masked values for {leaked}")

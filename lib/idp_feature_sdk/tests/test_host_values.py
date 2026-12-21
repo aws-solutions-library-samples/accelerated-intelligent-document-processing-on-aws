@@ -371,6 +371,13 @@ def test_an_unreadable_contract_version_is_not_read_as_absent():
         hv.published_contract_version(_Ssm(_Error("AccessDeniedException")), "h")
 
 
+def test_a_throttled_read_is_refused_without_blaming_permissions():
+    with pytest.raises(hv.HostValueSourceError) as raised:
+        hv.published_contract_version(_Ssm(_Error("ThrottlingException")), "h")
+    assert "ThrottlingException" in str(raised.value)
+    assert "ssm:GetParameter" not in str(raised.value)
+
+
 # --------------------------------------------------------------------------- #
 # Through idp-feature-cli deploy
 # --------------------------------------------------------------------------- #
@@ -598,3 +605,34 @@ def test_validate_refuses_a_template_that_breaks_the_contract(tmp_path):
     assert (
         "host values: CustomerManagedEncryptionKeyArn, WebUIBucketName" in result.output
     )
+
+
+# --------------------------------------------------------------------------- #
+# What the public functions accept
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("as_type", [Path, str])
+def test_the_checks_accept_the_path_of_a_template(tmp_path, as_type):
+    path = tmp_path / "template.yaml"
+    path.write_text(_GOOD, encoding="utf-8")
+    assert hv.template_problems(as_type(path)) == []
+    assert hv.host_values_read(as_type(path)) == hv.host_values_read(_good())
+    assert hv.manifest_fields(as_type(path)) == {"hostValueSources": ["exports", "ssm"]}
+    assert list(hv.registered_host_values(as_type(path))) == [
+        "RegisterFeatureResourceG2"
+    ]
+    assert hv.declares_source_parameter(as_type(path))
+
+
+def test_a_path_to_no_file_is_an_error_not_an_empty_template(tmp_path):
+    with pytest.raises(FileNotFoundError, match="no template file"):
+        hv.template_problems(tmp_path / "missing.yaml")
+    with pytest.raises(FileNotFoundError):
+        hv.template_problems(_GOOD)  # template text is not a path
+
+
+@pytest.mark.parametrize("value", [None, 3, ["Resources"], b"Resources: {}"])
+def test_anything_else_is_a_type_error(value):
+    with pytest.raises(TypeError, match="expected a loaded template"):
+        hv.template_problems(value)
