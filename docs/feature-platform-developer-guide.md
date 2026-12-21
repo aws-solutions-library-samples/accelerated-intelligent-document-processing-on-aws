@@ -1629,6 +1629,27 @@ a checkout: `PYTHONPATH=terraform/translator python3 -m idp_tf.cli
 <template.yaml> --offline --extension --survey --out /tmp/module` lists every
 failure instead of stopping at the first.
 
+**What has been measured** (December 2026, in a development account, us-west-2).
+A Terraform host with its label stack off, publishing the Parameter Store set. Two
+extensions were taken through the whole cycle with `deploy --terraform`:
+`sample-feature` (42 resources) and `confbench-testset` (88 resources, with a Step
+Functions state machine and an HTTP API). Each was installed, updated (a changed
+display name and log level, which re-registered the extension; and a republished
+module) and uninstalled. The credentials were those of a role whose own policy
+denies `cloudformation:*`; a probe confirmed that CloudFormation and Cloud Control
+calls were refused and that STS and S3 calls were not. After each install and
+update, a `terraform plan` was empty. Each extension was registered in the host's
+`InstalledFeatures` table with the `/terraform` stack id. Its UI bundle was in the
+host's web bucket and its images in its own repository. Its API function answered
+from the host's tables, and its HTTP API refused an unauthenticated call. After
+each uninstall the registration and the bundle were gone and nothing named after the
+extension was left. CloudTrail recorded no CloudFormation or Cloud Control event,
+refused or not, by any session of that role apart from the probe's two, or by any
+role of the host or the extensions. Not covered: `deploy --from-code --terraform`
+and `deploy-pack --terraform` were not run against AWS (their publishing step was
+run with ordinary credentials), and the extensions' features were not driven beyond
+those calls.
+
 **Limits.**
 
 - An extension that declares `workflowServiceRoles` for the

@@ -43,7 +43,7 @@ class _Recorder:
             "directory": kwargs["terraform_dir"],
             "moduleUrl": kwargs.get("module_url") or "pointer",
             "sha256": "0" * 64,
-            "outputs": {"FeatureApiEndpoint": "https://api.example"},
+            "outputs": {"FeatureApiEndpoint": "fake-endpoint-value"},
         }
 
     def destroy_extension(self, **kwargs: Any) -> list:
@@ -132,7 +132,7 @@ def test_a_terraform_install_reads_the_host_from_parameter_store_only(
     assert call["template_url"] == TEMPLATE_URL and call["module_url"] is None
     assert call["terraform_dir"] == str(tmp_path / "d")
     assert "host-value contract v1" in result.output
-    assert "https://api.example" in result.output
+    assert "FeatureApiEndpoint: fake-endpoint-value" in result.output
 
 
 @mock_aws
