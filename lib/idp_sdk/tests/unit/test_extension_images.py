@@ -869,6 +869,10 @@ def test_the_two_spellings_of_the_variable_name_agree():
     assert extension_images.PLATFORM_CHECKOUT_VARIABLE == "IDP_PLATFORM_CHECKOUT"
     assert requirements.PLATFORM_CHECKOUT_PLACEHOLDER == "${IDP_PLATFORM_CHECKOUT}"
     assert engine.PLATFORM_CHECKOUT_PREFIX == "${IDP_PLATFORM_CHECKOUT}/"
+    from idp_sdk._core.images import roots
+
+    assert requirements.EXTENSION_PREFIX == roots.EXTENSION_PREFIX
+    assert roots.PLATFORM_PREFIX == engine.PLATFORM_CHECKOUT_PREFIX
 
 
 # --------------------------------------------------------------------------- #

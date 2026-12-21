@@ -939,23 +939,23 @@ def _extension_repo(source: Path, where: Path) -> tuple[Path, Path]:
     (shared / "pyproject.toml").write_text('[project]\nname = "shared-pkg"\n')
     (shared / "shared_pkg" / "__init__.py").write_text("S = 1\n")
     (repo / "trust").mkdir()
-    (repo / "trust" / "activation-trust.json").write_text('{"keys": []}\n')
+    (repo / "trust" / "bundle.json").write_text('{"keys": []}\n')
     project = _out_of_tree(source, repo / "features")
     (project / "api" / "requirements.txt").write_text(
         "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[core]\n"
         "${IDP_EXTENSION_ROOT}/lib/shared_pkg\n"
     )
-    (project / "config_lib").mkdir()
-    (project / "config_lib" / "a.yaml").write_text("a: 1\n")
+    (project / "settings").mkdir()
+    (project / "settings" / "a.yaml").write_text("a: 1\n")
     return repo, project
 
 
 ADDED = (
     (
-        "/opt/trust/activation-trust.json",
-        "${IDP_EXTENSION_ROOT}/trust/activation-trust.json",
+        "/opt/trust/bundle.json",
+        "${IDP_EXTENSION_ROOT}/trust/bundle.json",
     ),
-    ("/opt/config_lib", "config_lib"),
+    ("/opt/settings", "settings"),
 )
 EXT_SPEC = ImageSpec("my-ext/api", "python", "api", add_files=ADDED)
 
@@ -1002,8 +1002,8 @@ def test_added_files_land_where_the_template_says_after_the_code(
     assert sorted(
         p.relative_to(added).as_posix() for p in added.rglob("*") if p.is_file()
     ) == [
-        "opt/config_lib/a.yaml",
-        "opt/trust/activation-trust.json",
+        "opt/settings/a.yaml",
+        "opt/trust/bundle.json",
     ]
     from idp_sdk._core.images import recipes
 
@@ -1094,9 +1094,7 @@ def test_an_ignored_added_file_is_refused(tools, source, tmp_path):
         "my-ext/api",
         "python",
         "api",
-        add_files=(
-            ("/opt/t.json", "${IDP_EXTENSION_ROOT}/trust/activation-trust.json"),
-        ),
+        add_files=(("/opt/t.json", "${IDP_EXTENSION_ROOT}/trust/bundle.json"),),
     )
     with pytest.raises(BuildError, match="git ignores"):
         _build(
@@ -1130,3 +1128,145 @@ def test_an_added_link_out_of_its_root_is_refused(tools, source, tmp_path):
             platform_dir=source,
             extension_dir=repo,
         )
+
+
+# --------------------------------------------------------------------------- #
+# Review follow-ups: what git ignores, links, the guard, nested added files
+# --------------------------------------------------------------------------- #
+
+
+def _git_repo(repo: Path, ignore: str) -> None:
+    import subprocess
+
+    (repo / ".gitignore").write_text(ignore)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q", "."], cwd=repo, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], cwd=repo, check=True)
+
+
+def _added(context: str) -> ImageSpec:
+    return ImageSpec("my-ext/api", "python", "api", add_files=(("/opt/s", context),))
+
+
+def test_an_ignored_added_directory_is_refused(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    (repo / "secrets").mkdir()
+    (repo / "secrets" / "key.txt").write_text("secret\n")
+    _git_repo(repo, "secrets/\n")
+    with pytest.raises(BuildError, match="git ignores"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[_added("${IDP_EXTENSION_ROOT}/secrets")],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_an_ignored_file_reached_through_a_tracked_link_is_refused(
+    tools, source, tmp_path
+):
+    repo, project = _extension_repo(source, tmp_path)
+    (repo / "secrets").mkdir()
+    (repo / "secrets" / "key.txt").write_text("secret\n")
+    (repo / "linkdir").symlink_to("secrets")
+    _git_repo(repo, "secrets/\n")
+    with pytest.raises(BuildError, match="git ignores"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[_added("${IDP_EXTENSION_ROOT}/linkdir/key.txt")],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_added_files_may_not_nest_a_file_inside_another(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    spec = ImageSpec(
+        "my-ext/api",
+        "python",
+        "api",
+        add_files=(
+            ("/opt/a", "${IDP_EXTENSION_ROOT}/trust/bundle.json"),
+            ("/opt/a-x", "settings"),
+            ("/opt/a/b", "${IDP_EXTENSION_ROOT}/trust/bundle.json"),
+        ),
+    )
+    with pytest.raises(BuildError, match="under the file /opt/a"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[spec],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_a_link_out_of_an_extension_package_is_refused(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    outside = tmp_path / "host-file.txt"
+    outside.write_text("host\n")
+    (repo / "lib" / "shared_pkg" / "shared_pkg" / "leak.txt").symlink_to(outside)
+    with pytest.raises(BuildError, match="is a link out of the package"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[ImageSpec("my-ext/api", "python", "api")],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_every_package_of_the_extensions_repository_is_guarded(tmp_path):
+    """A sibling package no requirements file lists is first-party too, so a
+    resolver that pins it from an index is refused."""
+    from idp_sdk._core.images.requirements import extension_distributions
+
+    repo = tmp_path / "repo"
+    for name in ("ext_a", "ext_shared"):
+        (repo / "lib" / name).mkdir(parents=True)
+        (repo / "lib" / name / "pyproject.toml").write_text(
+            f'[project]\nname = "{name.replace("_", "-")}"\n'
+        )
+    (repo / "node_modules" / "x").mkdir(parents=True)
+    (repo / "node_modules" / "x" / "pyproject.toml").write_text(
+        '[project]\nname = "x"\n'
+    )
+    assert extension_distributions(repo) == {"ext-a", "ext-shared"}
+    _git_repo(repo, "node_modules/\n")
+    names = extension_distributions(repo)
+    assert names == {"ext-a", "ext-shared"}
+    with pytest.raises(BuildError, match="ext-shared"):
+        python_build._refuse_first_party_pins("ext-shared==9.9 \\\n", names)
+
+
+def test_an_ignore_question_git_cannot_answer_counts_as_ignored(tmp_path, monkeypatch):
+    """Inside a work tree, an error from git check-ignore is not "not ignored";
+    outside one there are no ignore rules at all."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from idp_sdk._core.images import roots
+
+    answers = {}
+
+    def fake_run(argv, **_kwargs):
+        if argv[:2] == ["git", "rev-parse"]:
+            return SimpleNamespace(returncode=0, stdout=answers["inside"])
+        return SimpleNamespace(returncode=answers["check"], stdout="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    answers.update(inside="true\n", check=128)
+    assert roots.ignored_by_git(tmp_path, "x") is True
+    answers.update(check=1)
+    assert roots.ignored_by_git(tmp_path, "x") is False
+    answers.update(check=0)
+    assert roots.ignored_by_git(tmp_path, "x") is True
+    answers.update(inside="false\n", check=128)
+    assert roots.ignored_by_git(tmp_path, "x") is False

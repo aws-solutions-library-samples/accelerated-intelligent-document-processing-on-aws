@@ -54,7 +54,12 @@ from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping, Sequence
 
 from . import dockerfile_build, java_build, python_build, recipes, remote
-from .requirements import RequirementSet, first_party_packages, read_requirements
+from .requirements import (
+    RequirementSet,
+    extension_distributions,
+    first_party_packages,
+    read_requirements,
+)
 from .roots import Roots
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
@@ -484,6 +489,8 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
     first_party_names = set(first_party_packages(platform_dir).values()) | {
         p.distribution for r in requirements.values() for p in r.first_party
     }
+    if options.extension_dir is not None:
+        first_party_names |= extension_distributions(Path(options.extension_dir))
     locks = _KeyedLocks()
     restore_sigterm = _stop_remote_builds_on_sigterm(options)
     pool = concurrent.futures.ThreadPoolExecutor(jobs)

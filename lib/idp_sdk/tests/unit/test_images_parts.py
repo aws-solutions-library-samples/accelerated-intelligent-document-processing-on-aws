@@ -768,3 +768,13 @@ def test_the_extension_root_prefix_is_refused_inside_the_checkout(checkout):
 def test_without_an_extension_root_the_prefix_names_nothing(project, checkout):
     with pytest.raises(RequirementsError, match="only an extension project outside"):
         _ext_requirements(project, checkout, None, "${IDP_EXTENSION_ROOT}/lib/x\n")
+
+
+def test_an_ignored_project_package_is_refused(project, checkout, repository):
+    import subprocess
+
+    _package(project, "ext_pkg", "ext-pkg")
+    (repository / ".gitignore").write_text("ext_pkg/\n")
+    subprocess.run(["git", "init", "-q", "."], cwd=repository, check=True)
+    with pytest.raises(RequirementsError, match="git ignores"):
+        _ext_requirements(project, checkout, repository, "../ext_pkg\n")

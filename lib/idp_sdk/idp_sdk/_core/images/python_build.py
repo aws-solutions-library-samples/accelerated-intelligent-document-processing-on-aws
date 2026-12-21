@@ -152,6 +152,7 @@ def build_wheel(
     """
     # An out-of-tree extension's own package is where it is; the build backend is
     # always the checkout's pinned one.
+    own_location = root is not None
     root = Path(root) if root is not None else Path(source_dir) / directory
     constraints = Path(source_dir) / BUILD_CONSTRAINTS
     if not constraints.is_file():
@@ -168,7 +169,14 @@ def build_wheel(
         # build/ and *.egg-info into the source tree, and a stale build/lib carries a
         # deleted module into the next wheel.
         copy = staging / "source"
+        resolved_root = root.resolve()
         for name in source_files(root):
+            # An extension's package: a link out of it would copy a file of
+            # the publishing host into the wheel's source.
+            if own_location and not (root / name).resolve().is_relative_to(
+                resolved_root
+            ):
+                raise BuildError(f"{directory}/{name} is a link out of the package")
             target = copy / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, target)
@@ -774,6 +782,14 @@ def added_files(
             if image_path in found:
                 raise BuildError(f"{where}: addFiles puts two files at /{image_path}")
             found[image_path] = source
+    for child in found:
+        parts = child.split("/")
+        for depth in range(1, len(parts)):
+            parent = "/".join(parts[:depth])
+            if parent in found:
+                raise BuildError(
+                    f"{where}: addFiles puts /{child} under the file /{parent}"
+                )
     return sorted(found.items())
 
 

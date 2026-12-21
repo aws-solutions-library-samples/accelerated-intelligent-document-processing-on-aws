@@ -106,26 +106,47 @@ def resolve(
         raise BuildError(
             f"{where}: {what} {value!r} is not a {expected} of the {name} ({base})"
         )
-    if target.is_file() and (target.is_symlink() or ignored_by_git(base, rel)):
+    if target.is_file() and target.is_symlink():
         raise BuildError(
-            f"{where}: {what} {value!r} is a link or a file git ignores in the {name}, "
-            "and neither is put in an image"
+            f"{where}: {what} {value!r} is a link, and a link is not put in an image"
+        )
+    # Asked of the path the link resolves to: git cannot answer for a path beyond a
+    # link, and a directory it ignores would otherwise be copied whole.
+    if ignored_by_git(base, target.resolve().relative_to(base)):
+        raise BuildError(
+            f"{where}: {what} {value!r} is something git ignores in the {name}, and "
+            "an ignored file is never put in an image"
         )
     return target, base
 
 
-def ignored_by_git(root: Path, relative: PurePosixPath | str) -> bool:
-    """Whether git ignores ``relative`` in ``root``; a tree with no git ignores nothing."""
+def ignored_by_git(root: Path, relative: PurePosixPath | Path | str) -> bool:
+    """Whether git ignores ``relative`` in ``root``.
+
+    A tree that is not in a git work tree (an unpacked archive), or a host without
+    git, has no ignore rules, so nothing is ignored. Inside a work tree, an answer
+    git cannot give (an error rather than "ignored" or "not ignored") counts as
+    ignored, so the check never fails open.
+    """
     try:
-        result = subprocess.run(
-            ["git", "check-ignore", "-q", "--", str(relative)],
+        inside = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
             cwd=root,
             capture_output=True,
+            text=True,
             check=False,
         )
     except OSError:
         return False
-    return result.returncode == 0
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return False
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", "--", str(relative) or "."],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode != 1
 
 
 def git_toplevel(path: Path) -> Path | None:

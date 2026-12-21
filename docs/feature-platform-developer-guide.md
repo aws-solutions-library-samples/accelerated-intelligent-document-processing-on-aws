@@ -1332,15 +1332,17 @@ configuration. A path starting with `${IDP_EXTENSION_ROOT}/` names those. The
 project directory itself when it is in none); `--extension-root PATH` or
 `IDP_EXTENSION_ROOT` sets it, and it must hold the project. Like the other two roots,
 a path under it must stay inside it, and what is copied from it is what git tracks
-there (or would track), so an ignored file never reaches an image. Only a project
+there (or would track): a file or directory git ignores is refused, also when it
+is reached through a link. A root that is not in a git repository has no ignore
+rules, so there everything under the path is copied. Only a project
 outside the checkout has one; inside the checkout the prefix is refused.
 
 | What | How it is written | What the build does |
 |---|---|---|
-| A package of the repository, in `requirements.txt` | `${IDP_EXTENSION_ROOT}/lib/idp_mp_entitlement[extras]` | Builds a wheel of that directory (it must hold a `pyproject.toml`), with the checkout's pinned build backend, and installs it as a first-party layer, as for `${IDP_PLATFORM_CHECKOUT}/lib/...` |
-| A package inside the project, in `requirements.txt` | `../idp_common_ext_pkg` (relative to the function's directory) | The same, provided the path stays inside the project directory; one that leads out of it is refused |
+| A package of the repository, in `requirements.txt` | `${IDP_EXTENSION_ROOT}/lib/shared_pkg[extras]` | Builds a wheel of that directory (it must hold a `pyproject.toml`), with the checkout's pinned build backend, and installs it as a first-party layer, as for `${IDP_PLATFORM_CHECKOUT}/lib/...` |
+| A package inside the project, in `requirements.txt` | `../ext_pkg` (relative to the function's directory) | The same, provided the path stays inside the project directory; one that leads out of it is refused |
 | Files added to a python-recipe image | `Metadata.IdpImage.addFiles` (below) | Copies them into the image after its code |
-| A named context or added file of a `dockerfile` image | `"${IDP_EXTENSION_ROOT}/shared"` in `contexts`, `{"to": ..., "context": "${IDP_EXTENSION_ROOT}/trust/activation-trust.json"}` in `addFiles` | As for the checkout's |
+| A named context or added file of a `dockerfile` image | `"${IDP_EXTENSION_ROOT}/shared"` in `contexts`, `{"to": ..., "context": "${IDP_EXTENSION_ROOT}/trust/bundle.json"}` in `addFiles` | As for the checkout's |
 
 A package of the extension's own is named in every record by its spelling from its
 root, never by where it is, and a name the resolver would otherwise look up on a
@@ -1358,17 +1360,17 @@ UiDeployerFunction:
       source: ui-deployer
       recipe: python
       addFiles:
-        - to: /opt/trust/activation-trust.json
-          context: '${IDP_EXTENSION_ROOT}/trust/activation-trust.json'
-        - to: /opt/config_lib            # a directory: what git tracks in it
-          context: config_lib            # relative to the project directory
+        - to: /opt/trust/bundle.json
+          context: '${IDP_EXTENSION_ROOT}/trust/bundle.json'
+        - to: /opt/settings            # a directory: what git tracks in it
+          context: settings            # relative to the project directory
 ```
 
 `to` is an absolute path in the image, and `context` is a file or a directory of the
 project, or of a named root. They are added in one final layer, after the code, so
 an image without `addFiles` is built exactly as before and keeps its digest. Every
 function that pulls the same image must give the same list. An environment variable
-that tells the code where a file is (`TRUST_BUNDLE_PATH`) stays the function's own:
+that tells the code where a file is (`BUNDLE_PATH`) stays the function's own:
 point it at the `to` path.
 
 #### Checking an out-of-tree template against the host contract
@@ -1394,6 +1396,12 @@ neutraliser's source `${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser`, 
 each custom resource it declares that a released version (each ref of
 `IDP_EXTENSION_CONTRACT_RELEASED_REFS` that holds the template) did not must wait for
 the neutraliser, as a renamed one in this checkout must.
+
+The least-privilege check finds the host functions a deployer calls by reading the
+names its code directory spells as string literals (`"register-feature"`), so
+name each one that way, in the deployer's own directory: a name built at run time,
+or a call made from a shared package outside that directory, is not seen, and the
+check would then accept a grant too narrow for it.
 
 ### Iterate one extension against a running host (`deploy`)
 

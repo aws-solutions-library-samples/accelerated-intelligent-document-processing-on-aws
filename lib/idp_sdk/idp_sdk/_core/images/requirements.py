@@ -30,15 +30,20 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
-from .roots import EXTENSION_PREFIX, Roots
-from .roots import resolve as resolve_rooted
-from .tools import BuildError
+if TYPE_CHECKING:
+    from .roots import Roots
+
 
 REQUIREMENTS_FILE = "requirements.txt"
 #: Names the accelerator checkout in a requirements line, wherever it is.
 PLATFORM_CHECKOUT_VARIABLE = "IDP_PLATFORM_CHECKOUT"
 PLATFORM_CHECKOUT_PLACEHOLDER = "${" + PLATFORM_CHECKOUT_VARIABLE + "}"
+#: How an out-of-tree project names its own repository (``roots.EXTENSION_PREFIX``,
+#: spelled here too: this module is loaded by path, so it imports only the
+#: standard library at its top, and the root helpers only where they are used).
+EXTENSION_PREFIX = "${IDP_EXTENSION_ROOT}/"
 _PLACEHOLDER_LINE = re.compile(
     r"^" + re.escape(PLATFORM_CHECKOUT_PLACEHOLDER) + r"/lib/(?P<leaf>[^/\[\s]+)/?"
     r"(?:\[(?P<extras>[^\]]*)\])?$"
@@ -95,11 +100,49 @@ def first_party_packages(source_dir: Path) -> dict[str, str]:
     return found
 
 
+def extension_distributions(root: Path) -> set[str]:
+    """The ``[project].name`` of every package in the extension's repository.
+
+    So that the guard against resolving a first-party name from an index covers a
+    package of the repository that no requirements file lists, as it covers every
+    package of the checkout. What git tracks (or would track); every
+    ``pyproject.toml`` outside git.
+    """
+    import subprocess
+
+    root = Path(root)
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split("\0")
+        found = [root / n for n in listed if n.endswith("pyproject.toml")]
+    except (OSError, subprocess.CalledProcessError):
+        found = [
+            p
+            for p in root.rglob("pyproject.toml")
+            if not {"node_modules", ".venv", ".git"} & set(p.relative_to(root).parts)
+        ]
+    names: set[str] = set()
+    for pyproject in found:
+        try:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        name = (data.get("project") or {}).get("name")
+        if isinstance(name, str) and name:
+            names.add(name)
+    return names
+
+
 def _project_package(
     where: str,
     line: str,
     function_dir: Path,
-    tree: Roots,
+    tree: "Roots",
     checkout_packages: dict[str, str],
 ) -> FirstParty:
     """A package of an out-of-tree extension's own repository, named by its path.
@@ -111,6 +154,10 @@ def _project_package(
     package. Its name is recorded as spelled from its root, so no key or record
     holds where the repository is.
     """
+    from .roots import ignored_by_git
+    from .roots import resolve as resolve_rooted
+    from .tools import BuildError
+
     match = _EXTRAS.match(line)
     if not match:
         raise RequirementsError(f"{where}: cannot read {line!r}")
@@ -137,6 +184,11 @@ def _project_package(
         if not directory.is_dir():
             raise RequirementsError(
                 f"{where}: {line!r} is not a directory of the extension project"
+            )
+        if ignored_by_git(project, directory.relative_to(project)):
+            raise RequirementsError(
+                f"{where}: {line!r} is a directory git ignores, and nothing git "
+                "ignores is put in an image"
             )
         label = "./" + directory.relative_to(project).as_posix()
     pyproject = directory / "pyproject.toml"
@@ -201,6 +253,8 @@ def read_requirements(
             )
         placeholder = _PLACEHOLDER_LINE.match(line)
         if out_of_tree and (line.startswith(EXTENSION_PREFIX) or line.startswith(".")):
+            from .roots import Roots
+
             package = _project_package(
                 f"{where}:{number}",
                 line,
