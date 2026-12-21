@@ -1664,6 +1664,22 @@ class Translator:
             # Written after every other file, since outputs and conditions may
             # read a parameter too.
             files["ssm_parameters.tf"] = self._ssm_data_sources()
+        # A mapper that builds text itself (a state machine definition) does not
+        # pass its strings through expr(), so a dynamic reference it carried
+        # would reach AWS as literal text: refuse whatever is left, by file.
+        leaked = sorted(
+            name
+            for name, text in [*files.items(), *self.assets.items()]
+            if DYNAMIC_REFERENCE
+            in (text.decode("utf-8", "replace") if isinstance(text, bytes) else text)
+        )
+        if leaked:
+            raise TranslationError(
+                f"{self.stack_path or 'root'}: a CloudFormation dynamic reference "
+                f"({DYNAMIC_REFERENCE}...) is left as literal text in {leaked}; only "
+                "a whole property value that is one {{resolve:ssm:<name>}} is "
+                "translated"
+            )
         self.last_render = files
         return files
 

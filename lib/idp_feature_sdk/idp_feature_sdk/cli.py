@@ -1315,7 +1315,12 @@ def _deploy_terraform(
     if destroy:
         if not (feature_id or stack_name or terraform_dir):
             fail("Pass --terraform-dir, --stack-name or --template-url to --destroy.")
-        name = _feature_stack_name(host_stack_name, feature_id, stack_name)
+        if feature_id or stack_name:
+            name = _feature_stack_name(host_stack_name, feature_id, stack_name)
+        else:
+            # Only the directory is known: the stack name is in its tfvars and is
+            # not needed to destroy.
+            name = Path(str(terraform_dir)).resolve().name
         directory = terraform_dir or Path(DEFAULT_DIRECTORY) / name
         console.rule(f"[bold]Uninstalling {name} (terraform destroy)…[/bold]")
         try:

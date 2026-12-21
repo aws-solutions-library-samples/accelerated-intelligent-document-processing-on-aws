@@ -457,3 +457,44 @@ def test_a_definition_joined_from_literal_lines_is_literal_text():
     )
     assert "aws_iam_role.r.arn" in files["main.tf"]
     assert "${Arn}" not in files["main.tf"]
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        {
+            "Definition": {
+                "StartAt": "A",
+                "States": {"A": {"Type": "Pass", "Comment": "{{resolve:ssm:/a/b}}"}},
+            }
+        },
+        {
+            "DefinitionString": {
+                "Fn::Join": [
+                    "\n",
+                    ['{"StartAt": "A",', '"Comment": "{{resolve:ssm:/a/b}}"}'],
+                ]
+            }
+        },
+    ],
+)
+def test_a_dynamic_reference_inside_a_state_machine_definition_is_refused(definition):
+    """The mapper builds the definition text itself, past expr()'s check."""
+    with pytest.raises(TranslationError, match="left as literal text"):
+        _translate(
+            {
+                "Resources": {
+                    "R": {
+                        "Type": "AWS::IAM::Role",
+                        "Properties": {"AssumeRolePolicyDocument": {"Statement": []}},
+                    },
+                    "F": {
+                        "Type": "AWS::StepFunctions::StateMachine",
+                        "Properties": {
+                            "RoleArn": {"Fn::GetAtt": ["R", "Arn"]},
+                            **definition,
+                        },
+                    },
+                }
+            }
+        )

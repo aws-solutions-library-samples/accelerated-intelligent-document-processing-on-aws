@@ -49,7 +49,7 @@ EXTENSIONS_DIR = "feature-platform"
 
 def extension_templates(repo: Path) -> list[str]:
     """Every in-tree extension's template, relative to the repository root, the
-    set ``--extension`` must translate (``tests/test_extension_modules.py``).
+    set ``--extension`` must translate (``tests/test_extension.py``).
     Derived from ``feature.yaml``, so a new extension is covered unlisted."""
     root = repo / EXTENSIONS_DIR
     return sorted(

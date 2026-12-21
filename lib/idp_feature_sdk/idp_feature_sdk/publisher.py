@@ -453,6 +453,15 @@ class FeaturePublisher:
         the translator's message naming it. Returns the checkout used."""
         from . import terraform as tf_module
 
+        if manifest.workflowServiceRoles:
+            raise RuntimeError(
+                "this extension declares workflowServiceRoles, so its registration "
+                "sends workflowServicePrincipals, which the host checks with "
+                "cloudformation:ListStackResources on the registering stack; a "
+                "Terraform install has no stack, so it cannot be published as a "
+                "Terraform module. See 'Terraform hosts' in "
+                "docs/feature-platform-developer-guide.md"
+            )
         request = dict(image_request or {})
         try:
             checkout = tf_module.find_checkout(

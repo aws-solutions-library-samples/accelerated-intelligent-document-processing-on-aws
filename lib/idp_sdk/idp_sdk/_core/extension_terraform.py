@@ -149,6 +149,33 @@ def resolve_module(
     return tf.resolve_pointer(pointer)
 
 
+def check_pointer_is_current(
+    template_url: str, pointer_url: str, s3_factory: Any = None
+) -> None:
+    """Refuse a module pointer older than the extension's published version.
+
+    ``publish`` without ``--terraform`` moves the template and ``latest.json`` but
+    not the module pointer, which then names the previous release's module;
+    deploying it would install an older version than the template, silently."""
+    base = template_url.rpartition("/")[0]
+    try:
+        latest = json.loads(tf.fetch_url(f"{base}/latest.json", s3_factory))
+        pointer = json.loads(tf.fetch_url(pointer_url, s3_factory))
+    except Exception as exc:  # noqa: BLE001 - surfaced with the URLs
+        raise ExtensionTerraformError(
+            f"cannot compare the module pointer {pointer_url} with {base}/latest.json: "
+            f"{exc}"
+        ) from exc
+    published, module = latest.get("version"), pointer.get("version")
+    if published != module:
+        raise ExtensionTerraformError(
+            f"the extension's published version is {published}, but its Terraform "
+            f"module pointer names {module}: it was published without --terraform. "
+            "Publish it again with --terraform, or pass --module-url to choose a "
+            "module explicitly"
+        )
+
+
 @dataclass
 class StateLocation:
     """Where the root configuration keeps its state: ``None`` bucket is local."""
@@ -266,6 +293,19 @@ class ExtensionDeployment:
     terraform_bin: str = "terraform"
     state: StateLocation = field(default_factory=StateLocation)
     _module_sha: Optional[str] = None
+    _previous_manifest: Optional[Dict[str, Any]] = None
+
+    def _installed_manifest(self) -> Optional[Dict[str, Any]]:
+        path = self.directory / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text())
+        except ValueError as exc:
+            raise ExtensionTerraformError(
+                f"cannot read the installed module's {tf.MANIFEST_NAME} ({exc}), "
+                "which the plan guard needs; nothing was changed"
+            ) from None
 
     @property
     def module_sha256(self) -> Optional[str]:
@@ -287,6 +327,12 @@ class ExtensionDeployment:
         """Install the module and write ``main.tf``, ``terraform.tfvars`` and
         ``backend.tf``; returns the module's manifest."""
         manifest = tf.manifest_from_zip(module_data)
+        if manifest.get("usesAwscc"):
+            raise ExtensionTerraformError(
+                f"{module_url} creates resources through the awscc provider, which "
+                "this root configuration does not configure; translate the "
+                "extension in the default aws mode"
+            )
         if not manifest.get("extension"):
             raise ExtensionTerraformError(
                 f"{module_url} is not an extension module (its {tf.MANIFEST_NAME} "
@@ -305,6 +351,10 @@ class ExtensionDeployment:
             )
         self.directory.mkdir(parents=True, exist_ok=True)
         sha = hashlib.sha256(module_data).hexdigest()
+        # The installed module's manifest, read before it is replaced: an
+        # upgrade must not delete what the release being replaced protects (a
+        # resource the new release dropped is in its manifest only).
+        self._previous_manifest = self._installed_manifest()
         tf.install_module(self.directory, module_data)
         (self.directory / "main.tf").write_text(
             render_main_tf(self.region, manifest, module_url, sha, sorted(values))
@@ -332,7 +382,7 @@ class ExtensionDeployment:
             tf.record_module_sha256(self.directory, self._module_sha)
             runner.plan(PLAN_FILE)
             plan = runner.show_plan(PLAN_FILE)
-            protected = tf.protected_addresses(manifest)
+            protected = tf.protected_addresses(manifest, self._previous_manifest or {})
             blocked = tf.protected_deletions(plan, protected)
             if blocked and not allow_replace_stateful:
                 tf.refuse_protected_deletions(blocked, self.directory, protected)

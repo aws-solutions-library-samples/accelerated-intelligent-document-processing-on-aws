@@ -148,9 +148,9 @@ class TerraformOperation:
         if not url:
             if not template_url:
                 raise IDPConfigurationError("pass template_url or module_url")
-            url, sha = ext.resolve_module(
-                None, ext.pointer_url_for_template(template_url)
-            )
+            pointer = ext.pointer_url_for_template(template_url)
+            ext.check_pointer_is_current(template_url, pointer)
+            url, sha = ext.resolve_module(None, pointer)
         data = tf.load_module_zip(url, sha)
         declared = set((tf.manifest_from_zip(data).get("parameters") or {}).keys())
         values = dict(parameters)

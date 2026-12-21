@@ -353,3 +353,54 @@ def test_deploy_extension_needs_a_template_or_a_module(tmp_path):
         IDPClient(region="us-west-2").terraform.deploy_extension(
             stack_name="s", parameters={}, terraform_dir=str(tmp_path)
         )
+
+
+# ------------------------------------------------------------- review fixes
+def test_an_upgrade_guards_what_the_installed_release_protects(tmp_path, runner):
+    """v2 drops the jobs table v1 had: the plan deleting it is refused although
+    the new manifest no longer names it."""
+    d = _deployment(tmp_path)
+    values = {"MainStackName": "h", "FeatureBucket": "b"}
+    d.apply(d.write(_zip(MANIFEST), "u", values))
+    v2 = {**MANIFEST, "statefulAddresses": [], "retainedAddresses": []}
+    runner.planned = {
+        "resource_changes": [
+            {
+                "address": "module.idp.aws_dynamodb_table.jobs",
+                "change": {"actions": ["delete"]},
+            }
+        ]
+    }
+    upgraded = _deployment(tmp_path)
+    manifest = upgraded.write(_zip(v2), "u2", values)
+    with pytest.raises(IDPStackError, match="aws_dynamodb_table.jobs"):
+        upgraded.apply(manifest)
+    assert ("apply",) not in runner.instances[-1].calls
+
+
+def test_a_module_using_awscc_is_refused(tmp_path):
+    with pytest.raises(ext.ExtensionTerraformError, match="awscc"):
+        _deployment(tmp_path).write(
+            _zip({**MANIFEST, "usesAwscc": True}),
+            "u",
+            {"MainStackName": "h", "FeatureBucket": "b"},
+        )
+
+
+def test_a_pointer_older_than_the_published_version_is_refused(monkeypatch):
+    base = "https://b.s3.us-east-1.amazonaws.com/extensions/x"
+    bodies = {
+        f"{base}/latest.json": json.dumps({"version": "1.1.0"}).encode(),
+        f"{base}/terraform/latest.json": json.dumps(
+            {"version": "1.0.0", "moduleUrl": "m", "sha256": "s"}
+        ).encode(),
+    }
+    monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: bodies[url])
+    with pytest.raises(ext.ExtensionTerraformError, match="without --terraform"):
+        ext.check_pointer_is_current(
+            f"{base}/template.yaml", f"{base}/terraform/latest.json"
+        )
+    bodies[f"{base}/latest.json"] = json.dumps({"version": "1.0.0"}).encode()
+    ext.check_pointer_is_current(
+        f"{base}/template.yaml", f"{base}/terraform/latest.json"
+    )

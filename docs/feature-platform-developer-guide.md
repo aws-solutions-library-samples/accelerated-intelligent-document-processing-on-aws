@@ -1605,8 +1605,8 @@ The wrapper template itself is not used, so its own parameters do not apply, and
 **What translates.** Every extension in this repository translates: the
 `--extension` translation of each `feature-platform/*/` directory holding
 `feature.yaml` is checked on every pull request (`terraform/translator/tests/
-test_extension.py`), and `make terraform-check` validates and mock-plans each
-module with the pinned Terraform and OpenTofu releases. The translation refuses,
+test_extension.py`), and `make terraform-check` validates each module with the
+pinned Terraform and OpenTofu releases and mock-plans it with the Terraform ones. The translation refuses,
 naming the resource or the place, rather than writing a module that would not
 work:
 
@@ -1614,9 +1614,9 @@ work:
   `ssm`: it reads exports only, which a Terraform host does not have. Every
   extension of 0.6.18 or earlier is one;
 - an `Fn::ImportValue` left outside the host-value pair;
-- any dynamic reference other than a whole value that is one
+- any dynamic reference other than a whole property value that is one
   `{{resolve:ssm:<name>}}` with no version (`ssm-secure`, `secretsmanager`, a
-  reference inside a longer string);
+  reference inside a longer string, or one inside a state machine definition);
 - a resource type with no mapping to the `hashicorp/aws` provider. The in-tree
   templates that are not extensions show both kinds of refusal:
   `feature-platform/main-stack-extensions/` (the host's own nested stack) and
@@ -1631,12 +1631,20 @@ failure instead of stopping at the first.
 
 **Limits.**
 
-- An extension that registers `workflowServicePrincipals` for the
+- An extension that declares `workflowServiceRoles` for the
   [Workflow API](workflows-api.md#who-the-caller-is) cannot be installed this way:
-  the host checks those roles with `cloudformation:ListStackResources` on the
-  registering stack, and a Terraform install has no stack. The registration is
-  refused, and the apply fails with that reason. No extension in this repository
-  registers them.
+  its registration sends `workflowServicePrincipals`, which the host checks with
+  `cloudformation:ListStackResources` on the registering stack, and a Terraform
+  install has no stack. `publish --terraform` refuses such an extension, so no
+  module of it exists to deploy. No extension in this repository declares them.
+- `deploy --terraform --template-url` refuses a module pointer that names another
+  version than the extension's `latest.json`, which is what a later `publish`
+  without `--terraform` leaves; publish again with `--terraform`, or name the
+  module with `--module-url`.
+- An extension's upgrade is planned against the protected resources of both the
+  installed module and the new one, so a resource holding data that the new
+  release drops is not deleted unless `--terraform-allow-replace-stateful` is
+  given.
 - The host's web UI installs, updates and uninstalls extensions through
   CloudFormation (its install links open the CloudFormation console). An extension
   installed with Terraform appears in the UI as installed, and is updated and

@@ -27,8 +27,8 @@ TEMPLATE_URL = f"https://{BUCKET}.s3.us-east-1.amazonaws.com/extensions/docs-by-
 
 @pytest.fixture
 def aws_env(monkeypatch):
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fake-secret-EXAMPLE")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.delenv("AWS_PROFILE", raising=False)
 
@@ -205,6 +205,8 @@ def test_destroy_needs_only_the_directory(
     result = _deploy("--destroy", "--terraform-dir", str(tmp_path))
     assert result.exit_code == 0, result.output
     assert recorder.calls[0][0] == "destroy"
+    assert "None" not in result.output
+    assert tmp_path.name in result.output
 
 
 @pytest.mark.parametrize(
@@ -335,3 +337,18 @@ def test_a_terraform_pack_needs_a_host_module(aws_env):
     )
     assert result.exit_code == 1
     assert "--host-module-url or --host-template-url" in result.output
+
+
+def test_an_extension_with_workflow_service_roles_gets_no_module(tmp_path):
+    """Its registration would be refused by the host's ListStackResources check,
+    so publish --terraform refuses before translating or building anything."""
+    from types import SimpleNamespace
+
+    from idp_feature_sdk.publisher import FeaturePublisher
+
+    manifest = SimpleNamespace(
+        workflowServiceRoles=["designer"],
+        template=SimpleNamespace(path="template.yaml"),
+    )
+    with pytest.raises(RuntimeError, match="workflowServiceRoles"):
+        FeaturePublisher(tmp_path)._precheck_terraform(manifest, None)

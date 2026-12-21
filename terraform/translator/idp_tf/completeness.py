@@ -66,6 +66,27 @@ NOT_APPLICABLE: dict[tuple[str, str], str] = {
 
 _SUB_REF = re.compile(r"\$\{([^}]*)\}")
 
+STATE_MACHINE = "AWS::StepFunctions::StateMachine"
+DEFINITION_PATHS = {("DefinitionString",), ("Definition",)}
+
+
+def _placeholders_as_sub(v: Any) -> Any:
+    """A state machine definition's literal strings holding ``${Name}``
+    placeholders, which the translator replaces with the DefinitionSubstitutions'
+    references, read as an ``Fn::Sub``: the text around them must appear."""
+    from .translate import is_intrinsic
+
+    if isinstance(v, str) and _SUB_REF.search(v):
+        return {"Fn::Sub": v}
+    if isinstance(v, list):
+        return [_placeholders_as_sub(x) for x in v]
+    if isinstance(v, dict) and not is_intrinsic(v):
+        return {k: _placeholders_as_sub(x) for k, x in v.items()}
+    if isinstance(v, dict) and set(v) == {"Fn::Join"}:
+        delim, items = v["Fn::Join"]
+        return {"Fn::Join": [delim, _placeholders_as_sub(items)]}
+    return v
+
 
 @dataclass(frozen=True)
 class Missing:
@@ -136,14 +157,6 @@ def _needles(tr: Translator, v: Any) -> Iterator[tuple[str, list[str]]]:
     ssm = _ssm_needle(tr, v)
     if ssm is not None:
         yield ssm
-        return
-    if isinstance(v, str) and _SUB_REF.search(v):
-        # A literal holding ${Name} placeholders: a state machine definition's
-        # DefinitionSubstitutions, which the translator replaces with references.
-        # The text around them must appear, as for an Fn::Sub.
-        for frag in _SUB_REF.split(v)[::2]:
-            if frag.strip():
-                yield (repr(frag)[:80], _literal_forms(frag))
         return
     if not isinstance(v, dict):
         yield (repr(v)[:80], _literal_forms(v))
@@ -274,6 +287,8 @@ def check(
         if plan.kind == "module":
             props.pop("TemplateURL", None)
         for path, value in _walk(props, ()):
+            if plan.cfn_type == STATE_MACHINE and path[:1] in DEFINITION_PATHS:
+                value = _placeholders_as_sub(value)
             for desc, forms in _needles(tr, value):
                 if any(f in text for f in forms):
                     continue
