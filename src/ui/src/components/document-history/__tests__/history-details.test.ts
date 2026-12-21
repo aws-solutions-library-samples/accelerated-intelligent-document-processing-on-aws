@@ -102,6 +102,40 @@ describe('historyDetailLines for a routing rule that runs the document again', (
   });
 });
 
+describe('the two routing rule entries that change settings', () => {
+  // A run_from with overrides ends the run; an override changes the rest of it. Both
+  // name the settings the same way, and only the run-again entry has its run lines.
+  const rerun = entry('rerun_by_routing', {
+    start_at: 'extraction',
+    overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6' },
+    routed_by: { rule_id: 'alerts', rule_label: 'Confidence alerts' },
+  });
+  const overridden = entry('overridden_by_routing', {
+    stage: 'post_classification',
+    table_id: 'escalate',
+    rule_id: 'long',
+    rule_label: 'Long documents',
+    override_keys: ['extraction.model'],
+    routed_by: { overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6' } },
+  });
+
+  it('give the same settings line', () => {
+    expect(historyDetailLines(intl, rerun)).toContain('Settings changed: extraction.model');
+    expect(historyDetailLines(intl, overridden)).toContain('Settings changed: extraction.model');
+  });
+
+  it('keep the run-again lines on the run-again entry only', () => {
+    expect(historyDetailLines(intl, rerun)).toContain('Start step: Extraction');
+    expect(historyDetailLines(intl, overridden).join('\n')).not.toMatch(/Start step|Profile:|Not started/);
+  });
+
+  it('list each setting once', () => {
+    const lines = historyDetailLines(intl, overridden).filter((line) => line.startsWith('Settings changed'));
+
+    expect(lines).toEqual(['Settings changed: extraction.model']);
+  });
+});
+
 describe('a Settings changed by a routing rule entry', () => {
   const overridden = entry('overridden_by_routing', {
     stage: 'post_classification',

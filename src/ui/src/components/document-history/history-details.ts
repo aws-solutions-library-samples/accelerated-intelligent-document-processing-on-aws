@@ -223,7 +223,8 @@ export const historyDetailLines = (intl: IntlShape, entry: DocumentHistoryEntry)
   const pages = ids(details.pages);
   if (pages) lines.push(intl.formatMessage(messages.pages, { pages: intl.formatList(pages, { type: 'conjunction' }) }));
   const settings = Array.isArray(details.override_keys) ? details.override_keys.filter((key): key is string => !!text(key)) : [];
-  if (settings.length > 0) lines.push(intl.formatMessage(messages.overrideKeys, { keys: intl.formatList(settings, { type: 'conjunction' }) }));
+  if (settings.length > 0)
+    lines.push(intl.formatMessage(messages.overrideKeys, { keys: intl.formatList(settings, { type: 'conjunction' }) }));
   return lines;
 };
 
