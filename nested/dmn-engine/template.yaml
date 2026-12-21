@@ -346,6 +346,22 @@ Resources:
 
   DmnEngineFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      # cfn-lint 1.51.0's E2530 lists the commercial Regions that have SnapStart and
+      # no GovCloud Region, so a publish to us-gov-* (which lints this template in
+      # the publish Region) fails on this function. Java SnapStart is available in
+      # both GovCloud Regions: "Lambda SnapStart is now available in the AWS GovCloud
+      # (US-East) and AWS GovCloud (US-West) Regions" (September 26, 2024,
+      # https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/history.html), and
+      # the GovCloud Lambda page excludes only SnapStart for Python and .NET
+      # (https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/govcloud-lambda.html).
+      # Suppressed on this resource only, and registered in
+      # scripts/tests/gate_exemptions.json; scripts/tests/test_snapstart_lint_suppression.py
+      # fails when it no longer hides a finding or when the function stops being Java.
+      cfn-lint:
+        config:
+          ignore_checks:
+            - E2530
     # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
     # checkov:skip=CKV_AWS_117: "Calls no service; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Concurrency follows the routing steps and case steps that call it"
