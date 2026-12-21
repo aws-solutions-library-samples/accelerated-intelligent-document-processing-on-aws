@@ -30,6 +30,7 @@ from idp_common.config.routing_validation import MAX_HOOK_RESULT_BYTES
 from idp_common.review_queues import routing_step
 from idp_common.review_queues.hook_results import HookResults
 from idp_common.review_queues.routing_step import (
+    RoutingOutcomeRefused,
     RoutingTableError,
     decide,
     decide_at_hook,
@@ -234,13 +235,27 @@ class TestFailsClosed:
             "classification under the profile 'careful', and it cannot: The profile "
             "careful does not exist."
         )
+        # Its own type: the dispatcher words it as a refusal (S2-F3).
+        assert type(raised.value) is RoutingOutcomeRefused
 
     def test_a_stored_review_queue_outcome_is_not_followed(self):
         """A save refuses it; a row written some other way stops the document."""
         table = _quality_table(actions=queue_actions("default"))
 
-        with pytest.raises(RoutingTableError, match="only the Review Routing step"):
+        with pytest.raises(RoutingOutcomeRefused, match="only the Review Routing step"):
             _at_hook(_config(table))
+
+    def test_a_table_that_cannot_be_evaluated_is_not_a_refusal(self, monkeypatch):
+        monkeypatch.setattr(
+            routing_step,
+            "evaluate_table",
+            lambda table, values: (_ for _ in ()).throw(ValueError("bad")),
+        )
+
+        with pytest.raises(RoutingTableError) as raised:
+            _at_hook(_config(_quality_table()))
+
+        assert type(raised.value) is RoutingTableError
 
     def test_a_check_that_fails_for_a_moment_is_raised_as_it_is(self):
         """The handler re-raises a transient cause, so the dispatcher tries again."""
@@ -258,6 +273,23 @@ class TestWhatIsNotEvaluated:
         decision = _at_hook(_config(_quality_table()), run_plan={"kind": kind})
 
         assert decision.decision == "continue"
+
+    def test_the_check_is_the_one_the_review_routing_step_asks(self, monkeypatch):
+        """C19: a hook table skips run_from on the runs the Review Routing step
+        does, because both ask ``skips_run_from`` (test_routing_step asks it of
+        ``decide``)."""
+        asked = []
+
+        def recorded(run_plan, *, finalizing):
+            asked.append((run_plan, finalizing))
+            return True
+
+        monkeypatch.setattr(routing_step, "skips_run_from", recorded)
+
+        decision = _at_hook(_config(_quality_table()), run_plan=PLAN)
+
+        assert decision.decision == "continue"
+        assert asked == [(PLAN, False)]
 
     def test_a_test_studio_document_is_not_routed(self, monkeypatch):
         monkeypatch.setattr(routing_step, "evaluate_table", None)  # never called
@@ -328,14 +360,180 @@ class TestTheTablesAfterTheSectionMap:
 
         assert (decision.table_id, decision.profile) == ("second", "other")
 
-    def test_with_none_that_reruns_the_run_continues(self):
+    def test_with_none_that_reruns_the_run_continues_and_names_no_table(self):
+        """No one table decided, so the answer does not credit the last one."""
         tables = [
             _quality_table(f"t{n}", "post_extraction", test='"HIGH"') for n in (1, 2)
         ]
 
         decision = _at_hook(_config(*tables), stage="post_extraction", table_id=None)
 
-        assert (decision.decision, decision.table_id) == ("continue", "t2")
+        assert (decision.decision, decision.table_id, decision.rule_id) == (
+            "continue",
+            "",
+            "",
+        )
+        assert [(t.table_id, t.decision) for t in decision.tables] == [
+            ("t1", "continue"),
+            ("t2", "continue"),
+        ]
+
+    def test_each_tables_decision_is_reported_logged_and_counted(self, caplog, metrics):
+        """S1-F1: the first table's matched rule is not lost behind the last's."""
+        caplog.set_level(logging.INFO, logger=routing_step.__name__)
+        matches = _quality_table(
+            "t-any", "post_extraction", actions=[]
+        )  # matches, does nothing
+        misses = _quality_table("t-count", "post_extraction", test='"HIGH"')
+
+        decision = _at_hook(
+            _config(matches, misses), stage="post_extraction", table_id=None
+        )
+
+        assert [t.model_dump() for t in decision.tables] == [
+            {
+                "table_id": "t-any",
+                "decision": "continue",
+                "reason": "rule",
+                "rule_id": "low-quality-scan",
+            },
+            {
+                "table_id": "t-count",
+                "decision": "continue",
+                "reason": "default_outcome",
+                "rule_id": "",
+            },
+        ]
+        assert decision.reason == "rule"
+        lines = [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_decision" in r.getMessage()
+        ]
+        assert lines == [
+            "event=routing_decision stage=post_extraction table=t-any "
+            "decision=continue reason=rule rule=low-quality-scan",
+            "event=routing_decision stage=post_extraction table=t-count "
+            "decision=continue reason=default_outcome rule=-",
+        ]
+        counted = [d for name, d in metrics if name == "RoutingDecisions"]
+        assert (
+            counted
+            == [
+                [
+                    {"Name": "Decision", "Value": "continue"},
+                    {"Name": "Stage", "Value": "post_extraction"},
+                ]
+            ]
+            * 2
+        )
+
+    def test_a_rerun_lists_the_tables_before_it(self, metrics):
+        first = _quality_table("first", "post_extraction", test='"HIGH"')
+        second = _quality_table(
+            "second", "post_extraction", actions=_run_from(profile="other")
+        )
+
+        decision = _at_hook(
+            _config(first, second), stage="post_extraction", table_id=None
+        )
+
+        assert (decision.decision, decision.table_id) == ("rerun", "second")
+        assert [(t.table_id, t.decision) for t in decision.tables] == [
+            ("first", "continue"),
+            ("second", "rerun"),
+        ]
+        assert [d[0]["Value"] for name, d in metrics if name == "RoutingDecisions"] == [
+            "continue",
+            "rerun",
+        ]
+
+    def test_one_table_is_the_answer_as_before(self):
+        decision = _at_hook(
+            _config(_quality_table(test='"HIGH"')), hook_results=_scorer("LOW")
+        )
+
+        assert (decision.table_id, decision.reason) == (
+            "ocr-quality",
+            "default_outcome",
+        )
+        assert [t.table_id for t in decision.tables] == ["ocr-quality"]
+
+
+class TestStaleReferencesPerTable:
+    """S1-F2: tables at post_extraction share one reader; each names only the
+    references its own conditions read."""
+
+    def _stale_lines(self, caplog):
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_stale_reference" in r.getMessage()
+        ]
+
+    def test_a_later_table_does_not_repeat_an_earlier_tables_reference(
+        self, caplog, metrics
+    ):
+        caplog.set_level(logging.WARNING)
+        reads_the_hook = _quality_table("t-any", "post_extraction")
+        reads_pages = RoutingTable(
+            id="t-count",
+            stage="post_extraction",
+            rules=[
+                RoutingRule(
+                    id="long",
+                    conditions=[RoutingCondition(input="page_count", test="> 100")],
+                    actions=_run_from(),
+                )
+            ],
+        )
+
+        _at_hook(
+            _config(reads_the_hook, reads_pages),
+            stage="post_extraction",
+            table_id=None,
+            hook_results=HookResults(),
+        )
+
+        assert self._stale_lines(caplog) == [
+            "event=routing_stale_reference table=t-any "
+            "references=hook_result:ocr-scorer.ocr_quality"
+        ]
+        assert [name for name, _ in metrics].count("RoutingStaleReference") == 1
+
+    def test_two_tables_that_read_it_both_name_it(self, caplog):
+        caplog.set_level(logging.WARNING)
+
+        _at_hook(
+            _config(
+                _quality_table("a", "post_extraction", test='"HIGH"'),
+                _quality_table("b", "post_extraction", test='"HIGH"'),
+            ),
+            stage="post_extraction",
+            table_id=None,
+            hook_results=HookResults(),
+        )
+
+        assert self._stale_lines(caplog) == [
+            f"event=routing_stale_reference table={t} "
+            "references=hook_result:ocr-scorer.ocr_quality"
+            for t in ("a", "b")
+        ]
+
+    def test_a_cached_unreadable_section_is_each_readers(self):
+        """The section read is cached, and a second table still names it."""
+        from idp_common.review_queues.routing_inputs import InputReader
+
+        reader = InputReader(_document(), _config().routing, "pipeline", s3=object())
+        reader._facts = {"1": SimpleNamespace(readable=False)}
+
+        with reader.stale_of() as first:
+            reader.facts()
+        with reader.stale_of() as second:
+            reader.facts()
+
+        assert first == second == ["section:1"]
+        assert reader.stale == ["section:1"]
 
 
 class _Store:
@@ -650,7 +848,7 @@ class TestOnTheKieEngine:
     """A table at a hook point runs in the Review Routing function, so
     ``engine: kie`` evaluates it as it evaluates the Review Routing step's table.
     An engine that could not answer stops the document, counted as at the step,
-    and one that could not be called is tried again."""
+    and one that could not answer for a moment (``retry_later``) is tried again."""
 
     def _engine(self, monkeypatch, answer):
         from idp_common.decision_tables.engine import ENGINES
@@ -720,5 +918,123 @@ class TestOnTheKieEngine:
 
         self._engine(monkeypatch, ConnectionError("engine unreachable"))
 
-        with pytest.raises(TransientError, match="the kie engine could not be called"):
+        with pytest.raises(
+            TransientError, match=r"the kie engine could not answer \(INVOKE_FAILED\)"
+        ) as raised:
             _at_hook(_config(_quality_table(engine="kie")))
+        assert "at post_ocr" in str(raised.value)
+
+    def test_a_failed_engine_environment_is_tried_again_too(self, monkeypatch):
+        """The engine's own verdict (``retry_later``) decides, as at the Review
+        Routing step: an environment that failed (``Runtime.``) can answer next."""
+        from idp_common.decision_tables.kie import EngineRefusal
+        from idp_common.utils.transient_errors import TransientError
+
+        self._engine(
+            monkeypatch,
+            EngineRefusal("ENGINE_ERROR", f"Runtime exited {SECRET}", retry_later=True),
+        )
+
+        with pytest.raises(
+            TransientError, match=r"the kie engine could not answer \(ENGINE_ERROR\)"
+        ) as raised:
+            _at_hook(_config(_quality_table(engine="kie")))
+        assert SECRET not in str(raised.value)
+        assert raised.value.__cause__ is None
+
+    def test_an_engine_error_of_its_own_stops_the_document(self, monkeypatch):
+        """The engine's own unhandled exception fails the same way on every try."""
+        from idp_common.decision_tables.kie import EngineRefusal
+
+        self._engine(
+            monkeypatch, EngineRefusal("ENGINE_ERROR", "java.lang.NullPointerException")
+        )
+
+        with pytest.raises(RoutingTableError, match="could not answer: ENGINE_ERROR"):
+            _at_hook(_config(_quality_table(engine="kie")))
+
+
+class TestTheFailureOnTheRow:
+    """S2-F2: a table at a hook point that stops the document leaves the reason on
+    its tracking row as a processing issue, which the status and the UI read."""
+
+    TABLE = "routing-failure-tracking"
+    KEY = "batch/scan.pdf"
+
+    @pytest.fixture
+    def documents(self, monkeypatch):
+        import boto3
+        from moto import mock_aws
+
+        from idp_common.dynamodb.client import DynamoDBClient
+        from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.models import Document, Status
+
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")  # nosec B105 - moto
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        monkeypatch.delenv("AWS_PROFILE", raising=False)
+        with mock_aws():
+            boto3.client("dynamodb", region_name="us-east-1").create_table(
+                TableName=self.TABLE,
+                KeySchema=[
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": "PK", "AttributeType": "S"},
+                    {"AttributeName": "SK", "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            service = DocumentDynamoDBService(
+                dynamodb_client=DynamoDBClient(
+                    table_name=self.TABLE, region="us-east-1"
+                )
+            )
+            service.update_document(
+                Document(id=self.KEY, input_key=self.KEY, status=Status.OCR)
+            )
+            yield service
+
+    def test_the_issue_is_stored_and_a_second_one_is_added(self, documents):
+        first = RoutingTableError(
+            "Routing table 'a' at post_ocr could not be evaluated"
+        )
+        second = RoutingOutcomeRefused("Routing table 'b' at post_extraction ...")
+
+        routing_step.record_table_failure(
+            documents, self.KEY, first, stage="post_ocr", table_id="a"
+        )
+        routing_step.record_table_failure(
+            documents, self.KEY, second, stage="post_extraction"
+        )
+
+        row = documents.get_document(self.KEY)
+        assert [
+            (issue.stage, issue.severity, issue.code, issue.message, issue.details)
+            for issue in row.processing_issues
+        ] == [
+            (
+                "routing",
+                "error",
+                "routing_table_failed",
+                str(first),
+                {"stage": "post_ocr", "table_id": "a"},
+            ),
+            (
+                "routing",
+                "error",
+                "routing_table_failed",
+                str(second),
+                {"stage": "post_extraction"},
+            ),
+        ]
+        assert row.processing_issue_count == 2
+
+    def test_a_document_with_no_row_is_left_alone(self, documents):
+        routing_step.record_table_failure(
+            documents, "missing.pdf", RoutingTableError("x"), stage="post_ocr"
+        )
+
+        assert documents.get_document("missing.pdf") is None

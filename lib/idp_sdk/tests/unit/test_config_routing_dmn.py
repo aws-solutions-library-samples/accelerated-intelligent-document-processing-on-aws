@@ -341,6 +341,35 @@ class TestUploadChecksQueues:
         assert done.calls == []
 
 
+class TestUploadChecksTheEngine:
+    """C17: a stack with no DMN engine (no ``DmnEngineFunctionArn`` output, as on
+    a headless stack) runs only ``builtin``, and the save is told so."""
+
+    def _engines(self, done):
+        (call,) = done.calls
+        return call.kwargs["routing_engines"]
+
+    @pytest.mark.parametrize("resources", [{"DmnEngineFunction": ""}, {}])
+    def test_a_stack_with_no_engine_runs_only_builtin(self, upload, resources):
+        done = upload(resources).run({"routing": ROUTING})
+
+        assert done.result.success is True
+        assert self._engines(done) == ("builtin",)
+
+    def test_a_stack_with_the_engine_is_not_restricted(self, upload):
+        engine = "arn:aws:lambda:us-east-1:111122223333:function:s-dmn-engine:live"
+
+        done = upload({"DmnEngineFunction": engine}).run({"routing": ROUTING})
+
+        assert self._engines(done) is None
+
+    def test_a_configuration_with_no_routing_section_is_not_restricted(self, upload):
+        done = upload({}).run({"classes": []})
+
+        assert self._engines(done) is None
+        assert done.asked_for_resources == []
+
+
 # ------------------------------------------------------- DMN into a configuration
 
 OCR_TABLE = {

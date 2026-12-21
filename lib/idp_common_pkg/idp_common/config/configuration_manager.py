@@ -2606,6 +2606,7 @@ class ConfigurationManager:
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         routing_allowed_profiles: Optional[Sequence[str]] = None,
+        routing_engines: Optional[Sequence[str]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
     ) -> bool:
@@ -2640,6 +2641,7 @@ class ConfigurationManager:
                     write_guard=write_guard,
                     routing_queue_lookup=routing_queue_lookup,
                     routing_allowed_profiles=routing_allowed_profiles,
+                    routing_engines=routing_engines,
                     warnings=warnings,
                     must_exist=must_exist,
                 )
@@ -2664,6 +2666,7 @@ class ConfigurationManager:
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         routing_allowed_profiles: Optional[Sequence[str]] = None,
+        routing_engines: Optional[Sequence[str]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
     ) -> bool:
@@ -2717,6 +2720,11 @@ class ConfigurationManager:
                 that profile is checked. An override's model id is checked
                 against the models the stack's configuration schema offers for
                 that setting (``routing_model_choices``).
+            routing_engines: The engines the stack can run, when the caller knows
+                (``routing_validation.validate_routing``'s ``engines``). A headless
+                stack has no DMN engine, so a table at a hook stage that names
+                ``kie`` is refused. Without it, an engine is checked for being
+                registered.
             warnings: A list this operation adds to: what the configuration it
                 saves will not do although the save is accepted
                 (``routing_validation.routing_warnings``). Every save adds them,
@@ -2858,6 +2866,7 @@ class ConfigurationManager:
                 profile=version,
                 profile_lookup=profile_lookup,
                 model_choices=model_choices,
+                engines=routing_engines,
             )
             self._collect_routing_warnings(config, warnings)
             if write_guard is not None:
@@ -2913,6 +2922,7 @@ class ConfigurationManager:
                     profile=version,
                     profile_lookup=profile_lookup,
                     model_choices=model_choices,
+                    engines=routing_engines,
                 )
                 self._collect_routing_warnings(full_config, warnings)
                 if write_guard is not None:
@@ -2944,6 +2954,7 @@ class ConfigurationManager:
                     profile=version,
                     profile_lookup=profile_lookup,
                     model_choices=model_choices,
+                    engines=routing_engines,
                 )
                 self._collect_routing_warnings(config, warnings)
                 if write_guard is not None:
@@ -3010,6 +3021,7 @@ class ConfigurationManager:
             profile=version,
             profile_lookup=profile_lookup,
             model_choices=model_choices,
+            engines=routing_engines,
         )
         self._collect_routing_warnings(updated_config, warnings)
         if write_guard is not None:
@@ -3078,6 +3090,7 @@ class ConfigurationManager:
         profile: Optional[str] = None,
         profile_lookup: Optional[Callable[[str], Any]] = None,
         model_choices: Optional[Callable[[str], Any]] = None,
+        engines: Optional[Sequence[str]] = None,
     ) -> None:
         """Refuse a write whose ``routing`` section could not be evaluated.
 
@@ -3118,6 +3131,7 @@ class ConfigurationManager:
             profile=profile,
             profile_lookup=profile_lookup,
             model_choices=model_choices,
+            engines=engines,
         )
 
     def _validate_routing_of_copy(
@@ -3131,6 +3145,7 @@ class ConfigurationManager:
         profile: Optional[str] = None,
         profile_lookup: Optional[Callable[[str], Any]] = None,
         model_choices: Optional[Callable[[str], Any]] = None,
+        engines: Optional[Sequence[str]] = None,
     ) -> None:
         """``_validate_routing`` for a Save as, which may copy another profile.
 
@@ -3158,6 +3173,7 @@ class ConfigurationManager:
                 profile=profile,
                 profile_lookup=profile_lookup,
                 model_choices=model_choices,
+                engines=engines,
             )
         except ConfigurationValidationError as refusal:
             source = (
@@ -3206,11 +3222,14 @@ class ConfigurationManager:
         ``None`` otherwise, so a scoped caller learns nothing about a profile
         outside the scope. It reads the profile head, the configuration a new
         document is processed with; the routing step checks the revision the
-        run will be pinned to again when it runs. Nothing is read until the
-        lookup is called.
+        run will be pinned to again when it runs. The mode is the one the
+        profile's documents run in (``run_plan.mode.runs_in_blueprint_mode``):
+        Blueprint mode needs a blueprint project linked. Nothing is read until
+        the lookup is called.
         """
         from idp_common.config_scope import scope_allows
         from idp_common.run_plan.eligibility import preprocessing_hook_enabled
+        from idp_common.run_plan.mode import runs_in_blueprint_mode
 
         from .routing_validation import ProfileInfo
 
@@ -3220,10 +3239,12 @@ class ConfigurationManager:
             config = self._get_full_config_for_version(name)
             if config is None:
                 return None
+            project = self.get_bda_project_arn(name)
             return ProfileInfo(
                 name=name,
-                blueprint_mode=bool(getattr(config, "use_aws_blueprints", False)),
+                blueprint_mode=runs_in_blueprint_mode(config, project),
                 has_preprocessing_hook=preprocessing_hook_enabled(config),
+                project_linked=bool(project),
             )
 
         return lookup

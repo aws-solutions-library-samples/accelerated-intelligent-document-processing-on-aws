@@ -46,12 +46,22 @@ class EngineError(DecisionTableError):
 
     ``engine`` names the engine and ``code`` says why, so a caller can tell an engine
     that failed from a table or a context that cannot be evaluated.
+
+    ``retry_later`` is the engine's verdict on whether the same call can succeed in a
+    moment: the call never reached the engine, or the engine's execution environment
+    failed. A refusal, a table that did not evaluate and an engine that is not
+    configured are never ``retry_later``. The attribute is the one
+    ``idp_common.utils.transient_errors`` reads (``RETRY_VERDICT_ATTRIBUTE``), so the
+    shared classifier agrees with it.
     """
 
-    def __init__(self, message: str, *, engine: str, code: str) -> None:
+    def __init__(
+        self, message: str, *, engine: str, code: str, retry_later: bool = False
+    ) -> None:
         super().__init__(message)
         self.engine = engine
         self.code = code
+        self.retry_later = retry_later
 
 
 class TableInput(BaseModel):

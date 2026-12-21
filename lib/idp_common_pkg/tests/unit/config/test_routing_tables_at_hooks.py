@@ -426,6 +426,37 @@ class TestTheProcessingMode:
         validate_routing(_config(_hook_table(stage=stage, actions=[])))
 
 
+class TestAStackWithNoEngine:
+    """C17: a headless stack deploys no DMN engine. A table at a hook stage fails
+    closed, so one that names ``kie`` there would stop every document; the save
+    refuses it when the caller says which engines the stack has."""
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    @pytest.mark.parametrize("stage", HOOK_STAGES)
+    def test_kie_at_a_hook_stage_is_refused(self, stage, enabled):
+        table = _hook_table(stage=stage, actions=[], engine="kie", enabled=enabled)
+
+        with pytest.raises(ConfigurationValidationError) as raised:
+            validate_routing(_config(table), engines=("builtin",))
+
+        assert str(raised.value) == (
+            f"Routing table 'ocr-quality': the engine 'kie' is not deployed on this "
+            f"stack, and a table at {stage} stops every document it cannot "
+            f"evaluate; the engines here are builtin"
+        )
+
+    def test_builtin_at_a_hook_stage_is_accepted(self):
+        validate_routing(_config(_hook_table(actions=[])), engines=("builtin",))
+
+    def test_kie_at_the_review_routing_step_is_accepted(self):
+        """There a missing engine sends documents to the Default queue, and a
+        headless stack does not route there."""
+        validate_routing(_config(_review_table(engine="kie")), engines=("builtin",))
+
+    def test_without_the_engines_kie_is_accepted_as_registered(self):
+        validate_routing(_config(_hook_table(actions=[], engine="kie")))
+
+
 def _ocr_hook(feature_id="ocr-scorer", order=10, **over):
     return {"featureId": feature_id, "arn": f"arn:{feature_id}", "order": order, **over}
 

@@ -7776,6 +7776,20 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:Scan
                 Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTable}'
+              # Routing tables at hook points come from the revision a document
+              # is pinned to. A revision other than the profile's published one
+              # is read from its stored body (config_revisions/ prefix).
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}/config_revisions/*"
+              # ListBucket scoped to the revisions prefix. Without it S3 answers a
+              # missing body with 403 AccessDenied instead of 404 (#878).
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}"
+                Condition:
+                  StringLike:
+                    s3:prefix: config_revisions/*
               # Status-only write: flip the doc row to PREPROCESSING while a
               # preprocessing hook runs (UI step visibility; best-effort).
               - Effect: Allow
@@ -7899,6 +7913,9 @@ Resources:
           # The Review Routing function, which evaluates a routing table the
           # dispatcher runs among a hook point's Lambda hooks.
           ROUTING_FUNCTION_ARN: !GetAtt RoutingFunction.Arn
+          # Where the body of the revision a document is pinned to is read, for
+          # the routing tables at its hook points (config_revisions/ prefix).
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucket
       LoggingConfig:
         LogGroup: !Ref PipelineHooksDispatcherFunctionLogGroup
 

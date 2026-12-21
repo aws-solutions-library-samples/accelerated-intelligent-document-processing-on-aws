@@ -426,3 +426,43 @@ class TestStorageRoundTrip:
             reason="No routing rule matched.",
         )
         assert restored.config.routing.max_consecutive_placements == 5
+
+
+class TestTheStoredNumbers:
+    """``routing_numbers``: a profile is stored with its numbers as text, and a raw
+    read returns a routing section's whole numbers as the ints the model holds
+    (UI F1: ``getConfigVersion`` gave a table's order as ``"20"``)."""
+
+    def test_order_and_the_placement_limit_become_numbers(self):
+        stored = {
+            "tables": [
+                {"id": "review-routing", "rules": []},
+                {"id": "ocr-quality", "stage": "post_ocr", "order": " 20 "},
+                {"id": "first", "order": "-5"},
+            ],
+            "max_consecutive_placements": "4",
+        }
+
+        read = routing_models.routing_numbers(stored)
+
+        assert [table.get("order") for table in read["tables"]] == [None, 20, -5]
+        assert read["max_consecutive_placements"] == 4
+        # A copy: the stored section is left as it was.
+        assert stored["tables"][1]["order"] == " 20 "
+
+    @pytest.mark.parametrize("order", ["soon", "2.5", "", 30, None])
+    def test_anything_else_is_returned_as_stored(self, order):
+        stored = {"tables": [{"id": "t", "order": order, "label": "12"}, "x"]}
+
+        assert routing_models.routing_numbers(stored) == stored
+
+    @pytest.mark.parametrize("section", [None, "routing", ["a"]])
+    def test_what_is_no_section_is_returned_as_it_is(self, section):
+        assert routing_models.routing_numbers(section) is section
+
+    def test_the_numbers_validate_as_they_were_saved(self):
+        section = {"tables": [{"id": "t", "stage": "post_ocr", "order": "20"}]}
+
+        read = RoutingConfig.model_validate(routing_models.routing_numbers(section))
+
+        assert read.tables[0].order == 20

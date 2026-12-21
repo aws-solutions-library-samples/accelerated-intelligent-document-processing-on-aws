@@ -74,11 +74,24 @@ Parameters:
     Default: "true"
     AllowedValues: ["true", "false"]
     Description: Trace the engine function with X-Ray
+  VpcId:
+    Type: String
+    Default: ""
+    Description: "(Optional) VPC ID for the engine's CodeBuild build and its function. Empty for a deployment outside a VPC."
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: "(Optional) Private subnet IDs for the build's and the function's VPC config."
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: "(Optional) Security group for the build's and the function's VPC config."
 
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
+  DeployInVPC: !Not [!Equals [!Ref VpcId, ""]]
 
 Resources:
   ###########################################################################
@@ -140,6 +153,30 @@ Resources:
                     - kms:DescribeKey
                   Resource: !Ref ArtifactsBucketKmsKeyArn
                 - !Ref AWS::NoValue
+              # CodeBuild in the VPC creates the build's network interface.
+              - !If
+                - DeployInVPC
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterface
+                    - ec2:DescribeNetworkInterfaces
+                    - ec2:DeleteNetworkInterface
+                    - ec2:DescribeSubnets
+                    - ec2:DescribeSecurityGroups
+                    - ec2:DescribeVpcs
+                    - ec2:DescribeDhcpOptions
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - !If
+                - DeployInVPC
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterfacePermission
+                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+                  Condition:
+                    StringEquals:
+                      ec2:AuthorizedService: !Sub "codebuild.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
 
   EngineBuildProject:
     Type: AWS::CodeBuild::Project
@@ -148,6 +185,17 @@ Resources:
       Description: Build the DMN engine (Apache KIE) jar from source
       ServiceRole: !GetAtt EngineBuildRole.Arn
       EncryptionKey: !Ref CustomerManagedEncryptionKeyArn
+      # In the VPC with DeployInVPC on, as the pattern stack's image build is. The
+      # build fetches the engine's dependencies from Maven Central, so the subnets
+      # need a route to it or to a mirror (docs/vpc-secured-mode.md).
+      VpcConfig:
+        !If
+          - DeployInVPC
+          - VpcId: !Ref VpcId
+            Subnets: !Ref PrivateSubnetIds
+            SecurityGroupIds:
+              - !Ref LambdaSecurityGroupId
+          - !Ref AWS::NoValue
       Artifacts:
         Type: NO_ARTIFACTS
       Source:
@@ -329,8 +377,9 @@ Resources:
             Principal:
               Service: !Sub "lambda.${AWS::URLSuffix}"
             Action: sts:AssumeRole
-      # The engine reads no file and calls no service: its only grants are its logs
-      # and its X-Ray trace segments.
+      # The engine reads no file and calls no service: its grants are its logs, its
+      # X-Ray trace segments and, in the VPC, the network interfaces Lambda creates
+      # for it.
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
       Policies:
@@ -343,11 +392,40 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
+        - !If
+          - DeployInVPC
+          - PolicyName: VpcNetworkInterfaces
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterface
+                    - ec2:DescribeNetworkInterfaces
+                    - ec2:DeleteNetworkInterface
+                  Resource: "*"
+          - !Ref AWS::NoValue
 
   DmnEngineFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      # cfn-lint 1.51.0's E2530 lists the commercial Regions that have SnapStart and
+      # no GovCloud Region, so a publish to us-gov-* (which lints this template in
+      # the publish Region) fails on this function. Java SnapStart is available in
+      # both GovCloud Regions: "Lambda SnapStart is now available in the AWS GovCloud
+      # (US-East) and AWS GovCloud (US-West) Regions" (September 26, 2024,
+      # https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/history.html), and
+      # the GovCloud Lambda page excludes only SnapStart for Python and .NET
+      # (https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/govcloud-lambda.html).
+      # Suppressed on this resource only, and registered in
+      # scripts/tests/gate_exemptions.json; scripts/tests/test_snapstart_lint_suppression.py
+      # fails when it no longer hides a finding or when the function stops being Java.
+      cfn-lint:
+        config:
+          ignore_checks:
+            - E2530
     # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
-    # checkov:skip=CKV_AWS_117: "Calls no service; VPC isolation is planned with deployment hardening"
+    # checkov:skip=CKV_AWS_117: "In the VPC when DeployInVPC is on; it calls no service either way"
     # checkov:skip=CKV_AWS_115: "Concurrency follows the routing steps and case steps that call it"
     # checkov:skip=CKV_AWS_173: "No environment variables"
     Properties:
@@ -369,17 +447,32 @@ Resources:
         ApplyOn: PublishedVersions
       TracingConfig:
         Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
+      # The document values a routing table reads reach this function, so with
+      # DeployInVPC on it runs in the VPC, as the pattern stack's functions do.
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref DmnEngineFunctionLogGroup
 
-  # A new version, with a new SnapStart snapshot, whenever the jar or the tracing
-  # setting changes: the description carries both, so changing either replaces the
-  # version (a version keeps the tracing mode it was published with).
+  # A new version, with a new SnapStart snapshot, whenever the jar, the tracing
+  # setting, the architecture or the VPC changes: the description carries them, so
+  # changing one replaces the version (a version keeps the configuration it was
+  # published with).
+  # The VPC is named by its id and security group; a change of subnets alone keeps
+  # the published version's subnets until the next replacement, because the subnet
+  # list is too long to carry within the description's 256 characters.
   DmnEngineFunctionVersion:
     Type: AWS::Lambda::Version
     Properties:
       FunctionName: !Ref DmnEngineFunction
-      Description: !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}"
+      Description: !If
+        - DeployInVPC
+        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}, vpc ${VpcId} ${LambdaSecurityGroupId}"
+        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}"
 
   DmnEngineFunctionAlias:
     Type: AWS::Lambda::Alias

@@ -8,7 +8,11 @@ A thin handler over ``idp_common.review_queues.routing_step.decide``. It answers
 or ``rerun`` (a routing rule runs the document again from a step under another
 profile), which the state machine's ``CheckRoutingDecision`` reads.
 
-Event: ``{execution_arn, document, execution_input}``.
+Event: ``{execution_arn, document, execution_input, retry_count,
+transient_retry_limit}``. The last two are the state's ``$$.State.RetryCount`` and
+the ``MaxAttempts`` of its ``TransientError`` retrier: while the first is below the
+second, a routing table whose engine could not answer for a moment raises
+``TransientError`` for the state to retry (``engine_retries_left``).
 Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``, and for
 ``rerun`` also ``rerun: {start_at, profile, run_kind, token, record}``, which the
 state machine puts in the execution output for the workflow tracker
@@ -22,9 +26,13 @@ sends one for each table it runs among a point's Lambda hooks, with
 ``table_id`` and ``hook_results`` (what the hooks before the table returned),
 and the state after the section map sends one for the ``post_extraction``
 tables, with the run's ``$.HookResults``. It answers
-``{decision, reason, rule_id, table_id, stage}``: ``continue``, or ``rerun`` with
-``rerun`` and ``document`` as above. A table that cannot be evaluated raises,
-which stops the document.
+``{decision, reason, rule_id, table_id, stage, tables, document}``: ``continue``,
+or ``rerun`` with ``rerun`` as above. ``document`` carries this call's usage
+(``Routing``) in both, and the run goes on, or ends, with it. ``tables`` lists each table
+evaluated with its own decision, reason and rule, which is how the
+``post_extraction`` answer names every table rather than the last. A table that
+cannot be evaluated raises, which stops the document, after putting the reason on
+the document's tracking row as a processing issue (``record_table_failure``).
 """
 
 import json
@@ -37,7 +45,13 @@ from idp_common.config import get_config
 from idp_common.docs_service import create_document_service
 from idp_common.models import Document
 from idp_common.review_queues.hook_results import HookResults
-from idp_common.review_queues.routing_step import RERUN, decide, decide_at_hook
+from idp_common.review_queues.routing_step import (
+    RERUN,
+    RoutingTableError,
+    decide,
+    decide_at_hook,
+    record_table_failure,
+)
 from idp_common.review_queues.store import create_review_store
 from idp_common.run_plan.routing_rerun import (
     OUTPUT_KEY,
@@ -67,6 +81,26 @@ def processing_mode(execution_input):
     # `use_bda` first: the field CheckProcessingMode reads in this release.
     flag = wrapper.get("use_bda", wrapper.get("use_aws_blueprints"))
     return "bda" if flag is True else "pipeline"
+
+
+def engine_retries_left(event):
+    """Whether the state retries a ``TransientError`` this attempt raises.
+
+    ``retry_count`` is ``$$.State.RetryCount``, the retries the state has made in
+    all, and ``transient_retry_limit`` the ``MaxAttempts`` of the retrier listing
+    ``TransientError``. A retry for another cause counts too, so this can say no a
+    little early, never late. Either missing (a direct invoke, a run that started
+    before the state passed them) says no, and the step falls back as it did.
+    """
+    count = event.get("retry_count")
+    limit = event.get("transient_retry_limit")
+    return (
+        isinstance(count, int)
+        and isinstance(limit, int)
+        and not isinstance(count, bool)
+        and not isinstance(limit, bool)
+        and count < limit
+    )
 
 
 def _rerun_check(document):
@@ -135,6 +169,7 @@ def _handle(event, context):
         document_service=documents,
         output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
         rerun_check=_rerun_check(document),
+        retry_engine_errors=engine_retries_left(event),
     )
 
     try:
@@ -187,37 +222,53 @@ def _handle_at_hook(event, context):
     execution_input = event.get("execution_input") or {}
     execution_arn = event.get("execution_arn", "")
     documents = create_document_service()
-    decision = decide_at_hook(
-        document,
-        config,
-        stage=event["hook_stage"],
-        table_id=event.get("table_id"),
-        mode=processing_mode(execution_input),
-        execution_arn=execution_arn,
-        run_plan=execution_input.get("runPlan"),
-        hook_results=HookResults.from_event(event.get("hook_results")),
-        store=_REVIEW_STORE,
-        document_service=documents,
-        output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
-        rerun_check=_rerun_check(document),
-    )
+    try:
+        decision = decide_at_hook(
+            document,
+            config,
+            stage=event["hook_stage"],
+            table_id=event.get("table_id"),
+            mode=processing_mode(execution_input),
+            execution_arn=execution_arn,
+            run_plan=execution_input.get("runPlan"),
+            hook_results=HookResults.from_event(event.get("hook_results")),
+            store=_REVIEW_STORE,
+            document_service=documents,
+            output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
+            rerun_check=_rerun_check(document),
+        )
+    except RoutingTableError as error:
+        # The document stops: its row says why, and not only the execution.
+        record_table_failure(
+            documents,
+            document.input_key,
+            error,
+            stage=event["hook_stage"],
+            table_id=event.get("table_id"),
+        )
+        raise
+    # This call's usage goes on the document whatever the decision, as at the
+    # Review Routing step: the run goes on with the document returned here
+    # (the dispatcher threads it, and so does the state after the section map),
+    # or ends with it.
+    try:
+        document.metering = utils.merge_metering_data(
+            document.metering,
+            utils.calculate_lambda_metering(METERING_CONTEXT, context, start_time),
+        )
+    except Exception as e:
+        logger.warning(f"Failed to add Lambda metering for routing: {str(e)}")
     response = {
         "decision": decision.decision,
         "reason": decision.reason,
         "rule_id": decision.rule_id,
         "table_id": decision.table_id,
         "stage": decision.stage,
+        "tables": [entry.model_dump() for entry in decision.tables],
     }
     if decision.decision == RERUN:
         # The run ends here: the document goes to the workflow tracker with this
         # step's usage, as it does from the Review Routing step.
-        try:
-            document.metering = utils.merge_metering_data(
-                document.metering,
-                utils.calculate_lambda_metering(METERING_CONTEXT, context, start_time),
-            )
-        except Exception as e:
-            logger.warning(f"Failed to add Lambda metering for routing: {str(e)}")
         request = request_for(
             decision.start_at, decision.profile, execution_arn, decision.overrides
         )
@@ -230,8 +281,8 @@ def _handle_at_hook(event, context):
             else {},
         )
         response[OUTPUT_KEY] = request.model_dump(mode="json")
-        response["document"] = document.serialize_document(
-            working_bucket, "routing", logger
-        )
+    response["document"] = document.serialize_document(
+        working_bucket, "routing", logger
+    )
     logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
     return response
