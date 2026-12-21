@@ -764,10 +764,12 @@ def test_two_specs_with_the_same_inputs_record_their_cache_entry_at_once(
     ]
     both_written = threading.Barrier(2, timeout=30)
     real_replace = os.replace
+    entry_renames = []
 
     def replace(src, dst, *args, **kwargs):
         target = Path(dst)
         if target.parent.name == "images" and target.parent.parent.name == "cache":
+            entry_renames.append(target.name)
             both_written.wait()
         return real_replace(src, dst, *args, **kwargs)
 
@@ -784,3 +786,6 @@ def test_two_specs_with_the_same_inputs_record_their_cache_entry_at_once(
         p.name for p in (tmp_path / "race" / "work" / "cache" / "images").iterdir()
     )
     assert len(entries) == 1 and not entries[0].startswith("."), entries
+    # Both writers went through the atomic rename; a direct write of the entry
+    # would skip the barrier and pass the checks above while reopening a torn read.
+    assert entry_renames == [entries[0], entries[0]], entry_renames
