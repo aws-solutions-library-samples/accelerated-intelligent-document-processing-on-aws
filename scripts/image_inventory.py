@@ -68,6 +68,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROOT_TEMPLATE = "template.yaml"
 FEATURE_TEMPLATE_GLOB = "feature-platform/*/template.yaml"
+#: How an extension project outside the checkout names a source in the checkout.
+PLATFORM_CHECKOUT_PREFIX = "${IDP_PLATFORM_CHECKOUT}/"
 
 FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
 STACK_TYPE = "AWS::CloudFormation::Stack"
@@ -638,9 +640,39 @@ def group_images(
     return images
 
 
+def source_directory(
+    source: str, root: Path, platform_root: Path | None = None
+) -> tuple[Path, Path]:
+    """``(directory, the root it must stay inside)`` for one ``Metadata.IdpImage.source``.
+
+    A source is relative to ``root``. For an extension project outside the checkout
+    (``platform_root`` given) a source spelled ``${IDP_PLATFORM_CHECKOUT}/<path>``
+    (:data:`PLATFORM_CHECKOUT_PREFIX`) is relative to the checkout instead, which is
+    how such a project names a function whose code is the checkout's (the upgrade
+    neutraliser's ``src/lambda/upgrade_neutraliser``).
+    """
+    if platform_root is not None and source.startswith(PLATFORM_CHECKOUT_PREFIX):
+        base = Path(platform_root)
+        return base / source[len(PLATFORM_CHECKOUT_PREFIX) :], base
+    return Path(root) / source, Path(root)
+
+
 def build_inventory(
-    root: Path = REPO_ROOT, templates: Iterable[str] | None = None
+    root: Path = REPO_ROOT,
+    templates: Iterable[str] | None = None,
+    root_templates: Iterable[str] | None = None,
+    platform_root: Path | None = None,
 ) -> Inventory:
+    """The inventory of ``templates`` (every template by default) under ``root``.
+
+    ``root_templates`` is the root stack's closure, whose digest images share the
+    root repository. By default it is read from ``root``'s ``template.yaml`` when
+    there is one. An extension project published from outside a checkout passes
+    ``()``: its own ``template.yaml`` sits at the root it is read from, and is an
+    extension stack, not the main stack. It also passes ``platform_root``, the
+    checkout, against which a ``${IDP_PLATFORM_CHECKOUT}/`` source resolves
+    (:func:`source_directory`).
+    """
     chosen = list(templates) if templates is not None else inventory_templates(root)
     functions: list[FunctionRecord] = []
     containers: list[FunctionRecord] = []
@@ -650,23 +682,28 @@ def build_inventory(
         functions.extend(functions_in(template, document))
         containers.extend(containers_in(template, document))
         repositories[template] = repositories_in(document)
+
+    def outside(source: str) -> bool:
+        directory, base = source_directory(source, root, platform_root)
+        return not directory.is_dir() or not directory.resolve().is_relative_to(
+            base.resolve()
+        )
+
     missing = sorted(
         f"{f.member} -> {f.source}"
         for f in [*functions, *containers]
-        if f.image_form == "digest"
-        and f.source
-        and (
-            not (root / f.source).is_dir()
-            or not (root / f.source).resolve().is_relative_to(root.resolve())
-        )
+        if f.image_form == "digest" and f.source and outside(f.source)
     )
     if missing:
         raise InventoryError(
             f"Metadata.IdpImage.source names a directory that does not exist inside the checkout: {missing}"
         )
-    root_closure = (
-        root_stack_templates(root) if (root / ROOT_TEMPLATE).is_file() else []
-    )
+    if root_templates is not None:
+        root_closure = list(root_templates)
+    else:
+        root_closure = (
+            root_stack_templates(root) if (root / ROOT_TEMPLATE).is_file() else []
+        )
     return Inventory(
         templates=tuple(chosen),
         functions=tuple(functions),

@@ -76,19 +76,44 @@ def _templates(module: ModuleType, root: Path) -> list[str]:
 
 
 def specs_from_inventory(
-    source_dir: Path, templates: list[str] | None = None
+    source_dir: Path,
+    templates: list[str] | None = None,
+    *,
+    inventory_dir: Path | None = None,
+    key_scope: str | None = None,
 ) -> list[ImageSpec]:
     """One :class:`ImageSpec` per digest-form image in the checkout's templates.
 
     ``templates`` (repository-relative paths) limits the read to those templates;
     ``idp-feature-cli publish`` passes the one extension template it publishes. By
     default every template of the inventory's universe is read.
+
+    ``inventory_dir`` is the checkout whose ``scripts/image_inventory.py`` reads the
+    templates, when that is not ``source_dir``. ``idp-feature-cli publish`` passes it
+    for an extension project outside the checkout, together with ``key_scope``: the
+    templates and image sources are then named relative to the project
+    (``source_dir``), no template is the main stack's, and every image is keyed
+    ``<key_scope>/<key>`` rather than by its template's directory, which a template
+    at the root of the project does not have. A source spelled
+    ``${IDP_PLATFORM_CHECKOUT}/<path>`` is then the checkout's ``<path>``, and stays
+    spelled that way in the spec, so that what ``images.json`` records names no
+    machine's checkout; the engine resolves it (``BuildOptions.platform_dir``).
     """
-    module = load_inventory_module(source_dir)
+    module = load_inventory_module(
+        source_dir if inventory_dir is None else inventory_dir
+    )
     root = Path(source_dir).resolve()
     chosen = list(templates) if templates is not None else _templates(module, root)
     try:
-        inventory = module.build_inventory(root, chosen)
+        if inventory_dir is None:
+            inventory = module.build_inventory(root, chosen)
+        else:
+            inventory = module.build_inventory(
+                root,
+                chosen,
+                root_templates=(),
+                platform_root=Path(inventory_dir).resolve(),
+            )
     except module.InventoryError as error:
         raise BuildError(f"image inventory: {error}") from None
     commands: dict[tuple[str, str], set] = {}
@@ -110,7 +135,11 @@ def specs_from_inventory(
         command = next(iter(found)) if len(found) == 1 else None
         specs.append(
             ImageSpec(
-                key=image_key(image.scope, image.key),
+                key=(
+                    f"{key_scope}/{image.key}"
+                    if key_scope is not None and image.scope != "root"
+                    else image_key(image.scope, image.key)
+                ),
                 recipe=image.recipe,
                 source=image.source,
                 command=tuple(command) if command else None,

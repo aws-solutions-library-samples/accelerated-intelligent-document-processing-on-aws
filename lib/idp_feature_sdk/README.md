@@ -41,8 +41,12 @@ the end-to-end authoring walkthrough see the
   `idp-cli publish`. The other commands do not need it. It is not a declared
   dependency, because it must come from the checkout, never by name from a
   package index.
-- **Docker with buildx**, and the extension project inside the checkout, when the
-  template's functions are container images.
+- **Docker with buildx**, and a checkout of the accelerator, when the template's
+  functions are container images: the checkout the project is inside, or, for a
+  project kept in a repository of its own, the one `--platform-checkout` (or
+  `IDP_PLATFORM_CHECKOUT`) names. See [Out-of-tree
+  extensions](../../docs/feature-platform-developer-guide.md#out-of-tree-extensions-a-repository-of-their-own)
+  for how such a project names its paths.
 
 ## Install (editable)
 

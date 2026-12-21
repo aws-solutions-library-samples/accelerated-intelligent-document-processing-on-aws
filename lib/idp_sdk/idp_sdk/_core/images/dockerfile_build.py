@@ -118,6 +118,8 @@ BINFMT_AARCH64 = Path("/proc/sys/fs/binfmt_misc/qemu-aarch64")
 HUB_ENDPOINT_VARIABLE = "HF_ENDPOINT"
 DEFAULT_HUB_ENDPOINT = "https://huggingface.co"
 DEFAULT_TIMEOUT_MINUTES = 120
+#: How an out-of-tree extension's descriptor names a path in the platform checkout.
+PLATFORM_CHECKOUT_PREFIX = "${IDP_PLATFORM_CHECKOUT}/"
 #: The named build context ``addFiles`` reaches the Dockerfile through.
 ADDED_FILES_CONTEXT = "idp-added-files"
 #: Directory names left out of a path context, as they are out of a code layer.
@@ -148,7 +150,9 @@ class Descriptor:
     hub_models: tuple[tuple[str, str], ...] = field(default=())
     timeout_minutes: int = DEFAULT_TIMEOUT_MINUTES
     qemu_safe: bool = False
-    #: ``(to, kind, value, sha256)``: kind is ``context`` or ``url``.
+    #: ``(to, kind, value, extra)``: kind is ``context`` (a file of the build
+    #: context), ``url`` (``extra`` is its pinned SHA-256) or ``checkout`` (an
+    #: absolute file of the platform checkout, ``extra``).
     add_files: tuple[tuple[str, str, str, str | None], ...] = field(default=())
     required_files: tuple[str, ...] = field(default=())
 
@@ -171,8 +175,84 @@ def _relative(where: str, value: object, what: str) -> str:
     return path.as_posix()
 
 
-def read_descriptor(source_dir: Path, source: str) -> Descriptor:
-    """Parse and validate ``<source>/image.json``; every problem names the file."""
+def _checkout_path(
+    where: str, value: str, what: str, platform_dir: Path | None, kind: str
+) -> str:
+    """The absolute path a ``${IDP_PLATFORM_CHECKOUT}/<path>`` value names.
+
+    Only an extension project outside the checkout names one (``platform_dir``
+    given). The path must stay inside the checkout, after links are followed, be a
+    ``kind`` (``directory`` or ``file``) there, and, for a file, not be one git
+    ignores (a directory's ignored files are left out when it is staged).
+    """
+    _require(
+        platform_dir is not None,
+        where,
+        f"{what} {value!r} names the platform checkout, which only an extension "
+        "project outside the checkout may do; inside it, name the path relative to "
+        "the checkout's root",
+    )
+    relative = _relative(where, value[len(PLATFORM_CHECKOUT_PREFIX) :], what)
+    root = Path(platform_dir).resolve()  # type: ignore[arg-type]
+    target = root / relative
+    _require(
+        target.resolve().is_relative_to(root),
+        where,
+        f"{what} {value!r} leads outside the platform checkout",
+    )
+    present = target.is_dir() if kind == "directory" else target.is_file()
+    _require(
+        present and not (kind == "file" and target.is_symlink()),
+        where,
+        f"{what} {value!r} is not a {kind} of the platform checkout ({root})",
+    )
+    if kind == "file":
+        _require(
+            not _ignored_by_git(root, relative),
+            where,
+            f"{what} {value!r} is a file git ignores in the platform checkout, and "
+            "an ignored file is never put in an image",
+        )
+    return str(target)
+
+
+def _ignored_by_git(root: Path, relative: str) -> bool:
+    """Whether git ignores ``relative`` in ``root``; a tree with no git ignores nothing."""
+    import subprocess  # noqa: PLC0415
+
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", "--", relative],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def read_descriptor(
+    source_dir: Path, source: str, platform_dir: Path | None = None
+) -> Descriptor:
+    """Parse and validate ``<source>/image.json``; every problem names the file.
+
+    ``source`` is relative to ``source_dir`` (or absolute). Where each path
+    resolves, which for an extension project outside the checkout
+    (``platform_dir`` given) decides which repository a path is read from:
+
+    * ``context.path`` is relative to the descriptor's own directory, and stays in
+      it, in whichever tree the descriptor is;
+    * a named context is relative to ``source_dir`` (the checkout's root, or an
+      out-of-tree project's directory), or, spelled
+      ``${IDP_PLATFORM_CHECKOUT}/<path>``, relative to the platform checkout;
+    * an ``addFiles`` ``context`` is a file of the build context, or, spelled
+      ``${IDP_PLATFORM_CHECKOUT}/<path>``, one file of the platform checkout, so
+      that a single file (its root ``template.yaml``) can be added without making
+      the checkout a context.
+
+    Every path must stay inside its root and exist when the descriptor is read.
+    """
     path = Path(source_dir) / source / DESCRIPTOR
     where = f"{source}/{DESCRIPTOR}"
     try:
@@ -239,6 +319,12 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
             "commit SHA, so the build cannot follow a moving branch",
         )
     elif "path" in context:
+        _require(
+            not str(context["path"]).startswith("${"),
+            where,
+            "context.path is the descriptor's directory or one inside it; name a "
+            "tree of the platform checkout as a named context instead",
+        )
         relative = _relative(where, context["path"], "context.path")
         context_path = (PurePosixPath(source) / relative).as_posix()
         _require(
@@ -263,11 +349,28 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
             where,
             f"context name {ADDED_FILES_CONTEXT} is the build's own",
         )
+        if isinstance(value, str) and value.startswith(PLATFORM_CHECKOUT_PREFIX):
+            contexts.append(
+                (
+                    str(name),
+                    _checkout_path(
+                        where, value, f"contexts.{name}", platform_dir, "directory"
+                    ),
+                )
+            )
+            continue
+        _require(
+            not (isinstance(value, str) and value.startswith("${")),
+            where,
+            f"contexts.{name} {value!r}: the one variable a path may start with is "
+            f"{PLATFORM_CHECKOUT_PREFIX}",
+        )
         rel = _relative(where, value, f"contexts.{name}")
         _require(
             (Path(source_dir) / rel).is_dir(),
             where,
-            f"contexts.{name} {rel!r} is not a directory of the checkout",
+            f"contexts.{name} {rel!r} is not a directory of the "
+            + ("checkout" if platform_dir is None else "extension project"),
         )
         contexts.append((str(name), rel))
 
@@ -349,7 +452,7 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
     )
     qemu_safe = document.get("qemuSafe", False)
     _require(isinstance(qemu_safe, bool), where, "qemuSafe must be true or false")
-    add_files = _read_add_files(where, document.get("addFiles") or [])
+    add_files = _read_add_files(where, document.get("addFiles") or [], platform_dir)
     required = document.get("requiredFiles") or []
     _require(
         isinstance(required, list)
@@ -432,7 +535,7 @@ def missing_required_files(descriptor: Descriptor, layers: list[Path]) -> list[s
 
 
 def _read_add_files(
-    where: str, entries: object
+    where: str, entries: object, platform_dir: Path | None = None
 ) -> tuple[tuple[str, str, str, str | None], ...]:
     _require(isinstance(entries, list), where, "addFiles is not a list")
     found: list[tuple[str, str, str, str | None]] = []
@@ -450,7 +553,14 @@ def _read_add_files(
         )
         _require(to not in seen, where, f"addFiles names {to} twice")
         seen.add(str(to))
-        if set(entry) == {"to", "context"}:
+        if set(entry) == {"to", "context"} and str(entry["context"]).startswith(
+            PLATFORM_CHECKOUT_PREFIX
+        ):
+            target = _checkout_path(
+                where, str(entry["context"]), "addFiles context", platform_dir, "file"
+            )
+            found.append((str(to), "checkout", target, str(platform_dir)))
+        elif set(entry) == {"to", "context"}:
             rel = _relative(where, entry["context"], "addFiles context")
             found.append((str(to), "context", rel, None))
         elif set(entry) == {"to", "url", "sha256"}:
@@ -490,7 +600,21 @@ def stage_added_files(
     fetch = fetch or fetch_bytes
     blobs: list[tuple[str, bytes]] = []
     for to, kind, value, digest in descriptor.add_files:
-        if kind == "context":
+        if kind == "checkout":
+            # One file of the platform checkout, checked again as it is read.
+            path, root = Path(value), Path(str(digest)).resolve()
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise BuildError(
+                    f"{descriptor.source}/{DESCRIPTOR}: addFiles names {value}, "
+                    "which is a link or leads outside the platform checkout"
+                )
+            if not path.is_file():
+                raise BuildError(
+                    f"{descriptor.source}/{DESCRIPTOR}: addFiles names {value}, "
+                    "which is not a file of the platform checkout"
+                )
+            data = path.read_bytes()
+        elif kind == "context":
             path = Path(build_context) / value
             root = Path(build_context).resolve()
             if path.is_symlink() or root not in path.resolve().parents:
