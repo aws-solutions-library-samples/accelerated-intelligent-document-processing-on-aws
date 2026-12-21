@@ -271,20 +271,22 @@ describe('the hook list and the Routing Rules tab', () => {
     act(() => runsAfter.selectOptionByValue('post_ocr', { expandToViewport: true }));
     act(() => escalate.findHeader()!.findInput()!.setInputValue('30'));
     expect(tableIn(last(onRoutingChange), 'escalate')).toMatchObject({ stage: 'post_ocr', order: 30 });
+    const titles = (): (string | null)[] =>
+      screen
+        .getAllByTestId('routing-table')
+        .map((element) => createWrapper(element).findContainer()!.findHeader()!.findHeader()!.findHeadingText().getElement().textContent);
+    const onTheTab = titles();
 
     // In Processing Settings, the OCR hook list shows it at that place.
     act(() => wrapper().findTabs()!.findTabLinkById('configuration')!.click());
     expandList();
     expect(listed()).toEqual(['lambda:scorer', 'table:escalate', 'table:OCR quality', 'lambda:audit']);
 
-    // Removed there, it shows as off on the tab, still after OCR.
+    // Removed there, it shows as off on the tab, still after OCR and in the same place.
     fireEvent.click(screen.getByRole('button', { name: 'Remove escalate from this step' }));
     act(() => wrapper().findTabs()!.findTabLinkById('routing')!.click());
     await act(async () => {});
-    const titles = screen
-      .getAllByTestId('routing-table')
-      .map((element) => createWrapper(element).findContainer()!.findHeader()!.findHeader()!.findHeadingText().getElement().textContent);
-    expect(titles.at(-1)).toBe('escalate');
+    expect(titles()).toEqual(onTheTab);
     expect(tableIn(last(onRoutingChange), 'escalate')).toMatchObject({ stage: 'post_ocr', order: 30, enabled: false });
   });
 });

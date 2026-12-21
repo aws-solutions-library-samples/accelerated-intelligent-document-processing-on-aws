@@ -360,35 +360,51 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
   );
 };
 
+/** What `useHeldOrder` returns: the keys to show, and the focus handlers for the element that holds them. */
+export interface HeldOrder {
+  shown: string[];
+  handlers: Pick<React.DOMAttributes<HTMLElement>, 'onFocus' | 'onBlur'>;
+}
+
+/**
+ * Keys of a list kept in run order, which an order typed in the list changes. While a
+ * field inside the element given `handlers` has the focus, the keys keep the places they
+ * had, so an entry whose order is being typed does not move under the cursor; a key
+ * that appears meanwhile goes last. The run order is shown again once the field loses
+ * the focus.
+ */
+export const useHeldOrder = (keys: readonly string[]): HeldOrder => {
+  const [held, setHeld] = useState<readonly string[] | null>(null);
+  const shown = held ? [...held.filter((key) => keys.includes(key)), ...keys.filter((key) => !held.includes(key))] : [...keys];
+  const isField = (target: EventTarget): boolean => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return {
+    shown,
+    handlers: {
+      onFocus: (event) => {
+        if (isField(event.target)) setHeld((current) => current ?? keys);
+      },
+      onBlur: (event) => {
+        if (isField(event.target)) setHeld(null);
+      },
+    },
+  };
+};
+
 interface HookRunOrderProps {
   /** The entries in run order, each with a key that follows it. */
   entries: readonly { key: string; content: React.ReactNode }[];
 }
 
-/**
- * A step's hook list in run order. While a field in the list has the focus, the entries
- * keep the places they had, so an entry whose order is being typed does not move under
- * the cursor; the list is put in run order again once the field loses the focus.
- */
+/** A step's hook list in run order, held in place while an order is typed (`useHeldOrder`). */
 export const HookRunOrder = ({ entries }: HookRunOrderProps): React.JSX.Element => {
-  const [held, setHeld] = useState<string[] | null>(null);
-  const keys = entries.map((entry) => entry.key);
-  const shown = held
-    ? [...held.flatMap((key) => entries.filter((entry) => entry.key === key)), ...entries.filter((entry) => !held.includes(entry.key))]
-    : entries;
-  const isField = (target: EventTarget): boolean => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  const { shown, handlers } = useHeldOrder(entries.map((entry) => entry.key));
   return (
-    <div
-      onFocus={(event) => {
-        if (isField(event.target)) setHeld((current) => current ?? keys);
-      }}
-      onBlur={(event) => {
-        if (isField(event.target)) setHeld(null);
-      }}
-    >
-      {shown.map((entry) => (
-        <React.Fragment key={entry.key}>{entry.content}</React.Fragment>
-      ))}
+    <div {...handlers}>
+      {shown
+        .flatMap((key) => entries.filter((entry) => entry.key === key))
+        .map((entry) => (
+          <React.Fragment key={entry.key}>{entry.content}</React.Fragment>
+        ))}
     </div>
   );
 };

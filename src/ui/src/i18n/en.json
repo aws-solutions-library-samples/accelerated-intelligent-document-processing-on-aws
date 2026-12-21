@@ -15064,7 +15064,7 @@
     "description": "Why the Add routing table button is disabled. {max} is the largest number of routing tables."
   },
   "routing.layout.tablesDescription": {
-    "defaultMessage": "Tables are listed in the order they run. Set when a table runs here, or in a step's hook list in Processing Settings.",
+    "defaultMessage": "Tables are listed in the order they run. A table that is off keeps its place. Set when a table runs here, or in a step's hook list in Processing Settings.",
     "description": "Text under the heading of the Routing Rules tab."
   },
   "routing.layout.tablesHeader": {

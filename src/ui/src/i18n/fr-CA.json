@@ -15064,8 +15064,8 @@
     "sourceHash": "2e1aa526e4c5ba3c"
   },
   "routing.layout.tablesDescription": {
-    "message": "Les tables sont présentées dans l’ordre où elles s’exécutent. Définissez le moment où une table s’exécute ici, ou dans la liste des points d’ancrage d’une étape, dans les paramètres de traitement.",
-    "sourceHash": "70e1035d9e510e0f"
+    "message": "Les tables sont présentées dans l’ordre où elles s’exécutent. Une table désactivée garde sa place. Définissez le moment où une table s’exécute ici, ou dans la liste des points d’ancrage d’une étape, dans les paramètres de traitement.",
+    "sourceHash": "d49ea7b1b8d48088"
   },
   "routing.layout.tablesHeader": {
     "message": "Tables d’acheminement",

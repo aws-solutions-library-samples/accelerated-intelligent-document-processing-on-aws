@@ -96,10 +96,10 @@ beforeEach(() => {
 });
 
 describe('the routing tables', () => {
-  it('are listed in the order they run: by stage, then order, with off tables last', async () => {
+  it('are listed in the order they run: by stage, then order, with an off table where it would run', async () => {
     await renderTab();
 
-    expect(titles()).toEqual(['OCR quality', 'escalate', 'review-routing', 'statement-checks']);
+    expect(titles()).toEqual(['OCR quality', 'statement-checks', 'escalate', 'review-routing']);
   });
 
   it('each say when they run, and a hook-point table its order', async () => {
@@ -173,6 +173,51 @@ describe('a section as the configuration API returns it', () => {
   });
 });
 
+describe('typing the order of a table', () => {
+  // The tab is controlled: the configuration page stores each change and passes it back.
+  const Controlled = ({ initial }: { initial: RoutingConfig }): React.JSX.Element => {
+    const [routing, setRouting] = React.useState<RoutingConfig>(initial);
+    return (
+      <IntlProvider locale="en">
+        <RoutingLayout
+          routing={routing}
+          onChange={setRouting}
+          readOnly={false}
+          reviewRoutingEnabled
+          policyRuleValidationEnabled
+          onOpenProcessingSettings={vi.fn()}
+          profileName="claims"
+        />
+      </IntlProvider>
+    );
+  };
+  const TWO_AFTER_OCR: RoutingConfig = {
+    ...SECTION,
+    tables: [
+      table('review-routing', 'after_policy_rule_validation'),
+      table('first', 'post_ocr', { order: 20 }),
+      table('second', 'post_ocr', { order: 30 }),
+    ],
+  };
+
+  it('keeps the tables where they are while the field has the focus, and runs them by the new order after', async () => {
+    render(<Controlled initial={TWO_AFTER_OCR} />);
+    await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
+    const field = widget('first').findHeader()!.findInput()!;
+    const native = field.findNativeInput().getElement();
+
+    act(() => native.focus());
+    act(() => field.setInputValue('4'));
+    act(() => field.setInputValue('40'));
+    expect(titles()).toEqual(['first', 'second', 'review-routing']);
+    expect(document.activeElement).toBe(native);
+
+    act(() => native.blur());
+    expect(titles()).toEqual(['second', 'first', 'review-routing']);
+    expect(widget('first').findHeader()!.findInput()!.getInputValue()).toBe('40');
+  });
+});
+
 describe('a table after extraction', () => {
   const AFTER_SECTIONS: RoutingConfig = {
     ...SECTION,
@@ -182,7 +227,7 @@ describe('a table after extraction', () => {
   it('runs between Classification and Policy rule validation, says so, and has no order', async () => {
     await renderTab({ routing: AFTER_SECTIONS });
 
-    expect(titles()).toEqual(['OCR quality', 'sections', 'escalate', 'review-routing', 'statement-checks']);
+    expect(titles()).toEqual(['OCR quality', 'statement-checks', 'sections', 'escalate', 'review-routing']);
     const header = widget('sections').findHeader()!;
     expect(header.findSelect()!.findTrigger().getElement().textContent).toBe('Extraction (after all sections)');
     expect(header.findInput()).toBeNull();

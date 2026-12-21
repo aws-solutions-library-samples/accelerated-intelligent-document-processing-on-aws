@@ -75,8 +75,15 @@ describe('reading a section with several tables', () => {
 });
 
 describe('the order tables run in', () => {
-  it('is by stage, then by order at a hook point, with off tables last', () => {
-    expect(ids(tablesInRunOrder(SECTION))).toEqual(['ocr-quality', 'ocr-late', 'escalate', 'review-routing', 'statement-checks']);
+  it('is by stage, then by order at a hook point, with an off table where it would run', () => {
+    expect(ids(tablesInRunOrder(SECTION))).toEqual(['ocr-quality', 'ocr-late', 'statement-checks', 'escalate', 'review-routing']);
+  });
+
+  it('does not move a table that is turned off or on', () => {
+    const before = ids(tablesInRunOrder(SECTION));
+
+    expect(ids(tablesInRunOrder(setTableEnabled(SECTION, 4, false)))).toEqual(before);
+    expect(ids(tablesInRunOrder(setTableEnabled(SECTION, 2, true)))).toEqual(before);
   });
 
   it('puts the tables after extraction between Classification and Policy rule validation, ignoring their order', () => {

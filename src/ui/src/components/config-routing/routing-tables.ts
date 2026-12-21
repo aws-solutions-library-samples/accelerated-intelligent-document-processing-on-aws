@@ -39,17 +39,13 @@ const compareAtPoint = (a: PlacedTable, b: PlacedTable): number =>
 
 /**
  * The tables in the order they run: by stage, then by order among a hook point's
- * tables. Off tables come last, in the same order.
+ * tables. An off table is listed where it would run, so turning a table off or on does
+ * not move it.
  */
 export const tablesInRunOrder = (routing: RoutingConfig): PlacedTable[] =>
   routing.tables
     .map((table, index) => ({ index, table }))
-    .sort(
-      (a, b) =>
-        Number(!tableEnabled(a.table)) - Number(!tableEnabled(b.table)) ||
-        stageRank(a.table.stage) - stageRank(b.table.stage) ||
-        compareAtPoint(a, b),
-    );
+    .sort((a, b) => stageRank(a.table.stage) - stageRank(b.table.stage) || compareAtPoint(a, b));
 
 /** The enabled tables that run at a stage, in the order they run. */
 export const tablesAtStage = (routing: RoutingConfig, stage: string): PlacedTable[] =>

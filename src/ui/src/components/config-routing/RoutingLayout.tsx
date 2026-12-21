@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The Routing Rules tab of a configuration profile: the profile's routing tables, in the
-// order they run (by stage, then by order among a step's hooks; off tables last). Each
+// order they run (by stage, then by order among a step's hooks; an off table where it
+// would run). Each
 // table is edited by RoutingTableEditor. A table at a hook point runs among the step's
 // Lambda hooks; the table at the Review Routing step decides, after policy rule
 // validation, whether a document is reviewed and in which queue.
@@ -22,6 +23,7 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { listReviewQueues } from '../review-queues/reviewer-assignment';
 import type { QueueChoice } from './RoutingOutcomeEditor';
 import RoutingTableEditor from './RoutingTableEditor';
+import { useHeldOrder } from './RoutingTableHooks';
 import { REVIEW_ROUTING_STAGE } from './routing-stages';
 import { MAX_TABLES, addTable, placementProblems, removeTable, tableEnabled, tablesInRunOrder } from './routing-tables';
 import { readRouting, refusedTableId, type RoutingConfig } from './routing-types';
@@ -44,7 +46,8 @@ const messages = defineMessages<{
   },
   tablesDescription: {
     id: 'routing.layout.tablesDescription',
-    defaultMessage: "Tables are listed in the order they run. Set when a table runs here, or in a step's hook list in Processing Settings.",
+    defaultMessage:
+      "Tables are listed in the order they run. A table that is off keeps its place. Set when a table runs here, or in a step's hook list in Processing Settings.",
     description: 'Text under the heading of the Routing Rules tab.',
   },
   addTable: {
@@ -171,6 +174,11 @@ const RoutingLayout = ({
   const atTableLimit = value.tables.length >= MAX_TABLES;
   // Ids are keys when they are usable as keys; a section written by hand can repeat one.
   const idsAreKeys = new Set(value.tables.map((table) => table.id)).size === value.tables.length;
+  const keyOf = (index: number): string => (idsAreKeys ? value.tables[index].id : String(index));
+  // A table's order is stored as it is typed, and the tables stay where they are until
+  // the field loses the focus, so the table being typed in does not move under the cursor.
+  const { shown, handlers } = useHeldOrder(ordered.map(({ index }) => keyOf(index)));
+  const shownTables = shown.flatMap((key) => ordered.filter(({ index }) => keyOf(index) === key));
 
   return (
     <SpaceBetween size="l">
@@ -199,39 +207,43 @@ const RoutingLayout = ({
           {serverError}
         </Alert>
       )}
-      {ordered.map(({ index, table }) => (
-        <div
-          key={idsAreKeys ? table.id : String(index)}
-          ref={(element) => {
-            tableElements.current[table.id] = element;
-          }}
-          tabIndex={-1}
-          data-testid="routing-table"
-        >
-          <RoutingTableEditor
-            routing={value}
-            index={index}
-            onChange={onChange}
-            onDelete={() => onChange(removeTable(value, index))}
-            readOnly={readOnly}
-            reviewRoutingEnabled={reviewRoutingEnabled}
-            defaultQueueOff={defaultQueueOff}
-            policyRuleValidationEnabled={policyRuleValidationEnabled}
-            onOpenProcessingSettings={onOpenProcessingSettings}
-            queues={queues}
-            classes={classes}
-            policyClasses={policyClasses}
-            defaults={defaults}
-            profileName={profileName}
-            profiles={profiles}
-            serverError={index === refusedIndex ? serverError : null}
-            problems={problems[index]}
-            blueprintMode={blueprintMode}
-            showPlacements={index === placementsAt}
-            canDelete={value.tables.length > 1}
-          />
-        </div>
-      ))}
+      <div {...handlers}>
+        <SpaceBetween size="l">
+          {shownTables.map(({ index, table }) => (
+            <div
+              key={keyOf(index)}
+              ref={(element) => {
+                tableElements.current[table.id] = element;
+              }}
+              tabIndex={-1}
+              data-testid="routing-table"
+            >
+              <RoutingTableEditor
+                routing={value}
+                index={index}
+                onChange={onChange}
+                onDelete={() => onChange(removeTable(value, index))}
+                readOnly={readOnly}
+                reviewRoutingEnabled={reviewRoutingEnabled}
+                defaultQueueOff={defaultQueueOff}
+                policyRuleValidationEnabled={policyRuleValidationEnabled}
+                onOpenProcessingSettings={onOpenProcessingSettings}
+                queues={queues}
+                classes={classes}
+                policyClasses={policyClasses}
+                defaults={defaults}
+                profileName={profileName}
+                profiles={profiles}
+                serverError={index === refusedIndex ? serverError : null}
+                problems={problems[index]}
+                blueprintMode={blueprintMode}
+                showPlacements={index === placementsAt}
+                canDelete={value.tables.length > 1}
+              />
+            </div>
+          ))}
+        </SpaceBetween>
+      </div>
     </SpaceBetween>
   );
 };
