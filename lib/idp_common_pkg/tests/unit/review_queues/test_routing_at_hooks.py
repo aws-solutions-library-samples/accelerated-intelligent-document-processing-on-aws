@@ -848,7 +848,7 @@ class TestOnTheKieEngine:
     """A table at a hook point runs in the Review Routing function, so
     ``engine: kie`` evaluates it as it evaluates the Review Routing step's table.
     An engine that could not answer stops the document, counted as at the step,
-    and one that could not be called is tried again."""
+    and one that could not answer for a moment (``retry_later``) is tried again."""
 
     def _engine(self, monkeypatch, answer):
         from idp_common.decision_tables.engine import ENGINES
@@ -918,7 +918,39 @@ class TestOnTheKieEngine:
 
         self._engine(monkeypatch, ConnectionError("engine unreachable"))
 
-        with pytest.raises(TransientError, match="the kie engine could not be called"):
+        with pytest.raises(
+            TransientError, match=r"the kie engine could not answer \(INVOKE_FAILED\)"
+        ) as raised:
+            _at_hook(_config(_quality_table(engine="kie")))
+        assert "at post_ocr" in str(raised.value)
+
+    def test_a_failed_engine_environment_is_tried_again_too(self, monkeypatch):
+        """The engine's own verdict (``retry_later``) decides, as at the Review
+        Routing step: an environment that failed (``Runtime.``) can answer next."""
+        from idp_common.decision_tables.kie import EngineRefusal
+        from idp_common.utils.transient_errors import TransientError
+
+        self._engine(
+            monkeypatch,
+            EngineRefusal("ENGINE_ERROR", f"Runtime exited {SECRET}", retry_later=True),
+        )
+
+        with pytest.raises(
+            TransientError, match=r"the kie engine could not answer \(ENGINE_ERROR\)"
+        ) as raised:
+            _at_hook(_config(_quality_table(engine="kie")))
+        assert SECRET not in str(raised.value)
+        assert raised.value.__cause__ is None
+
+    def test_an_engine_error_of_its_own_stops_the_document(self, monkeypatch):
+        """The engine's own unhandled exception fails the same way on every try."""
+        from idp_common.decision_tables.kie import EngineRefusal
+
+        self._engine(
+            monkeypatch, EngineRefusal("ENGINE_ERROR", "java.lang.NullPointerException")
+        )
+
+        with pytest.raises(RoutingTableError, match="could not answer: ENGINE_ERROR"):
             _at_hook(_config(_quality_table(engine="kie")))
 
 

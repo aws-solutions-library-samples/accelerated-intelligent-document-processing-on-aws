@@ -531,8 +531,10 @@ the tracking row in one targeted write, so the document carries the reason and n
 only the execution; the dispatcher writes one of the same shape for a failure it
 finds itself, such as an engine that stayed unreachable. A table whose engine could not answer (`EngineError`) is logged with
 `cause=engine` and counted in `RoutingEngineErrors`, as at the Review Routing step,
-and one whose engine could not be called (`kie` `INVOKE_FAILED`) raises
-`TransientError` instead, so the dispatcher or the state tries again. A `run_from`
+and one whose engine could not answer for a moment (`EngineError.retry_later`: the
+call failed, or the engine's environment did) raises `TransientError` instead, with
+the message `decide` gives it (`_transient_engine_error`), so the dispatcher or the
+state tries again. A `run_from`
 carries its overrides: `rerun_check` gets them, and the decision and the routed-by
 record keep them, as `decide` does. A check that raises for a transient cause is re-raised as it is, so the
 dispatcher tries again. Hook-stage decisions are logged as `event=routing_decision

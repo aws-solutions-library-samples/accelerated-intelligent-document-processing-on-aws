@@ -1282,9 +1282,11 @@ def _hook_evaluation_failure(
     when the table's engine could not answer (``EngineError``), the engine and the
     reason: such a failure is logged with ``cause=engine`` and counted in
     ``RoutingEngineErrors``, as at the Review Routing step. An engine that could not
-    be called (``kie`` ``INVOKE_FAILED``) raises ``TransientError`` instead, so the
-    dispatcher or the state tries again before the document stops. No message of
-    the error is logged or kept: an engine's can quote a value the table read.
+    answer for a moment (``EngineError.retry_later``: the call failed, or the
+    engine's environment did) raises ``TransientError`` instead, as the Review
+    Routing step does (``_transient_engine_error``), so the dispatcher or the state
+    tries again before the document stops. No message of the error is logged or
+    kept: an engine's can quote a value the table read.
     """
     if isinstance(error, EngineError):
         logger.error(
@@ -1302,13 +1304,8 @@ def _hook_evaluation_failure(
                 {"Name": "Code", "Value": error.code},
             ],
         )
-        if error.code == _ENGINE_INVOKE_FAILED:
-            from idp_common.utils.transient_errors import TransientError
-
-            return TransientError(
-                RuntimeError(f"the {error.engine} engine could not be called"),
-                where=f"routing table '{table.id}' at {stage}",
-            )
+        if _retry_later(error):
+            return _transient_engine_error(table, error, stage=stage)
         return RoutingTableError(
             f"Routing table '{table.id}' at {stage} could not be evaluated (the "
             f"{error.engine} engine could not answer: {error.code})"
@@ -1325,10 +1322,6 @@ def _hook_evaluation_failure(
         f"({type(error).__name__})"
     )
 
-
-#: ``decision_tables.kie.CODE_INVOKE_FAILED`` (not imported: this module does not
-#: load the engine's client code).
-_ENGINE_INVOKE_FAILED = "INVOKE_FAILED"
 
 #: The processing issue a table at a hook point that stopped the document leaves
 #: on its tracking row (``record_table_failure``). The pipeline hooks dispatcher
@@ -1596,8 +1589,11 @@ def _retry_later(error: Exception) -> bool:
     return isinstance(error, EngineError) and error.retry_later
 
 
-def _transient_engine_error(table: RoutingTable, error: EngineError) -> Exception:
-    """What ``decide`` raises for the state to retry an engine that could not answer.
+def _transient_engine_error(
+    table: RoutingTable, error: EngineError, *, stage: Optional[str] = None
+) -> Exception:
+    """What ``decide``, and ``decide_at_hook`` at ``stage``, raise for the state or
+    the dispatcher to retry an engine that could not answer.
 
     Its message names the engine and the code only. Step Functions records the
     message in the execution's history, and the engine's own text can quote a value
@@ -1605,9 +1601,10 @@ def _transient_engine_error(table: RoutingTable, error: EngineError) -> Exceptio
     """
     from idp_common.utils.transient_errors import TransientError
 
+    where = f"routing table '{table.id}'" + (f" at {stage}" if stage else "")
     return TransientError(
         RuntimeError(f"the {error.engine} engine could not answer ({error.code})"),
-        where=f"routing table '{table.id}'",
+        where=where,
     )
 
 
