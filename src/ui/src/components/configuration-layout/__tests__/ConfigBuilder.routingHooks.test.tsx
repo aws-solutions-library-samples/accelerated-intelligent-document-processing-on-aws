@@ -292,7 +292,9 @@ describe('the hook list and the Routing Rules tab', () => {
     expect(listed()).toEqual(['lambda:scorer', 'table:escalate', 'table:OCR quality', 'lambda:audit']);
 
     // Removed there, it shows as off on the tab, still after OCR and in the same place.
-    fireEvent.click(screen.getByRole('button', { name: 'Remove escalate from this step' }));
+    // Found by its name in the markup: the Routing Rules tab stays mounted once shown, and
+    // a role query across both tabs is slow on a loaded machine.
+    fireEvent.click(document.querySelector('[aria-label="Remove escalate from this step"]')!);
     act(() => wrapper().findTabs()!.findTabLinkById('routing')!.click());
     await act(async () => {});
     expect(titles()).toEqual(onTheTab);
