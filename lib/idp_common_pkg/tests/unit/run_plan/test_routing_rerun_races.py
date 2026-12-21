@@ -374,3 +374,12 @@ class TestAFloatOverride:
         assert {k: float(v) for k, v in item["ConfigOverrides"].items()} == (
             self.OVERRIDES
         )
+
+    def test_a_request_without_them_removes_an_earlier_runs_from_the_row(self, rows):
+        """The row write owns ConfigOverrides: a run with none removes them."""
+        rows.update_review_attributes(KEY, {"ConfigOverrides": self.OVERRIDES})
+
+        _send(rows, _Queue(), _History())
+
+        assert "ConfigOverrides" not in _row(rows)
+        assert rows.get_document(KEY, consistent_read=True).config_overrides is None
