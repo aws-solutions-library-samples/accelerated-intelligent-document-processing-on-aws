@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import createWrapper, { type ContainerWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,6 +70,23 @@ const renderTab = async (props: Partial<React.ComponentProps<typeof RoutingLayou
 };
 
 const wrapper = () => createWrapper(document.body);
+// The tab as the page renders it again with the section a change produced.
+const cleanupAndRender = (routing: RoutingConfig): void => {
+  cleanup();
+  render(
+    <IntlProvider locale="en">
+      <RoutingLayout
+        routing={routing}
+        onChange={vi.fn()}
+        readOnly={false}
+        reviewRoutingEnabled
+        policyRuleValidationEnabled
+        onOpenProcessingSettings={vi.fn()}
+        profileName="claims"
+      />
+    </IntlProvider>,
+  );
+};
 // The widget of each table, in the order shown: the containers whose header is a table's.
 const widgets = (): ContainerWrapper[] =>
   wrapper()
@@ -170,6 +187,50 @@ describe('a section as the configuration API returns it', () => {
 
     const sent = JSON.parse((graphql.mock.calls.at(-1)![0] as { variables: { content: string } }).variables.content);
     expect(sent.tables).toEqual([expect.objectContaining({ id: 'poor-scans', order: 20 })]);
+  });
+});
+
+describe('a table moved to another step', () => {
+  const MOVABLE: RoutingConfig = {
+    ...SECTION,
+    tables: [
+      table('review-routing', 'after_policy_rule_validation', {
+        rules: [
+          { ...rule('claims'), conditions: [{ input: 'field_value', path: 'Invoice:Total', aggregate: 'any', test: '> 1000' }] },
+          { ...rule('pages'), conditions: [{ input: 'page_count', path: '', aggregate: 'any', test: '> 5' }], actions: [] },
+        ],
+      }),
+    ],
+  };
+
+  it('says which of its routing rules cannot run there, and why, as soon as it moves', async () => {
+    const onChange = await renderTab({ routing: MOVABLE });
+    expect(screen.queryByText('Routing rules that cannot run at this step')).toBeNull();
+    const select = widget('review-routing').findHeader()!.findSelect()!;
+    act(() => select.openDropdown());
+    act(() => select.selectOptionByValue('post_ocr', { expandToViewport: true }));
+    cleanupAndRender(last(onChange));
+
+    const moved = within(widget('review-routing').getElement());
+    expect(moved.getByText('Routing rules that cannot run at this step')).toBeTruthy();
+    expect(moved.getByText('claims reads Field value, which has no value at this step.')).toBeTruthy();
+    expect(moved.getByText('claims has an outcome that a table at this step cannot take.')).toBeTruthy();
+    expect(moved.queryByText(/^pages /)).toBeNull();
+    const [claims] = widget('review-routing').findContent().findTable()!.findRows();
+    expect(within(claims.getElement()).getByText('No value at this step: Field value')).toBeTruthy();
+    expect(within(claims.getElement()).getByText('Not available at this step')).toBeTruthy();
+  });
+
+  it('leaves the Review Routing step with the built-in routing rules, and the tab says so', async () => {
+    await renderTab({ routing: { ...MOVABLE, tables: [{ ...MOVABLE.tables[0], stage: 'post_ocr' }] } });
+
+    expect(screen.getByText('No table runs at the Review Routing step, so that step uses the built-in routing rules.')).toBeTruthy();
+  });
+
+  it('says nothing of the kind while the table runs at the Review Routing step', async () => {
+    await renderTab({ routing: MOVABLE });
+
+    expect(screen.queryByText(/built-in routing rules\./)).toBeNull();
   });
 });
 

@@ -6,8 +6,9 @@
 // in Processing Settings change the same `stage`, `order` and `enabled` through these
 // functions, so the two always agree. Each returns a new section and leaves the one it
 // was given unchanged.
+import { outcomeOf, outcomeProblems } from './routing-actions';
 import { BLUEPRINT_STAGES, REVIEW_ROUTING_STAGE, STAGES, STAGE_POST_RULE_VALIDATION, usesOrder } from './routing-stages';
-import type { RoutingConfig, RoutingTable } from './routing-types';
+import { inputsForStage, routingInput, type RoutingConfig, type RoutingRule, type RoutingTable } from './routing-types';
 
 /** The most tables a section holds. */
 export const MAX_TABLES = 20;
@@ -177,3 +178,41 @@ export const hookListOrder = (lambdaHooks: readonly Record<string, unknown>[], r
 /** The tables a step's hook list can add: those not already on at its stage. */
 export const tablesToAdd = (routing: RoutingConfig, stage: string): PlacedTable[] =>
   routing.tables.map((table, index) => ({ index, table })).filter(({ table }) => !(table.stage === stage && tableEnabled(table)));
+
+/** A routing rule that a table at a stage could not save: what it reads or does that the stage does not have. */
+export interface RuleStageProblem {
+  /** The position of the rule in the table. */
+  index: number;
+  ruleId: string;
+  /** The inputs its conditions read that have no value at the stage, each once. */
+  inputs: string[];
+  /** True when its outcome is not one a table at the stage can take: a review queue at a hook point, an override at the Review Routing step, a start step the stage cannot run again from, or an override setting of a step that has run. */
+  outcome: boolean;
+}
+
+/**
+ * The routing rules a table could not be saved with at `stage`, by the server's stage
+ * rules: an input that has no value there (`_stage_problem` in routing_validation.py),
+ * and an outcome a table there cannot take. Disabled rules count: the server checks
+ * them too. Other problems of a rule (an empty test, a missing profile) are not
+ * reported here; the rule dialog shows them.
+ */
+export const ruleStageProblems = (rules: readonly RoutingRule[], stage: string, blueprintMode = false): RuleStageProblem[] => {
+  const available = new Set(inputsForStage(stage).map((input) => input.name));
+  return rules.flatMap((rule, index) => {
+    const inputs = [...new Set(rule.conditions.map((condition) => condition.input))].filter(
+      (name) => routingInput(name) !== undefined && !available.has(name),
+    );
+    const problems = outcomeProblems(outcomeOf(rule.actions), stage, blueprintMode);
+    const outcome =
+      problems.kind === 'notHere' ||
+      problems.startAt === 'notHere' ||
+      problems.startAt === 'notInBlueprintMode' ||
+      problems.rows.some((row) => row.key === 'notAllowed');
+    return inputs.length > 0 || outcome ? [{ index, ruleId: rule.id, inputs, outcome }] : [];
+  });
+};
+
+/** True when no table of the section runs at the Review Routing step, so the step uses the built-in routing rules. */
+export const reviewRoutingUsesBuiltIn = (routing: RoutingConfig): boolean =>
+  !routing.tables.some((table) => table.stage === REVIEW_ROUTING_STAGE);

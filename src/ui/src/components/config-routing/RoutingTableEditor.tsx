@@ -51,6 +51,7 @@ import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, sameOutcome, ty
 import { shadowedRules } from './routing-shadowing';
 import { REVIEW_ROUTING_STAGE, usesOrder } from './routing-stages';
 import {
+  ruleStageProblems,
   setTableEnabled,
   setTableOrder,
   setTableStage,
@@ -152,6 +153,12 @@ const messages = defineMessages<{
   outcomeRunFrom: { readonly step: string };
   outcomeRunFromProfile: { readonly step: string; readonly profile: string };
   outcomeOverride: { readonly settings: string };
+  stageProblemsHeader: NoMessageValues;
+  stageProblemsBody: NoMessageValues;
+  stageProblemInputs: { readonly rule: string; readonly inputs: string; readonly count: number };
+  stageProblemOutcome: { readonly rule: string };
+  rowInputsNotHere: { readonly inputs: string; readonly count: number };
+  rowOutcomeNotHere: NoMessageValues;
 }>({
   counter: {
     id: 'routing.layout.counter',
@@ -502,6 +509,40 @@ const messages = defineMessages<{
     description:
       'Outcome of a routing rule in the table, or a second line of a Run again outcome: the settings it changes. {settings} is the list of their keys.',
   },
+  stageProblemsHeader: {
+    id: 'routing.table.stageProblemsHeader',
+    defaultMessage: 'Routing rules that cannot run at this step',
+    description:
+      'Heading of the warning on a routing table whose routing rules read an input, or have an outcome, that the step the table runs at does not have. Shown after the table is moved to another step.',
+  },
+  stageProblemsBody: {
+    id: 'routing.table.stageProblemsBody',
+    defaultMessage: 'The configuration cannot be saved until these routing rules are changed, or the table runs at another step.',
+    description: 'Text of the warning about routing rules that cannot run at the step the table runs at.',
+  },
+  stageProblemInputs: {
+    id: 'routing.table.stageProblemInputs',
+    defaultMessage: '{rule} reads {inputs}, which {count, plural, one {has} other {have}} no value at this step.',
+    description:
+      'One line of the warning about routing rules that cannot run at this step. {rule} is a rule id, {inputs} the list of the names of the inputs it reads that have no value there, {count} how many there are.',
+  },
+  stageProblemOutcome: {
+    id: 'routing.table.stageProblemOutcome',
+    defaultMessage: '{rule} has an outcome that a table at this step cannot take.',
+    description:
+      'One line of the warning about routing rules that cannot run at this step: the outcome is not offered there, for example a review queue after OCR. {rule} is a rule id.',
+  },
+  rowInputsNotHere: {
+    id: 'routing.table.rowInputsNotHere',
+    defaultMessage: 'No value at this step: {inputs}',
+    description:
+      'Warning under the conditions of a routing rule that reads inputs the step its table runs at does not have. {inputs} is the list of their names, {count} how many there are.',
+  },
+  rowOutcomeNotHere: {
+    id: 'routing.table.rowOutcomeNotHere',
+    defaultMessage: 'Not available at this step',
+    description: 'Warning under the outcome of a routing rule that a table at the step it runs at cannot take.',
+  },
 });
 /** What the table says when its routing rules are not evaluated, or read something that is off. */
 const warningMessages = defineMessages<{
@@ -837,6 +878,17 @@ const RoutingTableEditor = ({
   const restoreBuiltIns = (): void => setRules([...rules, ...missingBuiltIns]);
 
   const shadowed = shadowedRules(rules);
+  // What the rules read or do that the table's step does not have, after a move to another step.
+  const stageProblems = ruleStageProblems(rules, table.stage, blueprintMode);
+  const stageProblemAt = (index: number) => stageProblems.find((problem) => problem.index === index);
+  const inputNames = (names: readonly string[]): string =>
+    intl.formatList(
+      names.map((name) => {
+        const message = inputMessage(name);
+        return message ? intl.formatMessage(message) : name;
+      }),
+      { type: 'conjunction' },
+    );
   const unknownQueues = rules.filter((rule) => {
     const queue = queueOf(rule.actions);
     return queue !== '' && !queueKnown(queue);
@@ -902,10 +954,29 @@ const RoutingTableEditor = ({
           {!policyRuleValidationEnabled && readsPolicyResult(row.rule) && (
             <StatusIndicator type="warning">{intl.formatMessage(warningMessages.policyOff)}</StatusIndicator>
           )}
+          {(stageProblemAt(row.index)?.inputs.length ?? 0) > 0 && (
+            <StatusIndicator type="warning">
+              {intl.formatMessage(messages.rowInputsNotHere, {
+                inputs: inputNames(stageProblemAt(row.index)!.inputs),
+                count: stageProblemAt(row.index)!.inputs.length,
+              })}
+            </StatusIndicator>
+          )}
         </SpaceBetween>
       ),
     },
-    { id: 'outcome', header: intl.formatMessage(messages.outcomeColumn), cell: (row) => outcomeCell(row.rule) },
+    {
+      id: 'outcome',
+      header: intl.formatMessage(messages.outcomeColumn),
+      cell: (row) => (
+        <SpaceBetween size="xxxs">
+          {outcomeCell(row.rule)}
+          {stageProblemAt(row.index)?.outcome && (
+            <StatusIndicator type="warning">{intl.formatMessage(messages.rowOutcomeNotHere)}</StatusIndicator>
+          )}
+        </SpaceBetween>
+      ),
+    },
     {
       id: 'enabled',
       header: intl.formatMessage(messages.enabledColumn),
@@ -1156,6 +1227,29 @@ const RoutingTableEditor = ({
                   <li key={entry.ruleId}>{intl.formatMessage(messages.shadowedItem, { rule: entry.ruleId, earlier: entry.shadowedBy })}</li>
                 ))}
               </ul>
+            </Alert>
+          )}
+          {stageProblems.length > 0 && (
+            <Alert type="warning" header={intl.formatMessage(messages.stageProblemsHeader)}>
+              <SpaceBetween size="xxs">
+                <span>{intl.formatMessage(messages.stageProblemsBody)}</span>
+                <ul>
+                  {stageProblems.map((problem) => (
+                    <React.Fragment key={problem.index}>
+                      {problem.inputs.length > 0 && (
+                        <li>
+                          {intl.formatMessage(messages.stageProblemInputs, {
+                            rule: problem.ruleId,
+                            inputs: inputNames(problem.inputs),
+                            count: problem.inputs.length,
+                          })}
+                        </li>
+                      )}
+                      {problem.outcome && <li>{intl.formatMessage(messages.stageProblemOutcome, { rule: problem.ruleId })}</li>}
+                    </React.Fragment>
+                  ))}
+                </ul>
+              </SpaceBetween>
             </Alert>
           )}
           {(unknownQueues.length > 0 || defaultQueueUnknown) && (

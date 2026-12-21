@@ -25,7 +25,15 @@ import type { QueueChoice } from './RoutingOutcomeEditor';
 import RoutingTableEditor from './RoutingTableEditor';
 import { useHeldOrder } from './RoutingTableHooks';
 import { REVIEW_ROUTING_STAGE } from './routing-stages';
-import { MAX_TABLES, addTable, placementProblems, removeTable, tableEnabled, tablesInRunOrder } from './routing-tables';
+import {
+  MAX_TABLES,
+  addTable,
+  placementProblems,
+  removeTable,
+  reviewRoutingUsesBuiltIn,
+  tableEnabled,
+  tablesInRunOrder,
+} from './routing-tables';
 import { readRouting, refusedTableId, type RoutingConfig } from './routing-types';
 
 const logger = new ConsoleLogger('RoutingLayout');
@@ -38,6 +46,7 @@ const messages = defineMessages<{
   readOnly: NoMessageValues;
   queuesError: NoMessageValues;
   sectionErrorHeader: NoMessageValues;
+  builtInAtReviewRouting: NoMessageValues;
 }>({
   tablesHeader: {
     id: 'routing.layout.tablesHeader',
@@ -75,6 +84,12 @@ const messages = defineMessages<{
     defaultMessage: 'The configuration was not saved: the routing section was refused',
     description:
       'Heading of the error on the Routing Rules tab when the server refused the routing section as a whole, for example for its number of tables.',
+  },
+  builtInAtReviewRouting: {
+    id: 'routing.layout.builtInAtReviewRouting',
+    defaultMessage: 'No table runs at the Review Routing step, so that step uses the built-in routing rules.',
+    description:
+      'Notice on the Routing Rules tab when every routing table of the profile runs at another step, for example after its one table was moved to a hook point.',
   },
 });
 
@@ -202,6 +217,7 @@ const RoutingLayout = ({
       </Header>
       {readOnly && <Alert type="info">{intl.formatMessage(messages.readOnly)}</Alert>}
       {queuesFailed && <Alert type="warning">{intl.formatMessage(messages.queuesError)}</Alert>}
+      {reviewRoutingUsesBuiltIn(value) && <Alert type="info">{intl.formatMessage(messages.builtInAtReviewRouting)}</Alert>}
       {serverError && refusedIndex < 0 && (
         <Alert type="error" header={intl.formatMessage(messages.sectionErrorHeader)}>
           {serverError}

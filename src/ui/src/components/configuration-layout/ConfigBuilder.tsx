@@ -1397,6 +1397,7 @@ const ConfigBuilder = ({
           content: (
             <RoutingTableHookRow
               table={table}
+              hasLambdaHooks={values.length > 0}
               onOpen={() => openRoutingTable(table.id)}
               onRemove={routingEditable ? () => onRoutingChange?.(unplaceTable(hookRouting, entry.index)) : undefined}
             />
@@ -2316,6 +2317,7 @@ const ConfigBuilder = ({
           visible
           routing={readRouting(routing)}
           stage={addingTableStage}
+          blueprintMode={usesAwsBlueprints(formValues)}
           onDismiss={() => setAddingTableStage(null)}
           onAdd={(index, order) => {
             onRoutingChange?.(placeTable(readRouting(routing), index, addingTableStage, order));

@@ -14704,8 +14704,8 @@
     "description": "Why the Routing table item of the Add hook menu is disabled, for a user who is not an Admin."
   },
   "routing.hooks.afterSections": {
-    "defaultMessage": "Runs once per document, after the sections are extracted. The Lambda hooks above run per section.",
-    "description": "Note on a routing table in the Extraction step's hook list: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks."
+    "defaultMessage": "Runs once per document, after the sections are extracted.",
+    "description": "Note on a routing table in the Extraction step's hook list, and in the dialog that adds one there: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks."
   },
   "routing.hooks.badge": {
     "defaultMessage": "Routing table",
@@ -14714,6 +14714,18 @@
   "routing.hooks.cancel": {
     "defaultMessage": "Cancel",
     "description": "Button that closes the dialog that adds a routing table to a step, without adding it."
+  },
+  "routing.hooks.close": {
+    "defaultMessage": "Close",
+    "description": "Accessible name of the close button in the corner of the dialog that adds a routing table to a step."
+  },
+  "routing.hooks.lambdasPerSection": {
+    "defaultMessage": "The Lambda hooks above run per section.",
+    "description": "Second sentence of the note on a routing table in the Extraction step's hook list, shown when the list has Lambda hooks: they run for each section, the table once."
+  },
+  "routing.hooks.leavesBuiltIn": {
+    "defaultMessage": "Moved, it leaves no table at the Review Routing step, which then uses the built-in routing rules.",
+    "description": "Shown in the dialog that adds a routing table to a step when the chosen table is the only one at the Review Routing step: moving it makes that step use the built-in routing rules."
   },
   "routing.hooks.modalHeader": {
     "defaultMessage": "Add a routing table",
@@ -14762,6 +14774,10 @@
   "routing.hooks.rules": {
     "defaultMessage": "{count, plural, one {# routing rule} other {# routing rules}}",
     "description": "How many routing rules a routing table in a step's hook list has."
+  },
+  "routing.hooks.rulesNotHere": {
+    "defaultMessage": "{count, plural, one {# routing rule of this table cannot run at this step. Change it in the Routing Rules tab before you save.} other {# routing rules of this table cannot run at this step. Change them in the Routing Rules tab before you save.}}",
+    "description": "Shown in the dialog that adds a routing table to a step when routing rules of the chosen table read an input, or have an outcome, that the step does not have. {count} is how many."
   },
   "routing.hooks.runsAtReviewRouting": {
     "defaultMessage": "This table runs at the Review Routing step. Adding it here moves it.",
@@ -14870,6 +14886,10 @@
   "routing.layout.builtIn": {
     "defaultMessage": "Built-in",
     "description": "Badge on a routing rule that ships with the product."
+  },
+  "routing.layout.builtInAtReviewRouting": {
+    "defaultMessage": "No table runs at the Review Routing step, so that step uses the built-in routing rules.",
+    "description": "Notice on the Routing Rules tab when every routing table of the profile runs at another step, for example after its one table was moved to a hook point."
   },
   "routing.layout.conditionsColumn": {
     "defaultMessage": "Conditions",
@@ -15542,6 +15562,30 @@
   "routing.table.reviewRoutingTaken": {
     "defaultMessage": "The Review Routing step runs one table, and another table already runs there. Turn this table off, or choose another step.",
     "description": "Warning on a routing table that is on at the Review Routing step when an earlier table is on there too."
+  },
+  "routing.table.rowInputsNotHere": {
+    "defaultMessage": "No value at this step: {inputs}",
+    "description": "Warning under the conditions of a routing rule that reads inputs the step its table runs at does not have. {inputs} is the list of their names, {count} how many there are."
+  },
+  "routing.table.rowOutcomeNotHere": {
+    "defaultMessage": "Not available at this step",
+    "description": "Warning under the outcome of a routing rule that a table at the step it runs at cannot take."
+  },
+  "routing.table.stageProblemInputs": {
+    "defaultMessage": "{rule} reads {inputs}, which {count, plural, one {has} other {have}} no value at this step.",
+    "description": "One line of the warning about routing rules that cannot run at this step. {rule} is a rule id, {inputs} the list of the names of the inputs it reads that have no value there, {count} how many there are."
+  },
+  "routing.table.stageProblemOutcome": {
+    "defaultMessage": "{rule} has an outcome that a table at this step cannot take.",
+    "description": "One line of the warning about routing rules that cannot run at this step: the outcome is not offered there, for example a review queue after OCR. {rule} is a rule id."
+  },
+  "routing.table.stageProblemsBody": {
+    "defaultMessage": "The configuration cannot be saved until these routing rules are changed, or the table runs at another step.",
+    "description": "Text of the warning about routing rules that cannot run at the step the table runs at."
+  },
+  "routing.table.stageProblemsHeader": {
+    "defaultMessage": "Routing rules that cannot run at this step",
+    "description": "Heading of the warning on a routing table whose routing rules read an input, or have an outcome, that the step the table runs at does not have. Shown after the table is moved to another step."
   },
   "routing.testPanel.decisionContinue": {
     "defaultMessage": "No review: processing continues",

@@ -14512,11 +14512,11 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "routing.dmn.confirmBody": {
-    "message": "{file} contient {rules, plural, one {# règle d’acheminement} other {# règles d’acheminement}}. Elles remplacent toutes les règles d’acheminement du tableau.",
+    "message": "{file} contient {rules, plural, one {# règle d’acheminement} other {# règles d’acheminement}}. Elles remplacent toutes les règles d’acheminement de la table.",
     "sourceHash": "17fe71b1d1b13586"
   },
   "routing.dmn.confirmHeader": {
-    "message": "Remplacer le tableau d’acheminement?",
+    "message": "Remplacer la table d’acheminement?",
     "sourceHash": "7437a325527260af"
   },
   "routing.dmn.confirmNote": {
@@ -14524,7 +14524,7 @@
     "sourceHash": "e2ea23c043872590"
   },
   "routing.dmn.exportError": {
-    "message": "Le tableau n’a pas pu être exporté",
+    "message": "La table n’a pas pu être exportée",
     "sourceHash": "0f62b530e67a8a44"
   },
   "routing.dmn.importAria": {
@@ -14544,7 +14544,7 @@
     "sourceHash": "b253cc1b9eecd78f"
   },
   "routing.fallback.evaluationError": {
-    "message": "Le tableau n’a pas pu être évalué.",
+    "message": "La table n’a pas pu être évaluée.",
     "sourceHash": "2ec2ed2644f7cf0d"
   },
   "routing.fallback.queueDisabled": {
@@ -14704,8 +14704,8 @@
     "sourceHash": "ea52a54493347a4b"
   },
   "routing.hooks.afterSections": {
-    "message": "S’exécute une fois par document, après l’extraction des sections. Les points d’ancrage Lambda ci-dessus s’exécutent pour chaque section.",
-    "sourceHash": "6ba60f6e0acfc491"
+    "message": "S’exécute une fois par document, après l’extraction des sections.",
+    "sourceHash": "4f45447fefe914d0"
   },
   "routing.hooks.badge": {
     "message": "Table d’acheminement",
@@ -14714,6 +14714,18 @@
   "routing.hooks.cancel": {
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "routing.hooks.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "routing.hooks.lambdasPerSection": {
+    "message": "Les points d’ancrage Lambda ci-dessus s’exécutent pour chaque section.",
+    "sourceHash": "d8798b462b42624a"
+  },
+  "routing.hooks.leavesBuiltIn": {
+    "message": "Une fois déplacée, aucune table ne reste à l’étape Acheminement des révisions, qui utilise alors les règles d’acheminement intégrées.",
+    "sourceHash": "21133acc02558eea"
   },
   "routing.hooks.modalHeader": {
     "message": "Ajouter une table d’acheminement",
@@ -14762,6 +14774,10 @@
   "routing.hooks.rules": {
     "message": "{count, plural, one {# règle d’acheminement} other {# règles d’acheminement}}",
     "sourceHash": "1fa8ab6f6bac07fd"
+  },
+  "routing.hooks.rulesNotHere": {
+    "message": "{count, plural, one {# règle d’acheminement de cette table ne peut pas s’exécuter à cette étape. Modifiez-la dans l’onglet Règles d’acheminement avant d’enregistrer.} other {# règles d’acheminement de cette table ne peuvent pas s’exécuter à cette étape. Modifiez-les dans l’onglet Règles d’acheminement avant d’enregistrer.}}",
+    "sourceHash": "cdb63b5ceed1d3cb"
   },
   "routing.hooks.runsAtReviewRouting": {
     "message": "Cette table s’exécute à l’étape Acheminement des révisions. L’ajouter ici la déplace.",
@@ -14870,6 +14886,10 @@
   "routing.layout.builtIn": {
     "message": "Intégrée",
     "sourceHash": "1f43948106d1d47f"
+  },
+  "routing.layout.builtInAtReviewRouting": {
+    "message": "Aucune table ne s’exécute à l’étape Acheminement des révisions; cette étape utilise donc les règles d’acheminement intégrées.",
+    "sourceHash": "8e6fc53f3dff71ec"
   },
   "routing.layout.conditionsColumn": {
     "message": "Conditions",
@@ -15040,7 +15060,7 @@
     "sourceHash": "3be92bc32842128c"
   },
   "routing.layout.ruleLimit": {
-    "message": "Un tableau compte au plus {max, number} règles d’acheminement.",
+    "message": "Une table compte au plus {max, number} règles d’acheminement.",
     "sourceHash": "a76d30e10f366666"
   },
   "routing.layout.sectionErrorHeader": {
@@ -15332,7 +15352,7 @@
     "sourceHash": "32162dca2ec17be3"
   },
   "routing.ruleModal.enabledDescription": {
-    "message": "Une règle d’acheminement désactivée est conservée dans le tableau, mais n’est jamais évaluée.",
+    "message": "Une règle d’acheminement désactivée est conservée dans la table d’acheminement, mais n’est jamais évaluée.",
     "sourceHash": "b08e3f912d6bc4f9"
   },
   "routing.ruleModal.enabledLabel": {
@@ -15542,6 +15562,30 @@
   "routing.table.reviewRoutingTaken": {
     "message": "L’étape Acheminement des révisions exécute une seule table, et une autre table s’y exécute déjà. Désactivez cette table, ou choisissez une autre étape.",
     "sourceHash": "a04996e0e3ee9bb6"
+  },
+  "routing.table.rowInputsNotHere": {
+    "message": "Aucune valeur à cette étape : {inputs}",
+    "sourceHash": "484d3e837c22148f"
+  },
+  "routing.table.rowOutcomeNotHere": {
+    "message": "Non offert à cette étape",
+    "sourceHash": "0d2697396ecbcba8"
+  },
+  "routing.table.stageProblemInputs": {
+    "message": "{rule} lit {inputs}, {count, plural, one {qui n’a aucune valeur} other {qui n’ont aucune valeur}} à cette étape.",
+    "sourceHash": "a75e4c7b75ee8810"
+  },
+  "routing.table.stageProblemOutcome": {
+    "message": "{rule} a un résultat qu’une table à cette étape ne peut pas prendre.",
+    "sourceHash": "33ede6d71672b597"
+  },
+  "routing.table.stageProblemsBody": {
+    "message": "La configuration ne peut pas être enregistrée tant que ces règles d’acheminement ne sont pas modifiées, ou que la table ne s’exécute pas à une autre étape.",
+    "sourceHash": "f1e327cd65bec90e"
+  },
+  "routing.table.stageProblemsHeader": {
+    "message": "Règles d’acheminement qui ne peuvent pas s’exécuter à cette étape",
+    "sourceHash": "8a1cdaa3d8c3d788"
   },
   "routing.testPanel.decisionContinue": {
     "message": "Aucune révision : le traitement se poursuit",
