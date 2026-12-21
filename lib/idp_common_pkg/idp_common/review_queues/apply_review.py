@@ -404,6 +404,8 @@ def apply_review_changes(
         else:
             section.confidence_threshold_alerts = []
             section.missing_required_fields = []
+        # Belt-and-braces: on a Section, __setattr__ cleared these with the lists
+        # above; ``document`` is untyped, and a duck-typed section has no hook.
         section.confidence_alert_total = None
         section.missing_required_total = None
     recount(document)
