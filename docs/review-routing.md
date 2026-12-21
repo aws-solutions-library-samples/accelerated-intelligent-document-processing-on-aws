@@ -673,7 +673,9 @@ A hook's result can be personal data. The value a table read is kept in the rout
 record on the document's tracking row, as an extracted value is, and stays out of
 the logs, the metrics and the Step Functions execution history. The hook's own
 answer is in the execution history under `$.HookResults`, so a hook that returns
-personal data puts it there itself.
+personal data puts it there itself. The state machine also logs each state's input
+and output to CloudWatch Logs, in the `/aws/vendedlogs/states/<StackName>-PATTERNSTACK-<id>/workflow`
+log group, so the hook's answer is there too.
 
 ### In a profile with the PII tokenizer
 
