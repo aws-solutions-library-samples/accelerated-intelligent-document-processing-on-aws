@@ -293,7 +293,7 @@ describe('what an Admin changes', () => {
   it('adds a routing rule at the end', async () => {
     const onChange = await renderTab();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add routing rule' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Add routing rule/ }));
     const modal = openModal();
     act(() => {
       fireEvent.change(modal.findContent().findAll('input')[0].getElement(), { target: { value: 'new-rule' } });
@@ -398,7 +398,7 @@ describe('what an Admin changes', () => {
 
     act(() => menu(1).openDropdown());
     expect(itemDisabled(1, 'duplicate')).toBe(true);
-    expect(disabledItem(screen.getByRole('button', { name: 'Add routing rule' }))).toBe(true);
+    expect(disabledItem(screen.getByRole('button', { name: /^Add routing rule/ }))).toBe(true);
   });
 
   it('disables and enables a routing rule', async () => {
@@ -666,7 +666,7 @@ describe('another role', () => {
 
     expect(screen.getByText('Only Admins can change routing rules.')).toBeTruthy();
     expect(ids()).toEqual(['claims-over-1000', 'builtin-confidence-alerts', 'w2-no-review']);
-    expect(screen.queryByRole('button', { name: 'Add routing rule' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add routing rule/ })).toBeNull();
     expect(tab().findHeader()!.findButtonDropdown()).toBeNull();
     expect(screen.queryByLabelText('DMN file to import')).toBeNull();
     expect(header()).toEqual(['Order', 'Id', 'Label', 'Conditions', 'Outcome', 'Enabled']);

@@ -40,7 +40,7 @@ import {
   type SelectProps,
 } from '@cloudscape-design/components';
 import { arrayMove } from '@dnd-kit/sortable';
-import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { defineMessages, useIntl, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
 import { DOCS_BASE_URL } from '../../constants/github';
 import { describeApiError } from '../../hooks/utils/graphql-error';
@@ -436,6 +436,7 @@ const guidedMessages = defineMessages<{
   valueAria: { readonly position: number };
   yes: NoMessageValues;
   no: NoMessageValues;
+  booleanCondition: { readonly condition: string; readonly value: string };
   present: NoMessageValues;
   missing: NoMessageValues;
   comparisonLabel: NoMessageValues;
@@ -493,6 +494,12 @@ const guidedMessages = defineMessages<{
   },
   yes: { id: 'routing.guided.yes', defaultMessage: 'Yes', description: 'Value of a routing condition on a yes or no input: yes.' },
   no: { id: 'routing.guided.no', defaultMessage: 'No', description: 'Value of a routing condition on a yes or no input: no.' },
+  booleanCondition: {
+    id: 'routing.guided.booleanCondition',
+    defaultMessage: '{condition}: {value}',
+    description:
+      'A yes or no routing condition in one line, as the Routing Rules table shows it. {condition} is the name of the input and what it reads, {value} is Yes or No (Present or Missing for a class).',
+  },
   present: {
     id: 'routing.guided.present',
     defaultMessage: 'Present',
@@ -744,6 +751,35 @@ export const inputMessage = (name: string): MessageDescriptor | undefined =>
 
 export const aggregateMessage = (name: string): MessageDescriptor | undefined =>
   (aggregateMessages as Record<string, MessageDescriptor>)[name];
+
+/**
+ * A condition in one line, as the Routing Rules table and the Workflow tab show it: the
+ * input's name, what it reads, how a list is read when that is not the default, and the
+ * test. An input this screen has no name for shows as it is stored. A yes or no test
+ * (`true`, `false`) reads as the guided control shows it: Yes or No, and Present or
+ * Missing for a class.
+ */
+export const conditionText = (condition: RoutingCondition, intl: IntlShape): string => {
+  const input = inputMessage(condition.input);
+  const aggregate = condition.aggregate && condition.aggregate !== DEFAULT_AGGREGATE ? aggregateMessage(condition.aggregate) : undefined;
+  const read = routingInput(condition.input);
+  const yesOrNo = guidedKind(read, condition.aggregate) === 'boolean' ? parseGuided(condition.test, 'boolean') : null;
+  const head = [input ? intl.formatMessage(input) : condition.input, condition.path, aggregate ? `(${intl.formatMessage(aggregate)})` : '']
+    .filter(Boolean)
+    .join(' ');
+  if (yesOrNo?.kind === 'boolean') {
+    const presence = read?.path_kind === 'class';
+    const value = yesOrNo.value
+      ? presence
+        ? guidedMessages.present
+        : guidedMessages.yes
+      : presence
+        ? guidedMessages.missing
+        : guidedMessages.no;
+    return intl.formatMessage(guidedMessages.booleanCondition, { condition: head, value: intl.formatMessage(value) });
+  }
+  return [head, condition.test].filter(Boolean).join(' ');
+};
 
 /** Two example tests for a type of value. They are DMN unary tests, not translated. */
 const TEST_EXAMPLES: Record<string, [string, string]> = {

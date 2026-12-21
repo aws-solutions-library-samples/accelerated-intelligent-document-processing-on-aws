@@ -264,8 +264,9 @@ describe('what is wrong with where tables run', () => {
     expect(placementProblems(routing, false)).toEqual([[], ['reviewRoutingTaken'], []]);
   });
 
-  it('is a table after OCR or classification in Blueprint mode', () => {
-    expect(placementProblems(SECTION, true)).toEqual([[], [], [], ['notInBlueprintMode'], ['notInBlueprintMode']]);
+  it('is a table after OCR or classification in Blueprint mode, on or off, as the server refuses both', () => {
+    // statement-checks is off after classification.
+    expect(placementProblems(SECTION, true)).toEqual([[], [], ['notInBlueprintMode'], ['notInBlueprintMode'], ['notInBlueprintMode']]);
     expect(placementProblems(SECTION, false)).toEqual([[], [], [], [], []]);
     expect(placementProblems({ ...SECTION, tables: [table('sections', 'post_extraction')] }, true)).toEqual([['notInBlueprintMode']]);
   });

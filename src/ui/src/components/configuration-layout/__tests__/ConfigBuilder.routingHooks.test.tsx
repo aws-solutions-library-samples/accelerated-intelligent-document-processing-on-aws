@@ -366,6 +366,6 @@ describe('the dialog that adds a routing table to a step', () => {
 
     const modal = openAddTable();
 
-    expect(within(modal.getElement()).getByRole('button', { name: 'Close' })).toBeTruthy();
+    expect(within(modal.getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
   });
 });

@@ -92,14 +92,14 @@ describe('the Routing Rules tab in the configuration editor', () => {
 
     expect(screen.getByText('claims-first')).toBeTruthy();
     expect(screen.getByText('Only Admins can change routing rules.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add routing rule' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add routing rule/ })).toBeNull();
     expect(listReviewQueues).not.toHaveBeenCalled();
   });
 
   it('is read-only when the page gives it no way to change the form', () => {
     renderBuilder({ showRoutingTab: true, activeTabId: 'routing', onTabChange: vi.fn(), routingReadOnly: false });
 
-    expect(screen.queryByRole('button', { name: 'Add routing rule' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add routing rule/ })).toBeNull();
   });
 
   it('passes a change to the page, and offers the built-in rules of the system defaults', async () => {
@@ -123,7 +123,7 @@ describe('the Routing Rules tab in the configuration editor', () => {
     });
     await act(async () => {});
 
-    expect(screen.getByRole('button', { name: 'Add routing rule' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Add routing rule/ })).toBeTruthy();
     const more = createWrapper(document.body).findContainer()!.findHeader()!.findButtonDropdown()!;
     act(() => more.openDropdown());
     act(() => more.findItemById('restore')!.click());

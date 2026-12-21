@@ -387,6 +387,23 @@ describe('the header of a table', () => {
     expect(tableIn(last(onChange), 'statement-checks')).toMatchObject({ enabled: true });
   });
 
+  it('refuses a label longer than the server takes', async () => {
+    const onChange = await renderTab();
+    const element = widget('escalate').getElement();
+    const escalate = () => within(element);
+
+    fireEvent.click(escalate().getByLabelText('Edit the label of escalate'));
+    act(() => labelInput().setInputValue('é'.repeat(101)));
+
+    expect(escalate().getByText('Use at most 200 bytes.')).toBeTruthy();
+    expect((escalate().getByText('Save').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    act(() => labelInput().findNativeInput().keydown({ key: 'Enter' }));
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => labelInput().setInputValue('é'.repeat(100)));
+    fireEvent.click(escalate().getByText('Save'));
+    expect(tableIn(last(onChange), 'escalate').label).toBe('é'.repeat(100));
+  });
+
   it('edits the label, and drops it when it is emptied', async () => {
     const onChange = await renderTab();
 
@@ -420,7 +437,7 @@ describe('the header of a table', () => {
   it('adds a routing rule with no action at a hook point', async () => {
     const onChange = await renderTab();
 
-    fireEvent.click(within(widget('OCR quality').getElement()).getByRole('button', { name: 'Add routing rule' }));
+    fireEvent.click(within(widget('OCR quality').getElement()).getByRole('button', { name: 'Add routing rule to OCR quality' }));
     const [modal] = openModals();
     act(() => {
       fireEvent.change(modal.findContent().findAll('input')[0].getElement(), { target: { value: 'poor-read' } });
@@ -430,6 +447,87 @@ describe('the header of a table', () => {
     expect(tableIn(last(onChange), 'ocr-quality').rules).toEqual([
       { id: 'poor-read', label: '', enabled: true, conditions: [], actions: [], reason: '' },
     ]);
+  });
+});
+
+describe('testing a table that is off', () => {
+  it('tests it as if it were on, and says so', async () => {
+    graphql.mockResolvedValue({
+      data: {
+        testRoutingTable: { decision: 'continue', matchedRuleId: null, outcomeKind: 'no_review', inputs: '{}', staleReferences: [] },
+      },
+    });
+    const off: RoutingConfig = {
+      ...SECTION,
+      tables: [table('review-routing', 'after_policy_rule_validation', { enabled: false, rules: [rule('claims')] })],
+    };
+    await renderTab({ routing: off });
+    const panel = widget('review-routing').findContent().findExpandableSection()!;
+    act(() => panel.findExpandButton().click());
+
+    expect(within(panel.getElement()).getByText('This table is off. The test runs it as if it were on.')).toBeTruthy();
+    act(() => panel.findContent().findInput()!.setInputValue('batch-1/invoice.pdf'));
+    await act(async () => {
+      fireEvent.click(within(panel.getElement()).getByRole('button', { name: 'Test' }));
+    });
+
+    const sent = JSON.parse((graphql.mock.calls.at(-1)![0] as { variables: { routing: string } }).variables.routing);
+    expect(sent.tables).toEqual([expect.objectContaining({ id: 'review-routing', enabled: true, rules: [rule('claims')] })]);
+  });
+
+  it('says nothing of the kind for a table that is on', async () => {
+    await renderTab();
+    const panel = widget('review-routing').findContent().findExpandableSection()!;
+    act(() => panel.findExpandButton().click());
+
+    expect(within(panel.getElement()).queryByText(/This table is off/)).toBeNull();
+  });
+});
+
+describe('a condition on a yes or no input', () => {
+  it('reads Yes or No, and Present or Missing for a class, in place of true and false', async () => {
+    const yesOrNo: RoutingConfig = {
+      ...SECTION,
+      tables: [
+        table('review-routing', 'after_policy_rule_validation', {
+          rules: [
+            {
+              ...rule('unreviewed'),
+              conditions: [
+                { input: 'reviewed', path: '', aggregate: 'any', test: 'false' },
+                { input: 'class_present', path: 'Invoice', aggregate: 'any', test: 'true' },
+              ],
+            },
+          ],
+        }),
+      ],
+    };
+    await renderTab({ routing: yesOrNo });
+    const [row] = widget('review-routing').findContent().findTable()!.findRows();
+    const conditions = row.getElement().querySelectorAll('td')[4].textContent;
+
+    expect(conditions).toBe('Reviewed: No and Class is present Invoice: Present');
+  });
+});
+
+describe('the buttons of each table', () => {
+  it('name the table they act on, so that each has its own name', async () => {
+    await renderTab();
+
+    expect(screen.getByRole('button', { name: 'Add routing rule to OCR quality' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add routing rule to escalate' })).toBeTruthy();
+    expect(menu('OCR quality').findNativeButton().getElement().getAttribute('aria-label')).toBe('More actions for OCR quality');
+  });
+
+  it('name the close button of the dialogs they open', async () => {
+    await renderTab();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add routing rule to escalate' }));
+    expect(within(openModals()[0].getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
+    fireEvent.click(within(openModals()[0].getElement()).getByRole('button', { name: 'Cancel' }));
+    act(() => menu('escalate').openDropdown());
+    act(() => menu('escalate').findItemById('delete-table')!.click());
+    expect(within(openModals()[0].getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
   });
 });
 
@@ -478,6 +576,16 @@ describe('what is wrong with where a table runs', () => {
 
     expect(within(widget('OCR quality').getElement()).getByText(/which does not reach OCR/)).toBeTruthy();
     expect(within(widget('escalate').getElement()).queryByText(/Blueprint mode/)).toBeNull();
+  });
+
+  it('is a table after classification in Blueprint mode that is off, which the server refuses as well', async () => {
+    await renderTab({ blueprintMode: true });
+
+    expect(
+      within(widget('statement-checks').getElement()).getByText(
+        'This profile uses Blueprint mode, which does not reach Classification. The configuration cannot be saved while a table runs there, on or off. Choose Policy rule validation or the Review Routing step.',
+      ),
+    ).toBeTruthy();
   });
 });
 

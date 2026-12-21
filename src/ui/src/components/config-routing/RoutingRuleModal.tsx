@@ -36,7 +36,15 @@ import RoutingOutcomeEditor, { type QueueChoice } from './RoutingOutcomeEditor';
 import { TestedReason } from './RoutingTestPanel';
 import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, outcomeValid, sameOutcome, type OutcomeDraft } from './routing-actions';
 import { REVIEW_ROUTING_STAGE, isHookStage } from './routing-stages';
-import { DEFAULT_QUEUE_ID, MAX_CONDITIONS, MAX_REASON_BYTES, RULE_ID_PATTERN, withQueue, type RoutingRule } from './routing-types';
+import {
+  DEFAULT_QUEUE_ID,
+  MAX_CONDITIONS,
+  MAX_LABEL_BYTES,
+  MAX_REASON_BYTES,
+  RULE_ID_PATTERN,
+  withQueue,
+  type RoutingRule,
+} from './routing-types';
 
 export type { QueueChoice };
 
@@ -57,6 +65,9 @@ const messages = defineMessages<{
   idTaken: NoMessageValues;
   labelLabel: NoMessageValues;
   labelDescription: NoMessageValues;
+  labelDescriptionHook: NoMessageValues;
+  labelTooLong: { readonly max: number };
+  closeAria: NoMessageValues;
   enabledLabel: NoMessageValues;
   enabledDescription: NoMessageValues;
   enabledOn: NoMessageValues;
@@ -145,7 +156,23 @@ const messages = defineMessages<{
   labelDescription: {
     id: 'routing.ruleModal.labelDescription',
     defaultMessage: 'The name reviewers see on a document it placed in a queue.',
-    description: 'One-line help under the label of the label field of a routing rule.',
+    description: 'One-line help under the label of the label field of a routing rule at the Review Routing step.',
+  },
+  labelDescriptionHook: {
+    id: 'routing.ruleModal.labelDescriptionHook',
+    defaultMessage: "The name a document's history shows when it matches.",
+    description:
+      'One-line help under the label of the label field of a routing rule in a table after OCR, classification, extraction or policy rule validation, which places no document in a queue.',
+  },
+  labelTooLong: {
+    id: 'routing.ruleModal.labelTooLong',
+    defaultMessage: 'Use at most {max, number} bytes.',
+    description: 'Error under the label field of a routing rule when the label is longer than the server takes. {max} is the limit.',
+  },
+  closeAria: {
+    id: 'routing.ruleModal.closeAria',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the routing rule dialog.',
   },
   enabledLabel: {
     id: 'routing.ruleModal.enabledLabel',
@@ -301,7 +328,8 @@ const RoutingRuleModal = ({
   const problems = outcomeProblems(outcome, stage, blueprintMode);
   const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition, stage)).length === 0);
   const reasonValid = !toQueue || byteLength(draft.reason) <= MAX_REASON_BYTES;
-  const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid;
+  const labelTooLong = byteLength(draft.label.trim()) > MAX_LABEL_BYTES;
+  const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid && !labelTooLong;
 
   // The last test, when it matched this routing rule and its answer holds a reason.
   const tested =
@@ -331,6 +359,7 @@ const RoutingRuleModal = ({
       visible={visible}
       size="large"
       onDismiss={onDismiss}
+      closeAriaLabel={intl.formatMessage(messages.closeAria)}
       header={header}
       footer={
         <Box float="right">
@@ -377,7 +406,11 @@ const RoutingRuleModal = ({
                     onChange={({ detail }) => setDraft((current) => ({ ...current, id: detail.value }))}
                   />
                 </FormField>
-                <FormField label={intl.formatMessage(messages.labelLabel)} description={intl.formatMessage(messages.labelDescription)}>
+                <FormField
+                  label={intl.formatMessage(messages.labelLabel)}
+                  description={intl.formatMessage(isHookStage(stage) ? messages.labelDescriptionHook : messages.labelDescription)}
+                  errorText={labelTooLong ? intl.formatMessage(messages.labelTooLong, { max: MAX_LABEL_BYTES }) : undefined}
+                >
                   <Input
                     value={draft.label}
                     readOnly={readOnly}

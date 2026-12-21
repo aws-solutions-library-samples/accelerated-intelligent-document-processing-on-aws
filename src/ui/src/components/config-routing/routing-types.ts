@@ -111,6 +111,8 @@ export const AGGREGATES: readonly string[] = catalog.aggregates;
 export const DEFAULT_AGGREGATE = 'any';
 export const MAX_RULES: number = catalog.limits.max_rules;
 export const MAX_CONDITIONS: number = catalog.limits.max_conditions;
+/** The most bytes the label of a table or of a routing rule holds. */
+export const MAX_LABEL_BYTES: number = catalog.limits.max_label_bytes;
 /** The most bytes a reason holds, and the most placeholders. */
 export const MAX_REASON_BYTES: number = catalog.limits.max_reason_bytes;
 export const MAX_REASON_PLACEHOLDERS: number = catalog.limits.max_reason_placeholders;

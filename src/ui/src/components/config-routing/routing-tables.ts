@@ -120,14 +120,15 @@ export type PlacementProblem = 'reviewRoutingTaken' | 'notInBlueprintMode';
 /**
  * The problems of each table's placement, by its position in `routing.tables`: a second
  * enabled table at the Review Routing step (the step runs one), and a table at a point
- * Blueprint mode does not reach. The server checks the section again when it is saved.
+ * Blueprint mode does not reach. The server refuses the second whether the table is on
+ * or off (`_check_table_settings` in routing_validation.py checks every table), so it is
+ * reported for an off table too. The server checks the section again when it is saved.
  */
 export const placementProblems = (routing: RoutingConfig, blueprintMode: boolean): PlacementProblem[][] => {
   const firstAtReviewRouting = routing.tables.findIndex((table) => table.stage === REVIEW_ROUTING_STAGE && tableEnabled(table));
   return routing.tables.map((table, index) => {
     const problems: PlacementProblem[] = [];
-    if (!tableEnabled(table)) return problems;
-    if (table.stage === REVIEW_ROUTING_STAGE && index !== firstAtReviewRouting) problems.push('reviewRoutingTaken');
+    if (tableEnabled(table) && table.stage === REVIEW_ROUTING_STAGE && index !== firstAtReviewRouting) problems.push('reviewRoutingTaken');
     if (blueprintMode && STAGES.includes(table.stage) && !BLUEPRINT_STAGES.includes(table.stage)) problems.push('notInBlueprintMode');
     return problems;
   });

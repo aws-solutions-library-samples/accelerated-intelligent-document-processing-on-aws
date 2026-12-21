@@ -14511,6 +14511,10 @@
     "message": "Annuler",
     "sourceHash": "19766ed6ccb2f4a3"
   },
+  "routing.dmn.closeAria": {
+    "message": "Fermer la boîte de dialogue",
+    "sourceHash": "c8df66c5fe3f97d0"
+  },
   "routing.dmn.confirmBody": {
     "message": "{file} contient {rules, plural, one {# règle d’acheminement} other {# règles d’acheminement}}. Elles remplacent toutes les règles d’acheminement de la table.",
     "sourceHash": "17fe71b1d1b13586"
@@ -14558,6 +14562,10 @@
   "routing.guided.between": {
     "message": "Entre",
     "sourceHash": "c1ea3f5e7aa47303"
+  },
+  "routing.guided.booleanCondition": {
+    "message": "{condition} : {value}",
+    "sourceHash": "6cc90416398e6568"
   },
   "routing.guided.cannotShow": {
     "message": "Les commandes guidées ne peuvent pas afficher cette expression.",
@@ -14716,8 +14724,8 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "routing.hooks.close": {
-    "message": "Fermer",
-    "sourceHash": "7d9eb7acb13e2462"
+    "message": "Fermer la boîte de dialogue",
+    "sourceHash": "c8df66c5fe3f97d0"
   },
   "routing.hooks.lambdasPerSection": {
     "message": "Les points d’ancrage Lambda ci-dessus s’exécutent pour chaque section.",
@@ -15331,6 +15339,10 @@
     "message": "Fermer",
     "sourceHash": "7d9eb7acb13e2462"
   },
+  "routing.ruleModal.closeAria": {
+    "message": "Fermer la boîte de dialogue",
+    "sourceHash": "c8df66c5fe3f97d0"
+  },
   "routing.ruleModal.conditionsCounter": {
     "message": "({count, number}/{max, number})",
     "sourceHash": "3a37a6e1900faffc"
@@ -15395,9 +15407,17 @@
     "message": "Le nom que les réviseurs voient sur un document qu’elle a placé dans une file d’attente.",
     "sourceHash": "b475e4c26d8a1453"
   },
+  "routing.ruleModal.labelDescriptionHook": {
+    "message": "Le nom affiché dans l’historique d’un document qu’elle vise.",
+    "sourceHash": "f12f75dbf1b1ef6f"
+  },
   "routing.ruleModal.labelLabel": {
     "message": "Libellé",
     "sourceHash": "0e66373f45dcf3dd"
+  },
+  "routing.ruleModal.labelTooLong": {
+    "message": "Utilisez au plus {max, number} octets.",
+    "sourceHash": "63c9f99f03e4312f"
   },
   "routing.ruleModal.outcomeGroup": {
     "message": "Résultat et motif",
@@ -15487,6 +15507,14 @@
     "message": "Étape Acheminement des révisions",
     "sourceHash": "62db33a9acc5184d"
   },
+  "routing.table.addRuleAria": {
+    "message": "Ajouter une règle d’acheminement à {label}",
+    "sourceHash": "ab19304aa133bd25"
+  },
+  "routing.table.closeAria": {
+    "message": "Fermer la boîte de dialogue",
+    "sourceHash": "c8df66c5fe3f97d0"
+  },
   "routing.table.delete": {
     "message": "Supprimer la table",
     "sourceHash": "c34051351939891f"
@@ -15523,9 +15551,17 @@
     "message": "Enregistrer",
     "sourceHash": "1509f561f2416598"
   },
-  "routing.table.notInBlueprintMode": {
-    "message": "Ce profil utilise le mode Plans, qui n’atteint pas {stage}. La table ne s’exécute pas.",
-    "sourceHash": "823506e9d7566fbd"
+  "routing.table.labelTooLong": {
+    "message": "Utilisez au plus {max, number} octets.",
+    "sourceHash": "63c9f99f03e4312f"
+  },
+  "routing.table.moreActionsAria": {
+    "message": "Autres actions pour {label}",
+    "sourceHash": "a72672e1e8600f99"
+  },
+  "routing.table.notInBlueprintModeRefused": {
+    "message": "Ce profil utilise le mode Plans, qui n’atteint pas {stage}. La configuration ne peut pas être enregistrée tant qu’une table, activée ou non, s’exécute à cet endroit. Choisissez Validation des règles de politique ou l’étape Acheminement des révisions.",
+    "sourceHash": "3da5348fed4242ef"
   },
   "routing.table.off": {
     "message": "Désactivée",
@@ -15586,6 +15622,10 @@
   "routing.table.stageProblemsHeader": {
     "message": "Règles d’acheminement qui ne peuvent pas s’exécuter à cette étape",
     "sourceHash": "8a1cdaa3d8c3d788"
+  },
+  "routing.table.testOff": {
+    "message": "Cette table est désactivée. Le test l’exécute comme si elle était activée.",
+    "sourceHash": "0c166376413c10b1"
   },
   "routing.testPanel.decisionContinue": {
     "message": "Aucune révision : le traitement se poursuit",

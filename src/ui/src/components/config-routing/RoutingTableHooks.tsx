@@ -209,7 +209,7 @@ const messages = defineMessages<{
   },
   close: {
     id: 'routing.hooks.close',
-    defaultMessage: 'Close',
+    defaultMessage: 'Close dialog',
     description: 'Accessible name of the close button in the corner of the dialog that adds a routing table to a step.',
   },
 });
