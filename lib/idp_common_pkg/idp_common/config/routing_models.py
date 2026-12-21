@@ -32,6 +32,7 @@ What a profile may hold is checked when it is saved, by
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import (
@@ -388,6 +389,43 @@ def tables_at(routing: Any, stage: str) -> List[RoutingTable]:
 
 def _default_tables() -> List[RoutingTable]:
     return [RoutingTable()]
+
+
+def _stored_whole_number(value: Any) -> Any:
+    """``value`` as an int when it is a whole number stored as text, else as it is."""
+    if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
+        return int(value.strip())
+    return value
+
+
+def routing_numbers(section: Any) -> Any:
+    """A stored ``routing`` section with its whole-number settings as numbers.
+
+    A profile is stored with every number as text
+    (``ConfigurationRecord._stringify_values``), and a raw read of it, which is
+    what the configuration API returns as a profile's own settings, gives that
+    text back: a table's ``order`` reads ``"20"``. The model holds ints, which
+    is what a reader of the section expects. This returns a copy with a table's
+    ``order`` and the section's ``max_consecutive_placements`` as ints when they
+    are whole-number text, and everything else as stored. Anything that is not
+    a section is returned as it is.
+    """
+    if not isinstance(section, dict):
+        return section
+    converted = dict(section)
+    if "max_consecutive_placements" in converted:
+        converted["max_consecutive_placements"] = _stored_whole_number(
+            converted["max_consecutive_placements"]
+        )
+    tables = converted.get("tables")
+    if isinstance(tables, list):
+        converted["tables"] = [
+            {**table, "order": _stored_whole_number(table["order"])}
+            if isinstance(table, dict) and "order" in table
+            else table
+            for table in tables
+        ]
+    return converted
 
 
 class RoutingConfig(BaseModel):

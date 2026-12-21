@@ -233,6 +233,25 @@ class TestAfterTheSectionMap:
 
         assert _choose("CheckPostExtractionRoutingDecision", state) == expected
 
+    def test_a_continue_goes_on_with_the_document_the_tables_returned(self):
+        """S2-F6: it carries the routing call's usage."""
+        state = {
+            "RoutingResult": {"decision": "continue", "document": {"s3_uri": "new"}},
+            "Result": {"document": {"s3_uri": "old"}},
+        }
+
+        assert (
+            _choose("CheckPostExtractionRoutingDecision", state)
+            == "ApplyPostExtractionRoutingDocument"
+        )
+        apply = TOP["ApplyPostExtractionRoutingDocument"]
+        assert (apply["Type"], apply["InputPath"], apply["ResultPath"]) == (
+            "Pass",
+            "$.RoutingResult.document",
+            "$.Result.document",
+        )
+        assert apply["Next"] == "CheckReviewToApply"
+
 
 class TestTheHookResultsOfARun:
     #: The entries a run plan can start at, other than the beginning (whose

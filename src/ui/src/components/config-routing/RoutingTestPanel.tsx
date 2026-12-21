@@ -142,6 +142,7 @@ const fallbackMessages = defineMessages<{
   queueMissing: NoMessageValues;
   queueDisabled: NoMessageValues;
   evaluationError: NoMessageValues;
+  rerunUnavailable: NoMessageValues;
 }>({
   queueMissing: {
     id: 'routing.fallback.queueMissing',
@@ -157,6 +158,12 @@ const fallbackMessages = defineMessages<{
     id: 'routing.fallback.evaluationError',
     defaultMessage: 'The table could not be evaluated.',
     description: 'Why a document went to the Default queue: the routing table failed to evaluate.',
+  },
+  rerunUnavailable: {
+    id: 'routing.fallback.rerunUnavailable',
+    defaultMessage: 'The routing rule runs the document again under a profile it cannot run under now.',
+    description:
+      'Why a document went to the Default queue: the routing table was evaluated, and its rule runs the document again under another configuration profile that was deleted or changed since the rule was saved.',
   },
 });
 

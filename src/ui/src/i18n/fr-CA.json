@@ -3843,9 +3843,33 @@
     "message": "{count, plural, one {# champ modifié} other {# champs modifiés}}",
     "sourceHash": "2139cd63c8627659"
   },
+  "documentHistory.detail.notRunAborted": {
+    "message": "Non démarré : le document a été interrompu.",
+    "sourceHash": "1120c36e866ef10c"
+  },
+  "documentHistory.detail.notRunRefused": {
+    "message": "Non démarré : {why}",
+    "sourceHash": "2e42d7932e13b301"
+  },
+  "documentHistory.detail.notRunRunEnded": {
+    "message": "Non démarré : le traitement s’est terminé avec le statut {status}.",
+    "sourceHash": "525f08a0382259a8"
+  },
+  "documentHistory.detail.notRunUnreadable": {
+    "message": "Non démarré : la demande laissée par le traitement n’a pas pu être lue.",
+    "sourceHash": "6734e39bf9bbb905"
+  },
+  "documentHistory.detail.overrideKeys": {
+    "message": "Paramètres modifiés : {keys}",
+    "sourceHash": "44358b94ee0704a9"
+  },
   "documentHistory.detail.pages": {
     "message": "Pages : {pages}",
     "sourceHash": "2467e992e38c5240"
+  },
+  "documentHistory.detail.profiles": {
+    "message": "Profil : {from} → {to}",
+    "sourceHash": "2e9a6bbd5e2b56e0"
   },
   "documentHistory.detail.runStatus": {
     "message": "Statut : {status}",
@@ -3858,6 +3882,10 @@
   "documentHistory.detail.sections": {
     "message": "Sections : {sections}",
     "sourceHash": "a47725ce493e5a5e"
+  },
+  "documentHistory.detail.toProfile": {
+    "message": "Profil : {to}",
+    "sourceHash": "588fe54325a927c9"
   },
   "documentHistory.empty.fieldEdits": {
     "message": "Aucun historique pour l’instant. Les modifications enregistrées des valeurs de champ de toute section sont listées ici.",
@@ -3906,6 +3934,10 @@
   "documentHistory.event.rerunByRouting": {
     "message": "Traité de nouveau par une règle d’acheminement",
     "sourceHash": "ac5037433590c964"
+  },
+  "documentHistory.event.rerunByRoutingNotRun": {
+    "message": "Traité de nouveau par une règle d’acheminement : non démarré",
+    "sourceHash": "32f5153891df471e"
   },
   "documentHistory.event.reuploaded": {
     "message": "Téléversé de nouveau",
@@ -4246,6 +4278,10 @@
   "documents.configSource.rejected": {
     "message": "Refusé à l’ingestion",
     "sourceHash": "68ca930f5197e4de"
+  },
+  "documents.configSource.routingRule": {
+    "message": "Choisi par une règle d’acheminement",
+    "sourceHash": "c0c1fa19615d8d02"
   },
   "documents.deleteModal.body": {
     "message": "{count, plural, =0 {Voulez-vous vraiment supprimer ce document? Cette action est irréversible.} one {Voulez-vous vraiment supprimer ce document? Cette action est irréversible.} other {Voulez-vous vraiment supprimer ces # documents? Cette action est irréversible.}}",
@@ -14558,6 +14594,10 @@
   "routing.fallback.queueMissing": {
     "message": "La file d’attente nommée par la règle d’acheminement n’existe pas.",
     "sourceHash": "13159df2349fdb3c"
+  },
+  "routing.fallback.rerunUnavailable": {
+    "message": "La règle d’acheminement traite de nouveau le document sous un profil qu’il ne peut plus utiliser.",
+    "sourceHash": "bab3b2488fa580a6"
   },
   "routing.guided.between": {
     "message": "Entre",

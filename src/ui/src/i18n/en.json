@@ -3843,9 +3843,33 @@
     "defaultMessage": "{count, plural, one {# field changed} other {# fields changed}}",
     "description": "Details of a Fields edited entry in a document's History: how many field values the save changed."
   },
+  "documentHistory.detail.notRunAborted": {
+    "defaultMessage": "Not started: the document was aborted.",
+    "description": "Details of a Run again by a routing rule: not started entry in a document's History: why the run did not start."
+  },
+  "documentHistory.detail.notRunRefused": {
+    "defaultMessage": "Not started: {why}",
+    "description": "Details of a Run again by a routing rule: not started entry in a document's History: the profile could no longer be used. {why} is the server's explanation, in English."
+  },
+  "documentHistory.detail.notRunRunEnded": {
+    "defaultMessage": "Not started: the run ended as {status}.",
+    "description": "Details of a Run again by a routing rule: not started entry in a document's History: the run ended before the next one could be queued. {status} is the status it ended with, such as Failed."
+  },
+  "documentHistory.detail.notRunUnreadable": {
+    "defaultMessage": "Not started: the request the run left could not be read.",
+    "description": "Details of a Run again by a routing rule: not started entry in a document's History: the request the routing rule left could not be read, for example during a stack update."
+  },
+  "documentHistory.detail.overrideKeys": {
+    "defaultMessage": "Settings changed: {keys}",
+    "description": "Details of a Run again by a routing rule entry in a document's History: the settings the routing rule changed for the run, by name, such as extraction.model. {keys} is the list of names."
+  },
   "documentHistory.detail.pages": {
     "defaultMessage": "Pages: {pages}",
     "description": "Details of an entry in a document's History: the pages the change was about. {pages} is the list of their numbers."
+  },
+  "documentHistory.detail.profiles": {
+    "defaultMessage": "Profile: {from} → {to}",
+    "description": "Details of a Run again by a routing rule entry in a document's History: the configuration profile of the run that ended ({from}) and the one the document runs again under ({to})."
   },
   "documentHistory.detail.runStatus": {
     "defaultMessage": "Status: {status}",
@@ -3858,6 +3882,10 @@
   "documentHistory.detail.sections": {
     "defaultMessage": "Sections: {sections}",
     "description": "Details of an entry in a document's History: the sections the change was about. {sections} is the list of their ids."
+  },
+  "documentHistory.detail.toProfile": {
+    "defaultMessage": "Profile: {to}",
+    "description": "Details of a Run again by a routing rule entry in a document's History, when the profile of the run that ended is not recorded: the configuration profile the document runs again under."
   },
   "documentHistory.empty.fieldEdits": {
     "defaultMessage": "No history yet. Saved changes to the field values of any section are listed here.",
@@ -3906,6 +3934,10 @@
   "documentHistory.event.rerunByRouting": {
     "defaultMessage": "Run again by a routing rule",
     "description": "Event in a document's history: a routing rule ended the document's run and processed it again from a step, under another configuration profile."
+  },
+  "documentHistory.event.rerunByRoutingNotRun": {
+    "defaultMessage": "Run again by a routing rule: not started",
+    "description": "Event in a document's history: a routing rule asked to process the document again under another configuration profile, and that run was not started (the document was aborted, the profile could no longer be used, or the run failed first)."
   },
   "documentHistory.event.reuploaded": {
     "defaultMessage": "Uploaded again",
@@ -4246,6 +4278,10 @@
   "documents.configSource.rejected": {
     "defaultMessage": "Refused at ingest",
     "description": "Why the document has no configuration profile: it was refused at ingest."
+  },
+  "documents.configSource.routingRule": {
+    "defaultMessage": "Chosen by a routing rule",
+    "description": "Why the document got its configuration profile: a routing rule ran the document again under the profile it names."
   },
   "documents.deleteModal.body": {
     "defaultMessage": "Are you sure you want to delete {count, plural, =0 {this document} one {this document} other {these # documents}}? This action cannot be undone.",
@@ -14558,6 +14594,10 @@
   "routing.fallback.queueMissing": {
     "defaultMessage": "The queue the routing rule names does not exist.",
     "description": "Why a document went to the Default queue: the routing rule names a queue that is not there."
+  },
+  "routing.fallback.rerunUnavailable": {
+    "defaultMessage": "The routing rule runs the document again under a profile it cannot run under now.",
+    "description": "Why a document went to the Default queue: the routing table was evaluated, and its rule runs the document again under another configuration profile that was deleted or changed since the rule was saved."
   },
   "routing.guided.between": {
     "defaultMessage": "Between",

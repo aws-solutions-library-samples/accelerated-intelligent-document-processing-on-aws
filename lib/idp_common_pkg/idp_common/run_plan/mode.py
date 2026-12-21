@@ -80,6 +80,18 @@ def routing_configuration(
         return manager.get_merged_configuration(config_version)
 
 
+def runs_in_blueprint_mode(config: Any, bda_project_arn: Optional[str]) -> bool:
+    """Whether a profile's documents run in Blueprint mode.
+
+    ``use_aws_blueprints`` selects it, and a blueprint project must be linked to
+    the profile: without one its documents run in Pipeline mode. The run
+    (:func:`resolve_processing_mode`) and the save check of a routing rule's
+    ``run_from`` action both decide the mode this way.
+    """
+    selects = bool(getattr(config, "use_aws_blueprints", False)) if config else False
+    return selects and bool(bda_project_arn)
+
+
 def resolve_processing_mode(
     manager: Any, version: str, revision: Optional[int]
 ) -> ProcessingMode:
@@ -102,7 +114,7 @@ def resolve_processing_mode(
 
         # The per-version BDA project ARN is top-level metadata on the profile.
         bda_project_arn = manager.get_bda_project_arn(version)
-        if bda_project_arn:
+        if runs_in_blueprint_mode(config, bda_project_arn):
             logger.info(
                 f"Config version '{version}': use_aws_blueprints=True, "
                 f"bda_project_arn={bda_project_arn}"
