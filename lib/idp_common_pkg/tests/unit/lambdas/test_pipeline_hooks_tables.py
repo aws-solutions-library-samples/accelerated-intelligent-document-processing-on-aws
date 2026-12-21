@@ -378,9 +378,7 @@ class TestTheInvocation:
             "rule_id": "",
         }
 
-    def test_the_tables_document_keeps_the_overrides_it_carries(
-        self, monkeypatch, mod
-    ):
+    def test_the_tables_document_keeps_the_overrides_it_carries(self, monkeypatch, mod):
         """C6: a Lambda hook's document has the run's overrides held to the inbound
         ones; a routing table's answer is the entry that may change them, so the
         document it returns is taken with its own."""
@@ -408,9 +406,7 @@ class TestTheInvocation:
 
         assert out["document"]["config_overrides"] == {"extraction.model": "larger"}
 
-    def test_a_hooks_document_after_a_table_still_has_them_held(
-        self, monkeypatch, mod
-    ):
+    def test_a_hooks_document_after_a_table_still_has_them_held(self, monkeypatch, mod):
         monkeypatch.setattr(mod, "_WORKING_BUCKET", "work")
         inbound = {**_DOC, "config_overrides": {"extraction.model": "small"}}
         changed = {
