@@ -277,12 +277,14 @@ def requeue_for_later_start(
     mapping_prefix: Optional[str],
     overrides: Optional[Mapping[str, Any]] = None,
     before_delete: Optional[Callable[[str], None]] = None,
+    write_options: Optional[Mapping[str, Any]] = None,
 ) -> Any:
     """Clear a tracked document for a run from ``start`` and write its row.
 
     The outputs of ``start`` and later are cleared (:func:`clear_for_start`), on
-    the document and in S3; the document is queued again (status ``QUEUED``, no
-    start, completion or execution) under ``version`` at ``revision``, with
+    the document and in S3; the document is queued again (status ``QUEUED``; it
+    has no start, completion or execution, and the row keeps the last run's
+    until the next run writes its own) under ``version`` at ``revision``, with
     ``source`` and ``mapping_prefix`` saying where that came from, and with
     ``overrides``, the settings a routing rule changed for the run (none for any
     other run, which removes an earlier run's from the row). The review results of
@@ -291,6 +293,10 @@ def requeue_for_later_start(
     attributes of what was cleared are removed from it. Earlier outputs (OCR,
     and the steps before ``start``) and the document's metering are kept, so the
     run that follows carries them.
+
+    ``write_options`` are passed to ``update_document`` for the row write (its
+    conditions, and the attributes it may write). A refused condition raises
+    before any attribute is removed.
 
     Returns the document, ready to send.
     """
@@ -320,7 +326,7 @@ def requeue_for_later_start(
     document.config_overrides = dict(overrides or {})
     had_results = bool(document.review_results)
     document.review_results = []
-    document_service.update_document(document)
+    document_service.update_document(document, **dict(write_options or {}))
     if had_results:
         removed.append(REVIEW_RESULTS_ATTRIBUTE)
     if removed:

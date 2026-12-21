@@ -34,6 +34,17 @@ document for that run only, and the tracking row records them
 Both halves ask :func:`rerun_check` whether the document can run again there:
 the routing step before it ends the run, and the sender before it queues the
 next one, since the profile can change in between.
+
+The hand-off is keyed on the request's resubmit token. The routing record on the
+row carries it, so an event of the old run that is delivered again finds no
+record of its own once the run that follows was queued, and writes nothing
+(:func:`already_handed_off`). An abort wins over the hand-off: the tracker's
+completion write and the sender's row write are both refused on a row that reads
+ABORTED, and the run that follows is not queued. Whenever the run that follows
+is not queued (an abort, a refusal, a request the tracker cannot read, a run
+that failed after its routing step), the routing record is moved into the
+history entry ``rerun_by_routing_not_run`` and removed from the row
+(:func:`abandon`).
 """
 
 from __future__ import annotations
@@ -49,6 +60,8 @@ from pydantic import (
     model_serializer,
 )
 
+from idp_common.stored_pages import PAGES_STORED_ATTRIBUTES
+
 from .eligibility import Eligibility, EligibilityContext, ReprocessRequest, check
 from .mode import ProcessingMode, resolve_processing_mode
 from .models import ROUTING_RERUN_STARTS, RunKind, RunPlan, encode
@@ -57,15 +70,22 @@ from .sender import EVENT_DOCUMENT_RUN_REQUESTED, send_run
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ABORTED_MESSAGE",
     "HISTORY_EVENT",
+    "HISTORY_EVENT_NOT_RUN",
+    "NOT_RUN_ABORTED",
+    "NOT_RUN_UNREADABLE",
     "OUTPUT_KEY",
     "OVERRIDES_REFUSED",
     "PLAN_REFUSED",
     "RECORD_ATTRIBUTE",
+    "RerunAborted",
     "RerunRefused",
     "RerunRequest",
+    "RerunSuperseded",
     "RoutingRerunSender",
-    "followed_by_another_run",
+    "abandon",
+    "already_handed_off",
     "read_record",
     "request_for",
     "rerun_check",
@@ -78,10 +98,36 @@ __all__ = [
 OUTPUT_KEY = "rerun"
 #: The document history event the run left behind records.
 HISTORY_EVENT = "rerun_by_routing"
+#: The document history event of a routing record whose run was not queued.
+HISTORY_EVENT_NOT_RUN = "rerun_by_routing_not_run"
+#: Why the run that follows was not queued (``reason`` of that entry), besides a
+#: refusal's eligibility code and the status of a run that did not succeed.
+NOT_RUN_ABORTED = "aborted"
+NOT_RUN_UNREADABLE = "unreadable"
 #: The stored-document prefix of the message.
 MESSAGE_PREFIX = "routing_rerun"
-#: Whether the run's profile was chosen for it: the routing rule named it.
-_CONFIG_SOURCE = "explicit-request"
+#: Where the run's profile came from: the routing rule named it
+#: (``prefix_mappings.SOURCE_ROUTING_RULE``).
+_CONFIG_SOURCE = "routing-rule"
+#: The attributes the sender's row write owns: the status, the profile the run
+#: that follows is pinned to, and the outputs it cleared. Everything else (the
+#: metering the tracker wrote, the timings, the review and scan attributes) is
+#: left as its writer left it.
+_REQUEUE_ATTRIBUTES = (
+    "ObjectStatus",
+    "WorkflowStatus",
+    "ConfigVersion",
+    "ConfigRevision",
+    "ConfigSource",
+    "ConfigMappingPrefix",
+    "Sections",
+    "ConfidenceAlertCount",
+    "MissingRequiredFieldCount",
+    "ProcessingIssueCount",
+    "HasProcessingIssues",
+    "ConfigOverrides",
+    *PAGES_STORED_ATTRIBUTES,
+)
 #: The tracking-row attribute that holds the routing record until the run that
 #: follows is queued: ``{"token": <resubmit token>, "routed_by": {...}}``.
 RECORD_ATTRIBUTE = "RoutingRerun"
@@ -91,6 +137,12 @@ OVERRIDES_REFUSED = "OVERRIDES_REFUSED"
 PLAN_REFUSED = "PLAN_REFUSED"
 
 
+#: The ``message`` of a routing record dropped because the document was aborted.
+ABORTED_MESSAGE = (
+    "The document was aborted before the run a routing rule asked for was queued."
+)
+
+
 class RerunRefused(Exception):
     """The document cannot run again where the routing rule says, now."""
 
@@ -98,6 +150,21 @@ class RerunRefused(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class RerunAborted(Exception):
+    """The document was aborted before the run that follows was queued.
+
+    The abort stands: nothing was queued, and the routing record was moved into
+    the history.
+    """
+
+
+class RerunSuperseded(Exception):
+    """Another run started on the row while this request was being queued.
+
+    A delivery of the same event handled it already; nothing is written.
+    """
 
 
 class RerunRequest(BaseModel):
@@ -171,22 +238,41 @@ def store_record(
     )
 
 
+def _row_hand_off(document_service: Any, object_key: str) -> Mapping[str, Any]:
+    """The row's routing record and execution, read consistently: ``{}`` when
+    the row has neither."""
+    item = document_service.client.get_item(
+        {"PK": f"doc#{object_key}", "SK": "none"},
+        consistent_read=True,
+        projection_expression="#r, #a",
+        expression_attribute_names={
+            "#r": RECORD_ATTRIBUTE,
+            "#a": "WorkflowExecutionArn",
+        },
+    )
+    return item or {}
+
+
+def _stored_record(row: Mapping[str, Any], token: str) -> Optional[Mapping[str, Any]]:
+    stored = row.get(RECORD_ATTRIBUTE)
+    if not isinstance(stored, Mapping) or stored.get("token") != token:
+        return None
+    return stored
+
+
 def read_record(document_service: Any, object_key: str, token: str) -> Dict[str, Any]:
     """The routing record the request with ``token`` left on the row, or ``{}``.
 
     ``{}`` when there is none (a repeat after the sender removed it) or it belongs
     to another request.
     """
-    item = document_service.client.get_item(
-        {"PK": f"doc#{object_key}", "SK": "none"},
-        consistent_read=True,
-        projection_expression="#r",
-        expression_attribute_names={"#r": RECORD_ATTRIBUTE},
+    return _routed_by_of(
+        _stored_record(_row_hand_off(document_service, object_key), token)
     )
-    stored = (item or {}).get(RECORD_ATTRIBUTE)
-    if not isinstance(stored, Mapping) or stored.get("token") != token:
-        return {}
-    routed_by = stored.get("routed_by")
+
+
+def _routed_by_of(stored: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    routed_by = (stored or {}).get("routed_by")
     if not isinstance(routed_by, Mapping):
         return {}
     from idp_common.dynamodb.service import convert_decimals_to_native
@@ -326,19 +412,122 @@ def rerun_check(document: Any, manager: Any) -> Callable[..., str]:
     return answer
 
 
-def followed_by_another_run(
+def already_handed_off(
     document_service: Any, object_key: str, execution_arn: str
 ) -> bool:
-    """Whether the run an execution asked for has started already.
+    """Whether the request of an execution was handled already.
 
-    True when the tracking row names another execution: the event is a
-    redelivery of one handled before, and writing the row again would put the
-    old run's state over the new one's.
+    True when the row holds no routing record of this execution's request, which
+    is removed once the run that follows is queued (or once it is known it will
+    not be), or when the row names another execution. The event is then a
+    redelivery of one handled before, and writing the row again would clear the
+    outputs and queue the document again under the run that follows.
+
+    Keyed on the request's resubmit token rather than on the execution the row
+    names: the row names the old execution until the run that follows starts.
     """
-    # Strongly consistent: an eventual read can miss the start just written.
-    row = document_service.get_document(object_key, consistent_read=True)
-    current = getattr(row, "workflow_execution_arn", None) if row else None
-    return bool(current) and current != execution_arn
+    # Strongly consistent: an eventual read can miss the removal just written.
+    row = _row_hand_off(document_service, object_key)
+    current = row.get("WorkflowExecutionArn")
+    if current and current != execution_arn:
+        return True
+    return _stored_record(row, rerun_token(execution_arn)) is None
+
+
+def drop_record(document_service: Any, object_key: str, token: str) -> None:
+    """Remove the routing record of the request with ``token`` from the row.
+
+    Only that request's: a record another execution stored is kept. Best effort:
+    a failure is logged, and the record stays until the row is written again.
+    """
+    from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED
+
+    try:
+        document_service.client.update_item(
+            key={"PK": f"doc#{object_key}", "SK": "none"},
+            update_expression="REMOVE #r",
+            expression_attribute_names={"#r": RECORD_ATTRIBUTE, "#t": "token"},
+            expression_attribute_values={":t": token},
+            return_values="NONE",
+            condition_expression="#r.#t = :t",
+        )
+    except Exception as error:  # noqa: BLE001 — see the docstring
+        if getattr(error, "error_code", None) == CONDITIONAL_CHECK_FAILED:
+            return
+        logger.warning("event=routing_rerun_record_not_removed", exc_info=True)
+
+
+def abandon(
+    document_service: Any,
+    history_store: Any,
+    object_key: str,
+    execution_arn: str,
+    *,
+    reason: str,
+    message: str,
+    request: Optional[RerunRequest] = None,
+    from_profile: Optional[str] = None,
+    run_id: Optional[str] = None,
+    at_ms: Optional[int] = None,
+) -> bool:
+    """Drop the routing record of a request whose run will not be queued.
+
+    The record of the execution's request is moved into the history entry
+    ``rerun_by_routing_not_run``, with ``reason`` (``NOT_RUN_*``, a refusal's
+    eligibility code, or the status of a run that did not succeed) and
+    ``message``, and removed from the row. Keyed on the request, like
+    ``rerun_by_routing``, so a repeat writes the same entry. Nothing is recorded
+    when there is neither a record nor a ``request``.
+
+    Returns whether there was a record or a request. Never raises.
+    """
+    token = rerun_token(execution_arn)
+    try:
+        stored = _stored_record(_row_hand_off(document_service, object_key), token)
+    except Exception:  # noqa: BLE001 — a record that cannot be read is kept
+        logger.warning("event=routing_rerun_record_unreadable", exc_info=True)
+        return request is not None
+    if stored is None and request is None:
+        return False
+    routed_by = _routed_by_of(stored)
+    logger.warning(
+        "event=routing_rerun_not_run reason=%s start_at=%s to_profile=%s",
+        reason,
+        request.start_at if request else routed_by.get("start_at", "-"),
+        (request.profile if request else routed_by.get("to_profile")) or "-",
+    )
+    if history_store is not None:
+        try:
+            from idp_common.document_history import DocumentHistoryEntry
+
+            details: Dict[str, Any] = {
+                "start_at": request.start_at if request else routed_by.get("start_at"),
+                "from_profile": from_profile,
+                "to_profile": (request.profile or None)
+                if request
+                else routed_by.get("to_profile"),
+                "overrides": (dict(request.overrides) or None)
+                if request
+                else routed_by.get("overrides"),
+                "routed_by": dict(routed_by) or None,
+                "reason": reason,
+                "message": message,
+            }
+            history_store.record(
+                DocumentHistoryEntry.new(
+                    object_key,
+                    HISTORY_EVENT_NOT_RUN,
+                    source="doc",
+                    source_id=token,
+                    run_id=run_id,
+                    details={k: v for k, v in details.items() if v is not None},
+                    now_ms=at_ms,
+                )
+            )
+        except Exception:  # noqa: BLE001 — the record is dropped either way
+            logger.warning("event=routing_rerun_history_failed", exc_info=True)
+    drop_record(document_service, object_key, token)
+    return True
 
 
 class RoutingRerunSender:
@@ -393,48 +582,79 @@ class RoutingRerunSender:
         """Queue the run, record it, and return the message id.
 
         In this order: the tracking row and the routing record the routing step
-        left on it are read; the request is checked again, its overrides
-        included; the plan is built, carrying the overrides; the outputs of the
-        start step and later are cleared and the row written under the profile,
-        with the overrides (``ConfigOverrides``); the message is sent; the run
-        left behind records ``rerun_by_routing`` with the routing record and the
-        overrides (``run_id`` and ``at_ms`` are that run's, so a repeat writes the
-        same entry); the record is removed from the row.
+        left on it are read, consistently; the request is checked again, its
+        overrides included; the plan is built, carrying the overrides; the
+        outputs of the start step and later are cleared and the row written under
+        the profile, with the overrides (``ConfigOverrides``); the message is
+        sent; the run left behind records ``rerun_by_routing`` with the routing
+        record and the overrides (``run_id`` and ``at_ms`` are that run's, so a
+        repeat writes the same entry); the record is removed from the row.
 
         A request with no profile, or the document's own, keeps the profile, the
         revision it is pinned to and where they came from. One with another
         profile runs under that profile's published revision.
+
+        The row write sets only what the sender owns (the status, the profile,
+        the overrides and the cleared outputs), and lands only while the row is
+        not ABORTED and names no other execution. An abort therefore wins: read
+        before the write or refusing it, it stops the hand-off.
 
         The token is the one ``execution_arn`` gives, which the routing step
         put in the request.
 
         Raises:
             RerunRefused: the document cannot run again there now, or the plan
-                cannot carry what the request asks for. Nothing was changed but
-                the record's removal.
+                cannot carry what the request asks for. Nothing was changed;
+                the routing record was moved into the history.
+            RerunAborted: the document was aborted. Nothing was queued; the
+                routing record was moved into the history.
+            RerunSuperseded: another run started on the row meanwhile. Nothing
+                was queued or recorded.
             LookupError: the document has no tracking row.
         """
+        from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED
+        from idp_common.models import Status
         from idp_common.utils.execution_names import RESUBMIT_TOKEN_ATTRIBUTE
 
         token = rerun_token(execution_arn)
         if request.token != token:
             logger.warning("event=routing_rerun_token_mismatch; using the execution's")
+        # Consistent: the tracker wrote the row a moment ago, and an eventual
+        # read can return it as the run started, with that run's metering only.
         document = self._documents.get_document(
-            object_key, with_policy_rule_validation=True
+            object_key, with_policy_rule_validation=True, consistent_read=True
         )
         if document is None:
             raise LookupError(f"{object_key} has no tracking row to run again")
         routed_by = read_record(self._documents, object_key, token)
         from_profile = getattr(document, "config_version", None)
         keeps = _keeps_its_profile(document, request.profile)
+
+        def not_run(reason: str, message: str) -> None:
+            abandon(
+                self._documents,
+                self._history,
+                object_key,
+                execution_arn,
+                reason=reason,
+                message=message,
+                request=request,
+                from_profile=from_profile,
+                run_id=run_id,
+                at_ms=at_ms,
+            )
+
+        if document.status == Status.ABORTED:
+            not_run(NOT_RUN_ABORTED, ABORTED_MESSAGE)
+            raise RerunAborted(object_key)
         context = _context(document, self._manager)
         answer = _eligibility(document, request.start_at, request.profile, context)
         if not answer.ok:
-            self._drop_record(object_key)
+            not_run(answer.code, answer.message)
             raise RerunRefused(answer.code, answer.message)
         refusal = _overrides_refusal(request.overrides, answer.start)
         if refusal:
-            self._drop_record(object_key)
+            not_run(OVERRIDES_REFUSED, refusal)
             raise RerunRefused(OVERRIDES_REFUSED, refusal)
         try:
             plan = RunPlan(
@@ -447,36 +667,53 @@ class RoutingRerunSender:
         except ValueError as error:
             # Too many sections and overrides for one message, or a value the
             # plan does not carry.
-            self._drop_record(object_key)
-            raise RerunRefused(PLAN_REFUSED, f"The run cannot be queued: {error}")
+            message = f"The run cannot be queued: {error}"
+            not_run(PLAN_REFUSED, message)
+            raise RerunRefused(PLAN_REFUSED, message) from error
 
         from .clearing import requeue_for_later_start
 
-        requeue_for_later_start(
-            document,
-            answer.start,
-            sections=answer.sections,
-            document_service=self._documents,
-            s3=self._s3,
-            input_bucket=self._input_bucket,
-            output_bucket=self._output_bucket,
-            version=from_profile if keeps else request.profile,
-            # The revision the check judged: the pinned one when the run keeps its
-            # profile, else the named profile's published one.
-            revision=(
-                getattr(document, "config_revision", None)
+        try:
+            requeue_for_later_start(
+                document,
+                answer.start,
+                sections=answer.sections,
+                document_service=self._documents,
+                s3=self._s3,
+                input_bucket=self._input_bucket,
+                output_bucket=self._output_bucket,
+                version=from_profile if keeps else request.profile,
+                # The revision the check judged: the pinned one when the run keeps
+                # its profile, else the named profile's published one.
+                revision=(
+                    getattr(document, "config_revision", None)
+                    if keeps
+                    else context.published_revision(request.profile)
+                ),
+                source=getattr(document, "config_source", None)
                 if keeps
-                else context.published_revision(request.profile)
-            ),
-            source=getattr(document, "config_source", None)
-            if keeps
-            else _CONFIG_SOURCE,
-            mapping_prefix=(
-                getattr(document, "config_mapping_prefix", None) if keeps else None
-            ),
-            overrides=plan.overrides,
-            before_delete=lambda uri: self._carry_edits(object_key, uri),
-        )
+                else _CONFIG_SOURCE,
+                mapping_prefix=(
+                    getattr(document, "config_mapping_prefix", None) if keeps else None
+                ),
+                overrides=plan.overrides,
+                before_delete=lambda uri: self._carry_edits(object_key, uri),
+                write_options={
+                    "unless_status": Status.ABORTED,
+                    "same_execution": execution_arn,
+                    "only": _REQUEUE_ATTRIBUTES,
+                },
+            )
+        except Exception as error:
+            if getattr(error, "error_code", None) != CONDITIONAL_CHECK_FAILED:
+                raise
+            current = self._documents.get_document(object_key, consistent_read=True)
+            if current is not None and current.status == Status.ABORTED:
+                # Aborted between the read above and the write. The outputs
+                # cleared in S3 stay cleared; the row keeps the abort.
+                not_run(NOT_RUN_ABORTED, ABORTED_MESSAGE)
+                raise RerunAborted(object_key) from error
+            raise RerunSuperseded(object_key) from error
         message_id = send_run(
             self._sqs,
             self._queue_url,
@@ -508,15 +745,8 @@ class RoutingRerunSender:
             run_id=run_id,
             at_ms=at_ms,
         )
-        self._drop_record(object_key)
+        drop_record(self._documents, object_key, token)
         return message_id
-
-    def _drop_record(self, object_key: str) -> None:
-        """Remove the routing record from the row. Best effort: it is logged."""
-        try:
-            self._documents.remove_attributes(object_key, [RECORD_ATTRIBUTE])
-        except Exception:  # noqa: BLE001 — the run is decided; the row keeps it
-            logger.warning("event=routing_rerun_record_not_removed", exc_info=True)
 
     def _carry_edits(self, object_key: str, uri: str) -> None:
         if self._history is None:

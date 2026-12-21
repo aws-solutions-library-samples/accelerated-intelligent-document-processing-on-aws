@@ -16,12 +16,16 @@ from idp_common.models import Document, Status
 from idp_common.run_plan.models import RUN_PLAN_ATTRIBUTE, RunKind
 from idp_common.run_plan.routing_rerun import (
     HISTORY_EVENT,
+    HISTORY_EVENT_NOT_RUN,
     OUTPUT_KEY,
     RECORD_ATTRIBUTE,
+    RerunAborted,
     RerunRefused,
     RerunRequest,
     RoutingRerunSender,
-    followed_by_another_run,
+    abandon,
+    already_handed_off,
+    drop_record,
     read_record,
     request_for,
     rerun_check,
@@ -55,10 +59,30 @@ class _Rows(_Documents):
     def __init__(self):
         super().__init__()
         self.attributes = {}
+        self.write_options = []
+        self.reads_consistent = []
         self.client = MagicMock()
         self.client.get_item.side_effect = lambda key, **kwargs: dict(
             self.attributes.get(key["PK"][len("doc#") :], {})
         )
+        self.client.update_item.side_effect = self._remove_record
+
+    def _remove_record(self, *, key, condition_expression, **kwargs):
+        """``drop_record``: REMOVE the record when its token is the one named."""
+        object_key = key["PK"][len("doc#") :]
+        stored = self.attributes.get(object_key, {}).get(RECORD_ATTRIBUTE) or {}
+        assert condition_expression == "#r.#t = :t"
+        if stored.get("token") == kwargs["expression_attribute_values"][":t"]:
+            self.removed.append((object_key, (RECORD_ATTRIBUTE,)))
+            self.attributes[object_key].pop(RECORD_ATTRIBUTE)
+
+    def get_document(self, key, **kwargs):
+        self.reads_consistent.append(kwargs.get("consistent_read", False))
+        return super().get_document(key, **kwargs)
+
+    def update_document(self, document, **options):
+        self.write_options.append(options)
+        return super().update_document(document)
 
     def update_review_attributes(self, key, set_attrs, remove_attrs=()):
         self.attributes.setdefault(key, {}).update(set_attrs)
@@ -221,6 +245,13 @@ class TestTheCheck:
 
         assert "processes in Blueprint mode" in why
 
+    def test_a_blueprint_profile_with_no_project_runs_in_pipeline_mode(self):
+        """S2-F1: the run decides the mode as the save does (run_plan.mode)."""
+        manager = _Manager(bda={("careful", 2)}, published={"careful": 2})
+        manager.get_bda_project_arn = lambda version: None
+
+        assert rerun_check(_document(), manager)("extraction", "careful") == ""
+
     def test_a_start_that_is_the_beginning_in_the_documents_mode_is_refused(self):
         """In Blueprint mode extraction is the beginning, which a rerun keeps."""
         manager = _Manager(
@@ -253,17 +284,33 @@ class TestTheCheck:
 
 class TestARedeliveredEvent:
     def test_a_row_another_run_started_on_is_left_alone(self):
-        documents = _Documents()
-        documents.add(_document(workflow_execution_arn="arn:execution:next"))
+        rows = _rows()
+        rows.attributes[KEY]["WorkflowExecutionArn"] = "arn:execution:next"
 
-        assert followed_by_another_run(documents, KEY, ARN)
+        assert already_handed_off(rows, KEY, ARN)
+
+    def test_a_row_whose_record_is_gone_is_left_alone(self):
+        """The record goes once the run that follows is queued, while the row
+        still names this run: until that run starts, only the record tells."""
+        rows = _rows()
+        rows.attributes[KEY]["WorkflowExecutionArn"] = ARN
+        rows.attributes[KEY].pop(RECORD_ATTRIBUTE)
+
+        assert already_handed_off(rows, KEY, ARN)
+
+    def test_a_record_of_another_request_is_not_this_ones(self):
+        rows = _rows()
+        store_record(rows, KEY, rerun_token(ARN + "-2"), ROUTED_BY)
+
+        assert already_handed_off(rows, KEY, ARN)
 
     @pytest.mark.parametrize("arn", [ARN, None, ""])
-    def test_a_row_still_on_this_run_is_written(self, arn):
-        documents = _Documents()
-        documents.add(_document(workflow_execution_arn=arn))
+    def test_a_row_still_holding_this_runs_record_is_written(self, arn):
+        rows = _rows()
+        if arn is not None:
+            rows.attributes[KEY]["WorkflowExecutionArn"] = arn
 
-        assert not followed_by_another_run(documents, KEY, ARN)
+        assert not already_handed_off(rows, KEY, ARN)
 
 
 class TestTheSender:
@@ -286,7 +333,15 @@ class TestTheSender:
             "careful",
             7,
         )
-        assert updated.config_source == "explicit-request"
+        assert updated.config_source == "routing-rule"
+        # Read consistently, and written only where it is not ABORTED, while it
+        # names no other run, and only in the attributes the sender owns.
+        assert documents.reads_consistent == [True]
+        (options,) = documents.write_options
+        assert options["unless_status"] == Status.ABORTED
+        assert options["same_execution"] == ARN
+        assert "Metering" not in options["only"]
+        assert {"ObjectStatus", "ConfigVersion", "Sections"} <= set(options["only"])
         assert updated.workflow_execution_arn is None
         # OCR is kept, extraction and later are cleared, metering travels.
         assert [p.parsed_text_uri for p in updated.pages.values()] == page_text
@@ -369,21 +424,49 @@ class TestTheSender:
         assert message_id == "msg-1"
         history.record.assert_called_once()
 
-    def test_a_refusal_changes_nothing_but_drops_the_record(self):
+    def test_a_refusal_changes_nothing_and_keeps_the_record_in_the_history(self):
         queue, history = _Queue(), _History()
         documents = _rows()
         manager = _Manager(hooks={("careful", 2)}, published={"careful": 2})
 
         with pytest.raises(RerunRefused) as refused:
             _sender(documents, queue, manager, history).send(
-                KEY, _request(), execution_arn=ARN
+                KEY, _request(), execution_arn=ARN, run_id="run-9", at_ms=STOP_MS
             )
 
         assert refused.value.code == "REVISION_HAS_PREPROCESSING_HOOK"
         assert "preprocessing hook" in refused.value.message
-        assert documents.updated == []
+        assert documents.updated == [] and queue.sent == []
         assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
-        assert queue.sent == [] and history.entries == []
+        # The audit of why the document was routed survives the refusal.
+        (entry,) = history.entries
+        assert (entry.event, entry.source_id) == (
+            HISTORY_EVENT_NOT_RUN,
+            rerun_token(ARN),
+        )
+        assert entry.details["reason"] == "REVISION_HAS_PREPROCESSING_HOOK"
+        assert entry.details["routed_by"] == ROUTED_BY
+        assert (entry.details["start_at"], entry.details["to_profile"]) == (
+            "extraction",
+            "careful",
+        )
+
+    def test_an_aborted_document_is_not_queued(self):
+        queue, history = _Queue(), _History()
+        documents = _rows(status=Status.ABORTED)
+
+        with pytest.raises(RerunAborted):
+            _sender(documents, queue, _Manager(), history).send(
+                KEY, _request(), execution_arn=ARN
+            )
+
+        assert documents.updated == [] and queue.sent == []
+        assert RECORD_ATTRIBUTE not in documents.attributes[KEY]
+        (entry,) = history.entries
+        assert (entry.event, entry.details["reason"]) == (
+            HISTORY_EVENT_NOT_RUN,
+            "aborted",
+        )
 
     def test_a_document_with_no_row_raises(self):
         with pytest.raises(LookupError):
@@ -529,8 +612,10 @@ class TestTheSenderWithOverrides:
 
         (updated,) = documents.updated
         assert (updated.config_version, updated.config_revision) == ("careful", 7)
-        assert updated.config_source == "explicit-request"
+        assert updated.config_source == "routing-rule"
         assert updated.config_overrides == ESCALATION
+        # The row write owns the overrides it sets (or removes).
+        assert "ConfigOverrides" in documents.write_options[0]["only"]
         assert queue.plan().overrides == ESCALATION
         (entry,) = history.entries
         assert (entry.details["to_profile"], entry.details["overrides"]) == (
@@ -567,7 +652,13 @@ class TestTheSenderWithOverrides:
         assert "is not a setting an override can change" in refused.value.message
         assert documents.updated == []
         assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
-        assert queue.sent == [] and history.entries == []
+        assert queue.sent == []
+        # The routing record, with the overrides, goes into the history.
+        (entry,) = history.entries
+        assert entry.event == HISTORY_EVENT_NOT_RUN
+        assert entry.details["reason"] == "OVERRIDES_REFUSED"
+        assert entry.details["overrides"] == {"extraction.system_prompt": "x"}
+        assert "to_profile" not in entry.details
 
     def test_a_plan_that_cannot_be_encoded_is_refused_and_changes_nothing(
         self, monkeypatch
@@ -616,3 +707,73 @@ class TestTheSenderWithOverrides:
             for m in logged
         )
         assert not [m for m in logged if LARGE_MODEL in m]
+
+
+class TestADroppedRecord:
+    """``abandon`` and ``drop_record``: best effort, and only this request's."""
+
+    def test_with_neither_a_record_nor_a_request_nothing_is_recorded(self):
+        rows, history = _Rows(), _History()
+        rows.add(_document())
+
+        assert not abandon(rows, history, KEY, ARN, reason="failed", message="m")
+        assert history.entries == []
+
+    def test_a_record_that_cannot_be_read_is_kept(self):
+        rows, history = _rows(), _History()
+        rows.client.get_item.side_effect = RuntimeError("ProvisionedThroughput")
+
+        assert abandon(
+            rows, history, KEY, ARN, reason="aborted", message="m", request=_request()
+        )
+        assert not abandon(rows, history, KEY, ARN, reason="aborted", message="m")
+        assert history.entries == []
+        assert RECORD_ATTRIBUTE in rows.attributes[KEY]
+
+    def test_a_history_write_that_fails_still_drops_the_record(self):
+        rows = _rows()
+        history = MagicMock()
+        history.record.side_effect = RuntimeError("throttled")
+
+        assert abandon(rows, history, KEY, ARN, reason="aborted", message="m")
+        assert RECORD_ATTRIBUTE not in rows.attributes[KEY]
+
+    def test_a_removal_that_fails_is_logged_and_not_raised(self, caplog):
+        rows = _rows()
+        rows.client.update_item.side_effect = RuntimeError("throttled")
+
+        drop_record(rows, KEY, rerun_token(ARN))
+
+        assert "event=routing_rerun_record_not_removed" in caplog.text
+        assert RECORD_ATTRIBUTE in rows.attributes[KEY]
+
+
+class TestTheSendersErrors:
+    def test_a_request_with_another_token_uses_the_executions(self, caplog):
+        queue = _Queue()
+        documents = _rows()
+        request = _request().model_copy(update={"token": "rsb-" + "f" * 32})
+
+        _sender(documents, queue, _Manager()).send(KEY, request, execution_arn=ARN)
+
+        assert "event=routing_rerun_token_mismatch" in caplog.text
+        attributes = queue.sent[0]["MessageAttributes"]
+        assert attributes[RESUBMIT_TOKEN_ATTRIBUTE]["StringValue"] == rerun_token(ARN)
+
+    def test_a_row_write_that_fails_for_another_reason_is_raised(self, monkeypatch):
+        """Retried by the tracker's event: the record stays for the repeat."""
+        queue = _Queue()
+        documents = _rows()
+
+        def throttled(document, **options):
+            raise RuntimeError("ProvisionedThroughputExceededException")
+
+        monkeypatch.setattr(documents, "update_document", throttled)
+
+        with pytest.raises(RuntimeError):
+            _sender(documents, queue, _Manager()).send(
+                KEY, _request(), execution_arn=ARN
+            )
+
+        assert queue.sent == []
+        assert RECORD_ATTRIBUTE in documents.attributes[KEY]

@@ -420,7 +420,9 @@ What happens:
    profile must exist, process in the same mode (Pipeline or Blueprint) and have no
    preprocessing hook, which a later start would skip. The first run's output for
    the earlier steps must be there, and the overrides must pass the
-   [save checks](#limits).
+   [save checks](#limits). A profile that selects Blueprint mode with no
+   blueprint project linked processes in Pipeline mode, for this check, for the
+   check when you save the routing rule, and for a run.
 2. The run ends with status `QUEUED`. Summarization, evaluation, the postprocessing
    hook and the post-processing Lambda don't run on it.
 3. The run that follows starts from `start_at`. With a profile, it runs under that
@@ -434,19 +436,45 @@ both runs. The usage report counts a run's own usage once, by model, so the run
 that follows shows the model it ran. The document's history gets **Run again by a
 routing rule**, with the step, the profiles, the overrides and the routing rule.
 The values the routing rule read are kept there, and stay out of the logs and the
-Step Functions execution history.
+Step Functions execution history. When the routing rule names a profile,
+Document Details shows it as **Chosen by a routing rule**. The first run's version
+is marked as run again by a routing rule, and the run that follows is recorded as
+a `routing_rerun` run, unless it ends in a review, which labels it as a review's
+run.
 
 A document runs again once per chain. On the run that follows, a routing rule
 whose action is `run_from` is skipped, and evaluation goes on to the next routing
 rule. A default outcome whose action is `run_from` counts as no review there. The
 run after a completed review skips `run_from` outcomes too, so a reviewed document
-isn't extracted again.
+isn't extracted again. A send-back and a reprocess start a new chain: on that
+run a routing rule can run the document again, and each time it does, the
+document pays for both runs again. Add `reviewed = false` to the routing rule, or
+a condition on the profile's results, if a sent-back document should not run
+again.
 
 When the check in step 1 fails, the document goes to the Default queue, and the
 reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
-or changed after the routing rule was saved. When the profile changes in the
-moment between the end of the run and the start of the next one, the document
-ends as `FAILED` with the reason, and you can reprocess it.
+or changed after the routing rule was saved.
+
+When the run that follows isn't queued after all, the document doesn't stay
+`QUEUED`:
+
+| What happened after the run ended | The document ends as | Processing issue |
+|---|---|---|
+| The profile changed, or the overrides no longer apply, in the moment before the next run was queued | `FAILED` | `routing_rerun_refused`, with the reason |
+| The request the run left can't be read, for example during a stack update | `FAILED` | `routing_rerun_unreadable` |
+| You aborted the document | `ABORTED` | None. The abort stands and no run is queued |
+
+In each case the document's history gets **Run again by a routing rule: not
+started**, with the routing record and the reason, and a /Jobs API file ends with
+the document's status, so its job can complete. A run that fails or is aborted
+after its Review Routing step decided to run it again gets the same history entry.
+You can reprocess the document.
+
+If the workflow tracker can't queue the run for another reason, such as a
+throttled write, it retries the event. When its retries run out, the event goes to
+the tracker's dead-letter queue (`WorkflowTrackerDLQAlarm`) and the document stays
+`QUEUED`. Nothing queues it later, so reprocess it.
 
 A document submitted by a Test Studio run isn't run again, as it isn't held either.
 
@@ -668,7 +696,9 @@ with `review_result: rerouted` and the reroute's `review_target` published, so a
 downstream team can act on it. A document that is **sent back** is processed
 again from classification (from the beginning in Blueprint mode) and is routed as an
 unreviewed document when its new run reaches the Review Routing step: `reviewed` is
-false, and its placements are counted from one again.
+false, its placements are counted from one again, and a `run_from` routing rule can
+run it again (see
+[Running a document again](#running-a-document-again)).
 
 ## Editing the table
 
@@ -894,7 +924,9 @@ A `run_from` action is refused when:
 
 - it names neither a profile nor overrides, or names the profile it is saved in;
 - the profile doesn't exist, or is outside your configuration scope;
-- the profile processes in the other mode, or has a preprocessing hook;
+- the profile processes in the other mode, or has a preprocessing hook (a
+  profile that selects Blueprint mode with no blueprint project linked processes in
+  Pipeline mode, and so does the profile you save);
 - `start_at` isn't `classification`, `extraction`, `assessment` or
   `policy_rule_validation`, or isn't a step of this profile's mode;
 - it names a queue.
@@ -1087,7 +1119,11 @@ profile is saved, with the form to write instead.
 The Review Routing step is the `RoutingFunction` Lambda. Its log group is
 `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`: the name comes from the
 nested pattern stack, so list on the `/<StackName>-PATTERNSTACK` prefix to find
-it. It writes one line per decision:
+it. At `LogLevel` `INFO` or `DEBUG` it writes one line per decision. The stack's
+default `LogLevel` is `WARN`, which doesn't write these lines (see
+[Monitoring](./monitoring.md#loglevel--what-warn-turns-off)). At `WARN`, the
+`RoutingDecisions` metric counts decisions, and a document's decision is
+`$.RoutingResult` in its Step Functions execution history.
 
 ```
 event=routing_decision decision=hold reason=rule rule=approvals-high-value queue=approvals reason_source=admin
@@ -1112,6 +1148,10 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 
 A `rerun` line also names the step and the profile (`start_at=`, `profile=`). With
 overrides it names their keys (`overrides=`), not their values.
+A `run_from` outcome the step refuses is also logged at `WARNING`, as
+`event=routing_rerun_refused` with the table, the rule, the step, the profile and the override keys.
+The workflow tracker logs a routing record whose run wasn't queued as
+`event=routing_rerun_not_run` with the reason, at `WARNING`.
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
@@ -1122,6 +1162,7 @@ rule's id and the kind of error.
 |---|---|
 | `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue`, `rejected` or `rerun` |
 | `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it, or the overrides don't apply. The document ends as `FAILED` |
+| `RoutingRerunUnreadable` | The workflow tracker could not read the request a run left for a `run_from` outcome, so it queued nothing. The document ends as `FAILED` |
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
