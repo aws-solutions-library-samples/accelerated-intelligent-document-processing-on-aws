@@ -737,11 +737,11 @@ from one that deleted cleanly.
 
 A stack deleted through the solution's CloudFormation service role can end
 `DELETE_FAILED` with `AccessDenied` on `iam:DeleteRolePolicy` for a role that has
-already been deleted. It happens while IAM is throttling the account: CloudFormation
-retries a call after the role is gone, and the service role allows that action only on
-roles that carry its permissions boundary, which a deleted role no longer does. Run the
-same `idp-cli delete` again; CloudFormation finds the role gone and the deletion
-completes. See
+already been deleted. This has been seen while IAM was throttling the account, when
+CloudFormation can repeat a call after the role is gone: the service role allows that
+action only on roles that carry its permissions boundary, which a deleted role no
+longer does. Run the same `idp-cli delete` again; CloudFormation finds the role gone
+and the deletion completes. See
 [the service role's notes](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/README.md#a-existing-roles-carry-no-permissions-boundary).
 
 **Resources Always Cleaned Up (with `--wait` or `--force-delete-all`):**

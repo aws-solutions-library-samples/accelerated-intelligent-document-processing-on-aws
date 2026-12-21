@@ -250,9 +250,8 @@ action — so the call is denied.
   `iam:DetachRolePolicy`) on it with `AccessDenied` instead of `NoSuchEntity`.
   CloudFormation can make such a call when it retries during IAM throttling, after
   the role itself has gone, and a stack delete then ends `DELETE_FAILED` on a role
-  that no longer exists. Nothing is left behind except the stack record: run the
-  stack delete again and it completes, because CloudFormation reads the role, finds
-  it gone and moves on.
+  that no longer exists. Run the stack delete again: CloudFormation reads the role,
+  finds it gone, and removes the resources the failure left standing.
 
 #### B. The IDP stack name does not match `ManagedStackNamePrefix`
 

@@ -565,6 +565,11 @@ def test_a_client_that_cannot_be_built_is_not_a_deleted_stack(
 
 # --------------------------------------------------------------------------- #
 # A delete that failed only on roles already deleted is retried once
+#
+# Unlike the Stubber tests above, these fakes are hand-built event dicts carrying
+# only the fields the walk reads (StackName, LogicalResourceId, ResourceType,
+# ResourceStatus, PhysicalResourceId), with nested stacks read by ARN as
+# CloudFormation names them; they are not checked against the API model.
 # --------------------------------------------------------------------------- #
 
 NESTED_ARN = (
@@ -758,3 +763,105 @@ def test_a_delete_failure_that_does_not_qualify_is_not_retried(
     assert acct.deletes == 1
     assert findings.stack_deleted is False
     assert acct.iam_stack == "CREATE_COMPLETE"
+
+
+def test_a_delete_still_running_at_the_deadline_is_not_retried(
+    cbd, account, monkeypatch
+):
+    """The status gate: only DELETE_FAILED is final. A delete still running when the
+    confirmation window ends is not read for failures, whatever they would say."""
+    acct = account(_Account(never_finishes=True))
+    asked = []
+    monkeypatch.setattr(
+        cbd,
+        "_deleted_roles_behind_delete_failure",
+        lambda stack: asked.append(stack) or [ROLE],
+    )
+
+    findings = cbd.cleanup_stack({"stack_name": STACK})
+
+    assert asked == []
+    assert acct.events.count("delete main") == 1
+    assert findings.stack_deleted is False
+    assert "after a second delete" not in findings.stack_finding
+
+
+def test_a_failed_retry_says_a_second_delete_was_made(cbd, account, monkeypatch):
+    acct = account(_Account(fails=True))
+    monkeypatch.setattr(cbd, "_deleted_roles_behind_delete_failure", lambda s: [ROLE])
+
+    findings = cbd.cleanup_stack({"stack_name": STACK})
+
+    assert acct.events.count("delete main") == 2
+    assert findings.stack_deleted is False
+    assert "after a second delete" in findings.stack_finding
+    assert acct.iam_stack == "CREATE_COMPLETE"
+
+
+class _PagedEvents(_Events):
+    """The parent's latest attempt split across two pages."""
+
+    def describe_stack_events(self, StackName, NextToken=None):  # noqa: N803
+        events = self.pages[StackName]
+        if StackName != STACK:
+            return {"StackEvents": events}
+        if NextToken is None:
+            return {"StackEvents": events[:1], "NextToken": "page-2"}
+        assert NextToken == "page-2"
+        return {"StackEvents": events[1:]}
+
+
+def test_the_latest_attempt_is_read_across_pages(ts):
+    roles = ts.deleted_roles_behind_delete_failure(
+        _PagedEvents([_role_failed()]), _Iam(), STACK
+    )
+    assert roles == [ROLE]
+
+
+def test_a_role_failure_with_no_physical_id_is_not_retryable(ts):
+    assert (
+        ts.deleted_roles_behind_delete_failure(
+            _Events([_role_failed(physical="")]), _Iam(), STACK
+        )
+        is None
+    )
+
+
+class _DeepEvents:
+    """Nested stacks failing one inside another, deeper than the walk follows."""
+
+    def __init__(self, depth):
+        self.depth = depth
+
+    def describe_stack_events(self, StackName, NextToken=None):  # noqa: N803
+        level = 0 if StackName == STACK else int(StackName.rsplit("/", 1)[-1])
+        name = STACK if level == 0 else f"nested-{level}"
+        child = f"arn:aws:cloudformation:us-east-1:123456789012:stack/n/{level + 1}"
+        events = [_event(name, name, "AWS::CloudFormation::Stack", "DELETE_FAILED")]
+        if level < self.depth:
+            events.append(
+                _event(
+                    name,
+                    f"N{level}",
+                    "AWS::CloudFormation::Stack",
+                    "DELETE_FAILED",
+                    child,
+                )
+            )
+        else:
+            events.append(_role_failed())
+        events.append(
+            _event(name, name, "AWS::CloudFormation::Stack", "DELETE_IN_PROGRESS")
+        )
+        return {"StackEvents": events}
+
+
+def test_nesting_deeper_than_the_walk_follows_is_not_retryable(ts):
+    within = ts.MAX_NESTED_STACK_DEPTH
+    assert ts.deleted_roles_behind_delete_failure(
+        _DeepEvents(within), _Iam(), STACK
+    ) == [ROLE]
+    assert (
+        ts.deleted_roles_behind_delete_failure(_DeepEvents(within + 1), _Iam(), STACK)
+        is None
+    )

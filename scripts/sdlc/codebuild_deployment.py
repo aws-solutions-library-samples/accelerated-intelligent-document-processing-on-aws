@@ -9678,6 +9678,7 @@ def cleanup_stack(result):
 
     # Outside the block above on purpose, so nothing in it can skip the check.
     deletion = _confirm_stack_deleted(stack_name)
+    retried = False
     if deletion.status == "DELETE_FAILED":
         gone = _deleted_roles_behind_delete_failure(stack_name)
         if gone:
@@ -9687,20 +9688,26 @@ def cleanup_stack(result):
                 f"[{stack_name}] ↻ delete failed only on role(s) already deleted "
                 f"({', '.join(gone)}); deleting the stack once more"
             )
-            retry = run_command(
-                f"idp-cli delete --stack-name {stack_name} --force --empty-buckets --force-delete-all --wait",
-                check=False,
-                timeout=3 * 3600,
-            )
-            if retry.returncode != 0:
-                print(f"[{stack_name}] ⚠️ idp-cli delete exited {retry.returncode}")
+            retried = True
+            try:
+                retry = run_command(
+                    f"idp-cli delete --stack-name {stack_name} --force --empty-buckets --force-delete-all --wait",
+                    check=False,
+                    timeout=3 * 3600,
+                )
+                if retry.returncode != 0:
+                    print(f"[{stack_name}] ⚠️ idp-cli delete exited {retry.returncode}")
+            except Exception as e:  # noqa: BLE001 - the check below still runs
+                print(f"⚠️ [{stack_name}] the second delete did not run to the end: {e}")
             deletion = _confirm_stack_deleted(stack_name)
     stack_finding = ""
     if deletion.deleted:
         print(f"[{stack_name}] ✅ stack deleted (DELETE_COMPLETE)")
     else:
         stack_finding = (
-            f"{deletion.finding()}; {stack_name}-iam and its boundary policy were "
+            f"{deletion.finding()}"
+            + (" after a second delete" if retried else "")
+            + f"; {stack_name}-iam and its boundary policy were "
             "kept, because the stack deletes through the service role they hold "
             "and a retry needs it"
         )
