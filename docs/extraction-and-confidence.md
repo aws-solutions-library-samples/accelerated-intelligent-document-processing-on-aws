@@ -168,7 +168,8 @@ extraction:
 > `max_tokens` knob.)
 >
 > **Reasoning effort:** for reasoning-capable models — Claude Sonnet 5 / Sonnet
-> 5.5 / Sonnet 4.6 / Opus 4.5–4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5
+> 5.5 / Sonnet 5.6 / Sonnet 4.6 / Opus 4.5–4.8 / Opus 5 / Opus 5.5 / Opus 5.6 /
+> Fable 5 / Haiku 5.5
 > (`low`|`medium`|`high`|`xhigh`|`max`), OpenAI
 > GPT-5.x (`minimal`|`low`|`medium`|`high`), xAI Grok
 > (`none`|`low`|`medium`|`high`|`xhigh`, **not** `max`), and OpenAI GPT-6 Astra
@@ -181,7 +182,9 @@ extraction:
 > Ignored by Nova, Sonnet 4.5, and Haiku **4.5** — note the two Haikus differ here:
 > Haiku 5.5 is the first Haiku that accepts effort, and its own default is
 > `medium` rather than `high`. Sonnet 5.5's own default is `high`, the ordinary
-> one — so "it is a 5.5 model" does not predict the default either.
+> one — so "it is a 5.5 model" does not predict the default either. Sonnet 5.6
+> and Opus 5.6 default to `medium`, and on both effort is the only thinking
+> control, because thinking cannot be turned off.
 
 ### Advanced (agentic) extraction
 
@@ -1055,8 +1058,8 @@ field accuracy on your own documents before enabling it.
 
 **Bedrock structured outputs** is a separate opt-in, `extraction.structured_output`,
 which guarantees the reply's shape on Claude models. It needs no forced tool
-choice, so it also works on the two models the forced tool cannot reach, Claude
-Sonnet 5.5 and Opus 5.5. See [Schema Enforcement](schema-enforcement.md).
+choice, so it also works on the four models the forced tool cannot reach, Claude
+Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6. See [Schema Enforcement](schema-enforcement.md).
 
 **When it is skipped automatically.** Two different things can make forcing
 unavailable, and both fall back to the prompt with the reason recorded — so a
@@ -1066,13 +1069,14 @@ ran", which are very different results.
 - **The route carries no tool configuration at all**: models reached through a
   custom Lambda hook, and the GPT-5.x (Responses API) route.
 - **The model carries a tool configuration but rejects a *forced* choice**:
-  **Claude Opus 5.5** and **Claude Sonnet 5.5**. Both answer `toolChoice: auto`
-  with a `toolUse` block and both return a 400 for `{"any": {}}` and
-  `{"tool": {...}}` (`tool_choice: type "tool" and "any" are not supported for this
-  model`), so the forced tool is not available on them and the prose schema is
-  used instead. Bedrock structured outputs does not need a forced choice, so it is
-  the schema enforcement that works on these two models (see
-  [Schema Enforcement](schema-enforcement.md)).
+  **Claude Opus 5.5**, **Claude Sonnet 5.5**, **Claude Opus 5.6** and **Claude
+  Sonnet 5.6**. All four answer `toolChoice: auto` with a `toolUse` block and
+  return a 400 for `{"any": {}}` and `{"tool": {...}}` (the 5.5 models say
+  `tool_choice: type "tool" and "any" are not supported for this model`, the 5.6
+  models only `The provided request is not valid`), so the forced tool is not
+  available on them and the prose schema is used instead. Bedrock structured
+  outputs does not need a forced choice, so it is the schema enforcement that works
+  on these four models (see [Schema Enforcement](schema-enforcement.md)).
 
 ⚠️ **This is per model id, not per family.** Claude **Sonnet 5** and **Opus 5**
 both accept a forced choice, as does **Haiku 5.5** — so switching from Sonnet 5 to
@@ -2585,6 +2589,7 @@ extraction:
 - `us.anthropic.claude-haiku-5-5`
 - `us.anthropic.claude-sonnet-5` (and the other Claude 4.x/5 Sonnet/Opus IDs)
 - `us.anthropic.claude-sonnet-5-5`
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (512-token minimum)
 - `us.amazon.nova-lite-v1:0`
 - `us.amazon.nova-pro-v1:0`
 

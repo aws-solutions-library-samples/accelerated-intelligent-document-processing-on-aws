@@ -85,6 +85,26 @@ model_limits:
   # falls through to the 'claude-opus-5' entry below and reports a `description`
   # naming the wrong model, which is what a reader and an auto-sizing log line
   # both see. Listed first for the same reason.
+  # ---------------------------------------------------------------------------
+  # Anthropic Claude Opus 5.6 — MUST precede the Opus 5 entry
+  # ---------------------------------------------------------------------------
+  # 'claude-opus-5' is a substring of 'claude-opus-5-6', so below that entry this
+  # model would silently get a 200,000-token window. The window is 1,000,000 and,
+  # unlike Opus 5.5, there is no ':1m' id: 'us.anthropic.claude-opus-5-6:1m' is
+  # rejected as "The provided model identifier is invalid" (us-east-1,
+  # 2026-12-21), so 1M is this model's default window and a 200,000 here would be
+  # false and unrecoverable - the same reasoning as the Sonnet 5.5 entry below,
+  # including its note on agentic shard budgets. The AWS price list carries a
+  # single prompt-length band for it (no long-context usage type in offer
+  # 20261221193148), so no request is under-reported. Measured: maxTokens=128000
+  # is accepted and 128001 is refused with "exceeds the model limit of 128000",
+  # and a 271,013-token request succeeded, which a 200K window would refuse.
+  - pattern: "claude-opus-5-6"
+    max_output_tokens: 128000
+    max_input_tokens: 1000000
+    description: "Claude Opus 5.6 — 1M context (default, no ':1m' id), 128K max output"
+    reference: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html"
+
   - pattern: "claude-opus-5-5"
     max_output_tokens: 128000
     max_input_tokens: 200000
@@ -133,6 +153,18 @@ model_limits:
     max_input_tokens: 1000000
     description: "Claude Sonnet 5.5 — 1M context (default, no ':1m' id), 128K max output"
     reference: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html"
+
+  # Claude Sonnet 5.6 — MUST precede the Sonnet 5 entry, for the substring reason
+  # above. Same shape as Sonnet 5.5: 1M default window with no ':1m' id (rejected
+  # as an invalid identifier, us-east-1, 2026-12-21) and a single price band (no
+  # long-context usage type in offer 20261221193148). Measured: maxTokens=128000
+  # accepted, 128001 refused with "exceeds the model limit of 128000", and a
+  # 271,013-token request succeeded.
+  - pattern: "claude-sonnet-5-6"
+    max_output_tokens: 128000
+    max_input_tokens: 1000000
+    description: "Claude Sonnet 5.6 — 1M context (default, no ':1m' id), 128K max output"
+    reference: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-6.html"
 
   # ---------------------------------------------------------------------------
   # Anthropic Claude Sonnet 5 (extended output, 128K)

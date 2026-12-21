@@ -795,7 +795,7 @@ classifications:
    > **`temperature=0` is not universal.** `idp_common` strips
    > `temperature`/`top_p`/`top_k` before the request for every model in
    > `_CLAUDE_4_7_BASE_NAMES` in `idp_common/bedrock/client.py` (Claude Opus
-   > 4.7/4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5 and Haiku 5.5), because the
+   > 4.7/4.8, Opus 5, Opus 5.5, Opus 5.6, Sonnet 5, Sonnet 5.5, Sonnet 5.6 and Haiku 5.5), because the
    > models in it that were probed reject sampling parameters with an HTTP 400.
    > Not every rejection is on record for every parameter: none is recorded for
    > Opus 4.8, and for Opus 5.5 only `temperature` and `top_p` are (see the

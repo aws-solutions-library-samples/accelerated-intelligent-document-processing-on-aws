@@ -53,6 +53,13 @@ SURVEY = os.path.join(
         ("us.anthropic.claude-sonnet-5-5", 512),
         ("eu.anthropic.claude-sonnet-5-5", 512),
         ("global.anthropic.claude-sonnet-5-5", 512),
+        # Sonnet 5.6 has the same substring shadowing as 5.5, and Opus 5.6 relies on
+        # the "opus-5" alternative. Both measured on Converse, us-east-1, 2026-12-21:
+        # 513-514 token prefixes cached, 509-511 token prefixes did not.
+        ("us.anthropic.claude-sonnet-5-6", 512),
+        ("global.anthropic.claude-sonnet-5-6", 512),
+        ("us.anthropic.claude-opus-5-6", 512),
+        ("global.anthropic.claude-opus-5-6", 512),
         ("us.anthropic.claude-sonnet-5", 1024),
         ("eu.anthropic.claude-sonnet-5:1m", 1024),
         ("us.anthropic.claude-sonnet-4-6", 1024),

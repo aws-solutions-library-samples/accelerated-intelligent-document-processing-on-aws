@@ -178,6 +178,16 @@ alternative is offered in the region before selecting it. See [Document Knowledg
   the availability command below plus `aws service-quotas get-service-quota
   --service-code bedrock --quota-code L-94A31E46` from a ca-west-1 stack before
   relying on either.
+- **Claude Sonnet 5.6 and Claude Opus 5.6 are offered in Canada through their
+  `us.` and `global.` profiles.** Both profiles are ACTIVE in ca-central-1, and
+  the `us.` profile routes to ca-central-1, us-east-1, us-east-2 and us-west-2
+  (checked 2026-12-21). Neither model has a `ca.` profile or in-Region on-demand
+  invocation, so a request is not guaranteed to be processed in Canada. A Sonnet
+  5.6 call from ca-central-1 succeeded. The same Opus 5.6 call was refused in the
+  test account, whose Bedrock data-retention mode in ca-central-1 was `inherit`;
+  the Opus 5.6 model card requires that mode to be set, so check `aws bedrock
+  get-account-data-retention --region ca-central-1` before choosing it. That cause
+  is inferred, not proven. ca-west-1 has not been checked for either model.
 
 ## Deploying to ca-central-1
 

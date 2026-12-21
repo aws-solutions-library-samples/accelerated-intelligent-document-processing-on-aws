@@ -1471,6 +1471,11 @@ const modelCanBeForced = (modelId: unknown): boolean => {
   if (id.includes('openai.gpt-5')) return false;
   if (id.includes('claude-opus-5-5')) return false;
   if (id.includes('claude-sonnet-5-5')) return false;
+  // Sonnet 5.6 and Opus 5.6 reject forcing too (verified live on Converse, us.
+  // profiles, us-east-1, 2026-12-21; their model cards allow tool_choice auto and
+  // none only), and the same substring reasoning applies to them.
+  if (id.includes('claude-opus-5-6')) return false;
+  if (id.includes('claude-sonnet-5-6')) return false;
   return true;
 };
 
@@ -1492,6 +1497,8 @@ export const STRUCTURED_OUTPUT_MODEL_STEMS = [
   'claude-opus-4-8',
   'claude-opus-5',
   'claude-opus-5-5',
+  'claude-sonnet-5-6',
+  'claude-opus-5-6',
 ];
 
 export const modelTakesStructuredOutput = (modelId: unknown): boolean => {
