@@ -119,9 +119,11 @@ _ARTIFACT_FIELD = re.compile(r"^[A-Za-z0-9._/+=@-]{1,1024}$")
 _NO_ECHO = "****"
 _PARAMETER_KEY = re.compile(r"^[A-Za-z0-9]{1,255}$")
 #: CloudFormation's limits on a template's parameters and on one parameter's value
-#: (4,096 bytes), which together keep the row well under DynamoDB's 400 KB item.
+#: (4,096 bytes). Those two alone allow about 800 KB, twice DynamoDB's 400 KB item,
+#: so the recorded values are also bounded in total.
 _MAX_PARAMETERS = 200
 _MAX_PARAMETER_VALUE = 4096
+_MAX_PARAMETER_TOTAL = 64 * 1024
 
 
 def _host_value_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -166,6 +168,12 @@ def _parameters(raw: Any) -> Dict[str, Any]:
         raise ValueError(
             f"artifact.parameters.values holds values longer than "
             f"{_MAX_PARAMETER_VALUE} characters for {long_values}"
+        )
+    total = sum(len(k) + len(v) for k, v in values.items())
+    if total > _MAX_PARAMETER_TOTAL:
+        raise ValueError(
+            f"artifact.parameters.values holds {total} characters; at most "
+            f"{_MAX_PARAMETER_TOTAL} are recorded"
         )
     leaked = sorted(k for k, v in values.items() if v == _NO_ECHO)
     if leaked:

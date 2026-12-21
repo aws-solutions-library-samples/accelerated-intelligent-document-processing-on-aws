@@ -227,13 +227,15 @@ release pass `ssm` when the host publishes the set:
   release's `manifest.json`.
 
 CloudFormation resolves a `{{resolve:ssm:...}}` reference with the deploying
-principal's credentials when it creates the resource, and again on an update only
-when the property's text in the template changes. Measured on throwaway stacks:
-switching a property between a literal and a reference that resolves to the same
-value changes nothing, so moving an installed extension from `exports` to `ssm`
-replaces none of its resources; and an update whose template leaves the property's
-text as it was keeps the value resolved earlier, even when other resources in the
-stack change and the parameter's value has changed since. That principal
+principal's credentials when it creates the resource, and again on an update that
+submits the template, and compares the resolved values. Measured on throwaway
+stacks: switching a property between a literal and a reference that resolves to
+the same value changes nothing, so moving an installed extension from `exports` to
+`ssm` replaces none of its resources; an update that submits the same template
+again, as a template body or a template URL, picks up a value that has changed
+since; and an update that reuses the stack's stored template (`UsePreviousTemplate`,
+the console's **Use current template**) does not, and reports no updates to perform.
+That principal
 (or the CloudFormation service role) needs `ssm:GetParameters` on
 `arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`. The
 extension's own roles need no SSM grant for values the template reads. A function
@@ -267,11 +269,14 @@ to compare against and passes by construction.
 extension.** An export another stack imports cannot change value, so a host update
 that would have replaced, for example, the web UI bucket used to fail. A parameter
 can change, and nothing in this release detects it: an `ssm`-mode extension keeps
-the value it resolved, and, as measured above, updating it with the same template
-does not pick up the new one. After a host update that replaces one of the
-resources above, uninstall each extension that reads its value (its `hostValues`
-in `InstalledFeatures` names them) and install it again. The `HostValues` and
-`artifact` records are what a check for this needs.
+the value it resolved until its stack is next updated with its template submitted.
+After a host update that replaces one of the resources above, run
+`idp-feature-cli deploy` again for each extension that reads its value (its
+`hostValues` in `InstalledFeatures` names them), which submits the template and
+so picks up the new value. Do not choose **Use current template** in the console,
+which does not. Do not uninstall and reinstall the extension instead: that deletes
+the data the extension's stack holds, such as the PII anonymizer's token vault.
+The `HostValues` and `artifact` records are what a check for this needs.
 
 ⚠️ **Nothing stops the host being deleted under an `ssm`-mode extension either.**
 CloudFormation refuses to delete a stack whose exports another stack imports, so

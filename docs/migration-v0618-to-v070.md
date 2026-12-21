@@ -548,12 +548,13 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   install extensions with a role of your own, add the grant.
 - ⚠️ **An extension reading parameters does not stop a main-stack update that changes
   one.** An imported export cannot change value, so CloudFormation refused such an
-  update; a parameter can, and the extension keeps the value it resolved. Updating the
-  extension with the same template does not pick up the new value, because
-  CloudFormation re-resolves a reference only when its text in the template changes.
+  update; a parameter can, and the extension keeps the value it resolved until its stack
+  is next updated with its template submitted. An update that reuses the stored
+  template (the console's **Use current template**) does not pick up the new value.
   **Action:** after a main-stack update that replaces a resource whose name or ARN is a
-  host value (a bucket, a table, the User Pool or its client, the key), uninstall and
-  reinstall each extension that reads it.
+  host value (a bucket, a table, the User Pool or its client, the key), run
+  `idp-feature-cli deploy` again for each extension that reads it. Do not uninstall and
+  reinstall it instead, which deletes the data its stack holds.
 - ⚠️ **An extension reading parameters does not stop the main stack being deleted.**
   **Action:** uninstall the extensions before deleting the main stack.
 - **A Terraform deployment of v0.7.0 publishes the same parameters**, and has no exports.

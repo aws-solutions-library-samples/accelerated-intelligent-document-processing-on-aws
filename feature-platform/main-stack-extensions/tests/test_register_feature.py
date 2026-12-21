@@ -599,6 +599,14 @@ def test_a_registration_without_them_records_neither(
         ),
         (
             "artifact",
+            {
+                **_ARTIFACT,
+                "parameters": {"values": {f"K{i}": "v" * 4000 for i in range(20)}},
+            },
+            "at most 65536",
+        ),
+        (
+            "artifact",
             {**_ARTIFACT, "parameters": {"values": {}, "noEcho": "K"}},
             "parameters.noEcho",
         ),
