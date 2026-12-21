@@ -515,6 +515,24 @@ def _common_command(spec: ImageSpec) -> tuple[str, ...] | None:
     return tuple(spec.command) if spec.command else None
 
 
+def _record_image(index_path: Path, manifest_digest: str) -> None:
+    """Point the cache entry ``index_path`` at a built image's manifest.
+
+    Two specs with the same inputs (one source and recipe behind two keys) have the
+    same image key and so the same entry, and the build pool can finish both at once.
+    Each writer therefore writes its own temporary file, named for the process and
+    thread, before the atomic rename: a name shared between writers lets the first
+    rename take the second writer's file away, and the second rename then fails. The
+    entry names a content-addressed manifest, so whichever rename lands last is right.
+    """
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = index_path.with_name(
+        f".{index_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    tmp.write_text(json.dumps({"digest": manifest_digest}) + "\n", encoding="utf-8")
+    os.replace(tmp, index_path)
+
+
 def _build_image(
     spec: ImageSpec,
     source_dir: Path,
@@ -764,10 +782,7 @@ def _build_image(
         if descriptor is None:
             shutil.rmtree(context)
         manifest_digest = manifest.digest
-        index_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = index_path.with_name(f".{index_path.name}.tmp")
-        tmp.write_text(json.dumps({"digest": manifest_digest}) + "\n", encoding="utf-8")
-        os.replace(tmp, index_path)
+        _record_image(index_path, manifest_digest)
     else:
         options.log(f"  cached {spec.key}")
     manifest = store.manifest(manifest_digest)  # type: ignore[arg-type]

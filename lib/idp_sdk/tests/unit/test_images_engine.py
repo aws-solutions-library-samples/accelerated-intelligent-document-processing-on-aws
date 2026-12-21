@@ -741,3 +741,46 @@ def test_the_buildkit_version_is_read_from_either_inspect_format(output, expecte
     from idp_sdk._core.images import engine
 
     assert engine.buildkit_version_of(output) == expected
+
+
+# --------------------------------------------------------------------------- #
+# Two specs with the same inputs, built at once
+# --------------------------------------------------------------------------- #
+
+
+def test_two_specs_with_the_same_inputs_record_their_cache_entry_at_once(
+    tools, source, tmp_path, monkeypatch
+):
+    """One source and recipe behind two keys gives one image key, so both builds
+    write the same cache entry. Hold both renames of that entry until each writer
+    has written its temporary file, which is the interleaving a publish hit: with a
+    temporary name shared between writers the first rename takes the second
+    writer's file and the second rename fails with FileNotFoundError."""
+    import threading
+
+    specs = [
+        ImageSpec("fn-b", "python", "functions/b", command=("other.handler",)),
+        ImageSpec("fn-b-again", "python", "functions/b", command=("other.handler",)),
+    ]
+    both_written = threading.Barrier(2, timeout=30)
+    real_replace = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        target = Path(dst)
+        if target.parent.name == "images" and target.parent.parent.name == "cache":
+            both_written.wait()
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+    report = _build(source, tmp_path, "race", specs=specs, jobs=2)
+
+    records = {
+        r["key"]: r["digest"]
+        for r in json.loads(report.images_json.read_text())["images"]
+    }
+    assert set(records) == {"fn-b", "fn-b-again"}
+    assert records["fn-b"] == records["fn-b-again"]
+    entries = sorted(
+        p.name for p in (tmp_path / "race" / "work" / "cache" / "images").iterdir()
+    )
+    assert len(entries) == 1 and not entries[0].startswith("."), entries
