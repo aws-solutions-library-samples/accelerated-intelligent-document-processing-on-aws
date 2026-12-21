@@ -137,7 +137,7 @@ You need to have the following packages installed on your computer:
 5. [uv](https://docs.astral.sh/uv/getting-started/installation/) (the publisher refuses to run without it)
 6. Python packages: `pip install boto3 rich typer PyYAML botocore setuptools ruff build cfn-lint`
 7. **Node.js 26+** and **npm** (the publish script checks the version and builds the web UI with them)
-8. **Docker** with a running daemon and the **buildx** plugin. The publish script checks for them, creates a docker-container builder named `idp-publish` if there is none, and requires BuildKit 0.13 or later in it. Set `BUILDKIT_IMAGE` to create the builder from a mirrored BuildKit image.
+8. **Docker** with a running daemon and the **buildx** plugin. The publish script checks for them, creates a docker-container builder named `idp-publish` if there is none, and requires BuildKit 0.13 or later in it. Set `BUILDKIT_IMAGE` to create the builder from a mirrored BuildKit image. A host that cannot run Docker can publish images another host built; see [Publishing images built on another host](#publishing-images-built-on-another-host-idp_prebuilt_images).
 
 > Run `make check-build-tools` from the repository root to see the build toolchain the publish script needs (Docker, buildx and the `idp-publish` builder, Node.js, npm and uv), with the install command for your host. `make setup` and `make setup-venv` install the buildx plugin for your user and create the builder; Docker itself you install with your system's package manager or Docker Desktop. Deploying an already-published template needs none of these tools.
 
@@ -184,6 +184,26 @@ python -m idp_sdk._core.remote_arm64_builder delete --region <region> [--bucket 
 **The build's own steps cannot reach the build's credentials.** A Dockerfile's `RUN` steps run in BuildKit containers on Docker's bridge inside the CodeBuild build. Before it creates the builder, the build installs firewall rules that reject their traffic to the CodeBuild container credentials endpoint (`169.254.170.2`) and the instance metadata service (`169.254.169.254`, and `fd00:ec2::254` where Docker's bridge carries IPv6), and it refuses to build if it cannot install the IPv4 rules. Measured in December 2026: without the rules a `RUN` step reached the credentials endpoint (though not the path that serves this build's credentials, which it is not told), and with them it reaches neither address, while its internet access and the build's own S3 and ECR calls are unaffected.
 
 The cache key of an image does not depend on where it was built, so a second publish from the same checkout, including one for another Region, reuses an image the remote builder built and starts no build. The BuildKit version in that key is the local `idp-publish` builder's; the remote build always uses the pinned BuildKit image (after your overrides), which is the image `idp-publish` is created from, so the two differ only for a builder created from another image.
+
+### Publishing images built on another host (`IDP_PREBUILT_IMAGES`)
+
+The publish builds its container images with BuildKit, so it needs a Docker daemon. A host that cannot run one, such as a CI runner whose containers are not privileged, can publish images that a host with Docker built from the same checkout. The images are the same in every partition and Region, so they can be built anywhere.
+
+On the host with Docker, from the repository root, with the same `IDP_SKIP_DOCKERFILE_IMAGES` setting and mirror variables the publish will have:
+
+```bash
+python3 -m idp_sdk._core.prebuilt_images_cli build
+```
+
+That builds exactly the images a publish of this checkout would build into `.aws-sam/images/oci`, the publish's own layout directory, and writes `prebuilt-images.json` beside `images.json`. It calls no AWS API. Copy that directory to the publishing host, and publish (or `idp-cli deploy --from-code`) with `IDP_PREBUILT_IMAGES` naming it:
+
+```bash
+IDP_PREBUILT_IMAGES=$PWD/.aws-sam/images/oci idp-cli publish --source-dir . --region us-gov-west-1
+```
+
+With the variable set, the publish does not check Docker, buildx or the `idp-publish` builder, and builds no image. It still needs Node.js and npm, for the web UI. Before it uploads anything it checks the layout against its own checkout, and fails, naming each problem, if any of these does not hold: the layout holds exactly the images this publish needs, with the same recipe and source directory; it was built with the same `IDP_SKIP_DOCKERFILE_IMAGES` setting; each image's source directory, the `lib/` packages its requirements name, `images/base-images.lock.json` and the image build's recipe versions are unchanged; and every image's blobs are present and hash to their names. A mismatch is never repaired by building the image, so the publish either uses the layout as it is or stops. `python3 -m idp_sdk._core.prebuilt_images_cli verify --layout <directory>` runs the same check on its own.
+
+The check does not cover everything the build's own cache key covers. It cannot see the BuildKit version, the bytecode compiler's version, or the third-party dependency versions the package index resolved at build time, and it does not compare the mirror settings, so build the layout from the same commit, with the same settings, shortly before you publish it. This repository's GovCloud deploy test builds its layout on a commercial runner in the same pipeline as the deploy for that reason.
 
 For guidance on setting up a development environment, see:
 

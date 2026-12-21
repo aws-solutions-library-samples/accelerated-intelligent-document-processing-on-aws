@@ -120,6 +120,14 @@ which vend credentials that last **one hour** and cannot be refreshed. A whole r
 measured 61 minutes in `us-gov-west-1`, so it is split into three jobs, each with
 its own hour, sharing the stack name through a state file artifact.
 
+Those runners cannot run Docker (their pods are not privileged, so the
+docker-in-docker service cannot start), so the container images are built first by
+`govcloud_build_images`, a manual button of its own on the commercial
+`sandbox:amd64` runner with no AWS access, and `govcloud_deploy` publishes that
+layout with `IDP_PREBUILT_IMAGES` and no Docker. Press `govcloud_build_images`
+first; `govcloud_deploy` becomes playable once it passes. See
+[Publishing images built on another host](../../../docs/deployment.md#publishing-images-built-on-another-host-idp_prebuilt_images).
+
 The same split runs locally with `PHASE=deploy|test|teardown`:
 
 ```bash

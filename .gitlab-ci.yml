@@ -657,16 +657,14 @@ dmn_engine_checks:
 
 # Docker for the jobs that build container images: a docker-in-docker service the
 # job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
-# each job. Two jobs use it, and only one of them can use it today. The service
-# runs privileged, which the runner must allow, and the `arch:amd64` and
+# each job. Two jobs use it: `images_smoke` and `govcloud_build_images`. The
+# service runs privileged, which the runner must allow, and the `arch:amd64` and
 # `gov:amd64` runners do not: they start it without CAP_SYS_ADMIN, and dockerd
-# then exits at once on `mount: permission denied`. `images_smoke` therefore runs
-# on `sandbox:amd64`, which runs privileged pods, and everything below describes
-# that job. `govcloud_deploy` also names this service, but it runs on the
-# unprivileged `gov:amd64` runner, so its image build cannot work there today:
-# dockerd never starts, and the job fails in the toolchain check in
-# scripts/setup_build_tools.sh, before publish runs. That
-# needs a privileged GovCloud runner, which this file cannot provide.
+# then exits at once on `mount: permission denied`. Both jobs therefore run on
+# `sandbox:amd64`, which runs privileged pods, and everything below describes
+# them. No job on a `gov:amd64` runner names this service: `govcloud_deploy`
+# publishes from the image layout `govcloud_build_images` builds, and needs no
+# Docker (see the comment on `govcloud_build_images`).
 #
 # The daemon listens on the loopback interface only: on the Kubernetes executor
 # the job and its services share the pod's network namespace, so the job reaches
@@ -676,7 +674,7 @@ dmn_engine_checks:
 # explicitly: given only flags, the image's entrypoint adds its own
 # `--host=tcp://0.0.0.0:2375`, which takes port 2375 first, and dockerd then exits
 # on `bind: address already in use` for the loopback listener. Nothing waits for
-# the service to accept connections, so `images_smoke` runs
+# the service to accept connections, so both jobs run
 # `.wait_for_docker_daemon` below before using it. The bind mounts the image
 # build's Maven stage makes are resolved by the service's daemon, so they need the
 # job's build directory to be visible to the service as well.
@@ -699,11 +697,9 @@ dmn_engine_checks:
 # a whole number of seconds, and anything else fails the job at once, because
 # `[ -ge ]` errors on a non-number, so the timeout branch is never taken and the
 # wait would never end. scripts/tests/test_docker_daemon_wait.py runs it with a
-# stub `docker`. Only `images_smoke` runs it: `govcloud_deploy`'s daemon cannot
-# start on its runner (see `.docker_in_docker_service`). Once that job has a
-# privileged runner it should add `- *wait_for_docker_daemon` after the
-# `apt-get install` line that installs the Docker CLI, not straight after its
-# DOCKER_HOST export, where `docker` is not yet installed.
+# stub `docker`. `images_smoke` runs it first, because its image has the Docker
+# CLI already; `govcloud_build_images` runs it after the `apt-get install` line
+# that installs the Docker CLI, because `docker` is not on its image before that.
 .wait_for_docker_daemon: &wait_for_docker_daemon
   - |
     docker_wait_timeout="${DOCKER_WAIT_TIMEOUT_SECONDS:-60}"
@@ -736,8 +732,8 @@ dmn_engine_checks:
 # unreachable daemon a failure rather than a skip. The BuildKit image is pinned in
 # images/base-images.lock.json and lives on Docker Hub; the project variables
 # BUILDKIT_IMAGE (a mirror copy, as <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS
-# (PREFIX=REPLACEMENT, comma-separated) reach this job and govcloud_deploy as
-# environment variables and point every publish-time pull at a mirror, which keeps
+# (PREFIX=REPLACEMENT, comma-separated) reach this job and govcloud_build_images
+# as environment variables and point every publish-time pull at a mirror, which keeps
 # the runners clear of Docker Hub's anonymous pull limits. Mirrors GitHub's
 # `images_smoke`. It runs on the `sandbox:amd64` runner, which runs privileged pods
 # (see the service above).
@@ -1524,6 +1520,11 @@ load_probe:
 #   govcloud_test     (after deploy)   structural checks + one sample document
 #   govcloud_teardown (after test)     delete the stack named in the state file
 #
+# Before them, govcloud_build_images (a manual button of its own, on a commercial
+# runner, no AWS) builds the container image layout the deploy publishes, because
+# the GovCloud runners cannot run Docker. Press it first; govcloud_deploy becomes
+# playable once it has passed.
+#
 # govcloud_notification uses the standard runner and the same SLACK_WEBHOOK_URL
 # workflow as commercial integration_tests. It posts one summary after cleanup
 # and links to the pipeline for the GovCloud job details.
@@ -1603,6 +1604,60 @@ load_probe:
   after_script:
     - printf '%s\n' "$CI_JOB_STATUS" > "${CI_JOB_NAME}.status"
 
+# The container image layout govcloud_deploy publishes, built where Docker works.
+# A publish builds every Lambda image with BuildKit, which needs a Docker daemon,
+# and the docker-in-docker service cannot start on the unprivileged `gov:amd64`
+# runner (see `.docker_in_docker_service`). So the images are built here, on the
+# privileged commercial `sandbox:amd64` runner as `images_smoke` builds them, and
+# handed to govcloud_deploy as an artifact. No image input names a Region or a
+# partition (see the cache-key note in idp_sdk/_core/images/engine.py), and a
+# GovCloud stack's image bootstrap copies them from the artifacts bucket into its
+# own ECR repository, as a commercial stack does.
+#
+# No AWS: `python -m idp_sdk._core.prebuilt_images_cli build` builds the images a
+# publish of this commit would build into the publish's own layout directory and
+# calls no AWS API, and there is no `environment:` here, so the govcloud-scoped
+# variables do not reach it. IDP_SKIP_DOCKERFILE_IMAGES must match the deploy's
+# publish, which sets it (scripts/sdlc/transform_deploy_test.py); the publish
+# refuses a layout built with the other setting. The publish also refuses a layout
+# whose image set, image inputs (each image's source directory and lib/ packages,
+# the base-image lock, the recipe versions) or blobs do not match its own checkout,
+# and builds nothing in its place, so this job and govcloud_deploy must run the
+# same commit, which a pipeline guarantees.
+#
+# A manual button of its own rather than automatic, so an MR pipeline does not pay
+# for an image build nobody deploys. It needs the same toolchain govcloud_deploy
+# used to install: the distribution's Docker CLI and the pinned buildx plugin
+# scripts/setup_build_tools.sh installs (checksum-verified), and Node, which that
+# script's `required` mode checks too. BUILDKIT_IMAGE and IDP_REGISTRY_MIRRORS
+# reach it as project variables, as they reach images_smoke.
+govcloud_build_images:
+  stage: integration_tests
+  image: public.ecr.aws/docker/library/python:3.12-bookworm
+  services: *docker_in_docker_service
+  tags:
+    - sandbox:amd64
+  needs: []
+  interruptible: true
+  timeout: 60m
+  rules: *govcloud_rules_manual
+  variables:
+    DOCKER_HOST: tcp://127.0.0.1:2375
+    IDP_SKIP_DOCKERFILE_IMAGES: "1"
+  before_script:
+    - *python_setup
+  script:
+    - apt-get install -y docker.io
+    - *wait_for_docker_daemon
+    - *node_setup
+    - bash scripts/setup_build_tools.sh required
+    - python3 -m idp_sdk._core.prebuilt_images_cli build
+    - du -sh .aws-sam/images/oci
+  artifacts:
+    paths:
+      - .aws-sam/images/oci/
+    expire_in: 1 day
+
 govcloud_deploy:
   <<: *govcloud_job
   # Match the Lambda build runtime used by the commercial CodeBuild job.
@@ -1610,23 +1665,28 @@ govcloud_deploy:
   # Serialise GovCloud deploys: two runs in one account contend for the shared
   # permissions boundary and the account's IAM mutating-call rate.
   resource_group: govcloud_deploy
-  # Start as soon as it is clicked, not after fast_checks: a red gate there would
-  # otherwise skip this whole chain, and a deploy test does not depend on lint.
-  needs: []
+  # Not after fast_checks: a red gate there would otherwise skip this whole chain,
+  # and a deploy test does not depend on lint. Only after govcloud_build_images,
+  # whose artifact is the image layout this job publishes.
+  needs:
+    - job: govcloud_build_images
+      artifacts: true
   # Bounded by the one-hour credentials regardless; this only stops a hung job.
   timeout: 75m
   rules: *govcloud_rules_manual
-  # publish builds the container images, which needs Docker and buildx: the
-  # docker-in-docker service, the distribution's Docker CLI, and the pinned buildx
-  # plugin that scripts/setup_build_tools.sh installs (checksum-verified). The
-  # variables are exported in the script because a job-level `variables:` would
-  # replace the anchor's whole map. The service cannot start on this job's
-  # unprivileged `gov:amd64` runner, so this image build does not work today; see
-  # the comment on `.docker_in_docker_service`.
-  services: *docker_in_docker_service
+  # No Docker here: the GovCloud runner cannot run the docker-in-docker service
+  # (see `.docker_in_docker_service`). The publish reads the image layout
+  # govcloud_build_images built, which IDP_PREBUILT_IMAGES names; it then skips its
+  # Docker, buildx and builder checks and its image build, checks the layout
+  # against this checkout, and fails rather than building anything if it does not
+  # match. The variables are exported in the script because a job-level
+  # `variables:` would replace the anchor's whole map. IDP_SKIP_DOCKERFILE_IMAGES
+  # is the value transform_deploy_test.py gives its publish, exported here as well
+  # so the `verify` step below checks the layout with the same setting.
   script:
-    - export DOCKER_HOST=tcp://127.0.0.1:2375
-    - apt-get install -y zip docker.io
+    - export IDP_PREBUILT_IMAGES="$CI_PROJECT_DIR/.aws-sam/images/oci"
+    - export IDP_SKIP_DOCKERFILE_IMAGES=1
+    - apt-get install -y zip
     # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
     # on the matching Python runtime to resolve Lambda dependencies.
     - python3.12 -m ensurepip --upgrade
@@ -1638,9 +1698,8 @@ govcloud_deploy:
     - uv tool install 'aws-sam-cli==1.141.0'
     - export PATH="$HOME/.local/bin:$PATH"
     - sam --version
-    # Installs buildx, creates and starts the idp-publish builder, and fails on
-    # anything publish's own prerequisite check would refuse.
-    - bash scripts/setup_build_tools.sh required
+    # Fails here, before any AWS call, when the layout does not match this commit.
+    - python3 -m idp_sdk._core.prebuilt_images_cli verify --layout "$IDP_PREBUILT_IMAGES"
     - python3 scripts/sdlc/transform_deploy_test.py govcloud
         --region us-gov-west-1 --phase deploy
         --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-deploy-result.json

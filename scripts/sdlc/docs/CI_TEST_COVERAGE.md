@@ -3678,9 +3678,14 @@ additions.
       availability, the BDA project rejection) — that needs
       `REGION=us-gov-west-1` against a GovCloud account, which the runner
       supports unchanged. The real-GovCloud `--govcloud` run is wired into
-      GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
+      GitLab as three jobs on the GovCloud runners (`govcloud_deploy`,
       `govcloud_test`, `govcloud_teardown`), split because those runners'
-      credentials last one hour and a whole run takes longer. Not a gate.
+      credentials last one hour and a whole run takes longer, after a fourth,
+      `govcloud_build_images`, on the privileged commercial `sandbox:amd64`
+      runner, which builds the container images the deploy publishes through
+      `IDP_PREBUILT_IMAGES`, because the GovCloud runners cannot run Docker.
+      Both `govcloud_build_images` and `govcloud_deploy` are manual buttons,
+      pressed in that order. Not a gate.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
       `pytest.ini` registers the `unit` / `integration` markers, so the ~12
       per-Lambda/resolver dirs without their own config no longer emit

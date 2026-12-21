@@ -96,9 +96,11 @@ aws --profile "$GOVCLOUD_AWS_PROFILE" --region us-gov-west-1 cloudformation depl
 ```
 
 Set `GOVCLOUD_CI_ROLE_ARN` and the `govcloud`-scoped `AWS_CREDS_TARGET_ROLE`
-project variable in GitLab to the `RunnerRoleArn` stack output. Start
-`govcloud_deploy` in a fresh pipeline as an allowlisted user and check all
-three GovCloud jobs through `govcloud_teardown`.
+project variable in GitLab to the `RunnerRoleArn` stack output. In a fresh
+pipeline, start `govcloud_build_images` (it builds the container images on a
+commercial runner, because the GovCloud runners cannot run Docker), then start
+`govcloud_deploy` as an allowlisted user and check all three GovCloud jobs
+through `govcloud_teardown`.
 
 For an account with a manually created role of the default name, either import
 it into CloudFormation as `RunnerRole` using its `RoleName` as the identifier,

@@ -1,0 +1,120 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The GovCloud deploy test publishes images built on a commercial runner.
+
+The `gov:amd64` runner cannot start the docker-in-docker service (its pods have no
+CAP_SYS_ADMIN), so `govcloud_build_images` builds the image layout on the
+privileged `sandbox:amd64` runner and `govcloud_deploy` publishes it through
+`IDP_PREBUILT_IMAGES` with no Docker at all. These tests read `.gitlab-ci.yml` and
+hold the parts of that arrangement a later edit could break without any job
+failing until someone presses the GovCloud button.
+
+What this does not cover, so a green run is not over-read: nothing here starts a
+GitLab job, a runner or a daemon, and nothing here proves the GovCloud runner
+accepts the job; the publish side of the contract is tested in
+`lib/idp_sdk/tests/unit/test_prebuilt_images.py`.
+"""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+GITLAB = ROOT / ".gitlab-ci.yml"
+TRANSFORM_TEST = ROOT / "scripts" / "sdlc" / "transform_deploy_test.py"
+LAYOUT = ".aws-sam/images/oci"
+
+pytestmark = pytest.mark.unit
+
+
+def _ci():
+    return yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+
+
+def _flatten(items):
+    for item in items or []:
+        if isinstance(item, list):
+            yield from _flatten(item)
+        else:
+            yield item
+
+
+def _script(job):
+    return [
+        line for part in ("before_script", "script") for line in _flatten(job.get(part))
+    ]
+
+
+@pytest.fixture(scope="module")
+def ci():
+    return _ci()
+
+
+def test_the_build_runs_on_the_privileged_commercial_runner_with_docker(ci):
+    build = ci["govcloud_build_images"]
+    assert build["tags"] == ["sandbox:amd64"]
+    assert build["services"] == ci[".docker_in_docker_service"]
+    assert build["variables"]["DOCKER_HOST"] == "tcp://127.0.0.1:2375"
+
+
+def test_the_build_gets_no_govcloud_environment(ci):
+    """The govcloud-scoped variables (its role) must not reach a commercial job."""
+    build = ci["govcloud_build_images"]
+    assert "environment" not in build
+    assert "AWS_CREDS_TARGET_ROLE" not in build.get("variables", {})
+
+
+def test_the_build_waits_for_the_daemon_after_installing_the_docker_cli(ci):
+    lines = _script(ci["govcloud_build_images"])
+    wait = ci[".wait_for_docker_daemon"][0]
+    install = next(i for i, line in enumerate(lines) if "docker.io" in line)
+    assert lines.count(wait) == 1
+    assert lines.index(wait) > install
+
+
+def test_the_build_writes_the_layout_it_hands_on(ci):
+    build = ci["govcloud_build_images"]
+    assert any(
+        "python3 -m idp_sdk._core.prebuilt_images_cli build" in line
+        for line in _script(build)
+    )
+    assert build["artifacts"]["paths"] == [f"{LAYOUT}/"]
+
+
+def test_both_jobs_leave_out_the_same_images(ci):
+    """The publish refuses a layout built with the other setting; keep them equal."""
+    assert ci["govcloud_build_images"]["variables"]["IDP_SKIP_DOCKERFILE_IMAGES"] == "1"
+    assert "IDP_SKIP_DOCKERFILE_IMAGES=1 " in TRANSFORM_TEST.read_text("utf-8")
+    assert "export IDP_SKIP_DOCKERFILE_IMAGES=1" in _script(ci["govcloud_deploy"])
+
+
+def test_the_deploy_needs_the_build_artifact_and_names_it(ci):
+    deploy = ci["govcloud_deploy"]
+    assert {"job": "govcloud_build_images", "artifacts": True} in deploy["needs"]
+    exports = [line for line in _script(deploy) if "IDP_PREBUILT_IMAGES=" in line]
+    assert exports == [f'export IDP_PREBUILT_IMAGES="$CI_PROJECT_DIR/{LAYOUT}"']
+
+
+def test_the_deploy_checks_the_layout_before_it_deploys(ci):
+    lines = _script(ci["govcloud_deploy"])
+    verify = next(
+        i for i, line in enumerate(lines) if "prebuilt_images_cli verify" in line
+    )
+    deploy = next(i for i, line in enumerate(lines) if "transform_deploy_test" in line)
+    assert verify < deploy
+
+
+def test_the_deploy_uses_no_docker(ci):
+    deploy = ci["govcloud_deploy"]
+    assert "services" not in deploy
+    lines = _script(deploy)
+    assert not any("docker.io" in line for line in lines), lines
+    assert not any("DOCKER_HOST" in line for line in lines), lines
+    assert not any("setup_build_tools.sh" in line for line in lines), lines
+
+
+def test_both_govcloud_buttons_have_the_same_rules(ci):
+    assert ci["govcloud_build_images"]["rules"] == ci["govcloud_deploy"]["rules"]
+    assert ci["govcloud_build_images"]["rules"] == ci[".govcloud_rules_manual"]

@@ -82,7 +82,8 @@ setting is read from:
 - GitHub Actions: the repository variables `BUILDKIT_IMAGE` and `IDP_REGISTRY_MIRRORS`,
   passed to the `images_smoke` job;
 - GitLab CI: project variables of the same names, which every job receives, including
-  `images_smoke` and `govcloud_deploy`;
+  `images_smoke` and `govcloud_build_images`, which builds the images the GovCloud
+  deploy test publishes;
 - the SDLC deployment pipeline (`scripts/sdlc/cfn/codepipeline-s3.yml`): the
   `BuildKitImage` parameter, exported to its CodeBuild project as `BUILDKIT_IMAGE`.
 
