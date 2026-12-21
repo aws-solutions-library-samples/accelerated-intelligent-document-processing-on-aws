@@ -3304,17 +3304,17 @@ class ClassificationService:
                 else:
                     # Retries exhausted - assign configured fallback class.
                     fallback = self._fallback_class()
-                    validation_error = (
-                        f"Model returned invalid class '{invalid_value}' after "
-                        f"{max_retries + 1} attempt(s); assigned fallback "
+                    outcome = (
+                        f"after {max_retries + 1} attempt(s); assigned fallback "
                         f"'{fallback}'."
+                    )
+                    validation_error = (
+                        f"Model returned invalid class '{invalid_value}' {outcome}"
                     )
                     # Logged with the class cut; the stored error keeps it whole.
                     logger.error(
                         f"Page {page_id}: model returned invalid class "
-                        f"{utils.logged_reply_value(invalid_value)} after "
-                        f"{max_retries + 1} attempt(s); assigned fallback "
-                        f"'{fallback}'."
+                        f"{utils.logged_reply_value(invalid_value)} {outcome}"
                     )
                     doc_type = fallback
                     # The class is now ours, not the model's, so neither its
