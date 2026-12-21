@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import createWrapper, { type ContainerWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,6 +70,23 @@ const renderTab = async (props: Partial<React.ComponentProps<typeof RoutingLayou
 };
 
 const wrapper = () => createWrapper(document.body);
+// The tab as the page renders it again with the section a change produced.
+const cleanupAndRender = (routing: RoutingConfig): void => {
+  cleanup();
+  render(
+    <IntlProvider locale="en">
+      <RoutingLayout
+        routing={routing}
+        onChange={vi.fn()}
+        readOnly={false}
+        reviewRoutingEnabled
+        policyRuleValidationEnabled
+        onOpenProcessingSettings={vi.fn()}
+        profileName="claims"
+      />
+    </IntlProvider>,
+  );
+};
 // The widget of each table, in the order shown: the containers whose header is a table's.
 const widgets = (): ContainerWrapper[] =>
   wrapper()
@@ -96,10 +113,10 @@ beforeEach(() => {
 });
 
 describe('the routing tables', () => {
-  it('are listed in the order they run: by stage, then order, with off tables last', async () => {
+  it('are listed in the order they run: by stage, then order, with an off table where it would run', async () => {
     await renderTab();
 
-    expect(titles()).toEqual(['OCR quality', 'escalate', 'review-routing', 'statement-checks']);
+    expect(titles()).toEqual(['OCR quality', 'statement-checks', 'escalate', 'review-routing']);
   });
 
   it('each say when they run, and a hook-point table its order', async () => {
@@ -132,6 +149,136 @@ describe('the routing tables', () => {
   });
 });
 
+describe('a section as the configuration API returns it', () => {
+  // getConfigVersion answers a stored number as its text: order "20", limit "3".
+  const AS_RETURNED = {
+    tables: [
+      { ...table('review-routing', 'after_policy_rule_validation'), rules: [rule('claims')] },
+      { ...table('poor-scans-copy', 'post_ocr'), label: 'Poor scans copy', order: '30' },
+      { ...table('poor-scans', 'post_ocr'), label: 'Poor scans', order: '20' },
+    ],
+    max_consecutive_placements: '3',
+  };
+
+  it('shows the order stored as text, and runs the tables by it', async () => {
+    await renderTab({ routing: AS_RETURNED });
+
+    expect(titles()).toEqual(['Poor scans', 'Poor scans copy', 'review-routing']);
+    expect(widget('Poor scans').findHeader()!.findInput()!.getInputValue()).toBe('20');
+    expect(within(widget('review-routing').getElement()).getByDisplayValue('3')).toBeTruthy();
+  });
+
+  it('keeps the order, as a number, when another setting of the table changes', async () => {
+    const onChange = await renderTab({ routing: AS_RETURNED });
+
+    act(() => widget('Poor scans').findHeader()!.findToggle()!.findNativeInput().click());
+
+    expect(tableIn(last(onChange), 'poor-scans')).toMatchObject({ enabled: false, order: 20 });
+    expect(tableIn(last(onChange), 'poor-scans-copy').order).toBe(30);
+    expect(last(onChange).max_consecutive_placements).toBe(3);
+  });
+
+  it('exports the order to DMN', async () => {
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { xml: '<definitions/>', routing: null } } });
+    await renderTab({ routing: AS_RETURNED });
+
+    act(() => menu('Poor scans').openDropdown());
+    await act(async () => menu('Poor scans').findItemById('export-1.5')!.click());
+
+    const sent = JSON.parse((graphql.mock.calls.at(-1)![0] as { variables: { content: string } }).variables.content);
+    expect(sent.tables).toEqual([expect.objectContaining({ id: 'poor-scans', order: 20 })]);
+  });
+});
+
+describe('a table moved to another step', () => {
+  const MOVABLE: RoutingConfig = {
+    ...SECTION,
+    tables: [
+      table('review-routing', 'after_policy_rule_validation', {
+        rules: [
+          { ...rule('claims'), conditions: [{ input: 'field_value', path: 'Invoice:Total', aggregate: 'any', test: '> 1000' }] },
+          { ...rule('pages'), conditions: [{ input: 'page_count', path: '', aggregate: 'any', test: '> 5' }], actions: [] },
+        ],
+      }),
+    ],
+  };
+
+  it('says which of its routing rules cannot run there, and why, as soon as it moves', async () => {
+    const onChange = await renderTab({ routing: MOVABLE });
+    expect(screen.queryByText('Routing rules that cannot run at this step')).toBeNull();
+    const select = widget('review-routing').findHeader()!.findSelect()!;
+    act(() => select.openDropdown());
+    act(() => select.selectOptionByValue('post_ocr', { expandToViewport: true }));
+    cleanupAndRender(last(onChange));
+
+    const moved = within(widget('review-routing').getElement());
+    expect(moved.getByText('Routing rules that cannot run at this step')).toBeTruthy();
+    expect(moved.getByText('claims reads Field value, which has no value at this step.')).toBeTruthy();
+    expect(moved.getByText('claims has an outcome that a table at this step cannot take.')).toBeTruthy();
+    expect(moved.queryByText(/^pages /)).toBeNull();
+    const [claims] = widget('review-routing').findContent().findTable()!.findRows();
+    expect(within(claims.getElement()).getByText('No value at this step: Field value')).toBeTruthy();
+    expect(within(claims.getElement()).getByText('Not available at this step')).toBeTruthy();
+  });
+
+  it('leaves the Review Routing step with the built-in routing rules, and the tab says so', async () => {
+    await renderTab({ routing: { ...MOVABLE, tables: [{ ...MOVABLE.tables[0], stage: 'post_ocr' }] } });
+
+    expect(screen.getByText('No table runs at the Review Routing step, so that step uses the built-in routing rules.')).toBeTruthy();
+  });
+
+  it('says nothing of the kind while the table runs at the Review Routing step', async () => {
+    await renderTab({ routing: MOVABLE });
+
+    expect(screen.queryByText(/built-in routing rules\./)).toBeNull();
+  });
+});
+
+describe('typing the order of a table', () => {
+  // The tab is controlled: the configuration page stores each change and passes it back.
+  const Controlled = ({ initial }: { initial: RoutingConfig }): React.JSX.Element => {
+    const [routing, setRouting] = React.useState<RoutingConfig>(initial);
+    return (
+      <IntlProvider locale="en">
+        <RoutingLayout
+          routing={routing}
+          onChange={setRouting}
+          readOnly={false}
+          reviewRoutingEnabled
+          policyRuleValidationEnabled
+          onOpenProcessingSettings={vi.fn()}
+          profileName="claims"
+        />
+      </IntlProvider>
+    );
+  };
+  const TWO_AFTER_OCR: RoutingConfig = {
+    ...SECTION,
+    tables: [
+      table('review-routing', 'after_policy_rule_validation'),
+      table('first', 'post_ocr', { order: 20 }),
+      table('second', 'post_ocr', { order: 30 }),
+    ],
+  };
+
+  it('keeps the tables where they are while the field has the focus, and runs them by the new order after', async () => {
+    render(<Controlled initial={TWO_AFTER_OCR} />);
+    await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
+    const field = widget('first').findHeader()!.findInput()!;
+    const native = field.findNativeInput().getElement();
+
+    act(() => native.focus());
+    act(() => field.setInputValue('4'));
+    act(() => field.setInputValue('40'));
+    expect(titles()).toEqual(['first', 'second', 'review-routing']);
+    expect(document.activeElement).toBe(native);
+
+    act(() => native.blur());
+    expect(titles()).toEqual(['second', 'first', 'review-routing']);
+    expect(widget('first').findHeader()!.findInput()!.getInputValue()).toBe('40');
+  });
+});
+
 describe('a table after extraction', () => {
   const AFTER_SECTIONS: RoutingConfig = {
     ...SECTION,
@@ -141,7 +288,7 @@ describe('a table after extraction', () => {
   it('runs between Classification and Policy rule validation, says so, and has no order', async () => {
     await renderTab({ routing: AFTER_SECTIONS });
 
-    expect(titles()).toEqual(['OCR quality', 'sections', 'escalate', 'review-routing', 'statement-checks']);
+    expect(titles()).toEqual(['OCR quality', 'statement-checks', 'sections', 'escalate', 'review-routing']);
     const header = widget('sections').findHeader()!;
     expect(header.findSelect()!.findTrigger().getElement().textContent).toBe('Extraction (after all sections)');
     expect(header.findInput()).toBeNull();
@@ -240,6 +387,23 @@ describe('the header of a table', () => {
     expect(tableIn(last(onChange), 'statement-checks')).toMatchObject({ enabled: true });
   });
 
+  it('refuses a label longer than the server takes', async () => {
+    const onChange = await renderTab();
+    const element = widget('escalate').getElement();
+    const escalate = () => within(element);
+
+    fireEvent.click(escalate().getByLabelText('Edit the label of escalate'));
+    act(() => labelInput().setInputValue('é'.repeat(101)));
+
+    expect(escalate().getByText('Use at most 200 bytes.')).toBeTruthy();
+    expect((escalate().getByText('Save').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    act(() => labelInput().findNativeInput().keydown({ key: 'Enter' }));
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => labelInput().setInputValue('é'.repeat(100)));
+    fireEvent.click(escalate().getByText('Save'));
+    expect(tableIn(last(onChange), 'escalate').label).toBe('é'.repeat(100));
+  });
+
   it('edits the label, and drops it when it is emptied', async () => {
     const onChange = await renderTab();
 
@@ -273,7 +437,7 @@ describe('the header of a table', () => {
   it('adds a routing rule with no action at a hook point', async () => {
     const onChange = await renderTab();
 
-    fireEvent.click(within(widget('OCR quality').getElement()).getByRole('button', { name: 'Add routing rule' }));
+    fireEvent.click(within(widget('OCR quality').getElement()).getByRole('button', { name: 'Add routing rule to OCR quality' }));
     const [modal] = openModals();
     act(() => {
       fireEvent.change(modal.findContent().findAll('input')[0].getElement(), { target: { value: 'poor-read' } });
@@ -283,6 +447,101 @@ describe('the header of a table', () => {
     expect(tableIn(last(onChange), 'ocr-quality').rules).toEqual([
       { id: 'poor-read', label: '', enabled: true, conditions: [], actions: [], reason: '' },
     ]);
+  });
+});
+
+describe('testing a table that is off', () => {
+  it('tests it as if it were on, and says so', async () => {
+    graphql.mockResolvedValue({
+      data: {
+        testRoutingTable: { decision: 'continue', matchedRuleId: null, outcomeKind: 'no_review', inputs: '{}', staleReferences: [] },
+      },
+    });
+    const off: RoutingConfig = {
+      ...SECTION,
+      tables: [table('review-routing', 'after_policy_rule_validation', { enabled: false, rules: [rule('claims')] })],
+    };
+    await renderTab({ routing: off });
+    const panel = widget('review-routing').findContent().findExpandableSection()!;
+    act(() => panel.findExpandButton().click());
+
+    expect(within(panel.getElement()).getByText('This table is off. The test runs it as if it were on.')).toBeTruthy();
+    act(() => panel.findContent().findInput()!.setInputValue('batch-1/invoice.pdf'));
+    await act(async () => {
+      fireEvent.click(within(panel.getElement()).getByRole('button', { name: 'Test' }));
+    });
+
+    const sent = JSON.parse((graphql.mock.calls.at(-1)![0] as { variables: { routing: string } }).variables.routing);
+    expect(sent.tables).toEqual([expect.objectContaining({ id: 'review-routing', enabled: true, rules: [rule('claims')] })]);
+  });
+
+  it('says nothing of the kind for a table that is on', async () => {
+    await renderTab();
+    const panel = widget('review-routing').findContent().findExpandableSection()!;
+    act(() => panel.findExpandButton().click());
+
+    expect(within(panel.getElement()).queryByText(/This table is off/)).toBeNull();
+  });
+});
+
+describe('a condition on a yes or no input', () => {
+  it('reads Yes or No, and Present or Missing for a class, in place of true and false', async () => {
+    const yesOrNo: RoutingConfig = {
+      ...SECTION,
+      tables: [
+        table('review-routing', 'after_policy_rule_validation', {
+          rules: [
+            {
+              ...rule('unreviewed'),
+              conditions: [
+                { input: 'reviewed', path: '', aggregate: 'any', test: 'false' },
+                { input: 'class_present', path: 'Invoice', aggregate: 'any', test: 'true' },
+              ],
+            },
+          ],
+        }),
+      ],
+    };
+    await renderTab({ routing: yesOrNo });
+    const [row] = widget('review-routing').findContent().findTable()!.findRows();
+    const conditions = row.getElement().querySelectorAll('td')[4].textContent;
+
+    expect(conditions).toBe('Reviewed: No and Class is present Invoice: Present');
+  });
+});
+
+describe('a table read by another role', () => {
+  it('shows its order as text, and its switch read-only like the switch of a routing rule', async () => {
+    await renderTab({ readOnly: true });
+    const header = widget('OCR quality').findHeader()!;
+
+    expect(header.findInput()).toBeNull();
+    expect(within(header.getElement()).getByText('20')).toBeTruthy();
+    expect(header.findToggle()!.findNativeInput().getElement().getAttribute('aria-disabled')).toBe('true');
+    const [ruleRow] = widget('review-routing').findContent().findTable()!.findRows();
+    const ruleSwitch = ruleRow.findToggle()!.findNativeInput().getElement();
+    expect([ruleSwitch.getAttribute('aria-disabled'), ruleSwitch.disabled]).toEqual(['true', false]);
+  });
+});
+
+describe('the buttons of each table', () => {
+  it('name the table they act on, so that each has its own name', async () => {
+    await renderTab();
+
+    expect(screen.getByRole('button', { name: 'Add routing rule to OCR quality' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add routing rule to escalate' })).toBeTruthy();
+    expect(menu('OCR quality').findNativeButton().getElement().getAttribute('aria-label')).toBe('More actions for OCR quality');
+  });
+
+  it('name the close button of the dialogs they open', async () => {
+    await renderTab();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add routing rule to escalate' }));
+    expect(within(openModals()[0].getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
+    fireEvent.click(within(openModals()[0].getElement()).getByRole('button', { name: 'Cancel' }));
+    act(() => menu('escalate').openDropdown());
+    act(() => menu('escalate').findItemById('delete-table')!.click());
+    expect(within(openModals()[0].getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
   });
 });
 
@@ -331,6 +590,16 @@ describe('what is wrong with where a table runs', () => {
 
     expect(within(widget('OCR quality').getElement()).getByText(/which does not reach OCR/)).toBeTruthy();
     expect(within(widget('escalate').getElement()).queryByText(/Blueprint mode/)).toBeNull();
+  });
+
+  it('is a table after classification in Blueprint mode that is off, which the server refuses as well', async () => {
+    await renderTab({ blueprintMode: true });
+
+    expect(
+      within(widget('statement-checks').getElement()).getByText(
+        'This profile uses Blueprint mode, which does not reach Classification. The configuration cannot be saved while a table runs there, on or off. Choose Policy rule validation or the Review Routing step.',
+      ),
+    ).toBeTruthy();
   });
 });
 

@@ -15,10 +15,10 @@ const client = generateClient();
 const logger = new ConsoleLogger('useConfiguration');
 
 /**
- * Receives what a save reported. `error` holds a failure's reason too, but only
- * for the component that owns this hook instance, and the next flash message
- * replaces the app's; a caller that renders its own message (the copy-profile
- * dialog, through saveAsNewVersion) needs it here.
+ * Receives what a save reported. A failure's reason reaches the caller only here:
+ * the hook's `error` is the load error, which the configuration page shows in place
+ * of the editor, so a refused save leaves it unset and the editor keeps its edits.
+ * An authorization refusal is also a flash message.
  */
 interface SaveReport {
   /** The reason the save failed. */
@@ -479,7 +479,9 @@ const useConfiguration = (versionName: string | null): UseConfigurationReturn =>
       } else {
         errorMsg = String(err);
       }
-      setError(`Failed to update configuration for version ${targetVersionName}: ${errorMsg}`);
+      // The reason goes to the caller, which shows it beside the edits. `error` is the
+      // load error, which a page shows in place of the editor, so a refused save does
+      // not set it: the editor and its unsaved edits stay.
       report.onError?.(errorMsg);
       return false;
     }

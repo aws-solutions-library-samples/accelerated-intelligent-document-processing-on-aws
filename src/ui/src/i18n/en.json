@@ -14767,6 +14767,10 @@
     "defaultMessage": "Cancel",
     "description": "Button that closes the import confirmation without changing the table."
   },
+  "routing.dmn.closeAria": {
+    "defaultMessage": "Close dialog",
+    "description": "Accessible name of the close button in the corner of the dialog that confirms an import of a routing table."
+  },
   "routing.dmn.confirmBody": {
     "defaultMessage": "{file} holds {rules, plural, one {# routing rule} other {# routing rules}}. They replace every routing rule in the table.",
     "description": "Text of the dialog that confirms an import. {file} is the name of the DMN file, {rules} the number of routing rules in it."
@@ -14814,6 +14818,10 @@
   "routing.guided.between": {
     "defaultMessage": "Between",
     "description": "Comparison of a routing condition on a number: from one number to another, both included."
+  },
+  "routing.guided.booleanCondition": {
+    "defaultMessage": "{condition}: {value}",
+    "description": "A yes or no routing condition in one line, as the Routing Rules table shows it. {condition} is the name of the input and what it reads, {value} is Yes or No (Present or Missing for a class)."
   },
   "routing.guided.cannotShow": {
     "defaultMessage": "The guided controls cannot show this expression.",
@@ -14960,8 +14968,8 @@
     "description": "Why the Routing table item of the Add hook menu is disabled, for a user who is not an Admin."
   },
   "routing.hooks.afterSections": {
-    "defaultMessage": "Runs once per document, after the sections are extracted. The Lambda hooks above run per section.",
-    "description": "Note on a routing table in the Extraction step's hook list: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks."
+    "defaultMessage": "Runs once per document, after the sections are extracted.",
+    "description": "Note on a routing table in the Extraction step's hook list, and in the dialog that adds one there: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks."
   },
   "routing.hooks.badge": {
     "defaultMessage": "Routing table",
@@ -14970,6 +14978,18 @@
   "routing.hooks.cancel": {
     "defaultMessage": "Cancel",
     "description": "Button that closes the dialog that adds a routing table to a step, without adding it."
+  },
+  "routing.hooks.close": {
+    "defaultMessage": "Close dialog",
+    "description": "Accessible name of the close button in the corner of the dialog that adds a routing table to a step."
+  },
+  "routing.hooks.lambdasPerSection": {
+    "defaultMessage": "The Lambda hooks above run per section.",
+    "description": "Second sentence of the note on a routing table in the Extraction step's hook list, shown when the list has Lambda hooks: they run for each section, the table once."
+  },
+  "routing.hooks.leavesBuiltIn": {
+    "defaultMessage": "Moved, it leaves no table at the Review Routing step, which then uses the built-in routing rules.",
+    "description": "Shown in the dialog that adds a routing table to a step when the chosen table is the only one at the Review Routing step: moving it makes that step use the built-in routing rules."
   },
   "routing.hooks.modalHeader": {
     "defaultMessage": "Add a routing table",
@@ -15018,6 +15038,10 @@
   "routing.hooks.rules": {
     "defaultMessage": "{count, plural, one {# routing rule} other {# routing rules}}",
     "description": "How many routing rules a routing table in a step's hook list has."
+  },
+  "routing.hooks.rulesNotHere": {
+    "defaultMessage": "{count, plural, one {# routing rule of this table cannot run at this step. Change it in the Routing Rules tab before you save.} other {# routing rules of this table cannot run at this step. Change them in the Routing Rules tab before you save.}}",
+    "description": "Shown in the dialog that adds a routing table to a step when routing rules of the chosen table read an input, or have an outcome, that the step does not have. {count} is how many."
   },
   "routing.hooks.runsAtReviewRouting": {
     "defaultMessage": "This table runs at the Review Routing step. Adding it here moves it.",
@@ -15126,6 +15150,10 @@
   "routing.layout.builtIn": {
     "defaultMessage": "Built-in",
     "description": "Badge on a routing rule that ships with the product."
+  },
+  "routing.layout.builtInAtReviewRouting": {
+    "defaultMessage": "No table runs at the Review Routing step, so that step uses the built-in routing rules.",
+    "description": "Notice on the Routing Rules tab when every routing table of the profile runs at another step, for example after its one table was moved to a hook point."
   },
   "routing.layout.conditionsColumn": {
     "defaultMessage": "Conditions",
@@ -15320,7 +15348,7 @@
     "description": "Why the Add routing table button is disabled. {max} is the largest number of routing tables."
   },
   "routing.layout.tablesDescription": {
-    "defaultMessage": "Tables are listed in the order they run. Set when a table runs here, or in a step's hook list in Processing Settings.",
+    "defaultMessage": "Tables are listed in the order they run. A table that is off keeps its place. Set when a table runs here, or in a step's hook list in Processing Settings.",
     "description": "Text under the heading of the Routing Rules tab."
   },
   "routing.layout.tablesHeader": {
@@ -15567,6 +15595,10 @@
     "defaultMessage": "Close",
     "description": "Button that closes the routing rule dialog for a user who cannot change the routing rule."
   },
+  "routing.ruleModal.closeAria": {
+    "defaultMessage": "Close dialog",
+    "description": "Accessible name of the close button in the corner of the routing rule dialog."
+  },
   "routing.ruleModal.conditionsCounter": {
     "defaultMessage": "({count, number}/{max, number})",
     "description": "Counter beside the Conditions heading of the routing rule dialog. {count} is the number of conditions and {max} the most a routing rule can have."
@@ -15629,11 +15661,19 @@
   },
   "routing.ruleModal.labelDescription": {
     "defaultMessage": "The name reviewers see on a document it placed in a queue.",
-    "description": "One-line help under the label of the label field of a routing rule."
+    "description": "One-line help under the label of the label field of a routing rule at the Review Routing step."
+  },
+  "routing.ruleModal.labelDescriptionHook": {
+    "defaultMessage": "The name a document's history shows when it matches.",
+    "description": "One-line help under the label of the label field of a routing rule in a table after OCR, classification, extraction or policy rule validation, which places no document in a queue."
   },
   "routing.ruleModal.labelLabel": {
     "defaultMessage": "Label",
     "description": "Label of the field that holds the name of a routing rule shown to people."
+  },
+  "routing.ruleModal.labelTooLong": {
+    "defaultMessage": "Use at most {max, number} bytes.",
+    "description": "Error under the label field of a routing rule when the label is longer than the server takes. {max} is the limit."
   },
   "routing.ruleModal.outcomeGroup": {
     "defaultMessage": "Outcome and reason",
@@ -15695,6 +15735,10 @@
     "defaultMessage": "The configuration was not saved",
     "description": "Heading of the error shown in the routing rule dialog when the server refused the configuration because of this routing rule."
   },
+  "routing.ruleModal.unsavedDraft": {
+    "defaultMessage": "The routing rule dialog has changes that are not in the table yet. Are you sure you want to leave?",
+    "description": "Browser confirmation when the user leaves the configuration page (a link, Back, closing the tab) while the routing rule dialog holds edits not yet kept with Save routing rule."
+  },
   "routing.ruleModal.viewHeader": {
     "defaultMessage": "Routing rule {id}",
     "description": "Title of the dialog that shows a routing rule to a user who cannot change it. {id} is the id of the routing rule."
@@ -15722,6 +15766,14 @@
   "routing.stage.reviewRouting": {
     "defaultMessage": "Review Routing step",
     "description": "When a routing table runs: at the Review Routing step, which decides whether a document is reviewed."
+  },
+  "routing.table.addRuleAria": {
+    "defaultMessage": "Add routing rule to {label}",
+    "description": "Accessible name of the Add routing rule button of a routing table. {label} is the name of the table."
+  },
+  "routing.table.closeAria": {
+    "defaultMessage": "Close dialog",
+    "description": "Accessible name of the close button in the corner of the dialogs that confirm deleting a routing rule or a routing table."
   },
   "routing.table.delete": {
     "defaultMessage": "Delete table",
@@ -15759,9 +15811,17 @@
     "defaultMessage": "Save",
     "description": "Button beside the label field of a routing table that keeps the label."
   },
-  "routing.table.notInBlueprintMode": {
-    "defaultMessage": "This profile uses Blueprint mode, which does not reach {stage}. The table does not run.",
-    "description": "Warning on a routing table set to run at a point Blueprint mode does not have. {stage} is the name of the point: OCR, Classification or Extraction (after all sections)."
+  "routing.table.labelTooLong": {
+    "defaultMessage": "Use at most {max, number} bytes.",
+    "description": "Error under the label field of a routing table when the label is longer than the server takes. {max} is the limit."
+  },
+  "routing.table.moreActionsAria": {
+    "defaultMessage": "More actions for {label}",
+    "description": "Accessible name of the More actions menu of a routing table. {label} is the name of the table."
+  },
+  "routing.table.notInBlueprintModeRefused": {
+    "defaultMessage": "This profile uses Blueprint mode, which does not reach {stage}. The configuration cannot be saved while a table runs there, on or off. Choose Policy rule validation or the Review Routing step.",
+    "description": "Warning on a routing table, on or off, set to run at a point Blueprint mode does not have: the server refuses the configuration. {stage} is the name of the point: OCR, Classification or Extraction (after all sections)."
   },
   "routing.table.off": {
     "defaultMessage": "Off",
@@ -15798,6 +15858,34 @@
   "routing.table.reviewRoutingTaken": {
     "defaultMessage": "The Review Routing step runs one table, and another table already runs there. Turn this table off, or choose another step.",
     "description": "Warning on a routing table that is on at the Review Routing step when an earlier table is on there too."
+  },
+  "routing.table.rowInputsNotHere": {
+    "defaultMessage": "No value at this step: {inputs}",
+    "description": "Warning under the conditions of a routing rule that reads inputs the step its table runs at does not have. {inputs} is the list of their names, {count} how many there are."
+  },
+  "routing.table.rowOutcomeNotHere": {
+    "defaultMessage": "Not available at this step",
+    "description": "Warning under the outcome of a routing rule that a table at the step it runs at cannot take."
+  },
+  "routing.table.stageProblemInputs": {
+    "defaultMessage": "{rule} reads {inputs}, which {count, plural, one {has} other {have}} no value at this step.",
+    "description": "One line of the warning about routing rules that cannot run at this step. {rule} is a rule id, {inputs} the list of the names of the inputs it reads that have no value there, {count} how many there are."
+  },
+  "routing.table.stageProblemOutcome": {
+    "defaultMessage": "{rule} has an outcome that a table at this step cannot take.",
+    "description": "One line of the warning about routing rules that cannot run at this step: the outcome is not offered there, for example a review queue after OCR. {rule} is a rule id."
+  },
+  "routing.table.stageProblemsBody": {
+    "defaultMessage": "The configuration cannot be saved until these routing rules are changed, or the table runs at another step.",
+    "description": "Text of the warning about routing rules that cannot run at the step the table runs at."
+  },
+  "routing.table.stageProblemsHeader": {
+    "defaultMessage": "Routing rules that cannot run at this step",
+    "description": "Heading of the warning on a routing table whose routing rules read an input, or have an outcome, that the step the table runs at does not have. Shown after the table is moved to another step."
+  },
+  "routing.table.testOff": {
+    "defaultMessage": "This table is off. The test runs it as if it were on.",
+    "description": "Note in the Test on a document section of a routing table that is switched off."
   },
   "routing.testPanel.decisionContinue": {
     "defaultMessage": "No review: processing continues",

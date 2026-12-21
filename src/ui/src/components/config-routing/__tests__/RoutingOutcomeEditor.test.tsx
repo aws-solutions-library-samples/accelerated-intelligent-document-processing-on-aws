@@ -205,6 +205,13 @@ describe('running the document again from a step', () => {
     expect(saved(onSave).reason).toBe('');
   });
 
+  it('offers the other profiles by name, whatever order the profile list arrives in', () => {
+    renderModal({ stage: 'post_rule_validation', profiles: ['routing-demo', 'claims', 'Escalate-demo', 'plain-text', 'default'] });
+    fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));
+
+    expect(optionValues('Profile')).toEqual(['', 'default', 'Escalate-demo', 'plain-text', 'routing-demo']);
+  });
+
   it('starts at the step after the stage, or an earlier one', () => {
     renderModal({ stage: 'post_ocr' });
     fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));

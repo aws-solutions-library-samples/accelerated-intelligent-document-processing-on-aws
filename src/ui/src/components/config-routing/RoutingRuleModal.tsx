@@ -30,13 +30,22 @@ import {
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
+import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import ReasonField, { byteLength } from './ReasonField';
 import RoutingConditionsEditor, { conditionProblems } from './RoutingConditionsEditor';
 import RoutingOutcomeEditor, { type QueueChoice } from './RoutingOutcomeEditor';
 import { TestedReason } from './RoutingTestPanel';
 import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, outcomeValid, sameOutcome, type OutcomeDraft } from './routing-actions';
 import { REVIEW_ROUTING_STAGE, isHookStage } from './routing-stages';
-import { DEFAULT_QUEUE_ID, MAX_CONDITIONS, MAX_REASON_BYTES, RULE_ID_PATTERN, withQueue, type RoutingRule } from './routing-types';
+import {
+  DEFAULT_QUEUE_ID,
+  MAX_CONDITIONS,
+  MAX_LABEL_BYTES,
+  MAX_REASON_BYTES,
+  RULE_ID_PATTERN,
+  withQueue,
+  type RoutingRule,
+} from './routing-types';
 
 export type { QueueChoice };
 
@@ -57,6 +66,10 @@ const messages = defineMessages<{
   idTaken: NoMessageValues;
   labelLabel: NoMessageValues;
   labelDescription: NoMessageValues;
+  labelDescriptionHook: NoMessageValues;
+  labelTooLong: { readonly max: number };
+  closeAria: NoMessageValues;
+  unsavedDraft: NoMessageValues;
   enabledLabel: NoMessageValues;
   enabledDescription: NoMessageValues;
   enabledOn: NoMessageValues;
@@ -145,7 +158,29 @@ const messages = defineMessages<{
   labelDescription: {
     id: 'routing.ruleModal.labelDescription',
     defaultMessage: 'The name reviewers see on a document it placed in a queue.',
-    description: 'One-line help under the label of the label field of a routing rule.',
+    description: 'One-line help under the label of the label field of a routing rule at the Review Routing step.',
+  },
+  labelDescriptionHook: {
+    id: 'routing.ruleModal.labelDescriptionHook',
+    defaultMessage: "The name a document's history shows when it matches.",
+    description:
+      'One-line help under the label of the label field of a routing rule in a table after OCR, classification, extraction or policy rule validation, which places no document in a queue.',
+  },
+  labelTooLong: {
+    id: 'routing.ruleModal.labelTooLong',
+    defaultMessage: 'Use at most {max, number} bytes.',
+    description: 'Error under the label field of a routing rule when the label is longer than the server takes. {max} is the limit.',
+  },
+  unsavedDraft: {
+    id: 'routing.ruleModal.unsavedDraft',
+    defaultMessage: 'The routing rule dialog has changes that are not in the table yet. Are you sure you want to leave?',
+    description:
+      'Browser confirmation when the user leaves the configuration page (a link, Back, closing the tab) while the routing rule dialog holds edits not yet kept with Save routing rule.',
+  },
+  closeAria: {
+    id: 'routing.ruleModal.closeAria',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the routing rule dialog.',
   },
   enabledLabel: {
     id: 'routing.ruleModal.enabledLabel',
@@ -279,6 +314,14 @@ const RoutingRuleModal = ({
   // Counts the times the dialog opened: the conditions editor starts afresh each time.
   const [opened, setOpened] = useState(0);
 
+  // Leaving the page loses the dialog's edits, which are not in the form yet, so it asks
+  // first while the dialog holds a change. A change of tab keeps the dialog: the tab stays
+  // mounted.
+  const initial = rule ?? newRule(stage);
+  const changed =
+    visible && !readOnly && (JSON.stringify(draft) !== JSON.stringify(initial) || !sameOutcome(outcome, outcomeOf(initial.actions)));
+  useUnsavedChangesGuard(changed, intl.formatMessage(messages.unsavedDraft));
+
   // A fresh copy each time the dialog opens, for the routing rule it opens on.
   useEffect(() => {
     if (visible) {
@@ -301,7 +344,8 @@ const RoutingRuleModal = ({
   const problems = outcomeProblems(outcome, stage, blueprintMode);
   const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition, stage)).length === 0);
   const reasonValid = !toQueue || byteLength(draft.reason) <= MAX_REASON_BYTES;
-  const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid;
+  const labelTooLong = byteLength(draft.label.trim()) > MAX_LABEL_BYTES;
+  const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid && !labelTooLong;
 
   // The last test, when it matched this routing rule and its answer holds a reason.
   const tested =
@@ -331,6 +375,7 @@ const RoutingRuleModal = ({
       visible={visible}
       size="large"
       onDismiss={onDismiss}
+      closeAriaLabel={intl.formatMessage(messages.closeAria)}
       header={header}
       footer={
         <Box float="right">
@@ -377,7 +422,11 @@ const RoutingRuleModal = ({
                     onChange={({ detail }) => setDraft((current) => ({ ...current, id: detail.value }))}
                   />
                 </FormField>
-                <FormField label={intl.formatMessage(messages.labelLabel)} description={intl.formatMessage(messages.labelDescription)}>
+                <FormField
+                  label={intl.formatMessage(messages.labelLabel)}
+                  description={intl.formatMessage(isHookStage(stage) ? messages.labelDescriptionHook : messages.labelDescription)}
+                  errorText={labelTooLong ? intl.formatMessage(messages.labelTooLong, { max: MAX_LABEL_BYTES }) : undefined}
+                >
                   <Input
                     value={draft.label}
                     readOnly={readOnly}
