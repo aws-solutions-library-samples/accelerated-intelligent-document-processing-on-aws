@@ -333,7 +333,7 @@ class TestTheSender:
             "careful",
             7,
         )
-        assert updated.config_source == "explicit-request"
+        assert updated.config_source == "routing-rule"
         # Read consistently, and written only where it is not ABORTED, while it
         # names no other run, and only in the attributes the sender owns.
         assert documents.reads_consistent == [True]

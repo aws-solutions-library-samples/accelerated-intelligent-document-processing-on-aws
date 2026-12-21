@@ -44,6 +44,11 @@ describe('a routing decision in words', () => {
     ['queue_missing', 'The queue the routing rule names does not exist. The document is in the Default queue instead.'],
     ['queue_disabled', 'The queue the routing rule names is disabled. The document is in the Default queue instead.'],
     ['evaluation_error', 'The table could not be evaluated. The document is in the Default queue instead.'],
+    // Its own sentence, apart from a table that could not be evaluated.
+    [
+      'rerun_unavailable',
+      'The routing rule runs the document again under a profile it cannot run under now. The document is in the Default queue instead.',
+    ],
     // A reason this UI has no sentence for is shown as the server sent it.
     ['something_new', 'something_new The document is in the Default queue instead.'],
   ])('says why the document is in the Default queue instead (%s)', (fallbackReason, expected) => {

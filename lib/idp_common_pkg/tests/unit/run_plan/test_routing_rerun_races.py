@@ -249,7 +249,7 @@ class TestTheRowWrite:
         assert (row["ObjectStatus"], row["ConfigVersion"], row["ConfigSource"]) == (
             "QUEUED",
             "careful",
-            "explicit-request",
+            "routing-rule",
         )
         assert all(s["OutputJSONUri"] == "" for s in row["Sections"])
         assert len(queue.sent) == 1

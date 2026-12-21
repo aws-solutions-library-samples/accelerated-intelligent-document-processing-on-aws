@@ -645,7 +645,7 @@ tracking row.
 - `RoutingRerunSender.send(key, request, *, execution_arn, run_id, at_ms)` reads
   the row and the routing record consistently, checks again, clears and writes
   the row through `requeue_for_later_start` under the new profile at its
-  published revision (`config_source` `explicit-request`), and sends a
+  published revision (`config_source` `routing-rule`), and sends a
   `routing_rerun` plan with `rerun_token(execution_arn)` as the
   `ResubmitIdempotencyToken`, so the queue processor names the execution after the
   run that asked and a repeated send starts nothing new. The row write sets only

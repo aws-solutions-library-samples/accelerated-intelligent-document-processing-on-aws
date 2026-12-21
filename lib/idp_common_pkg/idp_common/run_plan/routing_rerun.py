@@ -93,8 +93,9 @@ NOT_RUN_ABORTED = "aborted"
 NOT_RUN_UNREADABLE = "unreadable"
 #: The stored-document prefix of the message.
 MESSAGE_PREFIX = "routing_rerun"
-#: Whether the run's profile was chosen for it: the routing rule named it.
-_CONFIG_SOURCE = "explicit-request"
+#: Where the run's profile came from: the routing rule named it
+#: (``prefix_mappings.SOURCE_ROUTING_RULE``).
+_CONFIG_SOURCE = "routing-rule"
 #: The attributes the sender's row write owns: the status, the profile the run
 #: that follows is pinned to, and the outputs it cleared. Everything else (the
 #: metering the tracker wrote, the timings, the review and scan attributes) is
