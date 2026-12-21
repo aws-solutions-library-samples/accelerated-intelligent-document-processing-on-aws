@@ -1531,9 +1531,10 @@ The source template is translated first, offline, so an extension the translator
 cannot express is refused, with a message naming the resource, before anything is
 built or uploaded; the module that is published is translated from the baked,
 packaged template that is published beside it. The translator comes from the
-accelerator checkout the project is inside, or from the one
-`IDP_PLATFORM_CHECKOUT` names for a project outside any checkout. The module is the
-template with these differences:
+accelerator checkout the image build uses: `--platform-checkout`, then
+`IDP_PLATFORM_CHECKOUT`, then the checkout the project is inside (see
+[Out-of-tree extensions](#out-of-tree-extensions-a-repository-of-their-own)). The
+module is the template with these differences:
 
 - `HostValueSource` is fixed to `ssm`. Every host value is an
   `aws_ssm_parameter` data source over `/idp/<MainStackName>/<Name>`, and the

@@ -675,6 +675,7 @@ def deploy_pack_cmd(
             make_public=make_public,
             terraform_dir=terraform_dir,
             terraform_bin=terraform_bin,
+            image_request=image_request,
         )
         return
     if host_module_url or terraform_dir:
@@ -1451,6 +1452,7 @@ def _deploy_pack_terraform(
     make_public: bool,
     terraform_dir: Optional[Path],
     terraform_bin: str,
+    image_request: Optional[dict] = None,
 ) -> None:
     """``deploy-pack --terraform``: the host module (label off, feature platform
     on), then the pack's extension module, each in a root configuration of its
@@ -1488,6 +1490,7 @@ def _deploy_pack_terraform(
                 region=region,
                 s3_prefix=artifacts_prefix,
                 make_public=make_public,
+                image_request=image_request,
                 terraform=True,
             )
         except (ManifestError, RuntimeError, ValueError) as exc:
