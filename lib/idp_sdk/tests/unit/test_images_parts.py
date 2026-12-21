@@ -652,8 +652,8 @@ def test_the_checkout_placeholder_is_read_in_the_checkout_too(checkout):
         ("/abs/lib/idp_common_pkg", "outside the accelerator checkout"),
         ("file:../lib/idp_common_pkg", "outside the accelerator checkout"),
         ("${IDP_PLATFORM_CHECKOUT}/lib/not_a_package", "something other than"),
-        ("${IDP_PLATFORM_CHECKOUT}/vendor/idp_common_pkg", "the one variable form"),
-        ("${OTHER_CHECKOUT}/lib/idp_common_pkg", "the one variable form"),
+        ("${IDP_PLATFORM_CHECKOUT}/vendor/idp_common_pkg", "the variable forms"),
+        ("${OTHER_CHECKOUT}/lib/idp_common_pkg", "the variable forms"),
         ("idp_common[core]", "first-party package"),
     ],
 )
@@ -672,3 +672,99 @@ def test_a_checkout_function_built_for_an_out_of_tree_project_keeps_its_paths(
     (checkout / "fn" / "requirements.txt").write_text("../lib/idp_common_pkg[cfn]\n")
     parsed = read_requirements(project, str(checkout / "fn"), checkout)
     assert [p.extras for p in parsed.first_party] == [("cfn",)]
+
+
+# --------------------------------------------------------------------------- #
+# The extension's own packages: ${IDP_EXTENSION_ROOT}/ and project-relative
+# --------------------------------------------------------------------------- #
+
+
+def _package(root: Path, relative: str, name: str) -> Path:
+    directory = root / relative
+    (directory / name.replace("-", "_")).mkdir(parents=True)
+    (directory / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
+    return directory
+
+
+@pytest.fixture
+def repository(project):
+    """The extension's repository: ``project`` is ``<repo>/features/my-ext``."""
+    return project.parent.parent
+
+
+def _ext_requirements(project, checkout, repository, text):
+    (project / "api" / "requirements.txt").write_text(text)
+    return read_requirements(project, "api", checkout, repository)
+
+
+def test_an_extension_root_package_is_named_from_its_root_and_built_from_where_it_is(
+    project, checkout, repository
+):
+    where = _package(repository, "lib/shared_pkg", "shared-pkg")
+    parsed = _ext_requirements(
+        project, checkout, repository, "${IDP_EXTENSION_ROOT}/lib/shared_pkg[a]\n"
+    )
+    (first,) = parsed.first_party
+    assert (first.directory, first.distribution, first.extras) == (
+        "${IDP_EXTENSION_ROOT}/lib/shared_pkg",
+        "shared-pkg",
+        ("a",),
+    )
+    assert first.location == str(where.resolve())
+
+
+def test_a_project_relative_package_inside_the_project_is_built_too(
+    project, checkout, repository
+):
+    _package(project, "ext_pkg", "ext-pkg")
+    parsed = _ext_requirements(
+        project, checkout, repository, "../ext_pkg[x]\n../ext_pkg[y]\n"
+    )
+    (first,) = parsed.first_party
+    assert (first.directory, first.extras) == ("./ext_pkg", ("x", "y"))
+
+
+def test_the_same_package_has_the_same_name_wherever_the_repository_is(
+    checkout, tmp_path_factory
+):
+    names = []
+    for base in ("one", "two/deeper"):
+        repo = tmp_path_factory.mktemp("r") / base
+        project = repo / "features" / "my-ext"
+        (project / "api").mkdir(parents=True)
+        _package(repo, "lib/shared_pkg", "shared-pkg")
+        parsed = _ext_requirements(
+            project, checkout, repo, "${IDP_EXTENSION_ROOT}/lib/shared_pkg\n"
+        )
+        names.append(parsed.first_party)
+    assert names[0] == names[1]  # location is not compared
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ("../../../outside_pkg", "leads outside this extension project"),
+        ("${IDP_EXTENSION_ROOT}/../outside_pkg", "stay inside the extension root"),
+        ("${IDP_EXTENSION_ROOT}/lib/absent", "not a directory of the extension root"),
+        ("${IDP_EXTENSION_ROOT}/lib/no_pyproject", "holds no pyproject.toml"),
+        ("../not_a_dir", "not a directory of the extension project"),
+        ("${IDP_EXTENSION_ROOT}/lib/clash", "name of a package of the accelerator"),
+    ],
+)
+def test_an_extension_package_that_escapes_or_is_no_package_is_refused(
+    project, checkout, repository, line, message
+):
+    (repository / "lib" / "no_pyproject").mkdir(parents=True)
+    _package(repository, "lib/clash", "idp_common")
+    with pytest.raises(RequirementsError, match=message):
+        _ext_requirements(project, checkout, repository, line + "\n")
+
+
+def test_the_extension_root_prefix_is_refused_inside_the_checkout(checkout):
+    with pytest.raises(RequirementsError, match="variable forms"):
+        _requirements(checkout, "${IDP_EXTENSION_ROOT}/lib/idp_common_pkg\n")
+
+
+def test_without_an_extension_root_the_prefix_names_nothing(project, checkout):
+    with pytest.raises(RequirementsError, match="only an extension project outside"):
+        _ext_requirements(project, checkout, None, "${IDP_EXTENSION_ROOT}/lib/x\n")

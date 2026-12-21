@@ -102,6 +102,8 @@ BOOTSTRAP_TYPE = "Custom::IdpImageBootstrap"
 FOREIGN_OVERRIDE_VARIABLE = "IDP_ALLOW_FOREIGN_FIRST_PARTY"
 #: Names the accelerator checkout when ``--platform-checkout`` does not.
 PLATFORM_CHECKOUT_VARIABLE = "IDP_PLATFORM_CHECKOUT"
+#: Names an out-of-tree extension's root when ``--extension-root`` does not.
+EXTENSION_ROOT_VARIABLE = "IDP_EXTENSION_ROOT"
 #: The checkout's ``idp_sdk`` package, which the running one must be.
 CHECKOUT_SDK_PACKAGE = Path("lib") / "idp_sdk" / "idp_sdk"
 _AFFIRMATIVE = ("1", "true", "yes", "y", "on")
@@ -215,6 +217,35 @@ def project_scope(project_dir: Path) -> str:
     return Path(project_dir).resolve().name
 
 
+def resolve_extension_root(
+    project_dir: Path, named: Optional[str], environ: Mapping[str, str]
+) -> Path:
+    """What ``${IDP_EXTENSION_ROOT}`` names for a project outside the checkout.
+
+    ``named`` (``--extension-root``), then ``IDP_EXTENSION_ROOT``, then the top
+    level of the git repository the project is in, then the project directory
+    itself. It must hold the project, so that a path under it says where in the
+    extension's own repository a shared package or file is.
+    """
+    from .images import roots
+
+    project = Path(project_dir).resolve()
+    for value, origin in (
+        (named, "--extension-root"),
+        (environ.get(EXTENSION_ROOT_VARIABLE), EXTENSION_ROOT_VARIABLE),
+    ):
+        if value is None or not str(value).strip():
+            continue
+        path = Path(str(value).strip()).expanduser().resolve()
+        if not path.is_dir() or not project.is_relative_to(path):
+            raise ExtensionImageError(
+                f"{origin} names {path}, which is not a directory holding the "
+                f"extension project {project}"
+            )
+        return path
+    return roots.git_toplevel(project) or project
+
+
 def same_package_sources(installed: Path, source: Path) -> bool:
     """Whether ``installed`` is a byte-for-byte install of the package at ``source``.
 
@@ -263,6 +294,10 @@ class ImageBuildRequest:
     #: project is not inside it (``IDP_PLATFORM_CHECKOUT``, then the nearest
     #: checkout above the project).
     platform_checkout: Optional[str] = None
+    #: ``--extension-root``: what ``${IDP_EXTENSION_ROOT}`` names for a project
+    #: outside the checkout (``IDP_EXTENSION_ROOT``, then the git top level of
+    #: the project, then the project directory).
+    extension_root: Optional[str] = None
 
 
 def mirror_settings(flags: Mapping[str, Any], environ: Mapping[str, str]):
@@ -314,6 +349,14 @@ class ExtensionImages:
         self.out_of_tree = not self.project_dir.is_relative_to(checkout)
         #: The root the template path, image sources and ``Stacks`` are relative to.
         self.source_root = self.project_dir if self.out_of_tree else checkout
+        #: What ``${IDP_EXTENSION_ROOT}`` names; ``None`` inside the checkout.
+        self.extension_root = (
+            resolve_extension_root(
+                self.project_dir, self.request.extension_root, self.environ
+            )
+            if self.out_of_tree
+            else None
+        )
         try:
             self.template = self.template_path.relative_to(self.source_root).as_posix()
         except ValueError:
@@ -521,6 +564,7 @@ class ExtensionImages:
                 BuildOptions(
                     source_dir=self.source_root,
                     platform_dir=self.checkout if self.out_of_tree else None,
+                    extension_dir=self.extension_root,
                     work_dir=self.work_dir,
                     store_dir=self.layout_dir,
                     settings=self.settings,
@@ -681,5 +725,6 @@ __all__ = [
     "mirror_settings",
     "refuse_unresolved_tokens",
     "resolve_checkout",
+    "resolve_extension_root",
     "same_package_sources",
 ]

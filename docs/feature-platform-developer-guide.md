@@ -173,11 +173,16 @@ names do not exist, the deployer reads the ARN from the host's export
 `<MainStackName>-DmnEngineFunctionArn`: this release changes their values, and
 CloudFormation cannot change an export while any stack imports it, so an importing
 extension blocks the host's upgrade. The deployer's role needs
-`lambda:InvokeFunction` on the three fixed names, and on `function:<MainStackName>-*`
-only where the function's `aws:cloudformation:logical-id` tag is one of the three
-functions' (an older host's generated names), with a `Deny` on functions tagged
-`idp:api-resolver=true`, which take their caller from the event; and
-`cloudformation:ListExports`. The scaffold has all of them. The host exports these three
+`lambda:InvokeFunction` on the fixed names of the host functions its code calls,
+and no others, and on `function:<MainStackName>-*` only where the function's
+`aws:cloudformation:logical-id` tag is one of those functions' (an older host's
+generated names), with a `Deny` on functions tagged `idp:api-resolver=true`, which
+take their caller from the event; and `cloudformation:ListExports`. The scaffold's
+deployer calls only `register-feature`, and is granted only that; an extension
+that also applies a configuration preset or registers hooks adds
+`apply-feature-config-preset` or `register-feature-hooks` to both statements.
+`scripts/tests/test_feature_stack_host_contract.py` holds each template's grant to
+the functions its deployer's code names. The host exports these three
 ARNs still, built from the fixed names so that their values cannot change again,
 for extensions written before this release.
 
@@ -1254,7 +1259,9 @@ supplies its own code. Which of the two a path belongs to is decided by one rule
 > In a project outside the checkout, every path in the template and in an image's
 > `image.json` is relative to the **project directory** (the one holding
 > `feature.yaml`), unless it starts with `${IDP_PLATFORM_CHECKOUT}/`, which makes
-> it relative to the **checkout's root**. Neither kind may lead outside its root.
+> it relative to the **checkout's root**, or with `${IDP_EXTENSION_ROOT}/`, which
+> makes it relative to the **extension's repository** (see below). No path may
+> lead outside its root.
 
 | Where | Inside the checkout (bundled layout) | Outside the checkout |
 |---|---|---|
@@ -1267,9 +1274,11 @@ supplies its own code. Which of the two a path belongs to is decided by one rule
 So the published `images.json`, its content-addressed key and the baked template
 name no machine's checkout and come out the same wherever the checkout and the
 project are; the image digests are the same as for the same code inside the
-checkout. A relative first-party path (`../../lib/...`) is refused in a project
-outside the checkout, because from there it points into the extension's own
-repository rather than into the checkout the image is built from. The
+checkout. A relative first-party path that leads out of the project directory
+(`../../lib/...`) is refused in a project outside the checkout, because from
+there it points into the extension's own repository rather than into the
+checkout the image is built from; name such a package through
+`${IDP_EXTENSION_ROOT}/` instead. The
 `${IDP_PLATFORM_CHECKOUT}` form replaces a git-URL pin of `idp_common`
 (`idp_common_pkg @ git+https://...@<sha>`), which the image build refuses as a
 direct reference: the package is built from the named checkout, so the checkout's
@@ -1313,6 +1322,78 @@ targets, so name every released version an installed stack may still run. `--che
 is stale. `--platform-checkout` (or `IDP_PLATFORM_CHECKOUT`) must name the checkout
 the script belongs to, so that the block and the function it builds come from one
 release.
+
+#### What the extension's repository shares (`${IDP_EXTENSION_ROOT}`)
+
+Several extensions in one repository usually share code and data that lives outside
+any one project: a package at the repository's `lib/`, a trust bundle, a directory of
+configuration. A path starting with `${IDP_EXTENSION_ROOT}/` names those. The
+**extension root** is the top level of the git repository the project is in (the
+project directory itself when it is in none); `--extension-root PATH` or
+`IDP_EXTENSION_ROOT` sets it, and it must hold the project. Like the other two roots,
+a path under it must stay inside it, and what is copied from it is what git tracks
+there (or would track), so an ignored file never reaches an image. Only a project
+outside the checkout has one; inside the checkout the prefix is refused.
+
+| What | How it is written | What the build does |
+|---|---|---|
+| A package of the repository, in `requirements.txt` | `${IDP_EXTENSION_ROOT}/lib/idp_mp_entitlement[extras]` | Builds a wheel of that directory (it must hold a `pyproject.toml`), with the checkout's pinned build backend, and installs it as a first-party layer, as for `${IDP_PLATFORM_CHECKOUT}/lib/...` |
+| A package inside the project, in `requirements.txt` | `../idp_common_ext_pkg` (relative to the function's directory) | The same, provided the path stays inside the project directory; one that leads out of it is refused |
+| Files added to a python-recipe image | `Metadata.IdpImage.addFiles` (below) | Copies them into the image after its code |
+| A named context or added file of a `dockerfile` image | `"${IDP_EXTENSION_ROOT}/shared"` in `contexts`, `{"to": ..., "context": "${IDP_EXTENSION_ROOT}/trust/activation-trust.json"}` in `addFiles` | As for the checkout's |
+
+A package of the extension's own is named in every record by its spelling from its
+root, never by where it is, and a name the resolver would otherwise look up on a
+package index (the package's own distribution name included) is refused there, as a
+checkout package's is. A package whose `pyproject.toml` takes the name of a checkout
+package is refused.
+
+A python-recipe image takes extra files with `addFiles` beside `source` and
+`recipe`:
+
+```yaml
+UiDeployerFunction:
+  Metadata:
+    IdpImage:
+      source: ui-deployer
+      recipe: python
+      addFiles:
+        - to: /opt/trust/activation-trust.json
+          context: '${IDP_EXTENSION_ROOT}/trust/activation-trust.json'
+        - to: /opt/config_lib            # a directory: what git tracks in it
+          context: config_lib            # relative to the project directory
+```
+
+`to` is an absolute path in the image, and `context` is a file or a directory of the
+project, or of a named root. They are added in one final layer, after the code, so
+an image without `addFiles` is built exactly as before and keeps its digest. Every
+function that pulls the same image must give the same list. An environment variable
+that tells the code where a file is (`TRUST_BUNDLE_PATH`) stays the function's own:
+point it at the `to` path.
+
+#### Checking an out-of-tree template against the host contract
+
+`scripts/tests/test_feature_stack_host_contract.py` holds every bundled extension to
+the host's contract: no import of an export this release changes, every import
+exported by this host and the previous one, the image bootstrap copying exactly this
+template's images, the bootstrap role reaching only its stack, the UI deployer
+finding the host functions at run time and granted exactly the ones it calls, and the
+neutraliser running last and changing only its targets. The same checks run on a
+template outside the checkout:
+
+```bash
+IDP_EXTENSION_CONTRACT_TEMPLATES=$PWD/features/my-ext/template.yaml \
+IDP_EXTENSION_CONTRACT_RELEASED_REFS=v1.2.0,v1.3.0 \
+    python3 -m pytest .platform-checkout/scripts/tests/test_feature_stack_host_contract.py \
+    -k "$PWD/features"
+```
+
+`IDP_EXTENSION_CONTRACT_TEMPLATES` takes absolute paths separated by `:`. For such a
+template the bootstrap's `Stacks` must be the project-relative `template.yaml`, the
+neutraliser's source `${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser`, and
+each custom resource it declares that a released version (each ref of
+`IDP_EXTENSION_CONTRACT_RELEASED_REFS` that holds the template) did not must wait for
+the neutraliser, as a renamed one in this checkout must.
 
 ### Iterate one extension against a running host (`deploy`)
 

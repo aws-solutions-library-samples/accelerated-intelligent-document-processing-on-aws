@@ -35,6 +35,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import roots
 from .requirements import FirstParty, RequirementSet
 from .settings import MirrorSettings
 from .tools import (
@@ -136,7 +137,11 @@ class Wheel:
 
 
 def build_wheel(
-    source_dir: Path, directory: str, out: Path, runner: Runner
+    source_dir: Path,
+    directory: str,
+    out: Path,
+    runner: Runner,
+    root: Path | None = None,
 ) -> tuple[Path, str]:
     """``uv build --wheel`` of one ``lib/`` package from the checkout; ``(wheel, hash)``.
 
@@ -144,7 +149,9 @@ def build_wheel(
     an unchanged package is not rebuilt. The hash returned is of the files inside
     the wheel, not of the archive, which is what every later cache key uses.
     """
-    root = Path(source_dir) / directory
+    # An out-of-tree extension's own package is where it is; the build backend is
+    # always the checkout's pinned one.
+    root = Path(root) if root is not None else Path(source_dir) / directory
     constraints = Path(source_dir) / BUILD_CONSTRAINTS
     if not constraints.is_file():
         raise BuildError(
@@ -727,6 +734,79 @@ def stage_code(
             compile_bytecode(tree, compiler, runner, jobs)
         normalize_modes(tree)
         publish_dir(tree, final)
+        shutil.rmtree(staging)
+        return final, content
+
+
+def added_files(
+    entries: tuple[tuple[str, str], ...], tree: roots.Roots, where: str
+) -> list[tuple[str, Path]]:
+    """``[(path in the image, file on this host)]`` for ``Metadata.IdpImage.addFiles``.
+
+    A ``context`` naming a file adds that file at ``to``; one naming a directory
+    adds what git tracks there (or would track) under ``to``. Each is resolved in
+    its root (:func:`roots.resolve`) and must stay inside it; a link inside a
+    directory that leads out of it is refused. Two entries may not put a file at
+    the same place.
+    """
+    found: dict[str, Path] = {}
+    for to, context in entries:
+        target, _root = roots.resolve(context, tree, where, f"addFiles {to}")
+        if target.is_dir():
+            names = source_files(target)
+            if not names:
+                raise BuildError(
+                    f"{where}: addFiles {to} names {context}, which has no files git "
+                    "tracks or would track"
+                )
+            resolved = target.resolve()
+            pairs = []
+            for name in names:
+                if not (target / name).resolve().is_relative_to(resolved):
+                    raise BuildError(
+                        f"{where}: {context}/{name} is a link out of {context}"
+                    )
+                pairs.append((f"{to.strip('/')}/{name}", target / name))
+        else:
+            pairs = [(to.strip("/"), target)]
+        for image_path, source in pairs:
+            if image_path in found:
+                raise BuildError(f"{where}: addFiles puts two files at /{image_path}")
+            found[image_path] = source
+    return sorted(found.items())
+
+
+def stage_added_files(
+    entries: tuple[tuple[str, str], ...], tree: roots.Roots, cache: Path, where: str
+) -> tuple[Path, str]:
+    """The added files as a tree under their image paths, in the cache; ``(dir, hash)``.
+
+    The hash is of the image paths, each file's bytes and its executable bit, so
+    it is the same wherever the repositories are.
+    """
+    files = added_files(entries, tree, where)
+    content = key_of(
+        "added",
+        INSTALL_RECIPE_VERSION,
+        [
+            (name, sha256_file(path), bool(os.stat(path).st_mode & 0o111))
+            for name, path in files
+        ],
+    )
+    with key_lock(f"added:{content}"):
+        final = cache / "added" / content
+        if final.is_dir():
+            return final, content
+        staging = fresh_dir(cache / "added" / f".{content}")
+        tree_dir = staging / "tree"
+        tree_dir.mkdir()
+        for name, path in files:
+            target = tree_dir / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(path.read_bytes())
+            target.chmod(0o755 if os.stat(path).st_mode & 0o111 else 0o644)
+        normalize_modes(tree_dir)
+        publish_dir(tree_dir, final)
         shutil.rmtree(staging)
         return final, content
 

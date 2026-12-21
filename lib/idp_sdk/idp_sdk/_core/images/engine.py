@@ -43,6 +43,7 @@ import concurrent.futures
 import dataclasses
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -52,7 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping, Sequence
 
-from . import dockerfile_build, java_build, python_build, recipes, remote
+from . import dockerfile_build, java_build, python_build, recipes, remote, roots
 from .requirements import RequirementSet, first_party_packages, read_requirements
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
@@ -74,6 +75,8 @@ class ImageSpec:
     command: tuple[str, ...] | None = None  # the users' common ImageConfig.Command
     stacks: tuple[str, ...] = ()  # templates whose functions use it
     users: tuple[str, ...] = ()  # "<template>#<logical id>"
+    #: ``Metadata.IdpImage.addFiles`` of a python-recipe image: ``((to, context),)``.
+    add_files: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -115,6 +118,9 @@ class BuildOptions:
     #: ``source_dir``, and a requirements file names a first-party package only as
     #: ``${IDP_PLATFORM_CHECKOUT}/lib/<package>`` (``requirements.py``).
     platform_dir: Path | None = None
+    #: The extension root of a project outside the checkout
+    #: (``${IDP_EXTENSION_ROOT}``; ``roots.py``), or ``None``.
+    extension_dir: Path | None = None
 
 
 @dataclass
@@ -343,8 +349,24 @@ def resolve_source(source: str, platform_dir: Path | None) -> str:
     return str(resolved)
 
 
+def image_roots(options: BuildOptions, source_dir: Path) -> roots.Roots:
+    """The roots a path of this build may name (``roots.py``)."""
+    return roots.Roots(
+        source=source_dir,
+        platform=None
+        if options.platform_dir is None
+        else Path(options.platform_dir).resolve(),
+        extension=None
+        if options.extension_dir is None
+        else Path(options.extension_dir).resolve(),
+    )
+
+
 def _validate(
-    specs: Sequence[ImageSpec], source_dir: Path, platform_dir: Path | None = None
+    specs: Sequence[ImageSpec],
+    source_dir: Path,
+    platform_dir: Path | None = None,
+    extension_dir: Path | None = None,
 ) -> None:
     keys: set[str] = set()
     for spec in specs:
@@ -370,7 +392,9 @@ def _validate(
             )
         if spec.recipe in recipes.DOCKERFILE_RECIPES:
             try:
-                dockerfile_build.read_descriptor(source_dir, spec.source, platform_dir)
+                dockerfile_build.read_descriptor(
+                    source_dir, spec.source, platform_dir, extension_dir
+                )
             except BuildError as error:
                 raise BuildError(f"image {spec.key}: {error}") from None
 
@@ -393,7 +417,12 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
         dataclasses.replace(s, source=resolve_source(s.source, options.platform_dir))
         for s in specs
     ]
-    _validate(specs, source_dir, options.platform_dir)
+    _validate(specs, source_dir, options.platform_dir, options.extension_dir)
+    for spec in specs:
+        if spec.add_files:  # refused here, before anything is built
+            python_build.added_files(
+                spec.add_files, image_roots(options, source_dir), spec.key
+            )
     store = Store(options.store_dir)
     store.init()
 
@@ -412,6 +441,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             source_dir,
             s.source,
             None if options.platform_dir is None else platform_dir,
+            options.extension_dir,
         )
         for s in python_specs
     }
@@ -441,14 +471,18 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
         path, content = python_build.build_wheel(
             platform_dir,
             package.directory,
-            cache / "wheels" / package.directory.replace("/", "_"),
+            cache / "wheels" / re.sub(r"[^A-Za-z0-9._-]+", "_", package.directory),
             runner,
+            root=Path(package.location) if package.location else None,
         )
         wheels[package.directory] = python_build.Wheel(
             package, path, content, python_build._wheel_version(path)
         )
 
-    first_party_names = set(first_party_packages(platform_dir).values())
+    # The extension's own packages too: none may be resolved from an index either.
+    first_party_names = set(first_party_packages(platform_dir).values()) | {
+        p.distribution for r in requirements.values() for p in r.first_party
+    }
     locks = _KeyedLocks()
     restore_sigterm = _stop_remote_builds_on_sigterm(options)
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
@@ -614,7 +648,7 @@ def _build_image(
     dockerfile_path: Path | None = None
     if spec.recipe in recipes.DOCKERFILE_RECIPES:
         descriptor = dockerfile_build.read_descriptor(
-            source_dir, spec.source, options.platform_dir
+            source_dir, spec.source, options.platform_dir, options.extension_dir
         )
         with locks(f"context:{spec.key}"):
             if descriptor.git_revision:
@@ -691,6 +725,12 @@ def _build_image(
                 source_dir, spec.source, cache, compiler, runner, jobs
             )
         contexts["code"] = code
+        if spec.add_files:
+            with locks(f"added:{spec.key}"):
+                contexts["added"], added_hash = python_build.stage_added_files(
+                    spec.add_files, image_roots(options, source_dir), cache, spec.key
+                )
+            inputs.append(("added", added_hash))
         base = images["lambda-python"]
         if lock is not None:
             lock_info = python_build.lock_summary(lock)
@@ -723,6 +763,7 @@ def _build_image(
             first_party=sum(1 for n in contexts if n.startswith("fp-")),
             deps="deps" in contexts,
             code=True,
+            added="added" in contexts,
         )
         text = recipes.dockerfile(spec.recipe, layers, _common_command(spec), labels)
     else:

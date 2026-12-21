@@ -421,6 +421,7 @@ class FeaturePublisher:
                 remote_arm64_builder=request.get("remote_arm64_builder"),
                 jobs=request.get("jobs"),
                 platform_checkout=request.get("platform_checkout"),
+                extension_root=request.get("extension_root"),
                 log=lambda line: self.console.log(escape(line), highlight=False),
                 progress=self._print_remote_progress,
                 engine=self.image_engine,
