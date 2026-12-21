@@ -518,8 +518,8 @@ describe('a table read by another role', () => {
     expect(header.findInput()).toBeNull();
     expect(within(header.getElement()).getByText('20')).toBeTruthy();
     expect(header.findToggle()!.findNativeInput().getElement().getAttribute('aria-disabled')).toBe('true');
-    const [rule] = widget('review-routing').findContent().findTable()!.findRows();
-    const ruleSwitch = rule.findToggle()!.findNativeInput().getElement();
+    const [ruleRow] = widget('review-routing').findContent().findTable()!.findRows();
+    const ruleSwitch = ruleRow.findToggle()!.findNativeInput().getElement();
     expect([ruleSwitch.getAttribute('aria-disabled'), ruleSwitch.disabled]).toEqual(['true', false]);
   });
 });
