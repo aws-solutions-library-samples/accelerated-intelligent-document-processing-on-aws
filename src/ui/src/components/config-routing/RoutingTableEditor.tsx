@@ -39,8 +39,8 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
 import { reviewManagementHref } from '../../routes/constants';
 import { TableEmptyState } from '../common/table';
-import ReasonField from './ReasonField';
-import { conditionText } from './RoutingConditionsEditor';
+import ReasonField, { byteLength } from './ReasonField';
+import { conditionText, inputMessage } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
 import RoutingOutcomeEditor, { OutcomeSummary, type QueueChoice } from './RoutingOutcomeEditor';
 import RoutingRuleModal from './RoutingRuleModal';
@@ -50,6 +50,7 @@ import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, sameOutcome, ty
 import { shadowedRules } from './routing-shadowing';
 import { REVIEW_ROUTING_STAGE, usesOrder } from './routing-stages';
 import {
+  ruleStageProblems,
   setTableEnabled,
   setTableOrder,
   setTableStage,
@@ -62,6 +63,7 @@ import {
 import {
   BUILT_IN_PREFIX,
   DEFAULT_QUEUE_ID,
+  MAX_LABEL_BYTES,
   MAX_PLACEMENTS,
   MAX_REASON_BYTES,
   MAX_RULES,
@@ -143,7 +145,18 @@ const messages = defineMessages<{
   deleteTableHeader: { readonly label: string };
   deleteTableBody: NoMessageValues;
   reviewRoutingTaken: NoMessageValues;
-  notInBlueprintMode: { readonly stage: string };
+  stageProblemsHeader: NoMessageValues;
+  stageProblemsBody: NoMessageValues;
+  stageProblemInputs: { readonly rule: string; readonly inputs: string; readonly count: number };
+  stageProblemOutcome: { readonly rule: string };
+  rowInputsNotHere: { readonly inputs: string; readonly count: number };
+  rowOutcomeNotHere: NoMessageValues;
+  testOff: NoMessageValues;
+  notInBlueprintModeRefused: { readonly stage: string };
+  labelTooLong: { readonly max: number };
+  closeAria: NoMessageValues;
+  moreActionsAria: { readonly label: string };
+  addRuleAria: { readonly label: string };
 }>({
   counter: {
     id: 'routing.layout.counter',
@@ -461,11 +474,72 @@ const messages = defineMessages<{
       'The Review Routing step runs one table, and another table already runs there. Turn this table off, or choose another step.',
     description: 'Warning on a routing table that is on at the Review Routing step when an earlier table is on there too.',
   },
-  notInBlueprintMode: {
-    id: 'routing.table.notInBlueprintMode',
-    defaultMessage: 'This profile uses Blueprint mode, which does not reach {stage}. The table does not run.',
+  stageProblemsHeader: {
+    id: 'routing.table.stageProblemsHeader',
+    defaultMessage: 'Routing rules that cannot run at this step',
     description:
-      'Warning on a routing table set to run at a point Blueprint mode does not have. {stage} is the name of the point: OCR, Classification or Extraction (after all sections).',
+      'Heading of the warning on a routing table whose routing rules read an input, or have an outcome, that the step the table runs at does not have. Shown after the table is moved to another step.',
+  },
+  stageProblemsBody: {
+    id: 'routing.table.stageProblemsBody',
+    defaultMessage: 'The configuration cannot be saved until these routing rules are changed, or the table runs at another step.',
+    description: 'Text of the warning about routing rules that cannot run at the step the table runs at.',
+  },
+  stageProblemInputs: {
+    id: 'routing.table.stageProblemInputs',
+    defaultMessage: '{rule} reads {inputs}, which {count, plural, one {has} other {have}} no value at this step.',
+    description:
+      'One line of the warning about routing rules that cannot run at this step. {rule} is a rule id, {inputs} the list of the names of the inputs it reads that have no value there, {count} how many there are.',
+  },
+  stageProblemOutcome: {
+    id: 'routing.table.stageProblemOutcome',
+    defaultMessage: '{rule} has an outcome that a table at this step cannot take.',
+    description:
+      'One line of the warning about routing rules that cannot run at this step: the outcome is not offered there, for example a review queue after OCR. {rule} is a rule id.',
+  },
+  rowInputsNotHere: {
+    id: 'routing.table.rowInputsNotHere',
+    defaultMessage: 'No value at this step: {inputs}',
+    description:
+      'Warning under the conditions of a routing rule that reads inputs the step its table runs at does not have. {inputs} is the list of their names, {count} how many there are.',
+  },
+  rowOutcomeNotHere: {
+    id: 'routing.table.rowOutcomeNotHere',
+    defaultMessage: 'Not available at this step',
+    description: 'Warning under the outcome of a routing rule that a table at the step it runs at cannot take.',
+  },
+  testOff: {
+    id: 'routing.table.testOff',
+    defaultMessage: 'This table is off. The test runs it as if it were on.',
+    description: 'Note in the Test on a document section of a routing table that is switched off.',
+  },
+  notInBlueprintModeRefused: {
+    id: 'routing.table.notInBlueprintModeRefused',
+    defaultMessage:
+      'This profile uses Blueprint mode, which does not reach {stage}. The configuration cannot be saved while a table runs there, on or off. Choose Policy rule validation or the Review Routing step.',
+    description:
+      'Warning on a routing table, on or off, set to run at a point Blueprint mode does not have: the server refuses the configuration. {stage} is the name of the point: OCR, Classification or Extraction (after all sections).',
+  },
+  labelTooLong: {
+    id: 'routing.table.labelTooLong',
+    defaultMessage: 'Use at most {max, number} bytes.',
+    description: 'Error under the label field of a routing table when the label is longer than the server takes. {max} is the limit.',
+  },
+  closeAria: {
+    id: 'routing.table.closeAria',
+    defaultMessage: 'Close dialog',
+    description:
+      'Accessible name of the close button in the corner of the dialogs that confirm deleting a routing rule or a routing table.',
+  },
+  moreActionsAria: {
+    id: 'routing.table.moreActionsAria',
+    defaultMessage: 'More actions for {label}',
+    description: 'Accessible name of the More actions menu of a routing table. {label} is the name of the table.',
+  },
+  addRuleAria: {
+    id: 'routing.table.addRuleAria',
+    defaultMessage: 'Add routing rule to {label}',
+    description: 'Accessible name of the Add routing rule button of a routing table. {label} is the name of the table.',
   },
 });
 /** What the table says when its routing rules are not evaluated, or read something that is off. */
@@ -741,8 +815,11 @@ const RoutingTableEditor = ({
     setRules([...rules.slice(0, index + 1), copy, ...rules.slice(index + 1)]);
   };
 
+  // The server refuses a label longer than its limit, so the field does too.
+  const labelTooLong = labelDraft !== null && byteLength(labelDraft.trim()) > MAX_LABEL_BYTES;
   const saveLabel = (): void => {
     const next = (labelDraft ?? '').trim();
+    if (byteLength(next) > MAX_LABEL_BYTES) return;
     // An empty label is not stored: the table shows its id.
     const { label: _previous, ...rest } = table;
     onChange({
@@ -759,6 +836,17 @@ const RoutingTableEditor = ({
   const restoreBuiltIns = (): void => setRules([...rules, ...missingBuiltIns]);
 
   const shadowed = shadowedRules(rules);
+  // What the rules read or do that the table's step does not have, after a move to another step.
+  const stageProblems = ruleStageProblems(rules, table.stage, blueprintMode);
+  const stageProblemAt = (index: number) => stageProblems.find((problem) => problem.index === index);
+  const inputNames = (names: readonly string[]): string =>
+    intl.formatList(
+      names.map((name) => {
+        const message = inputMessage(name);
+        return message ? intl.formatMessage(message) : name;
+      }),
+      { type: 'conjunction' },
+    );
   const unknownQueues = rules.filter((rule) => {
     const queue = queueOf(rule.actions);
     return queue !== '' && !queueKnown(queue);
@@ -829,13 +917,28 @@ const RoutingTableEditor = ({
           {!policyRuleValidationEnabled && readsPolicyResult(row.rule) && (
             <StatusIndicator type="warning">{intl.formatMessage(warningMessages.policyOff)}</StatusIndicator>
           )}
+          {(stageProblemAt(row.index)?.inputs.length ?? 0) > 0 && (
+            <StatusIndicator type="warning">
+              {intl.formatMessage(messages.rowInputsNotHere, {
+                inputs: inputNames(stageProblemAt(row.index)!.inputs),
+                count: stageProblemAt(row.index)!.inputs.length,
+              })}
+            </StatusIndicator>
+          )}
         </SpaceBetween>
       ),
     },
     {
       id: 'outcome',
       header: intl.formatMessage(messages.outcomeColumn),
-      cell: (row) => <OutcomeSummary outcome={outcomeOf(row.rule.actions)} stage={table.stage} queueName={queueName} />,
+      cell: (row) => (
+        <SpaceBetween size="xxxs">
+          <OutcomeSummary outcome={outcomeOf(row.rule.actions)} stage={table.stage} queueName={queueName} />
+          {stageProblemAt(row.index)?.outcome && (
+            <StatusIndicator type="warning">{intl.formatMessage(messages.rowOutcomeNotHere)}</StatusIndicator>
+          )}
+        </SpaceBetween>
+      ),
     },
     {
       id: 'enabled',
@@ -844,7 +947,8 @@ const RoutingTableEditor = ({
       cell: (row) => (
         <Toggle
           checked={row.rule.enabled}
-          disabled={readOnly}
+          // Read-only like the table's switch, so the two look the same to a reader.
+          readOnly={readOnly}
           ariaLabel={intl.formatMessage(messages.enabledAria, { id: row.rule.id })}
           onChange={({ detail }) =>
             setRules(rules.map((rule, index) => (index === row.index ? { ...rule, enabled: detail.checked } : rule)))
@@ -893,6 +997,10 @@ const RoutingTableEditor = ({
   const deletingRule = deleting !== null ? rules[deleting] : undefined;
   // Exported and tested alone: the server reads the first table of a section.
   const alone: RoutingConfig = { ...routing, tables: [table] };
+  // The server tests the enabled table of the step, so a table that is off is tested as
+  // if it were on: a table is drafted off while another runs, and tested before it is
+  // switched on. The panel says so.
+  const tested: RoutingConfig = { ...routing, tables: [{ ...table, enabled: true }] };
 
   const headerActions = (
     <SpaceBetween direction="horizontal" size="xs" alignItems="center">
@@ -901,21 +1009,25 @@ const RoutingTableEditor = ({
       {usesOrder(table.stage) && (
         <>
           <Box variant="awsui-key-label">{intl.formatMessage(messages.orderLabel)}</Box>
-          <div style={{ width: 90 }}>
-            <Input
-              type="number"
-              inputMode="numeric"
-              value={order}
-              readOnly={readOnly}
-              invalid={!orderValid}
-              ariaLabel={intl.formatMessage(messages.orderLabel)}
-              onChange={({ detail }) => {
-                setOrder(detail.value);
-                const parsed = Number(detail.value);
-                if (detail.value.trim() && Number.isInteger(parsed)) onChange(setTableOrder(routing, tableIndex, parsed));
-              }}
-            />
-          </div>
+          {/* A reader sees the order as text: a read-only field looks like one to type in. */}
+          {readOnly ? (
+            <Box>{intl.formatNumber(tableOrder(table))}</Box>
+          ) : (
+            <div style={{ width: 90 }}>
+              <Input
+                type="number"
+                inputMode="numeric"
+                value={order}
+                invalid={!orderValid}
+                ariaLabel={intl.formatMessage(messages.orderLabel)}
+                onChange={({ detail }) => {
+                  setOrder(detail.value);
+                  const parsed = Number(detail.value);
+                  if (detail.value.trim() && Number.isInteger(parsed)) onChange(setTableOrder(routing, tableIndex, parsed));
+                }}
+              />
+            </div>
+          )}
         </>
       )}
       <Toggle
@@ -930,6 +1042,7 @@ const RoutingTableEditor = ({
         <>
           <ButtonDropdown
             loading={dmnBusy}
+            ariaLabel={intl.formatMessage(messages.moreActionsAria, { label })}
             expandToViewport
             items={[
               { id: 'import', text: intl.formatMessage(messages.importDmn) },
@@ -968,6 +1081,7 @@ const RoutingTableEditor = ({
           </ButtonDropdown>
           <Button
             variant="primary"
+            ariaLabel={intl.formatMessage(messages.addRuleAria, { label })}
             disabled={atRuleLimit}
             disabledReason={atRuleLimit ? ruleLimitReason : undefined}
             onClick={() => setEditing({ index: null, serverError: null })}
@@ -993,19 +1107,24 @@ const RoutingTableEditor = ({
         )}
       </SpaceBetween>
     ) : (
-      <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-        <Input
-          value={labelDraft}
-          ref={labelInput}
-          placeholder={table.id}
-          ariaLabel={intl.formatMessage(messages.labelInput)}
-          onChange={({ detail }) => setLabelDraft(detail.value)}
-          onKeyDown={({ detail }) => {
-            if (detail.key === 'Enter') saveLabel();
-            if (detail.key === 'Escape') setLabelDraft(null);
-          }}
-        />
-        <Button onClick={saveLabel}>{intl.formatMessage(messages.labelSave)}</Button>
+      <SpaceBetween direction="horizontal" size="xs" alignItems="start">
+        <FormField errorText={labelTooLong ? intl.formatMessage(messages.labelTooLong, { max: MAX_LABEL_BYTES }) : undefined}>
+          <Input
+            value={labelDraft}
+            ref={labelInput}
+            placeholder={table.id}
+            invalid={labelTooLong}
+            ariaLabel={intl.formatMessage(messages.labelInput)}
+            onChange={({ detail }) => setLabelDraft(detail.value)}
+            onKeyDown={({ detail }) => {
+              if (detail.key === 'Enter') saveLabel();
+              if (detail.key === 'Escape') setLabelDraft(null);
+            }}
+          />
+        </FormField>
+        <Button disabled={labelTooLong} onClick={saveLabel}>
+          {intl.formatMessage(messages.labelSave)}
+        </Button>
         <Button variant="link" onClick={() => setLabelDraft(null)}>
           {intl.formatMessage(messages.labelCancel)}
         </Button>
@@ -1059,7 +1178,7 @@ const RoutingTableEditor = ({
           {problems.includes('reviewRoutingTaken') && <Alert type="warning">{intl.formatMessage(messages.reviewRoutingTaken)}</Alert>}
           {problems.includes('notInBlueprintMode') && (
             <Alert type="warning">
-              {intl.formatMessage(messages.notInBlueprintMode, {
+              {intl.formatMessage(messages.notInBlueprintModeRefused, {
                 stage: intl.formatMessage(stageMessage(table.stage) ?? runsAfterMessage),
               })}
             </Alert>
@@ -1087,6 +1206,29 @@ const RoutingTableEditor = ({
                   <li key={entry.ruleId}>{intl.formatMessage(messages.shadowedItem, { rule: entry.ruleId, earlier: entry.shadowedBy })}</li>
                 ))}
               </ul>
+            </Alert>
+          )}
+          {stageProblems.length > 0 && (
+            <Alert type="warning" header={intl.formatMessage(messages.stageProblemsHeader)}>
+              <SpaceBetween size="xxs">
+                <span>{intl.formatMessage(messages.stageProblemsBody)}</span>
+                <ul>
+                  {stageProblems.map((problem) => (
+                    <React.Fragment key={problem.index}>
+                      {problem.inputs.length > 0 && (
+                        <li>
+                          {intl.formatMessage(messages.stageProblemInputs, {
+                            rule: problem.ruleId,
+                            inputs: inputNames(problem.inputs),
+                            count: problem.inputs.length,
+                          })}
+                        </li>
+                      )}
+                      {problem.outcome && <li>{intl.formatMessage(messages.stageProblemOutcome, { rule: problem.ruleId })}</li>}
+                    </React.Fragment>
+                  ))}
+                </ul>
+              </SpaceBetween>
             </Alert>
           )}
           {(unknownQueues.length > 0 || defaultQueueUnknown) && (
@@ -1157,7 +1299,14 @@ const RoutingTableEditor = ({
           )}
 
           {/* The server's test runs the Review Routing step's table, so a table at a hook point has none. */}
-          {!readOnly && atReviewRouting && <RoutingTestPanel routing={alone} queueName={queueName} onResult={setLastTest} />}
+          {!readOnly && atReviewRouting && (
+            <RoutingTestPanel
+              routing={tested}
+              note={tableEnabled(table) ? undefined : intl.formatMessage(messages.testOff)}
+              queueName={queueName}
+              onResult={setLastTest}
+            />
+          )}
         </SpaceBetween>
       </Container>
 
@@ -1191,6 +1340,7 @@ const RoutingTableEditor = ({
         <Modal
           visible={deletingRule !== undefined}
           onDismiss={() => setDeleting(null)}
+          closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.deleteHeader, { id: deletingRule?.id ?? '' })}
           footer={
             <Box float="right">
@@ -1219,6 +1369,7 @@ const RoutingTableEditor = ({
         <Modal
           visible={deletingTable}
           onDismiss={() => setDeletingTable(false)}
+          closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.deleteTableHeader, { label })}
           footer={
             <Box float="right">

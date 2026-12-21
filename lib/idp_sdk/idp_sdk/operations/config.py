@@ -4,7 +4,7 @@
 """Configuration operations for IDP SDK."""
 
 import logging
-from typing import TYPE_CHECKING, Any, Callable, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import (
@@ -541,7 +541,11 @@ class ConfigOperation:
             routing = routing_dmn.with_table(base, routing.tables[0])
         return {"routing": routing.model_dump()}
 
-    def _routing_queue_lookup(self, stack_name: str, user_config: Any):
+    @staticmethod
+    def _has_routing(user_config: Any) -> bool:
+        return isinstance(user_config, dict) and "routing" in user_config
+
+    def _routing_queue_lookup(self, resources: Dict[str, str], user_config: Any):
         """A lookup of the stack's production review queues, for an upload.
 
         Routing rules name review queues by id, and a rule that names a queue the
@@ -549,9 +553,9 @@ class ConfigOperation:
         for a configuration that has a routing section. A stack with no review
         queues table answers None: queue ids are then checked for their form.
         """
-        if not isinstance(user_config, dict) or "routing" not in user_config:
+        if not self._has_routing(user_config):
             return None
-        table = self._client._get_stack_resources(stack_name).get("HITLTable")
+        table = resources.get("HITLTable")
         if not table:
             return None
         from idp_common.review_queues.queue_defs import production_queue_lookup
@@ -559,6 +563,23 @@ class ConfigOperation:
 
         store = ReviewStore(table, region=self._client._region)
         return production_queue_lookup(store.queue_defs)
+
+    def _routing_engines(self, resources: Dict[str, str], user_config: Any):
+        """The engines the stack can run, for an upload with a routing section.
+
+        A stack with no DMN engine (a headless one, or one deployed before the
+        engine existed) has no ``DmnEngineFunctionArn`` output and runs only
+        ``builtin``, so a table at a hook stage that names ``kie`` is refused
+        rather than saved to stop every document. ``None`` (no check) for a stack
+        that has the engine, or for an upload with no routing section.
+        """
+        if not self._has_routing(user_config):
+            return None
+        if resources.get("DmnEngineFunction"):
+            return None
+        from idp_common.decision_tables.engine import BUILTIN
+
+        return (BUILTIN,)
 
     def migrate(
         self,
@@ -931,13 +952,20 @@ class ConfigOperation:
             # What the saved configuration will not do although the save is
             # accepted: the manager adds to this list and still returns a bool.
             warnings: list[str] = []
+            # The stack is read once, and only for a routing section to check.
+            resources = (
+                self._client._get_stack_resources(name)
+                if self._has_routing(user_config)
+                else {}
+            )
             success = manager.handle_update_custom_configuration(
                 config_json,
                 version=config_version,
                 description=description,
                 created_by=created_by,
                 revision_notes=revision_notes,
-                routing_queue_lookup=self._routing_queue_lookup(name, user_config),
+                routing_queue_lookup=self._routing_queue_lookup(resources, user_config),
+                routing_engines=self._routing_engines(resources, user_config),
                 warnings=warnings,
             )
 

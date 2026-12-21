@@ -10,6 +10,7 @@
 // the fields the Routing Rules tab edits (see routing-tables.ts).
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Badge,
   Box,
   Button,
@@ -26,13 +27,14 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import { stageMessage } from './RunsAfterSelect';
 import { REVIEW_ROUTING_STAGE, usesOrder } from './routing-stages';
-import { DEFAULT_TABLE_ORDER, tableEnabled, tableLabel, tableOrder, tablesToAdd } from './routing-tables';
+import { DEFAULT_TABLE_ORDER, ruleStageProblems, tableEnabled, tableLabel, tableOrder, tablesToAdd } from './routing-tables';
 import type { RoutingConfig, RoutingTable } from './routing-types';
 
 const messages = defineMessages<{
   badge: NoMessageValues;
   order: { readonly order: number };
   afterSections: NoMessageValues;
+  lambdasPerSection: NoMessageValues;
   rules: { readonly count: number };
   open: NoMessageValues;
   openAria: { readonly label: string };
@@ -49,12 +51,15 @@ const messages = defineMessages<{
   tablePlaceholder: NoMessageValues;
   runsElsewhere: { readonly stage: string };
   runsAtReviewRouting: NoMessageValues;
+  leavesBuiltIn: NoMessageValues;
+  rulesNotHere: { readonly count: number };
   off: NoMessageValues;
   orderLabel: NoMessageValues;
   orderDescription: NoMessageValues;
   orderInvalid: NoMessageValues;
   cancel: NoMessageValues;
   add: NoMessageValues;
+  close: NoMessageValues;
 }>({
   badge: {
     id: 'routing.hooks.badge',
@@ -68,9 +73,15 @@ const messages = defineMessages<{
   },
   afterSections: {
     id: 'routing.hooks.afterSections',
-    defaultMessage: 'Runs once per document, after the sections are extracted. The Lambda hooks above run per section.',
+    defaultMessage: 'Runs once per document, after the sections are extracted.',
     description:
-      "Note on a routing table in the Extraction step's hook list: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks.",
+      "Note on a routing table in the Extraction step's hook list, and in the dialog that adds one there: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks.",
+  },
+  lambdasPerSection: {
+    id: 'routing.hooks.lambdasPerSection',
+    defaultMessage: 'The Lambda hooks above run per section.',
+    description:
+      "Second sentence of the note on a routing table in the Extraction step's hook list, shown when the list has Lambda hooks: they run for each section, the table once.",
   },
   rules: {
     id: 'routing.hooks.rules',
@@ -153,6 +164,19 @@ const messages = defineMessages<{
     defaultMessage: 'This table runs at the Review Routing step. Adding it here moves it.',
     description: 'Second line of a routing table in the dialog that adds one to a step, for the table of the Review Routing step.',
   },
+  leavesBuiltIn: {
+    id: 'routing.hooks.leavesBuiltIn',
+    defaultMessage: 'Moved, it leaves no table at the Review Routing step, which then uses the built-in routing rules.',
+    description:
+      'Shown in the dialog that adds a routing table to a step when the chosen table is the only one at the Review Routing step: moving it makes that step use the built-in routing rules.',
+  },
+  rulesNotHere: {
+    id: 'routing.hooks.rulesNotHere',
+    defaultMessage:
+      '{count, plural, one {# routing rule of this table cannot run at this step. Change it in the Routing Rules tab before you save.} other {# routing rules of this table cannot run at this step. Change them in the Routing Rules tab before you save.}}',
+    description:
+      'Shown in the dialog that adds a routing table to a step when routing rules of the chosen table read an input, or have an outcome, that the step does not have. {count} is how many.',
+  },
   off: {
     id: 'routing.hooks.off',
     defaultMessage: 'This table is off. Adding it here turns it on.',
@@ -183,10 +207,17 @@ const messages = defineMessages<{
     defaultMessage: 'Add',
     description: 'Button that adds the chosen routing table to the step.',
   },
+  close: {
+    id: 'routing.hooks.close',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the dialog that adds a routing table to a step.',
+  },
 });
 
 interface RoutingTableHookRowProps {
   table: RoutingTable;
+  /** True when the step's list has Lambda hooks, which after extraction run per section. */
+  hasLambdaHooks?: boolean;
   /** Shows the table in the Routing Rules tab. */
   onOpen: () => void;
   /** Takes the table out of this step; none for a user who cannot change routing tables. */
@@ -194,7 +225,7 @@ interface RoutingTableHookRowProps {
 }
 
 /** A routing table in a step's hook list: its order where the step reads it, or that it runs once after the sections. */
-export const RoutingTableHookRow = ({ table, onOpen, onRemove }: RoutingTableHookRowProps): React.JSX.Element => {
+export const RoutingTableHookRow = ({ table, hasLambdaHooks = false, onOpen, onRemove }: RoutingTableHookRowProps): React.JSX.Element => {
   const intl = useIntl();
   const label = tableLabel(table);
   const ordered = usesOrder(table.stage);
@@ -229,6 +260,7 @@ export const RoutingTableHookRow = ({ table, onOpen, onRemove }: RoutingTableHoo
       {!ordered && (
         <Box fontSize="body-s" color="text-body-secondary">
           {intl.formatMessage(messages.afterSections)}
+          {hasLambdaHooks && <> {intl.formatMessage(messages.lambdasPerSection)}</>}
         </Box>
       )}
     </Box>
@@ -273,13 +305,27 @@ interface AddRoutingTableModalProps {
   routing: RoutingConfig;
   /** The hook stage of the step the table is added to. */
   stage: string;
+  /** True when the profile uses Blueprint mode, which runs a document again from fewer steps. */
+  blueprintMode?: boolean;
   onDismiss: () => void;
   /** Places the table at `index` in `routing.tables` at the stage, with the order where the stage reads it. */
   onAdd: (index: number, order?: number) => void;
 }
 
-/** The dialog that adds one of the profile's routing tables to a step, with its order. */
-export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd }: AddRoutingTableModalProps): React.JSX.Element => {
+/**
+ * The dialog that adds one of the profile's routing tables to a step, with its order. No
+ * table is chosen when it opens, since a choice moves the table from where it runs. The
+ * order starts at the chosen table's own, so a table taken out of the step and added back
+ * runs where it ran.
+ */
+export const AddRoutingTableModal = ({
+  visible,
+  routing,
+  stage,
+  blueprintMode = false,
+  onDismiss,
+  onAdd,
+}: AddRoutingTableModalProps): React.JSX.Element => {
   const intl = useIntl();
   const candidates = tablesToAdd(routing, stage);
   const [choice, setChoice] = useState<number | null>(null);
@@ -288,10 +334,16 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
 
   useEffect(() => {
     if (!visible) return;
-    setChoice(candidates[0]?.index ?? null);
+    setChoice(null);
     setOrder(String(DEFAULT_TABLE_ORDER));
     setSubmitted(false);
   }, [visible]);
+
+  const choose = (index: number | null): void => {
+    setChoice(index);
+    const chosen = index === null ? undefined : routing.tables[index];
+    if (chosen) setOrder(String(tableOrder(chosen)));
+  };
 
   const stageLabel = (value: string): string => {
     const message = stageMessage(value);
@@ -307,6 +359,12 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
     label: tableLabel(table),
     description: placedDescription(table),
   }));
+  const chosenTable = choice === null ? undefined : routing.tables[choice];
+  // What moving the chosen table here would leave wrong: its rules at this step, and the Review Routing step without a table.
+  const rulesNotHere = chosenTable ? ruleStageProblems(chosenTable.rules, stage, blueprintMode).length : 0;
+  const leavesBuiltIn =
+    chosenTable?.stage === REVIEW_ROUTING_STAGE &&
+    !routing.tables.some((table, index) => index !== choice && table.stage === REVIEW_ROUTING_STAGE);
   const ordered = usesOrder(stage);
   const orderNumber = Number(order);
   const orderValid = !ordered || (order.trim() !== '' && Number.isInteger(orderNumber));
@@ -321,6 +379,7 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
     <Modal
       visible={visible}
       onDismiss={onDismiss}
+      closeAriaLabel={intl.formatMessage(messages.close)}
       header={intl.formatMessage(messages.modalHeader)}
       footer={
         <Box float="right">
@@ -341,9 +400,17 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
             selectedOption={options.find((option) => option.value === String(choice)) ?? null}
             options={options}
             placeholder={intl.formatMessage(messages.tablePlaceholder)}
-            onChange={({ detail }) => setChoice(detail.selectedOption.value === undefined ? null : Number(detail.selectedOption.value))}
+            onChange={({ detail }) => choose(detail.selectedOption.value === undefined ? null : Number(detail.selectedOption.value))}
           />
         </FormField>
+        {(rulesNotHere > 0 || leavesBuiltIn) && (
+          <Alert type="warning">
+            <SpaceBetween size="xxs">
+              {rulesNotHere > 0 && <span>{intl.formatMessage(messages.rulesNotHere, { count: rulesNotHere })}</span>}
+              {leavesBuiltIn && <span>{intl.formatMessage(messages.leavesBuiltIn)}</span>}
+            </SpaceBetween>
+          </Alert>
+        )}
         {ordered ? (
           <FormField
             label={intl.formatMessage(messages.orderLabel)}
@@ -360,35 +427,51 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
   );
 };
 
+/** What `useHeldOrder` returns: the keys to show, and the focus handlers for the element that holds them. */
+export interface HeldOrder {
+  shown: string[];
+  handlers: Pick<React.DOMAttributes<HTMLElement>, 'onFocus' | 'onBlur'>;
+}
+
+/**
+ * Keys of a list kept in run order, which an order typed in the list changes. While a
+ * field inside the element given `handlers` has the focus, the keys keep the places they
+ * had, so an entry whose order is being typed does not move under the cursor; a key
+ * that appears meanwhile goes last. The run order is shown again once the field loses
+ * the focus.
+ */
+export const useHeldOrder = (keys: readonly string[]): HeldOrder => {
+  const [held, setHeld] = useState<readonly string[] | null>(null);
+  const shown = held ? [...held.filter((key) => keys.includes(key)), ...keys.filter((key) => !held.includes(key))] : [...keys];
+  const isField = (target: EventTarget): boolean => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return {
+    shown,
+    handlers: {
+      onFocus: (event) => {
+        if (isField(event.target)) setHeld((current) => current ?? keys);
+      },
+      onBlur: (event) => {
+        if (isField(event.target)) setHeld(null);
+      },
+    },
+  };
+};
+
 interface HookRunOrderProps {
   /** The entries in run order, each with a key that follows it. */
   entries: readonly { key: string; content: React.ReactNode }[];
 }
 
-/**
- * A step's hook list in run order. While a field in the list has the focus, the entries
- * keep the places they had, so an entry whose order is being typed does not move under
- * the cursor; the list is put in run order again once the field loses the focus.
- */
+/** A step's hook list in run order, held in place while an order is typed (`useHeldOrder`). */
 export const HookRunOrder = ({ entries }: HookRunOrderProps): React.JSX.Element => {
-  const [held, setHeld] = useState<string[] | null>(null);
-  const keys = entries.map((entry) => entry.key);
-  const shown = held
-    ? [...held.flatMap((key) => entries.filter((entry) => entry.key === key)), ...entries.filter((entry) => !held.includes(entry.key))]
-    : entries;
-  const isField = (target: EventTarget): boolean => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  const { shown, handlers } = useHeldOrder(entries.map((entry) => entry.key));
   return (
-    <div
-      onFocus={(event) => {
-        if (isField(event.target)) setHeld((current) => current ?? keys);
-      }}
-      onBlur={(event) => {
-        if (isField(event.target)) setHeld(null);
-      }}
-    >
-      {shown.map((entry) => (
-        <React.Fragment key={entry.key}>{entry.content}</React.Fragment>
-      ))}
+    <div {...handlers}>
+      {shown
+        .flatMap((key) => entries.filter((entry) => entry.key === key))
+        .map((entry) => (
+          <React.Fragment key={entry.key}>{entry.content}</React.Fragment>
+        ))}
     </div>
   );
 };

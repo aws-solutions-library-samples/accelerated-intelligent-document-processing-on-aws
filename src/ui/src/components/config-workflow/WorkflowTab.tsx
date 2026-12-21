@@ -12,6 +12,7 @@ import { Alert, Checkbox, Container, Header, SpaceBetween } from '@cloudscape-de
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
+import { isBuiltIn, readRouting, tableOf } from '../config-routing/routing-types';
 import WorkflowDiagram, { WorkflowLegend } from './WorkflowDiagram';
 import { buildWorkflowGraph, type WorkflowGraph, type WorkflowTarget } from './workflow-graph';
 
@@ -76,20 +77,24 @@ interface WorkflowTabProps {
   formValues: Record<string, unknown>;
   /** Opens a section of Processing Settings, or a routing rule on the Routing Rules tab. */
   onOpen?: (target: WorkflowTarget) => void;
+  /** The `routing` section of the system defaults, which holds the built-in routing rules. */
+  defaults?: unknown;
 }
 
-const WorkflowTab = ({ formValues, onOpen }: WorkflowTabProps): React.JSX.Element => {
+const WorkflowTab = ({ formValues, onOpen, defaults = null }: WorkflowTabProps): React.JSX.Element => {
   const intl = useIntl();
   const [showDisabled, setShowDisabled] = useState(readShowDisabled);
 
+  // What the Review Routing step runs when the profile has no table there.
+  const builtInRules = useMemo(() => (defaults ? tableOf(readRouting(defaults)).rules.filter(isBuiltIn) : []), [defaults]);
   const graph = useMemo((): WorkflowGraph | null => {
     try {
-      return buildWorkflowGraph(formValues, { showDisabled });
+      return buildWorkflowGraph(formValues, { showDisabled, builtInRules });
     } catch (error) {
       logger.error('The workflow could not be drawn', error);
       return null;
     }
-  }, [formValues, showDisabled]);
+  }, [formValues, showDisabled, builtInRules]);
 
   const changeShowDisabled = (checked: boolean): void => {
     setShowDisabled(checked);

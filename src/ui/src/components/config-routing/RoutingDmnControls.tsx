@@ -30,6 +30,7 @@ const messages = defineMessages<{
   confirmNote: NoMessageValues;
   cancel: NoMessageValues;
   replace: NoMessageValues;
+  closeAria: NoMessageValues;
 }>({
   importAria: {
     id: 'routing.dmn.importAria',
@@ -77,6 +78,11 @@ const messages = defineMessages<{
     id: 'routing.dmn.replace',
     defaultMessage: 'Replace',
     description: 'Button that replaces the routing table with the imported one.',
+  },
+  closeAria: {
+    id: 'routing.dmn.closeAria',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the dialog that confirms an import of a routing table.',
   },
 });
 
@@ -168,6 +174,7 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
         <Modal
           visible={pending !== null}
           onDismiss={() => setPending(null)}
+          closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.confirmHeader)}
           footer={
             <Box float="right">

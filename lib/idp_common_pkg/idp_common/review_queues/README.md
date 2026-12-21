@@ -358,8 +358,14 @@ which answers alike (see
 [`decision_tables/README.md`](../decision_tables/README.md#the-kie-engine-evaluates-a-table-as-builtin-does)).
 An engine that cannot answer raises `decision_tables.models.EngineError`; `decide`
 then places an unreviewed document in the Default queue (`evaluation_error`), logs
-`cause=engine` with the code, and counts it in `RoutingEngineErrors`. Its
-outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
+`cause=engine` with the code and `error_hash`, a digest of the engine's message (the
+message itself can quote a value the table read, so it is not logged), and counts it
+in `RoutingEngineErrors`. While the state has retries left (`retry_engine_errors`,
+which the routing handler reads from the state's `$$.State.RetryCount` and its
+`TransientError` retrier's limit), an `EngineError` with `retry_later` (a failed call,
+or an engine environment that failed) raises `TransientError` instead, with a message
+naming the engine and the code only, so the state retries before the fallback. The
+table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as
 their defaults. A table with a `run_from` or an `override` action has the outputs
@@ -427,11 +433,14 @@ log line (`reason=`):
    failure is logged and reads as no queue.
 6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
-   (`superseded_no_review`). On a run whose plan kind is `routing_rerun`, and on the
-   run after a review, the table is evaluated with its `run_from` outcomes skipped
-   (`without_run_from`): a routing rule with one is left out and evaluation goes on
-   to the next, and a default outcome with one is no review. So a document runs
-   again once per chain, and a reviewed document is not extracted again.
+   (`superseded_no_review`). On a run whose plan kind is `routing_rerun` or
+   `review_completed`, and on the item's finalize run, the table is evaluated with
+   its `run_from` outcomes skipped (`without_run_from`): a routing rule with one is
+   left out and evaluation goes on to the next, and a default outcome with one is
+   no review. So a document runs again once per chain, and a reviewed document is
+   not extracted again. `skips_run_from(run_plan, finalizing=...)` is that test;
+   `decide` and `decide_at_hook` both ask it, so they agree. A send-back and a
+   reprocess start a new chain.
    A `run_from` outcome asks `rerun_check(start_at, profile, overrides)` (the
    handler builds it with `run_plan.routing_rerun.rerun_check`). The overrides
    come from the table's `overrides` output (`routing_dmn.overrides_of`). With no
@@ -441,8 +450,9 @@ log line (`reason=`):
    earlier run is withdrawn (`superseded_rerun`). The decision line names the
    override keys, not their values. With one, the document goes to the Default queue with
    `fallback_reason = rerun_unavailable`, a generated reason that says why, and the
-   decision reason `rerun_unavailable`. A check that raises is re-raised, so the
-   state retries.
+   decision reason `rerun_unavailable`, and the refusal is logged at WARNING as
+   `event=routing_rerun_refused`, apart from a table that could not be evaluated.
+   A check that raises is re-raised, so the state retries.
 7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why
@@ -496,16 +506,22 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
 
 1. A Test Studio document continues (`test_studio`).
 2. With no enabled table at the stage in the document's revision, or none with
-   `table_id`, the run continues (`no_table`). The dispatcher reads the profile's
-   current tables, so a table added after the document was pinned is not there.
+   `table_id`, the run continues (`no_table`). The dispatcher picks a point's
+   tables from the configuration this loads (the document's pinned revision,
+   resolved against `default`), so it names a table the revision has.
 3. On a `routing_rerun` run, on a `review_completed` run and on the finalize run of
    a review, the tables are evaluated with their `run_from` outcomes skipped
-   (`without_run_from`).
+   (`without_run_from`). `skips_run_from` decides it, as for `decide`.
 4. The tables are evaluated in the section's order, with one `InputReader` (and so
-   one read of a section result) for the tables. The first whose outcome is
-   `run_from` decides: `rerun_check` is asked, a live review of an earlier run is
-   withdrawn (`superseded_rerun`), and the answer carries the routed-by record with
-   `stage` set. The run that follows starts with that outcome's overrides alone.
+   one read of a section result) for the tables. Each table's stale references are
+   its own (`InputReader.stale_of`), so a later table does not log or count an
+   earlier one's. The first whose outcome is `run_from` decides: `rerun_check` is
+   asked, a live review of an earlier run is withdrawn (`superseded_rerun`), and
+   the answer carries the routed-by record with `stage` set. The run that follows
+   starts with that outcome's overrides alone. With none, the run continues. The
+   answer lists each table evaluated in `tables` (`TableDecision`: table, decision,
+   reason, rule); with several and no `rerun` its own `table_id` and `rule_id` are
+   empty, as no one table decided.
 5. An `override` outcome's settings are checked as a save checks them, from
    `routing_validation.override_start(stage)`, and merged over the ones before it,
    key by key (`run_overrides.merged`). Evaluation goes on to the next table. When
@@ -522,16 +538,25 @@ It fails closed: an evaluation error, a stored `review_queue` outcome, a
 `rerun_check` refusal and an `override` that does not apply raise
 `RoutingTableError`, whose message names the table, the
 stage and the kind of error, and no value the table read (it reaches the execution
-history). A table whose engine could not answer (`EngineError`) is logged with
+history). The last three raise its subclass `RoutingOutcomeRefused`, by whose name
+the pipeline hooks dispatcher reports a table that was evaluated and whose outcome
+the document cannot follow, rather than one that could not be evaluated. The
+routing handler then calls `record_table_failure`, which appends a document-level
+processing issue (`routing`, `error`, `TABLE_FAILED_ISSUE`) with that message to
+the tracking row in one targeted write, so the document carries the reason and not
+only the execution; the dispatcher writes one of the same shape for a failure it
+finds itself, such as an engine that stayed unreachable. A table whose engine could not answer (`EngineError`) is logged with
 `cause=engine` and counted in `RoutingEngineErrors`, as at the Review Routing step,
-and one whose engine could not be called (`kie` `INVOKE_FAILED`) raises
-`TransientError` instead, so the dispatcher or the state tries again. A `run_from`
+and one whose engine could not answer for a moment (`EngineError.retry_later`: the
+call failed, or the engine's environment did) raises `TransientError` instead, with
+the message `decide` gives it (`_transient_engine_error`), so the dispatcher or the
+state tries again. A `run_from`
 carries its overrides: `rerun_check` gets them, and the decision and the routed-by
 record keep them, as `decide` does. A check that raises for a transient cause is re-raised as it is, so the
 dispatcher tries again. Hook-stage decisions are logged as `event=routing_decision
 stage=… table=… decision=… reason=… rule=…`, with `overrides=` and the keys when
-there are any, and counted in `RoutingDecisions` with
-the dimensions `Decision` and `Stage`. It does not read the Review Routing switch,
+there are any, and counted in `RoutingDecisions` with the dimensions `Decision` and
+`Stage`, once per table evaluated. It does not read the Review Routing switch,
 the review store's queues or the Default queue: a table there holds no document.
 
 `hook_results.HookResults` is what `hook_result` reads: `from_event` takes the

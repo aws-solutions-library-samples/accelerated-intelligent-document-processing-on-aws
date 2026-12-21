@@ -10,7 +10,7 @@ import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import { buildWorkflowGraph } from '../workflow-graph';
-import { layoutWorkflow, type Box } from '../workflow-layout';
+import { SIZES, layoutWorkflow, type Box } from '../workflow-layout';
 
 const hook = (featureId: string): Record<string, unknown> => ({
   featureId,
@@ -151,5 +151,23 @@ describe.each([
       expect(box.x).toBeGreaterThan(layout.section!.x);
       expect(box.x + box.w).toBeLessThan(layout.section!.x + layout.section!.w);
     });
+  });
+});
+
+describe('the boxes whose text runs long in French', () => {
+  const graph = buildWorkflowGraph(CONFIG, { showDisabled: false });
+  const layout = layoutWorkflow(graph);
+
+  it('give the hold conditions a taller row, and start the next row below it', () => {
+    const [hold, next] = graph.columns.find((column) => column.decision === 'review_routing')!.rows;
+
+    expect(layout.boxes[hold].h).toBe(SIZES.tallRow.h);
+    expect(SIZES.tallRow.h).toBeGreaterThan(SIZES.row.h);
+    expect(layout.boxes[next].y).toBe(layout.boxes[hold].y + SIZES.tallRow.h + SIZES.rowGap);
+    expect(layout.boxes[next].h).toBe(SIZES.row.h);
+  });
+
+  it('give Apply Review Changes a wide box', () => {
+    expect(layout.boxes[graph.review!.apply].w).toBe(SIZES.wide.w);
   });
 });

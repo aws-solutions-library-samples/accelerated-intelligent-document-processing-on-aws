@@ -198,7 +198,10 @@ A routing rule has:
 Routing rules are tried in the order they are listed, and the first match decides.
 Put the specific routing rules first: one placed after a routing rule that matches
 every document it would match can never decide, and the Routing Rules tab lists
-such routing rules under **Routing rules that can never match**.
+such routing rules under **Routing rules that can never match**. A routing rule that
+runs the document again doesn't count here: the run it asks for, and the run after a
+review, skip it (see [Running a document again](#running-a-document-again)), so the
+routing rules after it still match there.
 
 A "No review" routing rule is how you exempt documents from a later one. For
 example, a first routing rule "document class is `Receipt` → No review" keeps
@@ -449,7 +452,9 @@ What happens:
    profile must exist, process in the same mode (Pipeline or Blueprint) and have no
    preprocessing hook, which a later start would skip. The first run's output for
    the earlier steps must be there, and the overrides must pass the
-   [save checks](#limits).
+   [save checks](#limits). A profile that selects Blueprint mode with no
+   blueprint project linked processes in Pipeline mode, for this check, for the
+   check when you save the routing rule, and for a run.
 2. The run ends with status `QUEUED`. Summarization, evaluation, the postprocessing
    hook and the post-processing Lambda don't run on it.
 3. The run that follows starts from `start_at`. With a profile, it runs under that
@@ -463,19 +468,45 @@ both runs. The usage report counts a run's own usage once, by model, so the run
 that follows shows the model it ran. The document's history gets **Run again by a
 routing rule**, with the step, the profiles, the overrides and the routing rule.
 The values the routing rule read are kept there, and stay out of the logs and the
-Step Functions execution history.
+Step Functions execution history. When the routing rule names a profile,
+Document Details shows it as **Chosen by a routing rule**. The first run's version
+is marked as run again by a routing rule, and the run that follows is recorded as
+a `routing_rerun` run, unless it ends in a review, which labels it as a review's
+run.
 
 A document runs again once per chain. On the run that follows, a routing rule
 whose action is `run_from` is skipped, and evaluation goes on to the next routing
 rule. A default outcome whose action is `run_from` counts as no review there. The
-run after a completed review skips `run_from` outcomes too, so a reviewed document
-isn't extracted again.
+run after a completed review skips `run_from` outcomes too, and so does a restart of
+that run, so a reviewed document isn't extracted again. A send-back and a reprocess
+start a new chain: on that run a routing rule can run the document again, and each
+time it does, the document pays for both runs again. Add `reviewed = false` to the
+routing rule, or a condition on the profile's results, if a sent-back document
+should not run again.
 
 When the check in step 1 fails, the document goes to the Default queue, and the
 reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
-or changed after the routing rule was saved. When the profile changes in the
-moment between the end of the run and the start of the next one, the document
-ends as `FAILED` with the reason, and you can reprocess it.
+or changed after the routing rule was saved.
+
+When the run that follows isn't queued after all, the document doesn't stay
+`QUEUED`:
+
+| What happened after the run ended | The document ends as | Processing issue |
+|---|---|---|
+| The profile changed, or the overrides no longer apply, in the moment before the next run was queued | `FAILED` | `routing_rerun_refused`, with the reason |
+| The request the run left can't be read, for example during a stack update | `FAILED` | `routing_rerun_unreadable` |
+| You aborted the document | `ABORTED` | None. The abort stands and no run is queued |
+
+In each case the document's history gets **Run again by a routing rule: not
+started**, with the routing record and the reason, and a /Jobs API file ends with
+the document's status, so its job can complete. A run that fails or is aborted
+after its Review Routing step decided to run it again gets the same history entry.
+You can reprocess the document.
+
+If the workflow tracker can't queue the run for another reason, such as a
+throttled write, it retries the event. When its retries run out, the event goes to
+the tracker's dead-letter queue (`WorkflowTrackerDLQAlarm`) and the document stays
+`QUEUED`. Nothing queues it later, so reprocess it.
 
 A document submitted by a Test Studio run isn't run again, as it isn't held either.
 
@@ -527,8 +558,10 @@ How the run uses them:
   revision the document is pinned to. The stored profile doesn't change.
 - `summarization.enabled: false` skips the summarization step, as a reprocess that
   skips it does. The summarization hook doesn't fire.
-- A later run uses the profile's settings. That includes a reprocess, and the run
-  that finishes a review of the run that follows.
+- A later run uses the profile's settings. That includes a reprocess, also of a
+  run that failed with the overrides, and the run that finishes a review of the
+  run that follows. A reprocess starts a new chain, so the routing rule can run
+  the document again with its overrides.
 - The document's row records the overrides of its current run (`ConfigOverrides`),
   and the run's record keeps them after a later run.
 - The logs name the keys of the overrides, not their values.
@@ -594,6 +627,13 @@ How a table at a hook point runs:
   engines and routing record. The pipeline hooks dispatcher calls it among the
   hooks of its point. For `post_extraction` a state after the section map calls
   it.
+- The tables are those of the configuration revision the document is processed
+  with, as at the Review Routing step. A document pinned to an earlier revision
+  runs that revision's tables, and a table you turn off or remove later stops only
+  the documents that start after the save. A profile with no `routing` section
+  takes the tables `default` holds. The Lambda hooks at a point are the profile's
+  current ones, whatever revision the document is pinned to, because an extension
+  installs its hook in the profile without saving a revision.
 - An outcome runs the document again (`run_from`), overrides settings of the
   steps still to run (`override`), or does nothing (`actions: []`). A `run_from`
   outcome's `overrides` follow the rules of
@@ -608,11 +648,20 @@ How a table at a hook point runs:
   `extraction.postHook` hooks run once per section, before them.
 - A table fails closed. When it can't be evaluated, the document can't run again
   where its outcome says, or its override doesn't apply, the document ends as
-  `FAILED` with the reason. A
-  hook's `onError` setting doesn't apply to a table, and a hook that stops the
-  hooks after it (`skip-remaining`) doesn't stop a table.
+  `FAILED` with the reason. The document carries the reason as a processing issue
+  (`routing_table_failed`), which the web UI shows and `idp-cli status` prints, and
+  the execution history names the table too. A hook's `onError` setting doesn't
+  apply to a table, and a hook that stops the hooks after it (`skip-remaining`)
+  doesn't stop a table.
+- When the table's engine can't answer for a moment (throttled, timed out, or its
+  execution environment failed), the table is tried again before the document
+  stops. [Engines](#engines) gives the tries. At the points other than
+  `post_extraction`, the dispatcher makes them itself, so the point's Lambda hooks
+  don't run again.
 - A table that is off (`enabled: false`) is kept and not evaluated. A hook point
   with no table on runs nothing new.
+- Each table a document runs is one call to the Review Routing step's Lambda. The
+  document's usage counts it under `Routing`, whatever the table answers.
 - A document runs again once per chain, as at the Review Routing step. On the run
   that follows, and on the run after a review, `run_from` outcomes are skipped.
 - A run that starts at a later step doesn't pass the hook points before it. A run
@@ -726,7 +775,9 @@ A hook's result can be personal data. The value a table read is kept in the rout
 record on the document's tracking row, as an extracted value is, and stays out of
 the logs, the metrics and the Step Functions execution history. The hook's own
 answer is in the execution history under `$.HookResults`, so a hook that returns
-personal data puts it there itself.
+personal data puts it there itself. The state machine also logs each state's input
+and output to CloudWatch Logs, in the `/aws/vendedlogs/states/<StackName>-PATTERNSTACK-<id>/workflow`
+log group, so the hook's answer is there too.
 
 ### In a profile with the PII tokenizer
 
@@ -889,7 +940,9 @@ with `review_result: rerouted` and the reroute's `review_target` published, so a
 downstream team can act on it. A document that is **sent back** is processed
 again from classification (from the beginning in Blueprint mode) and is routed as an
 unreviewed document when its new run reaches the Review Routing step: `reviewed` is
-false, and its placements are counted from one again.
+false, its placements are counted from one again, and a `run_from` routing rule can
+run it again (see
+[Running a document again](#running-a-document-again)).
 
 ## Editing the table
 
@@ -898,7 +951,9 @@ step's, and those at [hook points](#tables-at-hook-points). A save from it loses
 table.
 
 Open **Configuration**, choose the profile, and open the **Routing Rules** tab,
-after **Policy Schema**. It shows one box per table, in the order the tables run.
+after **Policy Schema**. It shows one box per table, in the order the tables run. A
+table that is off keeps its place, and the tables stay where they are while you type
+an order.
 A table's header holds its label, **Runs after**, its **Order** at a hook point
 that reads one, and an on and off switch. **Add routing table** adds one. The
 hook lists of OCR, Classification, Extraction and Policy rule validation in
@@ -997,7 +1052,10 @@ the copy is saved.
 | *Review Routing is off for this profile, so no document is held for review and these routing rules are not evaluated.*, with **Open Processing Settings** | The profile's [Review Routing switch](#the-review-routing-switch) is off | Everyone |
 | *The Default review queue is off, so routing rules are not evaluated and documents use the document-page review flow.*, with a link to **Review Management** | The Default queue is disabled (see [When the Default queue is off](./human-review.md#when-the-default-queue-is-off)) | Admins |
 | *Tests a policy rule result; policy rule validation is off*, on a routing rule | A condition or the reason of that routing rule reads a policy rule result, and policy rule validation is off for the profile or the profile has no policies | Everyone |
-| **Routing rules that can never match** | A routing rule comes after one that matches every document it would match | Everyone |
+| **Routing rules that can never match** | A routing rule comes after one that matches every document it would match, other than one that runs the document again | Everyone |
+| **Routing rules that cannot run at this step** | A routing rule reads an input that has no value at its table's step, or has an outcome a table there cannot take, as after a table is moved to another step | Everyone |
+| *No table runs at the Review Routing step, so that step uses the built-in routing rules.* | Every table of the profile runs at another step | Everyone |
+| *This profile uses Blueprint mode, which does not reach …* | A table, on or off, is set to run after OCR, classification or extraction in a Blueprint mode profile, which the server refuses | Everyone |
 | **Queues that do not exist** | A routing rule or the default outcome names a queue that is not a review queue | Admins |
 
 **When a profile is saved.** A save is accepted, with a warning, when it leaves a
@@ -1032,7 +1090,8 @@ The routing rules copied unchanged from 'source-profile' do not pass the save ch
 
 **Test on a document** on the Routing Rules tab runs the Review Routing step's
 table, as it is shown on the tab including unsaved changes, on a document that has
-already been processed. A table at a hook point has no test.
+already been processed. A table that is off is tested as if it were on, so you can
+try a table before you switch it on. A table at a hook point has no test.
 Enter the document's key and choose **Test**. The result shows:
 
 - the decision (**Held for review** or **No review: processing continues**). For
@@ -1132,7 +1191,9 @@ A routing table's `engine` says what evaluates it.
 To use the DMN engine, set `engine: kie` on the table in the profile's YAML. The
 Routing Rules tab keeps the value when you edit the table. The engine is part of
 the stack whether or not `EnableWorkflows` is on, so no stack setting is needed. A
-headless stack has no review queues and no engine.
+headless stack has no review queues and no engine. There, `idp-cli config-upload`
+and the SDK refuse a table at a hook point that names `kie`, because a table there
+stops a document it can't evaluate, and it would stop every document.
 
 The two engines route a document alike. The DMN engine reads a value as `builtin`
 does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
@@ -1147,19 +1208,45 @@ extracted `12000.1`. `builtin` compares the nearest binary number, which is a
 little off, so that test does not hold there. A test such as `> 10000` gives the
 same answer on both unless the value is exactly the test's number.
 
-With `kie`, the routing step calls the engine's Lambda once per document. When the
-engine cannot answer, the document goes to the Default queue with the reason
-`evaluation_error`, as it does for a table that cannot be evaluated. The log line
-carries `cause=engine` and a `code`, and the `RoutingEngineErrors` metric counts it
-(see [Logs and metrics](#logs-and-metrics)):
+With `kie`, the Review Routing step's Lambda calls the engine's Lambda once per
+table it evaluates. When the engine can't answer for a moment, the table is tried
+again first: the call to the engine's Lambda failed, or the Lambda's execution
+environment did (the **Retried** column below). The tries wait 10 seconds, then 2.5
+times longer each time, up to 8 times:
 
-| `code` | Meaning |
-|---|---|
-| `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) |
-| `INVOKE_FAILED` | The call to the engine's Lambda failed, for example throttled or timed out |
-| `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory |
-| `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table |
-| `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it |
+- At the Review Routing step, the step raises `TransientError`, and the state
+  machine runs it again with the `RoutingStep` state's retry policy.
+- At `post_extraction`, the `PostExtractionRoutingStep` state is run again the same
+  way.
+- At the other hook points, the pipeline hooks dispatcher calls the table again
+  itself, so the point's Lambda hooks don't run twice. It stops trying when its
+  15-minute limit is near, which gives a table there about 10 minutes.
+
+When the engine still can't answer after the last try, or answered with a refusal
+or an error of its own, the table can't be evaluated:
+
+- At the Review Routing step, the document goes to the Default queue with the
+  reason `evaluation_error`, as for a table that can't be evaluated. On the run
+  after a completed review, the document continues instead, so it isn't held for a
+  second review because the table couldn't be read.
+- At a hook point, the document ends as `FAILED`, because a table there fails
+  closed (see [Tables at hook points](#tables-at-hook-points)).
+
+A try that fails is logged with `cause=engine` and a `code`, and the
+`RoutingEngineErrors` metric counts it, so one document whose engine was throttled
+can count several times (see [Logs and metrics](#logs-and-metrics)):
+
+| `code` | Meaning | Retried |
+|---|---|---|
+| `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) | No |
+| `INVOKE_FAILED` | The call to the engine's Lambda failed, for example throttled or timed out | Yes |
+| `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory | Only when its execution environment failed (an `errorType` starting `Runtime.`, such as a process that exited) |
+| `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table | No |
+| `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
+
+A call that fails for a reason that doesn't pass, such as a missing permission, is
+retried too, so its documents reach the Default queue, or stop, only after the
+retries run out.
 
 The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
 alerts topic.
@@ -1204,7 +1291,9 @@ A `run_from` action is refused when:
 
 - it names neither a profile nor overrides, or names the profile it is saved in;
 - the profile doesn't exist, or is outside your configuration scope;
-- the profile processes in the other mode, or has a preprocessing hook;
+- the profile processes in the other mode, or has a preprocessing hook (a
+  profile that selects Blueprint mode with no blueprint project linked processes in
+  Pipeline mode, and so does the profile you save);
 - `start_at` isn't `classification`, `extraction`, `assessment` or
   `policy_rule_validation`, or isn't a step of this profile's mode, or needs the
   output of a step that hasn't run by the table's stage;
@@ -1437,7 +1526,11 @@ profile is saved, with the form to write instead.
 The Review Routing step is the `RoutingFunction` Lambda. Its log group is
 `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`: the name comes from the
 nested pattern stack, so list on the `/<StackName>-PATTERNSTACK` prefix to find
-it. It writes one line per decision:
+it. At `LogLevel` `INFO` or `DEBUG` it writes one line per decision. The stack's
+default `LogLevel` is `WARN`, which doesn't write these lines (see
+[Monitoring](./monitoring.md#loglevel--what-warn-turns-off)). At `WARN`, the
+`RoutingDecisions` metric counts decisions, and a document's decision is
+`$.RoutingResult` in its Step Functions execution history.
 
 ```
 event=routing_decision decision=hold reason=rule rule=approvals-high-value queue=approvals reason_source=admin
@@ -1463,10 +1556,18 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 
 A `rerun` line also names the step and the profile (`start_at=`, `profile=`). With
 overrides it names their keys (`overrides=`), not their values.
+A `run_from` outcome the step refuses is also logged at `WARNING`, as
+`event=routing_rerun_refused` with the table, the rule, the step, the profile and the override keys.
+The workflow tracker logs a routing record whose run wasn't queued as
+`event=routing_rerun_not_run` with the reason, at `WARNING`.
 
 A table that could not be evaluated is logged as `event=routing_evaluation_failed`
-with the table and the error. When its engine could not answer, the line also
-carries `cause=engine`, `engine` and `code` (see [Engines](#engines)).
+with the table and the error. When its engine could not answer, the line carries
+`cause=engine`, `engine` and `code` (see [Engines](#engines)), and `error_hash`, a
+digest of the engine's message, in place of the message: an engine's message can
+quote a value the table read. Two lines with the same `error_hash` report the same
+failure. `retry=true` says the step raised for the state machine to retry it, and
+`retry=false` that the document went to the Default queue or continued.
 
 A table at a hook point logs its decision in the same log group, with its stage and
 table:
@@ -1476,14 +1577,20 @@ event=routing_decision stage=post_ocr table=ocr-quality decision=rerun reason=ru
 ```
 
 Its `reason` is `rule`, `default_outcome`, `test_studio`, or `no_table` when the
-revision the document is processed with has no table on with that id. A table that
+revision the document is processed with has no table on with that id. At
+`post_extraction` one call evaluates every table there, and each table writes its
+own line and counts its own decision. The call's answer, `$.RoutingResult` in the
+execution, lists each table's decision under `tables`. When no table runs the
+document again, the answer names no table. A table that
 can't be evaluated logs `event=routing_table_evaluation_failed` with the kind of
 error. When its engine couldn't answer, the line says `cause=engine` with the
 engine and the reason, and `RoutingEngineErrors` counts it, as at the Review
-Routing step. An engine that couldn't be called is tried again before the document
-stops. A table whose `run_from` the document can't follow logs
-`event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, and the
-execution history names the table and the reason. The pipeline hooks dispatcher
+Routing step. An engine that couldn't answer for a moment is tried again before the
+document stops (see [Engines](#engines)), and a try that fails is logged and
+counted. A table whose `run_from` the document can't follow logs
+`event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, with the reason
+in a `routing_table_failed` processing issue, and the execution history names the
+table and the reason. The pipeline hooks dispatcher
 records the table's decision in the point's `$.HookResults` entry, with no value the
 table read.
 
@@ -1494,7 +1601,9 @@ event=routing_decision stage=post_classification table=long-documents decision=c
 ```
 
 The point's `$.HookResults` entry lists the same keys (`override_keys`) and says
-the document was updated. An override that doesn't apply logs
+the document was updated. At `post_extraction`, `$.RoutingResult` lists them on the
+table that set them, in `tables`, and the keys of all the tables at the top of the
+answer. An override that doesn't apply logs
 `event=routing_table_override_refused`, with its keys, and the document ends as
 `FAILED`.
 
@@ -1506,11 +1615,12 @@ rule's id and the kind of error.
 | Metric | Meaning |
 |---|---|
 | `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue`, `rejected` or `rerun` |
-| `RoutingDecisions` (dimensions `Decision`, `Stage`) | Decisions of tables at hook points, by decision (`continue` or `rerun`) and stage |
+| `RoutingDecisions` (dimensions `Decision`, `Stage`) | Decisions of tables at hook points, one per table evaluated, by decision (`continue` or `rerun`) and stage |
 | `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it, or the overrides don't apply. The document ends as `FAILED` |
-| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
+| `RoutingRerunUnreadable` | The workflow tracker could not read the request a run left for a `run_from` outcome, so it queued nothing. The document ends as `FAILED` |
+| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read). Each table counts the references its own conditions read |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
-| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer, so the document went to the Default queue. `Code` says why (see [Engines](#engines)) |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer one try. The table was tried again, or, after the last try, the document went to the Default queue (or continued after a review) at the Review Routing step and stopped at a hook point. One document whose engine was throttled can count several times. `Code` says why (see [Engines](#engines)) |
 
 The metrics are in the stack's own namespace; see [Monitoring](./monitoring.md#review-routing).

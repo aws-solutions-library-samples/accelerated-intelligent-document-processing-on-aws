@@ -234,7 +234,7 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:PutObject`
   * `logs:*`
 
-* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues, ends as rejected, or ends so a routing rule's `run_from` action runs it again under another profile; the same function evaluates a [routing table at a hook point](./review-routing.md#tables-at-hook-points), invoked by the pipeline hooks dispatcher, whose role holds `lambda:InvokeFunction` on this one function for it):
+* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues, ends as rejected, or ends so a routing rule's `run_from` action runs it again under another profile; the same function evaluates a [routing table at a hook point](./review-routing.md#tables-at-hook-points), invoked by the pipeline hooks dispatcher, whose role holds `lambda:InvokeFunction` on this one function for it, and `s3:GetObject` on the Configuration bucket's `config_revisions/` prefix, with `s3:ListBucket` on that prefix, to read the tables of the revision a document is pinned to):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:Query` on `HITLTable` and its indexes (only on a stack that has one): the document's review item, the queue definitions, the item of a document it places and its history. No delete
   * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row, and the routing record of a `run_from` outcome, `RoutingRerun`, which keeps the values the routing rule read out of the execution), and `dynamodb:PutItem` on it for the document history entries it records (see **Document history writers** below)
   * SAM `DynamoDBReadPolicy` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix (the configuration at the revision the document is pinned to). No write
@@ -260,6 +260,7 @@ The solution creates various IAM roles to run different components of the system
   * SAM `DynamoDBCrudPolicy` on the Tracking table and the Concurrency table, and `dynamodb:GetItem`, `Query`, `Scan` on the Configuration table
   * `s3:GetObject` on `config_revisions/*` in the Configuration bucket, and `s3:ListBucket` limited to that prefix: the profile a `run_from` outcome names is checked at the revision the run will be pinned to
   * `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion` on the Output bucket, which also clear the outputs the queued run produces again
+  * `lambda:InvokeFunction` on the Job Tracker function, on a stack with the Jobs API: when the run a `run_from` action asks for isn't queued, the tracker finishes the /Jobs API file itself, and hands a job it completed to the Job Tracker for its results zip
 
 * **Textract Insights OCR Project Role** (custom resource Lambda managing the stack-scoped OCR project for the `textract-insights` OCR backend; commercial partition only):
   * `textract:CreateProject`, `textract:GetProject`, `textract:UpdateProject`, `textract:DeleteProject` on the account and Region's Textract `project/*`
@@ -554,8 +555,8 @@ The solution creates various IAM roles to run different components of the system
   * `logs:*`
 
 * **DMN engine roles** (the DMN engine stack, created on every stack except a headless one; see [workflows-design.md](./workflows-design.md#infrastructure)):
-  * **DMN Engine Function Role**: its own log group and X-Ray write only. The engine reads no file and calls no service.
-  * **Engine Build Role**, the engine's CodeBuild project: `s3:GetObject`, `GetObjectVersion` on the engine's source zip in the artifacts bucket and `s3:GetBucketLocation` on that bucket; `s3:PutObject` on `dmn-engine/*` in the engine artifact bucket; the customer-managed key, and the artifacts bucket's key when it has one; its own log group.
+  * **DMN Engine Function Role**: its own log group and X-Ray write and, with `DeployInVPC` on, `ec2:CreateNetworkInterface`, `DescribeNetworkInterfaces` and `DeleteNetworkInterface` for the function's network interfaces in the VPC. The engine reads no file and calls no service.
+  * **Engine Build Role**, the engine's CodeBuild project: `s3:GetObject`, `GetObjectVersion` on the engine's source zip in the artifacts bucket and `s3:GetBucketLocation` on that bucket; `s3:PutObject` on `dmn-engine/*` in the engine artifact bucket; the customer-managed key, and the artifacts bucket's key when it has one; its own log group; with `DeployInVPC` on, the EC2 network-interface and describe actions CodeBuild needs to run the build in the VPC, as the pattern stack's image build has.
   * **Engine Build Function Role**, the custom resource that starts the build: `codebuild:StartBuild`, `BatchGetBuilds` on the engine's project only; `s3:GetObject`, `DeleteObject` on `dmn-engine/*` and `s3:ListBucket` on the engine artifact bucket; `kms:Decrypt`, `DescribeKey` on the customer-managed key; the EventBridge rule and Lambda permission actions its polling needs; its own log group, with `logs:CreateLogGroup` denied on it.
 
 * **Workflow runtime roles** (optional workflows, `EnableWorkflows: true`; see [workflows-design.md](./workflows-design.md#infrastructure)):

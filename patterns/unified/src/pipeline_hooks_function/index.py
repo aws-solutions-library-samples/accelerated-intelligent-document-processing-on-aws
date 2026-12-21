@@ -108,17 +108,29 @@ Lambda hooks run first). The dispatcher does not evaluate a table: it invokes
 the Review Routing function (`ROUTING_FUNCTION_ARN`) with the table id, the
 stage, and the results of the hooks before it (those of this point, and the
 earlier points' results the state machine passes as `hookResults`), so the
-inputs, the engine and the decision record are the Review Routing step's. A
-table entry fails closed: one that cannot be evaluated raises HookFatalError,
+inputs, the engine and the decision record are the Review Routing step's.
+
+The tables come from the configuration the run is processed with, as the Review
+Routing function reads it: the revision the document is pinned to, resolved
+against `default` (:func:`_routing_for_run`). The Lambda hooks come from the
+profile head, as they always have: the feature platform registers a hook there
+without cutting a revision, so a revision can lack a hook the head runs, and an
+older revision can name a hook whose stack is gone.
+
+A table entry fails closed: one that cannot be evaluated raises HookFatalError,
 whatever the hooks around it declare, and a policy check counts it as a gate.
 A table that answers `rerun` ends the point there: later entries do not run,
 and the result carries `routing` (the decision, the document and the `rerun`
 request), which the state machine's Check<Point>Routing Choice reads to end
-the run as the Review Routing step's `rerun` does. A table whose `override`
-outcome changed the settings of the steps still to run answers `continue` with
-the document that carries them: it becomes the document the later entries and
-the next step see, as a hook's `updatedDocument` does, and the result records
-the keys it changed. A point with no enabled table invokes nothing new.
+the run as the Review Routing step's `rerun` does. A table that answers
+`continue` returns the document with the call's usage on it, which becomes the
+document the later entries and the next step see, as a hook's `updatedDocument`
+does (`_table_document`). After an `override` outcome it also carries the
+settings of the steps still to run (`config_overrides`), the result records the
+keys it changed, and a document the dispatcher refuses then stops the document.
+A table's answer is the only entry whose document may change the run's
+overrides: a Lambda hook's has them held (`_hold_run_overrides`). A point with
+no enabled table invokes nothing new.
 """
 
 from __future__ import annotations
@@ -129,11 +141,13 @@ import gzip
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
+from botocore.exceptions import ClientError
 from hook_errors import HookConfigUnreadable, HookFatalError
 from hook_point_reachability import unreachable_hook_points
 from review_results import event_fields_or_error as review_result_fields_or_error
@@ -152,6 +166,13 @@ _WORKING_BUCKET = os.environ.get("WORKING_BUCKET", "")
 _HITL_TABLE = os.environ.get("HITL_TABLE_NAME", "")
 # The Review Routing function, invoked for each routing table at a hook point.
 _ROUTING_FUNCTION_ARN = os.environ.get("ROUTING_FUNCTION_ARN", "")
+# Where the revision bodies are: the routing tables of a document pinned to a
+# revision other than its profile's published one are read from there.
+_CONFIG_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
+# idp_common.config.revisions.REVISION_S3_PREFIX and the profile names it puts in
+# a key, restated: this package is boto3-only.
+_REVISION_PREFIX = "config_revisions"
+_SAFE_PROFILE_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 
 # The key a hook sets to hand a modified document to the next workflow step.
 # Deliberately NOT "document": no existing hook returns `updatedDocument`, so a
@@ -176,6 +197,13 @@ _IMMUTABLE_DOC_FIELDS = (
 # at queue time. A hook that changes either has it restored rather than refused
 # (see _hold_config_pin), because its real intent is the content change.
 _CONFIG_PIN_FIELDS = ("config_version", "config_revision")
+
+# The settings a routing rule changed for the run (a run_from action's overrides),
+# which decide the configuration of the steps still to run just as the pin does. A
+# hook that changes, drops or adds them has the inbound value restored (see
+# _hold_run_overrides). They live in the document body and, written by
+# Document.compress, in the wrapper, which decompress takes them from.
+_RUN_OVERRIDES_FIELD = "config_overrides"
 
 # Ceiling on an inline document dict returned by a hook, before compression.
 # Lambda's own 6MB synchronous response limit is the real gate; this bounds the
@@ -290,6 +318,10 @@ _HOOK_TO_STAGE = {
 
 # The `kind` of a routing-table entry in a point's list; Lambda hooks have none.
 _TABLE_ENTRY = "routing_table"
+# The kinds of dispatch entry whose document may change the run's overrides on
+# purpose: a routing table's answer (_table_document). Every Lambda hook's document
+# is held (_hold_run_overrides).
+_OVERRIDES_EXEMPT_KINDS = frozenset({_TABLE_ENTRY})
 # A table's place when it names no `order`, as for a hook.
 _DEFAULT_ORDER = 100
 
@@ -301,9 +333,31 @@ _RESULT_POINTS = ("preprocessing", "postOcr", "postClassification", "postRuleVal
 # function re-raises a transient cause under `TransientError`, and an invoke that
 # did not complete (throttled, a service fault) raises in the client. Anything
 # else is an answer, and a table that cannot be evaluated fails closed.
-_TABLE_ATTEMPTS = 3
-_TABLE_RETRY_SECONDS = 1.0
+#
+# The schedule is PostExtractionRoutingStep's TransientError retrier in
+# statemachine/workflow.asl.json (10 s, then 2.5 times longer each time, 8 times),
+# so a table at a hook point is not given up on sooner than one after the section
+# map. The dispatcher waits between attempts itself rather than raising for the
+# hook state to retry: a state retry would run the point's Lambda hooks again,
+# and they are not guaranteed idempotent. So the dispatcher's own 15 minutes bound
+# it, and it stops waiting once a wait would leave less than the reserve.
+# patterns/unified/tests/test_workflow_transient_retry.py holds the two equal.
+_TABLE_RETRIES = 8
+_TABLE_ATTEMPTS = 1 + _TABLE_RETRIES
+_TABLE_RETRY_SECONDS = 10.0
+_TABLE_RETRY_BACKOFF = 2.5
+_TABLE_RETRY_RESERVE_SECONDS = 60.0
 _TRANSIENT_TABLE_ERRORS = frozenset({"TransientError"})
+# The table was evaluated, and the document cannot follow its outcome: a refused
+# run_from, or a review queue (idp_common.review_queues.routing_step.
+# RoutingOutcomeRefused, by the name the function's error carries).
+_REFUSED_TABLE_ERRORS = frozenset({"RoutingOutcomeRefused"})
+# The function errors whose reason the Review Routing function put on the
+# document's tracking row itself (routing_step.record_table_failure). For any
+# other failure of a table the dispatcher puts it there (_record_table_failure).
+_RECORDED_TABLE_ERRORS = frozenset({"RoutingTableError"}) | _REFUSED_TABLE_ERRORS
+# routing_step.TABLE_FAILED_ISSUE, restated: the processing issue's code.
+_TABLE_FAILED_ISSUE = "routing_table_failed"
 
 
 _CONFIG_METADATA_FIELDS = {
@@ -624,6 +678,16 @@ def _load_config_payload(
     unreadable row cannot be mistaken for one with no hooks; the unreachable-hook
     audit reads leniently, because it reports and never gates.
     """
+    item = _load_config_item(table, version, strict=strict)
+    return _decompress_item(item, strict=strict) if item else {}
+
+
+def _load_config_item(
+    table: Any, version: str, strict: bool = False
+) -> Dict[str, Any]:
+    """The ``Config#<version>`` item as stored, with its metadata attributes
+    (``PublishedRevision``), or ``{}``. :func:`_load_config_payload` says when it
+    raises instead."""
     try:
         resp = table.get_item(Key={"Configuration": f"Config#{version}"})
     except Exception as exc:  # noqa: BLE001
@@ -644,11 +708,138 @@ def _load_config_payload(
             # not "no hooks registered".
             raise HookConfigUnreadable(f"Config row for version={version} is absent")
         return {}
-    return _decompress_item(item, strict=strict)
+    return item
+
+
+def _whole_number(raw: Any) -> Optional[int]:
+    """A stored revision number (a DynamoDB ``Decimal``, an int or text) as an
+    int, else None."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        number = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 1 else None
+
+
+def _revision_body(version: str, revision: int) -> Optional[Dict[str, Any]]:
+    """The stored body of revision ``revision`` of ``version``, or None when it is
+    not there (deleted, pruned or expired).
+
+    The object ``idp_common.config.revisions.ConfigRevisionStore.get_body`` reads:
+    gzip-compressed JSON under ``config_revisions/<profile>/<nnnnnn>.json.gz`` in
+    the Configuration bucket. Any other failure raises
+    :class:`HookConfigUnreadable`: a body that could not be read says nothing
+    about the tables in it.
+    """
+    if not _CONFIG_BUCKET:
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' cannot be read: "
+            "CONFIGURATION_BUCKET is not set"
+        )
+    if not _SAFE_PROFILE_RE.match(version):
+        raise HookConfigUnreadable(
+            f"Invalid configuration profile name: {version!r}"
+        )
+    key = f"{_REVISION_PREFIX}/{version}/{revision:06d}.json.gz"
+    try:
+        raw = _s3.get_object(Bucket=_CONFIG_BUCKET, Key=key)["Body"].read()
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code in ("NoSuchKey", "404", "NotFound"):
+            return None
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' could not be read: {exc}"
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' could not be read: {exc}"
+        ) from exc
+    try:
+        try:
+            text = gzip.decompress(raw).decode("utf-8")
+        except OSError:
+            # Tolerated, as the configuration manager tolerates it: every write
+            # is gzipped.
+            text = raw.decode("utf-8")
+        body = json.loads(text)
+    except Exception as exc:  # noqa: BLE001
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' could not be decoded: {exc}"
+        ) from exc
+    if not isinstance(body, dict):
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' is not an object"
+        )
+    return body
+
+
+def _routing_for_run(
+    table: Any,
+    version: str,
+    head_item: Dict[str, Any],
+    head_payload: Dict[str, Any],
+    document: Any,
+) -> Dict[str, Any]:
+    """``{"routing": <section>}``: the routing section whose tables run at a hook
+    point, the one the Review Routing function evaluates for this run.
+
+    That function loads the configuration with ``get_config(version, revision)``,
+    so this reads what that reads:
+
+    - The revision the document is pinned to (``config_revision``). When it is
+      the profile's published revision, or the document names none, that is the
+      head: the configuration manager reads the head for an unpinned document,
+      and the head holds the published revision's content. Any other revision is
+      read from its stored body.
+    - Resolved against ``default``, as ``_resolve_against_default`` merges: a
+      ``routing`` section that holds ``tables`` keeps them, and one that does not
+      (absent, or without the key) takes ``default``'s.
+
+    A revision whose body is gone, and a read that fails, raise
+    :class:`HookConfigUnreadable`: the Review Routing function cannot load that
+    configuration either, so the document does not go on without its tables.
+    """
+    raw_revision = (
+        document.get("config_revision") if isinstance(document, dict) else None
+    )
+    revision = _whole_number(raw_revision)
+    if raw_revision not in (None, "") and revision is None:
+        raise HookConfigUnreadable(
+            f"The document's revision {raw_revision!r} is no number"
+        )
+    published = _whole_number((head_item or {}).get("PublishedRevision"))
+    if revision is None or revision == published:
+        source = head_payload
+    else:
+        body = _revision_body(version, revision)
+        if body is None:
+            raise HookConfigUnreadable(
+                f"Revision r{revision} of '{version}' is not available"
+            )
+        source = body
+    routing = source.get("routing")
+    if isinstance(routing, dict) and "tables" in routing:
+        return {"routing": routing}
+    if routing is not None and not isinstance(routing, dict):
+        # A section of the wrong shape, which the strict read refuses.
+        return {"routing": routing}
+    if version == _FALLBACK_VERSION:
+        return {"routing": routing}
+    default_routing = _load_config_payload(table, _FALLBACK_VERSION, strict=True).get(
+        "routing"
+    )
+    if not isinstance(default_routing, dict):
+        return {"routing": routing}
+    return {"routing": {**default_routing, **(routing or {})}}
 
 
 def _hooks_from_payload(
-    payload: Dict[str, Any], point: str, strict: bool = False
+    payload: Dict[str, Any],
+    point: str,
+    strict: bool = False,
+    routing: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """The enabled, normalized hooks registered at `point` in a config payload.
 
@@ -656,6 +847,10 @@ def _hooks_from_payload(
       - flat points (`preprocessing`, `postprocessing`): a SINGLE inline hook —
         arn/args/onError/enabled live directly on the section (not a list).
       - post-step points: a `<section>.postHook` LIST.
+
+    The routing tables at the point's stage are entries of the list too, read
+    from ``routing`` (``{"routing": <section>}``, see :func:`_routing_for_run`)
+    when it is given, else from ``payload``.
 
     ``strict`` raises :class:`HookConfigUnreadable` for a section or hook list of
     the wrong shape, which the lenient form reads as "no hooks".
@@ -687,7 +882,9 @@ def _hooks_from_payload(
             raise HookConfigUnreadable(f"Config {step}.postHook is not a list")
         return []
     valid = [n for n in (_normalize_hook(h) for h in raw) if n]
-    tables = _tables_from_payload(payload, point, strict=strict)
+    tables = _tables_from_payload(
+        payload if routing is None else routing, point, strict=strict
+    )
     # Lower order first; on a tie the Lambda hooks run before a table, the hooks
     # by featureId and the tables in the order the section lists them.
     valid.sort(key=lambda h: (h["order"], h["featureId"]))
@@ -764,12 +961,26 @@ def _tables_from_payload(
 
 
 def _read_hooks_from_config(
-    table: Any, version: str, point: str, strict: bool = False
+    table: Any,
+    version: str,
+    point: str,
+    strict: bool = False,
+    document: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Read the enabled, normalized hooks for `point` from Config#<version>."""
-    return _hooks_from_payload(
-        _load_config_payload(table, version, strict=strict), point, strict=strict
-    )
+    """Read the enabled, normalized hooks for `point` from Config#<version>, and
+    the routing tables at its stage from the configuration ``document`` is
+    processed with (:func:`_routing_for_run`)."""
+    item = _load_config_item(table, version, strict=strict)
+    payload = _decompress_item(item, strict=strict) if item else {}
+    routing = None
+    if point in _HOOK_TO_STAGE:
+        try:
+            routing = _routing_for_run(table, version, item, payload, document)
+        except HookConfigUnreadable:
+            if strict:
+                raise
+            routing = {"routing": None}
+    return _hooks_from_payload(payload, point, strict=strict, routing=routing)
 
 
 def _coerce_bool(raw: Any) -> Optional[bool]:
@@ -1044,6 +1255,12 @@ def _compress_inline_document(
         "sections": [str(s) for s in sections],
         "config_version": doc.get("config_version"),
         "config_revision": doc.get("config_revision"),
+        # As Document.compress writes it: present when the document carries them.
+        **(
+            {_RUN_OVERRIDES_FIELD: doc[_RUN_OVERRIDES_FIELD]}
+            if isinstance(doc.get(_RUN_OVERRIDES_FIELD), dict)
+            else {}
+        ),
         "compressed": True,
     }, None
 
@@ -1067,6 +1284,41 @@ def _hold_config_pin(doc: Dict[str, Any], previous: Any, feature_id: str) -> Non
                 doc.get(field),
             )
             doc[field] = previous[field]
+
+
+def _hold_run_overrides(
+    doc: Dict[str, Any], previous: Any, hook: Dict[str, Any], *, wrapper: bool
+) -> None:
+    """Set ``doc``'s run overrides back to ``previous``'s, in place.
+
+    A run's overrides are ``previous``'s ``config_overrides``; absent means the
+    run has none. An inline body gets them back, or loses any the hook added. A
+    compressed reference points at a body the hook wrote, so its wrapper is given
+    them, ``{}`` for none, and decompress takes them from it rather than the
+    body. Logged by key, never by value. An entry whose kind may change them
+    (``_OVERRIDES_EXEMPT_KINDS``) is left as it is.
+    """
+    if not isinstance(previous, dict) or hook.get("kind") in _OVERRIDES_EXEMPT_KINDS:
+        return
+    inbound = previous.get(_RUN_OVERRIDES_FIELD)
+    held: Optional[Dict[str, Any]] = (
+        dict(inbound) if isinstance(inbound, dict) else None
+    )
+    if wrapper and held is None:
+        held = {}
+    returned = doc.get(_RUN_OVERRIDES_FIELD)
+    if (returned or None) != (held or None):
+        logger.warning(
+            "Hook %s changed %s (keys %s -> %s); restoring the inbound value",
+            hook["featureId"],
+            _RUN_OVERRIDES_FIELD,
+            sorted(held or {}),
+            sorted(returned) if isinstance(returned, dict) else returned,
+        )
+    if held is None:
+        doc.pop(_RUN_OVERRIDES_FIELD, None)
+    else:
+        doc[_RUN_OVERRIDES_FIELD] = held
 
 
 def _resolve_updated_document(
@@ -1119,28 +1371,36 @@ def _resolve_updated_document(
         else:
             candidate.pop("review_results", None)
         _hold_config_pin(candidate, previous, hook["featureId"])
+        _hold_run_overrides(candidate, previous, hook, wrapper=False)
         resolved, reason = _compress_inline_document(
             candidate, point, hook["featureId"]
         )
         if reason or resolved is None:
             return None, reason or "could not process inline document"
 
-    _carry_run_fields(resolved, previous, hook["featureId"])
+    _carry_run_fields(resolved, previous, hook)
     return resolved, None
 
 
-def _carry_run_fields(resolved: Dict[str, Any], previous: Any, feature_id: str) -> None:
+def _carry_run_fields(
+    resolved: Dict[str, Any], previous: Any, hook: Dict[str, Any]
+) -> None:
     """Hold the run's own fields on a document a hook or a table handed back.
 
-    In place: the profile and revision, the review result references, the
-    state machine's control fields and the wrapper fields it reads.
+    In place: the profile and revision, the run's overrides (which a routing
+    table's answer may change: ``_OVERRIDES_EXEMPT_KINDS``), the review result
+    references, the state machine's control fields and the wrapper fields it
+    reads. ``hook`` is the entry that returned the document.
     """
+    feature_id = hook["featureId"]
     # The profile and revision decide the configuration for the REST of the run,
     # so a hook must not drop or repoint either. Restore the inbound values rather
     # than rejecting the whole update, since the hook's real intent is the
     # document content. A compressed reference points at a body the hook wrote,
-    # so Document.decompress takes both from this wrapper.
+    # so Document.decompress takes both from this wrapper. The run's overrides
+    # decide it too, and are held the same way.
     _hold_config_pin(resolved, previous, feature_id)
+    _hold_run_overrides(resolved, previous, hook, wrapper=True)
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the
@@ -1172,31 +1432,6 @@ def _carry_run_fields(resolved: Dict[str, Any], previous: Any, feature_id: str) 
                     feature_id,
                 )
                 resolved[field] = previous[field]
-
-
-def _routing_document(
-    candidate: Any, previous: Any, table: Dict[str, Any]
-) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """The document a table's ``continue`` answer hands back, held to the run.
-
-    The Review Routing function returns one when an ``override`` outcome changed
-    the settings of the steps still to run: it carries them in its body
-    (``config_overrides``). It is checked as a hook's ``updatedDocument`` is: the
-    same document, and a compressed reference under the working bucket's prefix.
-    Returns ``(document, None)``, or ``(None, reason)`` when it is refused.
-    """
-    if not isinstance(candidate, dict) or not candidate:
-        return None, f"the document is not an object ({type(candidate).__name__})"
-    reason = _identity_matches(previous, candidate)
-    if reason:
-        return None, reason
-    if candidate.get("compressed") is True:
-        reason = _validate_compressed_ref(candidate)
-        if reason:
-            return None, reason
-    resolved = copy.deepcopy(candidate)
-    _carry_run_fields(resolved, previous, table["featureId"])
-    return resolved, None
 
 
 def _invoke_hook(hook: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1272,11 +1507,100 @@ def _result_view(point: str, entry: Any) -> List[Dict[str, Any]]:
     ]
 
 
-def _table_failure(table: Dict[str, Any], point: str, why: str) -> HookFatalError:
-    return HookFatalError(
-        f"Routing table {table['tableId']} at {point} could not be evaluated, and a "
-        f"routing table fails closed: {why}"
+def _table_failure(
+    table: Dict[str, Any],
+    point: str,
+    why: str,
+    refused: bool = False,
+    recorded: bool = False,
+) -> HookFatalError:
+    """The error that stops the document. ``refused``: the table was evaluated,
+    and the document cannot follow its outcome. ``recorded``: the Review Routing
+    function already put the reason on the document's row."""
+    what = (
+        "answered with an outcome the document cannot follow"
+        if refused
+        else "could not be evaluated"
     )
+    failure = HookFatalError(
+        f"Routing table {table['tableId']} at {point} {what}, and a routing table "
+        f"fails closed: {why}"
+    )
+    failure.recorded = recorded  # type: ignore[attr-defined]
+    return failure
+
+
+def _record_table_failure(
+    document: Any, table: Dict[str, Any], failure: HookFatalError
+) -> None:
+    """Put why a table stopped the document on its tracking row, as the Review
+    Routing function does for a failure it finds (``record_table_failure``).
+
+    A document-level processing issue of the same shape
+    (``idp_common.models.serialize_issue_list``), appended with one targeted
+    write, so the status and the web UI name the reason rather than only the
+    execution. Best effort: the document stops either way.
+    """
+    if getattr(failure, "recorded", False) or not _TRACKING_TABLE:
+        return
+    doc_id = (
+        (document.get("document_id") or document.get("input_key") or document.get("id"))
+        if isinstance(document, dict)
+        else None
+    )
+    if not doc_id:
+        return
+    issue = {
+        "stage": "routing",
+        "severity": "error",
+        "code": _TABLE_FAILED_ISSUE,
+        "message": str(failure),
+        "details": json.dumps({"stage": table["stage"], "table_id": table["tableId"]}),
+    }
+    try:
+        _dynamodb.Table(_TRACKING_TABLE).update_item(
+            Key={"PK": f"doc#{doc_id}", "SK": "none"},
+            UpdateExpression=(
+                "SET #i = list_append(if_not_exists(#i, :none), :issue), "
+                "#c = if_not_exists(#c, :zero) + :one, #h = :yes"
+            ),
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeNames={
+                "#i": "ProcessingIssues",
+                "#c": "ProcessingIssueCount",
+                "#h": "HasProcessingIssues",
+            },
+            ExpressionAttributeValues={
+                ":none": [],
+                ":issue": [issue],
+                ":zero": 0,
+                ":one": 1,
+                ":yes": "true",
+            },
+        )
+    except Exception:  # noqa: BLE001 — the document stops either way
+        logger.warning(
+            "Could not record the failure of routing table %s on %s",
+            table["tableId"],
+            doc_id,
+            exc_info=True,
+        )
+
+
+def _table_wait(attempt: int) -> float:
+    """The wait after the ``attempt``-th failed attempt, on the state's schedule."""
+    return _TABLE_RETRY_SECONDS * _TABLE_RETRY_BACKOFF ** (attempt - 1)
+
+
+def _seconds_left(context: Any) -> Optional[float]:
+    """The invocation's time left, or None when there is no Lambda context."""
+    remaining = getattr(context, "get_remaining_time_in_millis", None)
+    if not callable(remaining):
+        return None
+    try:
+        return float(remaining()) / 1000.0
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _invoke_table(
@@ -1285,11 +1609,14 @@ def _invoke_table(
     point: str,
     document: Any,
     prior: List[Dict[str, Any]],
+    context: Any = None,
 ) -> Dict[str, Any]:
     """Have the Review Routing function evaluate one table; its answer.
 
-    A transient failure is tried again, up to `_TABLE_ATTEMPTS` times. Any other
-    failure, and a transient one that outlasts the attempts, raises
+    A transient failure is tried again on the post_extraction state's schedule
+    (`_TABLE_RETRIES` times, waits from `_table_wait`), while the invocation has
+    time for the wait and `_TABLE_RETRY_RESERVE_SECONDS` more. Any other failure,
+    and a transient one that outlasts the attempts, raises
     :class:`HookFatalError`. The error is named by its type and message only:
     the function's message names no value the table read, and its stack trace
     is not copied into the execution history.
@@ -1305,7 +1632,7 @@ def _invoke_table(
         "hook_results": prior,
     }
     body = json.dumps(payload, default=str).encode("utf-8")
-    why = ""
+    why, refused, recorded = "", False, False
     for attempt in range(1, _TABLE_ATTEMPTS + 1):
         try:
             resp = _lambda.invoke(
@@ -1331,6 +1658,8 @@ def _invoke_table(
             error_type = parsed.get("errorType") if isinstance(parsed, dict) else None
             message = parsed.get("errorMessage") if isinstance(parsed, dict) else None
             why = f"{error_type or 'Unhandled'}: {message or ''}".strip()
+            refused = error_type in _REFUSED_TABLE_ERRORS
+            recorded = error_type in _RECORDED_TABLE_ERRORS
             transient = error_type in _TRANSIENT_TABLE_ERRORS
         logger.warning(
             "Routing table %s at %s, attempt %d of %d: %s",
@@ -1340,11 +1669,69 @@ def _invoke_table(
             _TABLE_ATTEMPTS,
             why,
         )
-        if not transient:
+        if not transient or attempt == _TABLE_ATTEMPTS:
             break
-        if attempt < _TABLE_ATTEMPTS:
-            time.sleep(_TABLE_RETRY_SECONDS * attempt)
-    raise _table_failure(table, point, why)
+        wait = _table_wait(attempt)
+        left = _seconds_left(context)
+        if left is not None and left - wait < _TABLE_RETRY_RESERVE_SECONDS:
+            why = f"{why} (tried {attempt} times; no time is left to try again)"
+            break
+        time.sleep(wait)
+    raise _table_failure(table, point, why, refused=refused, recorded=recorded)
+
+
+def _table_document(
+    answer: Dict[str, Any],
+    current: Any,
+    table: Dict[str, Any],
+    point: Any,
+    *,
+    required: bool = False,
+) -> Any:
+    """The document the run goes on with after a table that answered continue.
+
+    The Review Routing function returns the document with the call's usage on it
+    (``Routing``), so the cost of a table that changes nothing is on the document
+    as a rerun's is. After an ``override`` outcome it also carries the settings of
+    the steps still to run (``config_overrides``). It is taken as a hook's
+    ``updatedDocument`` is (:func:`_resolve_updated_document`: the identity
+    checked, the profile, the revision and the run's fields held), as an entry of
+    kind ``routing_table``: the run's overrides are the ones the function
+    returned, where a Lambda hook's are held (``_OVERRIDES_EXEMPT_KINDS``).
+
+    An answer with none, or one that is refused, keeps the document as it was:
+    only the usage is lost. With ``required`` (an ``override`` outcome, whose
+    settings would be lost with it) it raises the table's ``HookFatalError``
+    instead, as a table fails closed.
+    """
+    returned = answer.get("document")
+    if not isinstance(returned, dict):
+        if required:
+            raise _table_failure(table, str(point), "the answer carries no document")
+        return current
+    taken, reason = _resolve_updated_document(
+        {"result": {_UPDATED_DOC_KEY: returned}},
+        current,
+        {
+            "featureId": table["featureId"],
+            "kind": _TABLE_ENTRY,
+            "allowDocumentUpdate": True,
+        },
+        str(point),
+    )
+    if taken is None:
+        if required:
+            raise _table_failure(
+                table, str(point), f"the document it returned is refused: {reason}"
+            )
+        logger.warning(
+            "Kept the document as it was after routing table %s at %s: %s",
+            table["tableId"],
+            point,
+            reason,
+        )
+        return current
+    return taken
 
 
 def _noop(point: Any, document: Any, version: Optional[str] = None) -> Dict[str, Any]:
@@ -1421,7 +1808,9 @@ def _policy_check(
         # A version that cannot be named is not "no gate configured": that is the
         # one answer that can be wrong in the dangerous direction.
         raise HookConfigUnreadable("No configuration version could be resolved")
-    hooks = _read_hooks_from_config(table, version, point, strict=True)
+    hooks = _read_hooks_from_config(
+        table, version, point, strict=True, document=event.get("document")
+    )
     gating = [h["featureId"] for h in hooks if h["onError"] == "fail"]
     if gating:
         logger.error(
@@ -1441,7 +1830,7 @@ def _policy_check(
     }
 
 
-def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
+def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     point = event.get("hookPoint")
     inbound_document = event.get("document")
     policy_check = event.get("policyCheck") is True
@@ -1471,7 +1860,9 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
         # registered", so a declared `onError: fail` gate is not skipped.
         raise HookConfigUnreadable("No configuration version could be resolved")
 
-    hooks = _read_hooks_from_config(table, version, point, strict=True)
+    hooks = _read_hooks_from_config(
+        table, version, point, strict=True, document=document
+    )
 
     # `preprocessing` is the only point ahead of the BDA/pipeline routing Choice,
     # so it is the only one guaranteed to run whichever branch this document
@@ -1535,13 +1926,25 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
         if skipping and h.get("kind") != _TABLE_ENTRY:
             continue
         if h.get("kind") == _TABLE_ENTRY:
-            answer = _invoke_table(
-                h,
-                event,
-                str(point),
-                current_document,
-                _prior_hook_results(event.get("hookResults"), str(point), results),
-            )
+            try:
+                answer = _invoke_table(
+                    h,
+                    event,
+                    str(point),
+                    current_document,
+                    _prior_hook_results(event.get("hookResults"), str(point), results),
+                    context,
+                )
+                if answer["decision"] == "rerun" and (
+                    not isinstance(answer.get("document"), dict)
+                    or not isinstance(answer.get("rerun"), dict)
+                ):
+                    raise _table_failure(
+                        h, str(point), "a rerun answer carries no document or request"
+                    )
+            except HookFatalError as failure:
+                _record_table_failure(current_document, h, failure)
+                raise
             decided: Dict[str, Any] = {
                 "decision": answer["decision"],
                 "reason": answer.get("reason"),
@@ -1555,38 +1958,7 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
                 "result": decided,
             }
             results.append(entry)
-            if answer["decision"] == "continue" and answer.get("document") is not None:
-                # An override outcome: the settings of the steps still to run
-                # changed, and the document that carries them goes on. Its keys
-                # are recorded; the values stay in the document.
-                updated, reason = _routing_document(
-                    answer["document"], current_document, h
-                )
-                if updated is None:
-                    raise _table_failure(
-                        h, str(point), f"the document it returned is refused: {reason}"
-                    )
-                keys = answer.get("override_keys")
-                decided["override_keys"] = (
-                    [str(key) for key in keys] if isinstance(keys, list) else []
-                )
-                current_document = updated
-                updated_by.append(h["featureId"])
-                entry["documentUpdated"] = True
-                logger.info(
-                    "Routing table %s at %s changed settings of later steps: %s",
-                    h["tableId"],
-                    point,
-                    ",".join(decided["override_keys"]) or "-",
-                )
-                continue
             if answer["decision"] == "rerun":
-                if not isinstance(answer.get("document"), dict) or not isinstance(
-                    answer.get("rerun"), dict
-                ):
-                    raise _table_failure(
-                        h, str(point), "a rerun answer carries no document or request"
-                    )
                 routing = {
                     "decision": "rerun",
                     "stage": h["stage"],
@@ -1603,6 +1975,29 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
                     point,
                 )
                 break
+            keys = answer.get("override_keys")
+            if isinstance(keys, list) and keys:
+                # An override outcome: the settings of the steps still to run
+                # changed, and the document that carries them goes on. Its keys
+                # are recorded; the values stay in the document.
+                decided["override_keys"] = [str(key) for key in keys]
+                try:
+                    current_document = _table_document(
+                        answer, current_document, h, point, required=True
+                    )
+                except HookFatalError as failure:
+                    _record_table_failure(current_document, h, failure)
+                    raise
+                updated_by.append(h["featureId"])
+                entry["documentUpdated"] = True
+                logger.info(
+                    "Routing table %s at %s changed settings of later steps: %s",
+                    h["tableId"],
+                    point,
+                    ",".join(decided["override_keys"]),
+                )
+                continue
+            current_document = _table_document(answer, current_document, h, point)
             continue
         # Provide args both as the raw list and a flattened {key: value} map for
         # hook convenience. Values are strings; the hook parses as needed.

@@ -644,26 +644,44 @@ tracking row.
   and `read_record(document_service, key, token)` reads it back, consistently, as
   `{}` when there is none or it belongs to another request. The row is read with
   the document's own access rules, as `ReviewRoutedBy` is.
-- `followed_by_another_run(document_service, key, execution_arn)` is true when the
-  tracking row names another execution: a redelivered event whose next run has
-  started, which the tracker answers by writing nothing.
+- `already_handed_off(document_service, key, execution_arn)` is true when the
+  tracking row holds no routing record of this execution's request, or names
+  another execution: a redelivered event whose request was handled, which the
+  tracker answers by writing nothing. It is keyed on the token because the row
+  keeps naming the old execution until the run that follows starts.
 - `RoutingRerunSender.send(key, request, *, execution_arn, run_id, at_ms)` reads
-  the row and the routing record, checks again, the overrides included (a refusal
-  raises `RerunRefused` and changes nothing but the record's removal;
-  `OVERRIDES_REFUSED` for overrides, `PLAN_REFUSED` for a plan that cannot be
-  encoded), clears and writes the row through `requeue_for_later_start`, and sends
-  a `routing_rerun` plan that carries the overrides, with
+  the row and the routing record consistently, checks again, the overrides
+  included, clears and writes the row through `requeue_for_later_start`, and
+  sends a `routing_rerun` plan that carries the overrides, with
   `rerun_token(execution_arn)` as the `ResubmitIdempotencyToken`, so the queue
   processor names the execution after the run that asked and a repeated send
   starts nothing new. With a profile, the row is written under it at its
-  published revision (`config_source` `explicit-request`). Without one, the row
-  keeps its profile, revision and source. The row's `ConfigOverrides` gets the
-  overrides, or is removed when there are none. It records `rerun_by_routing` in
-  the document history, keyed on the token, with the start, the profiles (the new
-  one only when it changes), the overrides (keys and values) and the routing
-  record, then removes `RoutingRerun` from the row. A failed send keeps the record
-  for the repeat. The document keeps its metering, which the queue processor
-  carries into the run's baseline.
+  published revision (`config_source` `routing-rule`). Without one, the row keeps
+  its profile, revision and source. The row's `ConfigOverrides` gets the
+  overrides, or is removed when there are none. The row write sets only the
+  attributes the sender owns (the status, the profile pins, the overrides, the
+  pages and sections it cleared), and only while the row is not `ABORTED` and
+  names no other execution
+  (`update_document(only=..., unless_status=..., same_execution=...)`). It
+  records `rerun_by_routing` in the document history, keyed on the token, with
+  the start, the profiles (the new one only when it changes), the overrides (keys
+  and values) and the routing record, then removes `RoutingRerun` from the row. A
+  failed send keeps the record for the repeat. The document keeps its metering,
+  which the queue processor carries into the run's baseline.
+- The sender raises `RerunRefused` when the check fails (`OVERRIDES_REFUSED` for
+  overrides, `PLAN_REFUSED` for a plan that cannot be encoded, else the
+  eligibility code), `RerunAborted` when the row reads `ABORTED` or its write is
+  refused for that, and `RerunSuperseded` when another run started on the row
+  meanwhile. For the first two the routing record goes into the history entry
+  `rerun_by_routing_not_run` first, with the overrides.
+- `abandon(document_service, history_store, key, execution_arn, *, reason,
+  message, ...)` moves a request's routing record into `rerun_by_routing_not_run`,
+  with `reason` (`aborted`, `unreadable`, a refusal's code, or the lower-case
+  status of a run that did not succeed), and removes it from the row.
+  `drop_record` removes only the record of the token it names. The workflow
+  tracker calls `abandon` for an abort that refused its own completion write, a
+  request it cannot read, and a run that did not succeed, which is where an
+  execution that ended after its routing step stored a record is cleaned up.
 - The queue processor puts the plan's overrides on the document it starts
   (`Document.config_overrides`), and `{}` on a document whose plan carries none,
   so an earlier run's overrides on the row reach no later run. The step Lambdas

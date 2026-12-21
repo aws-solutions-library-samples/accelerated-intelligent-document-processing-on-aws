@@ -54,8 +54,10 @@ export interface WorkflowNode {
   outcome?: WorkflowText;
   /** Off in this profile. Only drawn when disabled items are asked for. */
   disabled: boolean;
-  /** Drawn wider than a step: the blueprint step, whose name is a service name. */
+  /** Drawn wider than a step: the blueprint step, whose name is a service name, and Apply Review Changes, whose name is long in French. */
   wide?: boolean;
+  /** Drawn taller than a row, with its text wrapped: the hold conditions, whose text is long. */
+  tall?: boolean;
   target?: WorkflowTarget;
 }
 
@@ -106,6 +108,12 @@ export interface WorkflowGraph {
 export interface WorkflowOptions {
   /** Keep the steps, hooks, tables and rules that are off, marked disabled. */
   showDisabled: boolean;
+  /**
+   * The built-in routing rules, from the routing section of the system defaults. The
+   * Review Routing step runs them when the profile has no table there; without them that
+   * step is drawn with its default outcome only.
+   */
+  builtInRules?: readonly unknown[];
 }
 
 const messages = defineMessages<{
@@ -538,6 +546,17 @@ interface TableEntry {
   index: number;
 }
 
+/** The key of the table drawn at the Review Routing step when the profile has none there. */
+const BUILT_IN_TABLE_KEY = 'built-in';
+
+/** `key`, or `key` with a number after it when a table of the profile has that key. */
+const unusedKey = (tables: readonly TableEntry[], key: string): string => {
+  const taken = new Set(tables.map((entry) => entry.key));
+  let candidate = key;
+  for (let number = 2; taken.has(candidate); number += 1) candidate = `${key}#${number}`;
+  return candidate;
+};
+
 /** The routing tables of the profile, each with a key that is unique even when ids repeat. */
 const readTables = (routing: unknown): TableEntry[] => {
   const seen = new Set<string>();
@@ -869,7 +888,7 @@ const assessmentDetails = (config: Rec): WorkflowText[] => {
 };
 
 /** The configuration's form values as the graph the Workflow tab draws. */
-export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOptions): WorkflowGraph => {
+export const buildWorkflowGraph = (config: unknown, { showDisabled, builtInRules = [] }: WorkflowOptions): WorkflowGraph => {
   const cfg = asRecord(config);
   const enabled = stepEnabled(cfg);
   const blueprint = usesAwsBlueprints(cfg);
@@ -971,10 +990,19 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
   });
   addHookPoint(builder, cfg, 'rule_validation', tablesAt('rule_validation'));
 
-  // Review Routing evaluates the first enabled table at its stage, or the first table there.
+  // Review Routing evaluates the first enabled table at its stage, or the first table
+  // there. With no table there, it runs the built-in routing rules (the server's default
+  // table), drawn under a key no table of the profile has, so its rows are its own.
   const atRouting = tables.filter((entry) => entry.stage === REVIEW_ROUTING_STAGE);
   const routingEntry: TableEntry = atRouting.find((entry) => entry.enabled) ??
-    atRouting[0] ?? { key: 'review-routing', id: 'review-routing', stage: REVIEW_ROUTING_STAGE, enabled: true, table: {}, index: -1 };
+    atRouting[0] ?? {
+      key: unusedKey(tables, BUILT_IN_TABLE_KEY),
+      id: '',
+      stage: REVIEW_ROUTING_STAGE,
+      enabled: true,
+      table: { rules: [...builtInRules] },
+      index: -1,
+    };
   const routingDisabled = !enabled.review_routing || !routingEntry.enabled;
   const placements = Number(at(cfg, 'routing', 'max_consecutive_placements'));
   const placementCount = Number.isInteger(placements) && placements >= 1 ? placements : 3;
@@ -995,6 +1023,7 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
         details: [say(messages.holdDetail)],
         outcome: say(messages.holdOutcome),
         disabled: false,
+        tall: true,
         target: settings('hitl'),
       },
     ]);
@@ -1058,7 +1087,7 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
   if (builder.queues.length > 0) {
     const reviewDisabled = builder.queues.every((id) => builder.nodes.get(id)?.disabled);
     builder.nodes.set(REVIEWER, { id: REVIEWER, kind: 'decision', title: say(messages.reviewer), details: [], disabled: reviewDisabled });
-    builder.nodes.set(APPLY, { id: APPLY, kind: 'step', title: stepName(APPLY), details: [], disabled: reviewDisabled });
+    builder.nodes.set(APPLY, { id: APPLY, kind: 'step', title: stepName(APPLY), details: [], disabled: reviewDisabled, wide: true });
     builder.nodes.set(REJECTED, { id: REJECTED, kind: 'terminal', title: say(messages.rejected), details: [], disabled: reviewDisabled });
     builder.queues.forEach((id) =>
       builder.edge({ from: id, to: REVIEWER, kind: 'review', disabled: Boolean(builder.nodes.get(id)?.disabled) }),

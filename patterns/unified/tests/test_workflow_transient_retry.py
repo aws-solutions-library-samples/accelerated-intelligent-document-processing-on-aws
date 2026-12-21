@@ -151,6 +151,36 @@ def test_the_handlers_actually_raise_the_listed_name(rel):
     ), f"{rel} does not surface transient failures as TransientError"
 
 
+def test_a_table_at_a_hook_point_gets_the_post_extraction_tables_retries(states):
+    """C20: a transient engine failure is tried again on one schedule wherever a
+    table runs. After the section map the state retries it; at a hook point the
+    pipeline hooks dispatcher waits between attempts itself (a state retry would
+    run the point's Lambda hooks again), on the numbers it states."""
+    import ast
+
+    (retrier,) = [
+        r
+        for r in _find_state(states, "PostExtractionRoutingStep")["Retry"]
+        if "TransientError" in r["ErrorEquals"]
+    ]
+    source = (
+        ASL_PATH.parents[1] / "src" / "pipeline_hooks_function" / "index.py"
+    ).read_text(encoding="utf-8")
+    constants = {
+        node.targets[0].id: node.value.value
+        for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant)
+    }
+
+    assert (
+        constants["_TABLE_RETRIES"],
+        constants["_TABLE_RETRY_SECONDS"],
+        constants["_TABLE_RETRY_BACKOFF"],
+    ) == (retrier["MaxAttempts"], retrier["IntervalSeconds"], retrier["BackoffRate"])
+
+
 def test_the_rule_validation_service_classifies_before_it_swallows():
     """#1101: the two ``except`` blocks in the rule-validation service that do NOT
     re-raise must consult the classifier first.
@@ -619,4 +649,20 @@ def test_every_exemption_carries_a_reason():
         "two members share a byte-identical reason, so it is a set-level justification "
         "rather than a per-member one: "
         + str(sorted({r for r in reasons if reasons.count(r) > 1}))
+    )
+
+
+def test_routing_step_tells_its_handler_whether_a_retry_is_left(states):
+    """The routing handler raises ``TransientError`` for an engine that could not
+    answer only while the state will retry it, and falls back on the last attempt.
+    It learns which attempt it is from the two parameters, so the limit it is given
+    must be the retrier's own ``MaxAttempts``: a smaller one falls back while retries
+    are left, and a larger one fails the run on an exhausted ladder."""
+    st = _find_state(states, "RoutingStep")
+    params = st["Parameters"]
+    assert params.get("retry_count.$") == "$$.State.RetryCount"
+    [retrier] = [r for r in st["Retry"] if "TransientError" in r["ErrorEquals"]]
+    assert params.get("transient_retry_limit") == retrier["MaxAttempts"], (
+        "RoutingStep's transient_retry_limit must equal the MaxAttempts of its "
+        "TransientError retrier"
     )

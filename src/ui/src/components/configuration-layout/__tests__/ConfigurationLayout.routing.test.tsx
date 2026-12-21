@@ -10,7 +10,7 @@
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
@@ -21,13 +21,14 @@ const state = vi.hoisted(() => ({
   isAdmin: true,
   settings: {} as Record<string, unknown>,
   builder: [] as Record<string, unknown>[],
+  versions: [{ versionName: 'default', isActive: true }] as Record<string, unknown>[],
 }));
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: state.graphql }) }));
 vi.mock('@monaco-editor/react', () => ({ default: () => null }));
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
-    versions: [{ versionName: 'default', isActive: true }],
+    versions: state.versions,
     loaded: true,
     loading: false,
     error: null,
@@ -92,8 +93,8 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-const renderPage = async (): Promise<void> => {
-  window.location.hash = '#/documents/config/default';
+const renderPage = async (profile = 'default'): Promise<void> => {
+  window.location.hash = `#/documents/config/${profile}`;
   renderWithIntl(
     <MemoryRouter initialEntries={[window.location.hash.slice(1)]}>
       <Routes>
@@ -110,6 +111,7 @@ beforeEach(() => {
   state.builder = [];
   state.isAdmin = true;
   state.settings = {};
+  state.versions = [{ versionName: 'default', isActive: true }];
   state.graphql.mockReset().mockResolvedValue({
     data: {
       getConfigVersion: {
@@ -183,5 +185,79 @@ describe('the Routing Rules tab on the configuration page', () => {
 
     expect(builder().showRuleSchema).toBe(true);
     expect(builder().showRoutingTab).toBe(true);
+  });
+});
+
+describe('a save the server refuses', () => {
+  const REFUSAL =
+    "Routing table 'review-routing', rule 'claims-first': the review queue 'claims' does not exist, or it is not a production queue";
+  const PROFILE = {
+    success: true,
+    Schema: JSON.stringify({ type: 'object', properties: {} }),
+    Default: JSON.stringify({ routing: ROUTING, classes: CLASSES, hitl: { enabled: true } }),
+    Custom: JSON.stringify({}),
+  };
+  // The API answers a refused save with success false and the reason (a 200, not an error).
+  const answer = (refusal: string) => (request: { variables: Record<string, unknown> }) =>
+    Promise.resolve(
+      'customConfig' in request.variables
+        ? { data: { updateConfiguration: { success: false, error: { type: 'ValidationError', message: refusal } } } }
+        : { data: { getConfigVersion: PROFILE } },
+    );
+
+  beforeEach(() => {
+    state.versions = [
+      { versionName: 'default', isActive: true },
+      { versionName: 'claims', isActive: false },
+    ];
+  });
+
+  const editAndSave = async (): Promise<typeof ROUTING> => {
+    await renderPage('claims');
+    const changed = { ...ROUTING, max_consecutive_placements: 5 };
+    act(() => builder().onRoutingChange(changed));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    });
+    await settle();
+    return changed;
+  };
+
+  it('keeps the editor and its edits, and shows the refusal on the Routing Rules tab', async () => {
+    state.graphql.mockReset().mockImplementation(answer(REFUSAL));
+
+    const changed = await editAndSave();
+
+    expect(screen.queryByText('Error loading configuration')).toBeNull();
+    expect(builder().routingServerError).toBe(REFUSAL);
+    expect(builder().formValues.routing).toEqual(changed);
+    expect(screen.getByText('Error saving configuration')).toBeTruthy();
+    expect(screen.getByText(REFUSAL)).toBeTruthy();
+  });
+
+  it('shows the reason of a refusal that is not about routing above the editor, and none on the tab', async () => {
+    state.graphql.mockReset().mockImplementation(answer('The classes section is not valid'));
+
+    await editAndSave();
+
+    expect(screen.queryByText('Error loading configuration')).toBeNull();
+    expect(builder().routingServerError).toBeNull();
+    expect(screen.getByText('The classes section is not valid')).toBeTruthy();
+  });
+});
+
+describe('Retry after a failed load', () => {
+  it('loads the profile of the page again', async () => {
+    state.versions = [{ versionName: 'claims', isActive: false }];
+    state.graphql.mockReset().mockResolvedValue({ data: { getConfigVersion: { success: false, error: { message: 'Throttled' } } } });
+    await renderPage('claims');
+    expect(screen.getByText('Error loading configuration')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    });
+
+    const retried = state.graphql.mock.calls.at(-1)![0] as { variables: Record<string, unknown> };
+    expect(retried.variables).toEqual({ versionName: 'claims' });
   });
 });

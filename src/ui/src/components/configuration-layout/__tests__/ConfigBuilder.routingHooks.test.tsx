@@ -77,8 +77,16 @@ const ROUTING: RoutingConfig = {
 };
 
 /** The page around the editor: it keeps the routing section and the tab, as ConfigurationLayout does. */
-const Page = ({ onRoutingChange, readOnly = false }: { onRoutingChange: (routing: RoutingConfig) => void; readOnly?: boolean }) => {
-  const [routing, setRouting] = useState<RoutingConfig>(ROUTING);
+const Page = ({
+  onRoutingChange,
+  readOnly = false,
+  initial = ROUTING,
+}: {
+  onRoutingChange: (routing: RoutingConfig) => void;
+  readOnly?: boolean;
+  initial?: RoutingConfig;
+}) => {
+  const [routing, setRouting] = useState<RoutingConfig>(initial);
   const [tab, setTab] = useState('configuration');
   return (
     <IntlProvider locale="en">
@@ -102,9 +110,9 @@ const Page = ({ onRoutingChange, readOnly = false }: { onRoutingChange: (routing
   );
 };
 
-const renderPage = (readOnly = false) => {
+const renderPage = (readOnly = false, initial = ROUTING) => {
   const onRoutingChange = vi.fn();
-  render(<Page onRoutingChange={onRoutingChange} readOnly={readOnly} />);
+  render(<Page onRoutingChange={onRoutingChange} readOnly={readOnly} initial={initial} />);
   return onRoutingChange;
 };
 const wrapper = () => createWrapper(document.body);
@@ -169,6 +177,7 @@ describe("a step's hook list", () => {
     expect(within(row).getByText('Section checks')).toBeTruthy();
     expect(within(row).queryByText(/^Order /)).toBeNull();
     expect(within(row).getByText(/Runs once per document, after the sections are extracted/)).toBeTruthy();
+    expect(within(row).getByText(/The Lambda hooks above run per section/)).toBeTruthy();
   });
 
   it('adds a table after extraction with no order', () => {
@@ -271,20 +280,137 @@ describe('the hook list and the Routing Rules tab', () => {
     act(() => runsAfter.selectOptionByValue('post_ocr', { expandToViewport: true }));
     act(() => escalate.findHeader()!.findInput()!.setInputValue('30'));
     expect(tableIn(last(onRoutingChange), 'escalate')).toMatchObject({ stage: 'post_ocr', order: 30 });
+    const titles = (): (string | null)[] =>
+      screen
+        .getAllByTestId('routing-table')
+        .map((element) => createWrapper(element).findContainer()!.findHeader()!.findHeader()!.findHeadingText().getElement().textContent);
+    const onTheTab = titles();
 
     // In Processing Settings, the OCR hook list shows it at that place.
     act(() => wrapper().findTabs()!.findTabLinkById('configuration')!.click());
     expandList();
     expect(listed()).toEqual(['lambda:scorer', 'table:escalate', 'table:OCR quality', 'lambda:audit']);
 
-    // Removed there, it shows as off on the tab, still after OCR.
-    fireEvent.click(screen.getByRole('button', { name: 'Remove escalate from this step' }));
+    // Removed there, it shows as off on the tab, still after OCR and in the same place.
+    // Found by its name in the markup: the Routing Rules tab stays mounted once shown, and
+    // a role query across both tabs is slow on a loaded machine.
+    fireEvent.click(document.querySelector('[aria-label="Remove escalate from this step"]')!);
     act(() => wrapper().findTabs()!.findTabLinkById('routing')!.click());
     await act(async () => {});
-    const titles = screen
-      .getAllByTestId('routing-table')
-      .map((element) => createWrapper(element).findContainer()!.findHeader()!.findHeader()!.findHeadingText().getElement().textContent);
-    expect(titles.at(-1)).toBe('escalate');
+    expect(titles()).toEqual(onTheTab);
     expect(tableIn(last(onRoutingChange), 'escalate')).toMatchObject({ stage: 'post_ocr', order: 30, enabled: false });
+  });
+});
+
+describe('the dialog that adds a routing table to a step', () => {
+  const openAddTable = () => {
+    act(() => addHookMenu().openDropdown());
+    act(() => addHookMenu().findItemById('table')!.click());
+    return wrapper()
+      .findAllModals()
+      .find((candidate) => candidate.isVisible())!;
+  };
+  const choose = (modal: ReturnType<typeof openAddTable>, index: number) => {
+    const select = modal.findContent().findSelect()!;
+    act(() => select.openDropdown());
+    act(() => select.selectOptionByValue(String(index)));
+  };
+
+  it('opens with no table chosen, since a choice moves the table from where it runs', () => {
+    renderPage();
+    expandList();
+
+    const modal = openAddTable();
+
+    expect(modal.findContent().findSelect()!.findTrigger().getElement().textContent).toBe('Choose a table');
+    expect(within(modal.getElement()).getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true);
+  });
+
+  it("starts the order at the chosen table's own, so a table taken out and added back runs where it ran", () => {
+    const onRoutingChange = renderPage();
+    expandList();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove OCR quality from this step' }));
+
+    const modal = openAddTable();
+    choose(modal, 1);
+    expect(modal.findContent().findInput()!.getInputValue()).toBe('50');
+    fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Add' }));
+
+    expect(tableIn(last(onRoutingChange), 'ocr-quality')).toMatchObject({ stage: 'post_ocr', order: 50, enabled: true });
+    expect(listed()).toEqual(['lambda:scorer', 'table:OCR quality', 'lambda:audit']);
+  });
+
+  it('warns that the rules of the chosen table cannot run at the step, and that the Review Routing step then has no table', () => {
+    const queueRule = {
+      id: 'claims',
+      label: '',
+      enabled: true,
+      conditions: [{ input: 'field_value', path: 'Invoice:Total', aggregate: 'any', test: '> 1000' }],
+      actions: [{ type: 'review_queue', queue: 'claims' }],
+      reason: '',
+    };
+    renderPage(false, { ...ROUTING, tables: [{ ...ROUTING.tables[0], rules: [queueRule] }, ...ROUTING.tables.slice(1)] });
+    expandList();
+
+    const modal = openAddTable();
+    choose(modal, 0);
+
+    expect(within(modal.getElement()).getByText(/1 routing rule of this table cannot run at this step/)).toBeTruthy();
+    expect(within(modal.getElement()).getByText(/which then uses the built-in routing rules/)).toBeTruthy();
+    choose(modal, 2);
+    expect(within(modal.getElement()).queryByText(/cannot run at this step/)).toBeNull();
+    expect(within(modal.getElement()).queryByText(/built-in routing rules/)).toBeNull();
+  });
+
+  it('names its close button', () => {
+    renderPage();
+    expandList();
+
+    const modal = openAddTable();
+
+    expect(within(modal.getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
+  });
+});
+
+describe('a change of tab while the Routing Rules tab holds edits not yet in the form', () => {
+  const tabTo = (id: string): void => {
+    act(() => wrapper().findTabs()!.findTabLinkById(id)!.click());
+  };
+
+  it('keeps an open routing rule dialog and what was typed in it', async () => {
+    renderPage();
+    tabTo('routing');
+    await act(async () => {});
+    fireEvent.click(document.querySelector('[aria-label="Add routing rule to escalate"]')!);
+    const visibleModal = () =>
+      wrapper()
+        .findAllModals()
+        .find((candidate) => candidate.isVisible());
+    act(() => {
+      fireEvent.change(visibleModal()!.findContent().findAll('input')[0].getElement(), { target: { value: 'kept-draft' } });
+    });
+
+    // A tab changes under the dialog when the page's URL does, as browser Back does.
+    tabTo('configuration');
+    tabTo('routing');
+
+    expect(visibleModal()).toBeTruthy();
+    expect((visibleModal()!.findContent().findAll('input')[0].getElement() as HTMLInputElement).value).toBe('kept-draft');
+  });
+
+  it('keeps a table label being edited', async () => {
+    renderPage();
+    tabTo('routing');
+    await act(async () => {});
+    const labelField = (): HTMLInputElement => document.querySelector('input[aria-label="Table label"]')!;
+    fireEvent.click(document.querySelector('[aria-label="Edit the label of escalate"]')!);
+    act(() => {
+      fireEvent.change(labelField(), { target: { value: 'Escalate on low confidence' } });
+    });
+
+    tabTo('configuration');
+    tabTo('routing');
+
+    expect(labelField().value).toBe('Escalate on low confidence');
   });
 });
