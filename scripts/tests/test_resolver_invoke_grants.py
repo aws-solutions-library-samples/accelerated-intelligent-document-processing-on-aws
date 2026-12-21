@@ -441,7 +441,10 @@ def _denied_by_name(
 
     Unlike an Allow, a Deny is credited only where its name matches the resolver's
     deployed name exactly under this deployment's own stack name: a pattern that
-    could match under some other stack name protects nothing here."""
+    could match under some other stack name protects nothing here. Only the
+    unqualified function ARN counts: ``function:<name>:*`` matches a version or
+    alias and not an invocation of the function itself, so a Deny naming only that
+    form denies nothing an unqualified invoke reaches."""
     denied: Set[Resolver] = set()
     for stmt in statements:
         if stmt.get("Effect") != "Deny" or stmt.get("Condition"):
@@ -449,7 +452,10 @@ def _denied_by_name(
         if not any(_invokes(a) for a in role_grants._as_list(stmt["Action"])):
             continue
         for resource in role_grants._as_list(stmt.get("Resource") or []):
-            glob = _function_glob(_name_pattern(template, resource))
+            rendered = _name_pattern(template, resource)
+            if ":" in rendered.split("function:")[-1]:
+                continue
+            glob = _function_glob(rendered)
             if glob is None:
                 continue
             regex = "".join(
@@ -462,7 +468,7 @@ def _denied_by_name(
 @functools.lru_cache(maxsize=1)
 def grants() -> Dict[Resolver, Dict[str, Any]]:
     """``{holder: {"globs", "unconditioned", "reaches", "denied", "exempt",
-    "effective"}}``.
+    "name_denied", "effective"}}``.
 
     ``reaches`` is what the role's Allow statements match by name; ``effective`` is
     what is left of it after the role's resolver Deny (all of it when there is no
