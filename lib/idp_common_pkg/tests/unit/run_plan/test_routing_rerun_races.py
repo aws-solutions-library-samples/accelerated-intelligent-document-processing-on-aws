@@ -285,3 +285,92 @@ class TestADroppedRecord:
         drop_record(rows, KEY, rerun_token(RUN_1))
 
         assert RECORD_ATTRIBUTE not in _row(rows)
+
+
+class TestAFloatOverride:
+    """C1: overrides that are not integers, through the real write paths.
+
+    boto3 refuses a float, so a temperature or a top_p must reach DynamoDB as a
+    Decimal wherever the routing record or the overrides are written, and come
+    back as a float wherever they are read.
+    """
+
+    OVERRIDES = {"extraction.temperature": 0.35, "extraction.top_p": 0.9}
+
+    def _history(self):
+        from idp_common.document_history.store import DocumentHistoryStore
+
+        return DocumentHistoryStore(TABLE)
+
+    def test_the_routing_record_is_stored_and_read_back(self, rows):
+        from idp_common.run_plan.routing_rerun import read_record
+
+        store_record(
+            rows,
+            KEY,
+            rerun_token(RUN_2),
+            {**ROUTED_BY, "overrides": self.OVERRIDES},
+        )
+
+        assert read_record(rows, KEY, rerun_token(RUN_2))["overrides"] == (
+            self.OVERRIDES
+        )
+
+    def test_the_row_the_history_and_the_plan_carry_them(self, rows):
+        from boto3.dynamodb.conditions import Key
+
+        store_record(
+            rows, KEY, rerun_token(RUN_1), {**ROUTED_BY, "overrides": self.OVERRIDES}
+        )
+        queue = _Queue()
+
+        _sender(rows, queue, self._history()).send(
+            KEY,
+            request_for("extraction", "", RUN_1, self.OVERRIDES),
+            execution_arn=RUN_1,
+        )
+
+        assert rows.get_document(KEY, consistent_read=True).config_overrides == (
+            self.OVERRIDES
+        )
+        assert queue.plan().overrides == self.OVERRIDES
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
+        (entry,) = table.query(
+            KeyConditionExpression=Key("PK").eq(f"doc#{KEY}")
+            & Key("SK").begins_with("hist#")
+        )["Items"]
+        assert entry["Event"] == HISTORY_EVENT
+        assert {k: float(v) for k, v in entry["Details"]["overrides"].items()} == (
+            self.OVERRIDES
+        )
+
+    def test_a_not_started_run_records_them(self, rows):
+        from boto3.dynamodb.conditions import Key
+
+        _abort(rows)
+
+        with pytest.raises(RerunAborted):
+            _sender(rows, _Queue(), self._history()).send(
+                KEY,
+                request_for("extraction", "", RUN_1, self.OVERRIDES),
+                execution_arn=RUN_1,
+            )
+
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table(TABLE)
+        (entry,) = table.query(
+            KeyConditionExpression=Key("PK").eq(f"doc#{KEY}")
+            & Key("SK").begins_with("hist#")
+        )["Items"]
+        assert entry["Event"] == HISTORY_EVENT_NOT_RUN
+        assert set(entry["Details"]["overrides"]) == set(self.OVERRIDES)
+
+    def test_the_run_record_keeps_them(self, rows):
+        document = rows.get_document(KEY, consistent_read=True)
+        document.config_overrides = dict(self.OVERRIDES)
+
+        rows.create_document_run(document, run_id="r1", manifest_uri="s3://m/r1")
+
+        item = rows.client.get_item({"PK": f"doc#{KEY}", "SK": "run#r1"})
+        assert {k: float(v) for k, v in item["ConfigOverrides"].items()} == (
+            self.OVERRIDES
+        )

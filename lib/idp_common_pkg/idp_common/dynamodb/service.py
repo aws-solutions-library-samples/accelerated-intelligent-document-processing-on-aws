@@ -1955,14 +1955,16 @@ class DocumentDynamoDBService:
 
         One ``UpdateItem`` (``SET``/``REMOVE``) of only the named attributes, so
         it never races the whole-document ``update_document`` over other fields.
-        Requires the row to exist (``attribute_exists(PK)``).
+        Requires the row to exist (``attribute_exists(PK)``). Floats are written
+        as ``Decimal``, which the resource API needs: a routing record can hold
+        a run's overrides, such as a temperature.
         """
         names: Dict[str, str] = {}
         values: Dict[str, Any] = {}
         sets = []
         for i, (name, value) in enumerate(set_attrs.items()):
             names[f"#s{i}"] = name
-            values[f":s{i}"] = value
+            values[f":s{i}"] = convert_floats_to_decimal(value)
             sets.append(f"#s{i} = :s{i}")
         removes = []
         for i, name in enumerate(remove_attrs):
