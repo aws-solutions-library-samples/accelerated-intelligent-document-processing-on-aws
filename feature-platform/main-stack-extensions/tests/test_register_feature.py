@@ -582,6 +582,7 @@ def test_a_registration_without_them_records_neither(
         ("artifact", "s3://b/k", "must be a map"),
         ("artifact", {**_ARTIFACT, "bucket": ""}, "artifact.bucket"),
         ("artifact", {**_ARTIFACT, "version": "1 2"}, "artifact.version"),
+        ("artifact", {**_ARTIFACT, "deployer": "sam"}, "artifact.deployer"),
         (
             "artifact",
             {**_ARTIFACT, "parameters": {"values": {"K": 1}}},
@@ -620,3 +621,17 @@ def test_a_malformed_record_rejects_the_registration(
     with pytest.raises(ValueError, match=fragment):
         mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
     assert _row(installed_features_table) is None
+
+
+def test_a_terraform_install_records_its_deployer(
+    monkeypatch, installed_features_table, load_lambda
+):
+    """An extension installed with Terraform says so and sends no parameters,
+    which are in its Terraform root configuration rather than in a stack."""
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    artifact = {k: v for k, v in _ARTIFACT.items() if k != "parameters"}
+    payload = {**VALID_INPUT, "artifact": {**artifact, "deployer": "terraform"}}
+    mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
+    row = _row(installed_features_table)
+    assert row["artifact"]["deployer"] == "terraform"
+    assert "parameters" not in row["artifact"]

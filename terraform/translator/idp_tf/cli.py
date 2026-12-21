@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from . import completeness, mapper_registry, moved, safety, suppressions
+from . import completeness, extension, mapper_registry, moved, safety, suppressions
 from . import plugin as plugins
 from .assets import deterministic_zip
 from .aws_mappers import HYBRID_TYPES
@@ -20,6 +20,7 @@ from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
 from .static_files import bridge_tf, label_tf, versions_tf
 from .translate import (
+    EXTENSION_STACK_NAME_MAX_LENGTH,
     LIFECYCLE_OVERRIDES,
     MODES,
     STABLE_CUSTOM_OUTPUTS,
@@ -39,6 +40,23 @@ TEMPLATE_VARIANTS = (
     ("template.yaml", "headless"),
     ("template.yaml", "govcloud"),
 )
+
+
+#: Where the in-tree feature-platform extensions live, relative to the repository
+#: root. An extension is a directory there holding ``feature.yaml``.
+EXTENSIONS_DIR = "feature-platform"
+
+
+def extension_templates(repo: Path) -> list[str]:
+    """Every in-tree extension's template, relative to the repository root, the
+    set ``--extension`` must translate (``tests/test_extension_modules.py``).
+    Derived from ``feature.yaml``, so a new extension is covered unlisted."""
+    root = repo / EXTENSIONS_DIR
+    return sorted(
+        f"{EXTENSIONS_DIR}/{manifest.parent.name}/template.yaml"
+        for manifest in root.glob("*/feature.yaml")
+        if (manifest.parent / "template.yaml").is_file()
+    )
 
 
 def apply_variant(template: Path, variant: str | None, workdir: Path) -> Path:
@@ -71,7 +89,9 @@ def apply_variant(template: Path, variant: str | None, workdir: Path) -> Path:
     return out
 
 
-def cfn_types_in_tree(template: Path, variant: str | None = None) -> set[str]:
+def cfn_types_in_tree(
+    template: Path, variant: str | None = None, is_extension: bool = False
+) -> set[str]:
     """Every resource type in a template and its nested templates (offline)."""
     import tempfile
 
@@ -80,7 +100,10 @@ def cfn_types_in_tree(template: Path, variant: str | None = None) -> set[str]:
     types: set[str] = set()
     with tempfile.TemporaryDirectory() as tmp:
         source = apply_variant(template, variant, Path(tmp))
-        pending = [expand(offline_placeholders(load_template(source)))]
+        loaded = load_template(source)
+        if is_extension:
+            loaded = extension.prepare(loaded)
+        pending = [expand(offline_placeholders(loaded))]
     while pending:
         t = pending.pop()
         for res in t.get("Resources", {}).values():
@@ -566,7 +589,17 @@ def main(argv: list[str] | None = None) -> int:
         "emits a module block for each CloudFormation type it claims; this RUNS "
         "the plug-in's code (see terraform/README.md)",
     )
+    ap.add_argument(
+        "--extension",
+        action="store_true",
+        help="translate a feature-platform extension template: HostValueSource is "
+        "fixed to ssm, its Parameter Store references become data sources, its "
+        "upgrade neutraliser is left out, and no label stack is written (see "
+        "idp_tf/extension.py)",
+    )
     args = ap.parse_args(argv)
+    if args.extension and (args.label_template or args.variant):
+        ap.error("--extension takes neither --label-template nor --variant")
 
     import tempfile
 
@@ -579,6 +612,12 @@ def main(argv: list[str] | None = None) -> int:
             args.template, args.variant, Path(variant_dir.name)
         )
     source = load_template(template_path)
+    if args.extension:
+        try:
+            source = extension.prepare(source)
+        except extension.ExtensionError as exc:
+            print(f"translation failed: {exc}", file=sys.stderr)
+            return 1
     if args.offline:
         source = offline_placeholders(source)
         loader = local_loader(args.template.resolve().parent)
@@ -590,7 +629,9 @@ def main(argv: list[str] | None = None) -> int:
     plugin: plugins.Plugin | None = None
     try:
         try:
-            renames = moved.load_renames(args.renames)
+            # The rename table records the main template's history; an extension
+            # module has no earlier Terraform release to move resources from.
+            renames = {} if args.extension else moved.load_renames(args.renames)
         except ValueError as exc:
             raise TranslationError(str(exc)) from exc
         try:
@@ -612,6 +653,8 @@ def main(argv: list[str] | None = None) -> int:
             plugin=plugin,
         )
         tr.directory_readers = args.label_template is not None
+        if args.extension:
+            tr.stack_name_max_length = EXTENSION_STACK_NAME_MAX_LENGTH
         suppression_source = args.suppressions_source or (
             args.template if args.offline else None
         )
@@ -740,6 +783,13 @@ def main(argv: list[str] | None = None) -> int:
                     # needs that provider and the Cloud Control API); idp-cli
                     # writes the awscc provider block only when it does.
                     "usesAwscc": tree_uses_awscc(tr),
+                    # A feature-platform extension module (--extension), which
+                    # idp-feature-cli deploys beside a host; the main module has
+                    # false.
+                    "extension": bool(args.extension),
+                    # The root module's outputs, by their CloudFormation names;
+                    # idp-feature-cli passes them through its root configuration.
+                    "outputs": sorted(tr.t.get("Outputs") or {}),
                     "resources": resources,
                 },
                 indent=2,
@@ -762,7 +812,10 @@ def main(argv: list[str] | None = None) -> int:
                 "translator, not translated from the template, and is not offered "
                 "to the plug-in; its own resources are unchanged"
             )
-    for w in tr.report.warnings + warnings + stale_declarations:
+    # The declaration registries describe the main template, whose own run reports
+    # their staleness; against an extension every entry would read as stale.
+    shown_stale = [] if args.extension else stale_declarations
+    for w in tr.report.warnings + warnings + shown_stale:
         print(f"warning: {w}")
     if moves:
         print(f"{len(moves)} moved block(s)")

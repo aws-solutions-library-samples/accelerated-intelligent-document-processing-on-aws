@@ -133,6 +133,18 @@ def _needles(tr: Translator, v: Any) -> Iterator[tuple[str, list[str]]]:
                 yield (repr(k), _literal_forms(k))
             yield from _needles(tr, x)
         return
+    ssm = _ssm_needle(tr, v)
+    if ssm is not None:
+        yield ssm
+        return
+    if isinstance(v, str) and _SUB_REF.search(v):
+        # A literal holding ${Name} placeholders: a state machine definition's
+        # DefinitionSubstitutions, which the translator replaces with references.
+        # The text around them must appear, as for an Fn::Sub.
+        for frag in _SUB_REF.split(v)[::2]:
+            if frag.strip():
+                yield (repr(frag)[:80], _literal_forms(frag))
+        return
     if not isinstance(v, dict):
         yield (repr(v)[:80], _literal_forms(v))
         return
@@ -181,6 +193,29 @@ def _needles(tr: Translator, v: Any) -> Iterator[tuple[str, list[str]]]:
     else:
         for x in arg if isinstance(arg, list) else [arg]:
             yield from _needles(tr, x)
+
+
+def _ssm_needle(tr: Translator, v: Any) -> tuple[str, list[str]] | None:
+    """A Parameter Store reference (a string, or an ``Fn::Sub`` of one) is visible
+    as the data source the translator read it with (``Translator.ssm_parameter``),
+    whose block in ``ssm_parameters.tf`` carries the parameter's name."""
+    from .translate import SSM_REFERENCE
+
+    text = v
+    if isinstance(v, dict) and set(v) == {"Fn::Sub"}:
+        arg = v["Fn::Sub"]
+        text = arg[0] if isinstance(arg, list) else arg
+    if not isinstance(text, str):
+        return None
+    m = SSM_REFERENCE.match(text)
+    if m is None:
+        return None
+    labels = sorted(getattr(tr, "ssm_labels", {}).get(m.group("name"), ()))
+    return (
+        f"Parameter Store reference {m.group('name')}",
+        [f"data.aws_ssm_parameter.{label}." for label in labels]
+        or ["data.aws_ssm_parameter."],
+    )
 
 
 def _ref_needle(tr: Translator, name: str) -> Iterator[tuple[str, list[str]]]:

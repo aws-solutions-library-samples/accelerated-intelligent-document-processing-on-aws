@@ -1076,17 +1076,20 @@ Two optional things use CloudFormation's API:
   and the SDK to address the deployment by `--stack-name`. Running `idp-cli` against
   a deployment that has the label also needs read access to it
   (`cloudformation:DescribeStacks`).
-- **Feature-platform extensions** (see [Feature Platform](./feature-platform.md)),
-  which install as CloudFormation stacks of their own. The module creates no
-  CloudFormation exports. It does create the Parameter Store values extensions read,
+- **Feature-platform extensions installed as CloudFormation stacks** (see
+  [Feature Platform](./feature-platform.md)). The module creates no CloudFormation
+  exports. It does create the Parameter Store values extensions read,
   `/idp/<stack name>/<Name>` (the
   [host values](./feature-platform-developer-guide.md#2-implement-the-host-contract)),
   with the same names and values a CloudFormation deployment has, and
-  `idp-feature-cli deploy` installs an extension of this release there with
-  `HostValueSource=ssm`. It refuses an extension that reads exports only, which
-  includes every extension of 0.6.18 or earlier. Installing an extension stack still
-  calls CloudFormation, so it is not possible where `cloudformation:*` is denied.
-  `EnableFeaturePlatform` set to `false` removes the platform.
+  `idp-feature-cli deploy` installs an extension of this release there as a stack
+  with `HostValueSource=ssm`, which calls CloudFormation. `idp-feature-cli deploy
+  --terraform` installs it as a Terraform module instead, with no CloudFormation
+  call; see
+  [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform).
+  Either way an extension that reads exports only is refused, which includes every
+  extension of 0.6.18 or earlier. `EnableFeaturePlatform` set to `false` removes the
+  platform.
 
 The CloudFormation custom resources in the templates do not need CloudFormation: the
 module's bridge function calls their handlers itself. Nor do the deployment's Lambda
@@ -1111,8 +1114,9 @@ functions at run time, which matters where a service control policy denies
 
 So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
-`enable_cfn_stack_label = false`) and the feature platform left off
-(`EnableFeaturePlatform`, which is `false` by default):
+`enable_cfn_stack_label = false`). The feature platform (`EnableFeaturePlatform`,
+which is `false` by default) can be on there too, with each extension installed by
+`idp-feature-cli deploy --terraform`:
 
 ```hcl
 module "idp" {
@@ -1123,7 +1127,8 @@ module "idp" {
 }
 ```
  The
-deployment then has no `idp-cli` and SDK access by `--stack-name` and no extensions.
+deployment then has no `idp-cli` and SDK access by `--stack-name`, and its
+extensions are Terraform modules rather than stacks.
 `idp-cli deploy --terraform` itself still works there, and makes no CloudFormation
 call either, once the label is off: for a new deployment given `--terraform-no-label`,
 and for every later deploy from a directory whose `main.tf` records the label off. It
@@ -1909,12 +1914,18 @@ CloudFormation deployment of the same version, but these things differ:
   CloudFormation, and keeps the size it was created with; releases up to 0.6.18 created
   their queues through `awscc`, which also left the size to SQS.
 
-- The feature-platform extensions (see [Feature Platform](./feature-platform.md)) still
-  install as their own CloudFormation stacks, beside the Terraform deployment. Their cost is
-  still reported: the rollup queries feature stacks under
-  `aws:cloudformation:stack-name`, which such a stack carries whatever the host
-  deployment is, alongside the `idp:stack-name` query for the deployment's own
-  functions.
+- A feature-platform extension (see [Feature Platform](./feature-platform.md))
+  installs beside the Terraform deployment either as a CloudFormation stack of its
+  own (`idp-feature-cli deploy`) or as a Terraform module with its own root
+  configuration and state (`idp-feature-cli deploy --terraform`; see
+  [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform)).
+  The cost of both is reported: the rollup finds extension functions under
+  `aws:cloudformation:stack-name`, which a stack's carry, and under `idp:stack-name`,
+  which a module's carry, each with the value `<stack name>-feature-<id>`, beside its
+  `idp:stack-name` query for the deployment's own functions. A module reads each
+  host value as an `aws_ssm_parameter` data source, which Terraform reads again on
+  every plan, so a re-apply picks up a value the host has changed; a stack picks
+  it up only on an update that submits its template again.
 - A headless or GovCloud module is published only by a publish that also produced
   that template variant (`idp-cli publish --terraform --headless --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that

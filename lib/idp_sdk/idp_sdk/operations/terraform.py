@@ -40,6 +40,167 @@ class TerraformOperation:
         self._client = client
         self.migrate_from_genai_idp_terraform = GenaiIdpTerraformMigration(client)
 
+    # -- feature-platform extensions -----------------------------------------
+
+    def _extension_region(self) -> str:
+        region = self._client._region
+        if not region:
+            raise IDPConfigurationError("a region is required for an extension module")
+        return region
+
+    @staticmethod
+    def default_pointer_url(template_url: str) -> str:
+        """The main module's pointer beside a published main template URL
+        (``<prefix>/terraform/idp-terraform-latest.json``)."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        return tf.default_pointer_url(template_url)
+
+    def publish_extension_module(
+        self,
+        module_dir: str,
+        *,
+        bucket: str,
+        extension_base: str,
+        feature_id: str,
+        version: str,
+        public: bool = False,
+        s3_client: Any = None,
+    ) -> Dict[str, str]:
+        """Upload an extension's translated module beside its template.
+
+        ``module_dir`` is the translator's output (``idp-feature-cli publish
+        --terraform`` writes it). The zip is deterministic; it and its ``.sha256``
+        go under ``<extension_base>/<version>/terraform/`` and the pointer to
+        ``<extension_base>/terraform/latest.json``, last.
+
+        Returns:
+            ``{"moduleUrl", "sha256", "pointerUrl", "zipKey"}``.
+        """
+        import boto3
+
+        from idp_sdk._core import extension_terraform as ext
+
+        region = self._extension_region()
+        s3 = s3_client or boto3.client("s3", region_name=region)
+        published = ext.upload_module(
+            s3,
+            module_dir=Path(module_dir),
+            bucket=bucket,
+            region=region,
+            extension_base=extension_base,
+            feature_id=feature_id,
+            version=version,
+            make_public=public,
+        )
+        return {
+            "moduleUrl": published.module_url,
+            "sha256": published.sha256,
+            "pointerUrl": published.pointer_url,
+            "zipKey": published.zip_key,
+        }
+
+    def deploy_extension(
+        self,
+        *,
+        stack_name: str,
+        parameters: Dict[str, str],
+        terraform_dir: str,
+        template_url: Optional[str] = None,
+        module_url: Optional[str] = None,
+        module_sha256: Optional[str] = None,
+        optional_parameters: Optional[Dict[str, Optional[str]]] = None,
+        terraform_state: Optional[str] = None,
+        terraform_lock_table: Optional[str] = None,
+        terraform_bin: str = "terraform",
+        allow_replace_stateful: bool = False,
+    ) -> Dict[str, Any]:
+        """Install or update an extension's Terraform module in its own root
+        configuration (``idp_sdk/_core/extension_terraform.py``). Calls no
+        CloudFormation API.
+
+        Args:
+            stack_name: The extension's name (its ``AWS::StackName``),
+                ``<host>-feature-<featureId>`` as a CloudFormation install names it.
+            parameters: CloudFormation parameter values the module must take
+                (``MainStackName``, ``FeatureBucket``).
+            terraform_dir: The root configuration directory.
+            template_url: The published template; the module is the one
+                ``<base>/terraform/latest.json`` beside it names.
+            module_url: The module zip, in place of the pointer's.
+            module_sha256: Its checksum, when known.
+            optional_parameters: Values passed only where the module declares the
+                parameter; ``None`` values are skipped.
+            terraform_state: ``local`` (default) or ``s3://<bucket>/<key>``.
+            terraform_lock_table: A DynamoDB lock table for an S3 state.
+            terraform_bin: ``terraform`` or ``tofu``.
+            allow_replace_stateful: Apply a plan that deletes or replaces a
+                resource holding data.
+
+        Returns:
+            ``{"directory", "moduleUrl", "sha256", "outputs"}``.
+        """
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core import terraform_deploy as tf
+
+        region = self._extension_region()
+        url, sha = module_url, module_sha256
+        if not url:
+            if not template_url:
+                raise IDPConfigurationError("pass template_url or module_url")
+            url, sha = ext.resolve_module(
+                None, ext.pointer_url_for_template(template_url)
+            )
+        data = tf.load_module_zip(url, sha)
+        declared = set((tf.manifest_from_zip(data).get("parameters") or {}).keys())
+        values = dict(parameters)
+        for key, value in (optional_parameters or {}).items():
+            if value is not None and key in declared:
+                values[key] = value
+        deployment = ext.ExtensionDeployment(
+            directory=Path(terraform_dir).resolve(),
+            region=region,
+            stack_name=stack_name,
+            terraform_bin=terraform_bin,
+            state=ext.StateLocation.parse(
+                terraform_state, region, terraform_lock_table
+            ),
+        )
+        manifest = deployment.write(data, url, values)
+        deployment.apply(manifest, allow_replace_stateful=allow_replace_stateful)
+        return {
+            "directory": str(deployment.directory),
+            "moduleUrl": url,
+            "sha256": deployment.module_sha256,
+            "outputs": deployment.outputs(),
+        }
+
+    def destroy_extension(
+        self,
+        *,
+        stack_name: str,
+        terraform_dir: str,
+        terraform_state: Optional[str] = None,
+        terraform_lock_table: Optional[str] = None,
+        terraform_bin: str = "terraform",
+    ) -> List[str]:
+        """Uninstall an extension deployed by :meth:`deploy_extension`:
+        ``terraform destroy`` in its root configuration, after removing from
+        state what its template retains. Returns those retained addresses."""
+        from idp_sdk._core import extension_terraform as ext
+
+        region = self._extension_region()
+        deployment = ext.ExtensionDeployment(
+            directory=Path(terraform_dir).resolve(),
+            region=region,
+            stack_name=stack_name,
+            terraform_bin=terraform_bin,
+            state=ext.StateLocation.parse(
+                terraform_state, region, terraform_lock_table
+            ),
+        )
+        return deployment.destroy()
+
     def adopt_awscc(
         self,
         terraform_dir: str,

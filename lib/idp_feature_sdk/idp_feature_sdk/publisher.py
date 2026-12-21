@@ -103,6 +103,10 @@ class PublishResult:
     latest_json_url: str
     launch_url: Optional[str] = None
     artifacts: List[Dict[str, Any]] = field(default_factory=list)
+    #: The Terraform module, with ``publish --terraform``: ``{"moduleUrl",
+    #: "sha256", "pointerUrl", "zipKey"}`` (``IDPClient.terraform.
+    #: publish_extension_module``).
+    terraform: Optional[Dict[str, str]] = None
 
 
 class FeaturePublisher:
@@ -235,8 +239,15 @@ class FeaturePublisher:
         register_with_simulator: Optional[str] = None,
         simulator_product_code: Optional[str] = None,
         image_request: Any = None,
+        terraform: bool = False,
     ) -> PublishResult:
         """Validate → build → upload → update latest.json.
+
+        With ``terraform`` the extension is also published as a Terraform module
+        (``idp_feature_sdk.terraform``): its source template is translated first,
+        so an extension the translator cannot express is refused before anything
+        is built or uploaded, and the baked template is translated again and the
+        module uploaded beside the other artifacts before ``latest.json`` moves.
 
         A template whose functions are container images gets them built, uploaded
         and stamped too (:meth:`_prepare_images`); ``image_request`` carries the
@@ -273,6 +284,9 @@ class FeaturePublisher:
         # nothing, and the mirror settings reach the UI's npm too.
         images = self._prepare_images(manifest, image_request)
         self._precheck_template(manifest, images, extension_base, feature_bucket)
+        checkout = (
+            self._precheck_terraform(manifest, image_request) if terraform else None
+        )
         bundle_info = self.build(manifest)
 
         s3 = self._s3_client(region)
@@ -332,7 +346,29 @@ class FeaturePublisher:
             make_public=make_public,
             packaged_template_path=packaged_template,
             images=images,
+            terraform_checkout=checkout,
         )
+        published_module = None
+        if checkout is not None:
+            from idp_sdk import IDPClient
+
+            # Through this publish's own client, which carries the bucket's
+            # expected owner.
+            published_module = IDPClient(
+                region=region
+            ).terraform.publish_extension_module(
+                str(self._terraform_module_dir),
+                bucket=feature_bucket,
+                extension_base=extension_base,
+                feature_id=manifest.featureId,
+                version=manifest.version,
+                public=make_public,
+                s3_client=s3,
+            )
+            self.console.log(
+                f"[green]✓[/green] Terraform module {published_module['moduleUrl']} "
+                f"(sha256 {published_module['sha256'][:12]}…)"
+            )
 
         # 2. Flip latest.json
         self._update_latest_json(
@@ -393,10 +429,46 @@ class FeaturePublisher:
             latest_json_url=latest_json_url,
             launch_url=launch_url,
             artifacts=artifacts,
+            terraform=published_module,
         )
 
     # ---------------------------------------------------------------------
     # Internal helpers
+    # ---------------------------------------------------------------------
+    @property
+    def _terraform_work(self) -> Path:
+        # Under .aws-sam, which every checkout ignores at any depth.
+        return self.project_dir / ".aws-sam" / "terraform"
+
+    @property
+    def _terraform_module_dir(self) -> Path:
+        return self._terraform_work / "module"
+
+    def _precheck_terraform(
+        self, manifest: FeatureManifest, image_request: Any
+    ) -> Path:
+        """Translate the source template offline, before anything is built or
+        uploaded, so an extension the translator cannot express (an unsupported
+        resource type, a reference outside the host-value pair) is refused with
+        the translator's message naming it. Returns the checkout used."""
+        from . import terraform as tf_module
+
+        request = dict(image_request or {})
+        try:
+            checkout = tf_module.find_checkout(
+                self.project_dir, request.get("platform_checkout")
+            )
+            tf_module.translate(
+                checkout,
+                self.project_dir / manifest.template.path,
+                self._terraform_work / "precheck",
+                offline=True,
+            )
+        except tf_module.ExtensionTerraformError as exc:
+            raise RuntimeError(str(exc)) from None
+        self.console.log("[green]✓[/green] Template translates to a Terraform module")
+        return checkout
+
     # ---------------------------------------------------------------------
     def _prepare_images(
         self, manifest: FeatureManifest, image_request: Any = None
@@ -605,6 +677,7 @@ class FeaturePublisher:
         make_public: bool,
         packaged_template_path: Optional[Path] = None,
         images: Any = None,
+        terraform_checkout: Optional[Path] = None,
     ) -> List[Dict[str, Any]]:
         artifacts: List[Dict[str, Any]] = []
 
@@ -714,6 +787,21 @@ class FeaturePublisher:
                     f"[green]✓[/green] Image layout: {escape(result.summary())}"
                 )
             baked_template.write_text(baked_text, encoding="utf-8")
+            if terraform_checkout is not None:
+                # The module is translated from exactly the template published,
+                # before it is uploaded, so a template the translator refuses is
+                # never published without its module.
+                from . import terraform as tf_module
+
+                try:
+                    tf_module.translate(
+                        terraform_checkout,
+                        baked_template,
+                        self._terraform_module_dir,
+                        log=lambda line: self.console.log(escape(line)),
+                    )
+                except tf_module.ExtensionTerraformError as exc:
+                    raise RuntimeError(str(exc)) from None
             # Template is VERSION-FREE: at the extension base, not under <version>/.
             _upload(
                 baked_template,

@@ -115,6 +115,8 @@ _OPTIONAL_FIELDS = (
 _HOST_VALUE_NAME = re.compile(r"^[A-Za-z0-9]{1,64}$")
 _MAX_HOST_VALUES = 64
 _ARTIFACT_FIELD = re.compile(r"^[A-Za-z0-9._/+=@-]{1,1024}$")
+#: The tools an extension is installed with (idp_common.cfn.registration.artifact).
+_DEPLOYERS = ("cloudformation", "terraform")
 #: What DescribeStacks returns in place of a NoEcho parameter's value.
 _NO_ECHO = "****"
 _PARAMETER_KEY = re.compile(r"^[A-Za-z0-9]{1,255}$")
@@ -199,6 +201,13 @@ def _artifact_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"artifact.{key} is missing or not a plain S3 name")
         artifact[key] = value
     artifact["templateKey"] = f"{artifact['prefix'].rstrip('/')}/template.yaml"
+    # Which tool installed it: an installer re-applies a Terraform install with
+    # terraform apply from its root configuration, which holds its parameters.
+    deployer = raw.get("deployer")
+    if deployer is not None:
+        if deployer not in _DEPLOYERS:
+            raise ValueError(f"artifact.deployer must be one of {list(_DEPLOYERS)}")
+        artifact["deployer"] = deployer
     if raw.get("parameters") is not None:
         artifact["parameters"] = _parameters(raw["parameters"])
     return {"artifact": artifact}

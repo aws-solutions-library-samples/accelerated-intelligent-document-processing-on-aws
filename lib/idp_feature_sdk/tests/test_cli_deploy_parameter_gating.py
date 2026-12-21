@@ -487,6 +487,7 @@ class _FakePublishResult:
         "&stackName=idp-feature-demo-feature&param_MainStackName=MAINSTACKNAME"
     )
     artifacts: list = []
+    terraform = None
 
 
 def test_publish_prints_every_url_the_operator_needs(
@@ -537,6 +538,7 @@ def test_publish_prints_every_url_the_operator_needs(
                 "remote_arm64_builder": None,
                 "platform_checkout": None,
             },
+            "terraform": False,
         }
     ]
 
