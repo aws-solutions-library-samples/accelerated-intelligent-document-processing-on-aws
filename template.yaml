@@ -19963,7 +19963,7 @@ Resources:
             # refused. So that logical id is left out of the tag deny, and the
             # current image, which has the same logical id, is denied by its name
             # below: what stays invocable is only the old copy, under its old name.
-            # The carve-out can go once no stack from those builds remains.
+            # The carve-out can go once no stack from those builds remains (#2783).
             - Effect: Deny
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"

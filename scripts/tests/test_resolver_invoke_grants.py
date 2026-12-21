@@ -747,7 +747,7 @@ def test_a_neutraliser_can_probe_the_old_copy_of_each_resolver_target():
     The carve-out exists for stacks deployed from development builds made after the
     credential manager was tagged and before it became an image; no release's copy
     carries the tag. When no such stack remains, drop the carve-out and the name
-    Deny together, and this test with them."""
+    Deny together, and this test with them; issue #2783 tracks that."""
     found = _neutralisers()
     assert any(t == PARENT for t, _, _ in found), found
     problems: Dict[str, Dict[str, List[str]]] = {}
