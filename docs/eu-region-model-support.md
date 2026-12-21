@@ -64,9 +64,10 @@ eu-north-1 returns only their `global.` profiles (checked 2026-12-21). So an EU
 deployment is offered `global.anthropic.claude-sonnet-5-6` and
 `global.anthropic.claude-opus-5-6`, which route requests to any commercial Region,
 and the `us.` ids are removed from its dropdowns. Neither model has a row in the
-table above: there is no EU twin to map to, and a row onto the `global.` id would
-also be walked backwards for a US stack, moving a stored `global.` choice onto `us.`.
-If data must stay in the EU, these two models are not an option.
+table above. There is no EU twin to map to, and a row onto the `global.` id would
+silently move a stored choice onto a profile that sends requests outside the EU, so
+a stored `us.` id for either model is left as it is for you to change. If data must
+stay in the EU, these two models are not an option.
 
 Opus 5.6 also requires the account's Bedrock data-retention mode to be set (see the
 model card). In the test account, Opus 5.6 calls from eu-central-1 were refused

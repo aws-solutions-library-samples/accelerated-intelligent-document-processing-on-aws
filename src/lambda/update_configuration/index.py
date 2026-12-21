@@ -248,14 +248,20 @@ MODEL_MAPPINGS = {
     # worse than the gap it closes. Fixing this properly needs a
     # direction-aware mapping, not another row here.
     #
-    # Claude Sonnet 5.6 and Claude Opus 5.6 are not mapped for the same reason.
-    # Neither has an eu. profile (`eu.anthropic.claude-sonnet-5-6` and
+    # Claude Sonnet 5.6 and Claude Opus 5.6 are not mapped either. Neither has an
+    # eu. profile (`eu.anthropic.claude-sonnet-5-6` and
     # `eu.anthropic.claude-opus-5-6` are rejected as invalid identifiers from
     # eu-central-1, and list-inference-profiles in eu-central-1, eu-west-1,
     # eu-west-2, eu-west-3 and eu-north-1 returns only their global. profiles,
-    # 2026-12-21). So an EU stack is offered the global. ids and not the us. ones,
-    # and a us.->global. row here would be reversed onto a US stack's stored
-    # global. id, because both sides share a base model.
+    # 2026-12-21), so an EU stack is offered the global. ids and not the us. ones.
+    # The reason for having no row is data residency, not the reverse walk:
+    # swap_model_ids reverses only values that start with "eu.", so a
+    # us.->global. row would never be applied to a US stack. What such a row WOULD
+    # do is silently move an EU stack's stored us. id onto a global. profile, which
+    # routes requests to any commercial Region. Every other EU row lands on an
+    # eu. profile, and leaving the stored id for the user to change keeps that
+    # choice with them. Configuration validation reports a us. id as not callable
+    # when a configuration naming it is submitted to an EU stack.
 }
 
 # Canada (ca-*) swaps for the shipped defaults that are not callable from

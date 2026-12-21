@@ -77,15 +77,6 @@ model_limits:
   # prompt caching, measured at 5x the cost of the 5-page default in
   # docs/benchmarking/studies/advanced-extraction-refinements.md.
   # ---------------------------------------------------------------------------
-  # Anthropic Claude Opus 5.5 (extended output) — MUST precede the Opus 5 entry
-  # ---------------------------------------------------------------------------
-  # Same windows as Opus 5 (128K output, 1M context kept at a 200K sizing budget
-  # on the base ID), so this entry changes no number. It exists because patterns
-  # are matched as substrings with first-match-wins: without it 'claude-opus-5-5'
-  # falls through to the 'claude-opus-5' entry below and reports a `description`
-  # naming the wrong model, which is what a reader and an auto-sizing log line
-  # both see. Listed first for the same reason.
-  # ---------------------------------------------------------------------------
   # Anthropic Claude Opus 5.6 — MUST precede the Opus 5 entry
   # ---------------------------------------------------------------------------
   # 'claude-opus-5' is a substring of 'claude-opus-5-6', so below that entry this
@@ -105,6 +96,15 @@ model_limits:
     description: "Claude Opus 5.6 — 1M context (default, no ':1m' id), 128K max output"
     reference: "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html"
 
+  # ---------------------------------------------------------------------------
+  # Anthropic Claude Opus 5.5 (extended output) — MUST precede the Opus 5 entry
+  # ---------------------------------------------------------------------------
+  # Same windows as Opus 5 (128K output, 1M context kept at a 200K sizing budget
+  # on the base ID), so this entry changes no number. It exists because patterns
+  # are matched as substrings with first-match-wins: without it 'claude-opus-5-5'
+  # falls through to the 'claude-opus-5' entry below and reports a `description`
+  # naming the wrong model, which is what a reader and an auto-sizing log line
+  # both see. Listed first for the same reason.
   - pattern: "claude-opus-5-5"
     max_output_tokens: 128000
     max_input_tokens: 200000

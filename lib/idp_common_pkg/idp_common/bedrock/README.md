@@ -129,7 +129,7 @@ Prompt caching in Amazon Bedrock bills a repeated prompt prefix at a reduced cac
 CachePoint functionality is only available for specific Bedrock model IDs.
 `CACHEPOINT_SUPPORTED_MODELS` in `client.py` is the authoritative list; it
 currently covers the Claude Haiku 4.5 / Haiku 5.5 / Sonnet 4.x-5 / Sonnet 5.5 / Sonnet 5.6 /
-Opus 4.x-5 / Opus 5.5 / Opus 5.6 families (including the `:1m` variants) and the Nova
+Opus 4.x-5 / Opus 5.5 / Opus 5.6 families (including the `:1m` variants of the models that have one) and the Nova
 models — for example:
 
 - `us.anthropic.claude-haiku-4-5-20251001-v1:0`
@@ -299,7 +299,9 @@ Both models reach the ordinary Converse path, so no routing code is involved. Th
 ids are `us.anthropic.claude-sonnet-5-6`, `global.anthropic.claude-sonnet-5-6`,
 `us.anthropic.claude-opus-5-6` and `global.anthropic.claude-opus-5-6`. Every answer
 below was measured on Converse in us-east-1 on 2026-12-21 and agrees with the two
-Bedrock model cards, and the two models answered every request identically.
+Bedrock model cards, and the two models gave the same answer to every capability
+probe in the table. They differ in when a reasoning block appears and in Opus
+5.6's data-retention requirement, both described below.
 
 | Property | Answer | Where it is encoded |
 |---|---|---|
