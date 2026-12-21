@@ -920,3 +920,89 @@ class TestOnTheKieEngine:
 
         with pytest.raises(TransientError, match="the kie engine could not be called"):
             _at_hook(_config(_quality_table(engine="kie")))
+
+
+class TestTheFailureOnTheRow:
+    """S2-F2: a table at a hook point that stops the document leaves the reason on
+    its tracking row as a processing issue, which the status and the UI read."""
+
+    TABLE = "routing-failure-tracking"
+    KEY = "batch/scan.pdf"
+
+    @pytest.fixture
+    def documents(self, monkeypatch):
+        import boto3
+        from moto import mock_aws
+
+        from idp_common.dynamodb.client import DynamoDBClient
+        from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.models import Document, Status
+
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")  # nosec B105 - moto
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        monkeypatch.delenv("AWS_PROFILE", raising=False)
+        with mock_aws():
+            boto3.client("dynamodb", region_name="us-east-1").create_table(
+                TableName=self.TABLE,
+                KeySchema=[
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": "PK", "AttributeType": "S"},
+                    {"AttributeName": "SK", "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            service = DocumentDynamoDBService(
+                dynamodb_client=DynamoDBClient(
+                    table_name=self.TABLE, region="us-east-1"
+                )
+            )
+            service.update_document(
+                Document(id=self.KEY, input_key=self.KEY, status=Status.OCR)
+            )
+            yield service
+
+    def test_the_issue_is_stored_and_a_second_one_is_added(self, documents):
+        first = RoutingTableError(
+            "Routing table 'a' at post_ocr could not be evaluated"
+        )
+        second = RoutingOutcomeRefused("Routing table 'b' at post_extraction ...")
+
+        routing_step.record_table_failure(
+            documents, self.KEY, first, stage="post_ocr", table_id="a"
+        )
+        routing_step.record_table_failure(
+            documents, self.KEY, second, stage="post_extraction"
+        )
+
+        row = documents.get_document(self.KEY)
+        assert [
+            (issue.stage, issue.severity, issue.code, issue.message, issue.details)
+            for issue in row.processing_issues
+        ] == [
+            (
+                "routing",
+                "error",
+                "routing_table_failed",
+                str(first),
+                {"stage": "post_ocr", "table_id": "a"},
+            ),
+            (
+                "routing",
+                "error",
+                "routing_table_failed",
+                str(second),
+                {"stage": "post_extraction"},
+            ),
+        ]
+        assert row.processing_issue_count == 2
+
+    def test_a_document_with_no_row_is_left_alone(self, documents):
+        routing_step.record_table_failure(
+            documents, "missing.pdf", RoutingTableError("x"), stage="post_ocr"
+        )
+
+        assert documents.get_document("missing.pdf") is None

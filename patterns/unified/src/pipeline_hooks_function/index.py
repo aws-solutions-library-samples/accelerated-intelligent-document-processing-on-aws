@@ -334,6 +334,12 @@ _TRANSIENT_TABLE_ERRORS = frozenset({"TransientError"})
 # run_from, or a review queue (idp_common.review_queues.routing_step.
 # RoutingOutcomeRefused, by the name the function's error carries).
 _REFUSED_TABLE_ERRORS = frozenset({"RoutingOutcomeRefused"})
+# The function errors whose reason the Review Routing function put on the
+# document's tracking row itself (routing_step.record_table_failure). For any
+# other failure of a table the dispatcher puts it there (_record_table_failure).
+_RECORDED_TABLE_ERRORS = frozenset({"RoutingTableError"}) | _REFUSED_TABLE_ERRORS
+# routing_step.TABLE_FAILED_ISSUE, restated: the processing issue's code.
+_TABLE_FAILED_ISSUE = "routing_table_failed"
 
 
 _CONFIG_METADATA_FIELDS = {
@@ -1426,19 +1432,83 @@ def _result_view(point: str, entry: Any) -> List[Dict[str, Any]]:
 
 
 def _table_failure(
-    table: Dict[str, Any], point: str, why: str, refused: bool = False
+    table: Dict[str, Any],
+    point: str,
+    why: str,
+    refused: bool = False,
+    recorded: bool = False,
 ) -> HookFatalError:
     """The error that stops the document. ``refused``: the table was evaluated,
-    and the document cannot follow its outcome."""
+    and the document cannot follow its outcome. ``recorded``: the Review Routing
+    function already put the reason on the document's row."""
     what = (
         "answered with an outcome the document cannot follow"
         if refused
         else "could not be evaluated"
     )
-    return HookFatalError(
+    failure = HookFatalError(
         f"Routing table {table['tableId']} at {point} {what}, and a routing table "
         f"fails closed: {why}"
     )
+    failure.recorded = recorded  # type: ignore[attr-defined]
+    return failure
+
+
+def _record_table_failure(
+    document: Any, table: Dict[str, Any], failure: HookFatalError
+) -> None:
+    """Put why a table stopped the document on its tracking row, as the Review
+    Routing function does for a failure it finds (``record_table_failure``).
+
+    A document-level processing issue of the same shape
+    (``idp_common.models.serialize_issue_list``), appended with one targeted
+    write, so the status and the web UI name the reason rather than only the
+    execution. Best effort: the document stops either way.
+    """
+    if getattr(failure, "recorded", False) or not _TRACKING_TABLE:
+        return
+    doc_id = (
+        (document.get("document_id") or document.get("input_key") or document.get("id"))
+        if isinstance(document, dict)
+        else None
+    )
+    if not doc_id:
+        return
+    issue = {
+        "stage": "routing",
+        "severity": "error",
+        "code": _TABLE_FAILED_ISSUE,
+        "message": str(failure),
+        "details": json.dumps({"stage": table["stage"], "table_id": table["tableId"]}),
+    }
+    try:
+        _dynamodb.Table(_TRACKING_TABLE).update_item(
+            Key={"PK": f"doc#{doc_id}", "SK": "none"},
+            UpdateExpression=(
+                "SET #i = list_append(if_not_exists(#i, :none), :issue), "
+                "#c = if_not_exists(#c, :zero) + :one, #h = :yes"
+            ),
+            ConditionExpression="attribute_exists(PK)",
+            ExpressionAttributeNames={
+                "#i": "ProcessingIssues",
+                "#c": "ProcessingIssueCount",
+                "#h": "HasProcessingIssues",
+            },
+            ExpressionAttributeValues={
+                ":none": [],
+                ":issue": [issue],
+                ":zero": 0,
+                ":one": 1,
+                ":yes": "true",
+            },
+        )
+    except Exception:  # noqa: BLE001 — the document stops either way
+        logger.warning(
+            "Could not record the failure of routing table %s on %s",
+            table["tableId"],
+            doc_id,
+            exc_info=True,
+        )
 
 
 def _table_wait(attempt: int) -> float:
@@ -1486,7 +1556,7 @@ def _invoke_table(
         "hook_results": prior,
     }
     body = json.dumps(payload, default=str).encode("utf-8")
-    why, refused = "", False
+    why, refused, recorded = "", False, False
     for attempt in range(1, _TABLE_ATTEMPTS + 1):
         try:
             resp = _lambda.invoke(
@@ -1513,6 +1583,7 @@ def _invoke_table(
             message = parsed.get("errorMessage") if isinstance(parsed, dict) else None
             why = f"{error_type or 'Unhandled'}: {message or ''}".strip()
             refused = error_type in _REFUSED_TABLE_ERRORS
+            recorded = error_type in _RECORDED_TABLE_ERRORS
             transient = error_type in _TRANSIENT_TABLE_ERRORS
         logger.warning(
             "Routing table %s at %s, attempt %d of %d: %s",
@@ -1530,7 +1601,7 @@ def _invoke_table(
             why = f"{why} (tried {attempt} times; no time is left to try again)"
             break
         time.sleep(wait)
-    raise _table_failure(table, point, why, refused=refused)
+    raise _table_failure(table, point, why, refused=refused, recorded=recorded)
 
 
 def _noop(point: Any, document: Any, version: Optional[str] = None) -> Dict[str, Any]:
@@ -1725,14 +1796,25 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         if skipping and h.get("kind") != _TABLE_ENTRY:
             continue
         if h.get("kind") == _TABLE_ENTRY:
-            answer = _invoke_table(
-                h,
-                event,
-                str(point),
-                current_document,
-                _prior_hook_results(event.get("hookResults"), str(point), results),
-                context,
-            )
+            try:
+                answer = _invoke_table(
+                    h,
+                    event,
+                    str(point),
+                    current_document,
+                    _prior_hook_results(event.get("hookResults"), str(point), results),
+                    context,
+                )
+                if answer["decision"] == "rerun" and (
+                    not isinstance(answer.get("document"), dict)
+                    or not isinstance(answer.get("rerun"), dict)
+                ):
+                    raise _table_failure(
+                        h, str(point), "a rerun answer carries no document or request"
+                    )
+            except HookFatalError as failure:
+                _record_table_failure(current_document, h, failure)
+                raise
             results.append(
                 {
                     "featureId": h["featureId"],
@@ -1747,12 +1829,6 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 }
             )
             if answer["decision"] == "rerun":
-                if not isinstance(answer.get("document"), dict) or not isinstance(
-                    answer.get("rerun"), dict
-                ):
-                    raise _table_failure(
-                        h, str(point), "a rerun answer carries no document or request"
-                    )
                 routing = {
                     "decision": "rerun",
                     "stage": h["stage"],

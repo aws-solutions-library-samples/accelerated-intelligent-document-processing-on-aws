@@ -670,6 +670,141 @@ class TestFailsClosed:
         )
         assert client.names() == [ROUTING_ARN]
 
+    def _tracking(self, monkeypatch, mod, rows):
+        """The tracking table, beside the configuration row ``_wire`` serves."""
+        writes = []
+
+        class _Tracking:
+            def update_item(self, **kwargs):
+                writes.append(kwargs)
+
+        monkeypatch.setattr(mod, "_TRACKING_TABLE", "Tracking")
+        monkeypatch.setattr(
+            mod._dynamodb,
+            "Table",
+            lambda name: _Tracking() if name == "Tracking" else rows,
+        )
+        return writes
+
+    def test_a_failure_the_dispatcher_finds_goes_onto_the_row(self, monkeypatch, mod):
+        """S2-F2: an engine that stayed unreachable leaves no reason anywhere but
+        the execution, so the dispatcher puts it on the document's row."""
+        _, rows = _wire(
+            monkeypatch,
+            mod,
+            _row(tables=[_table()]),
+            {ROUTING_ARN: lambda event: (_ for _ in ()).throw(ConnectionError("x"))},
+        )
+        writes = self._tracking(monkeypatch, mod, rows)
+
+        with pytest.raises(mod.HookFatalError) as raised:
+            _dispatch(mod)
+
+        (write,) = writes
+        assert write["Key"] == {"PK": "doc#scan.pdf", "SK": "none"}
+        assert write["ConditionExpression"] == "attribute_exists(PK)"
+        (issue,) = write["ExpressionAttributeValues"][":issue"]
+        assert issue == {
+            "stage": "routing",
+            "severity": "error",
+            "code": "routing_table_failed",
+            "message": str(raised.value),
+            "details": json.dumps({"stage": "post_ocr", "table_id": "ocr-quality"}),
+        }
+
+    def test_the_issue_reads_back_as_the_libraries_and_adds_to_the_count(
+        self, monkeypatch, mod
+    ):
+        """The write against a real table, read through idp_common's reader."""
+        import boto3
+        from moto import mock_aws
+
+        from idp_common.dynamodb.client import DynamoDBClient
+        from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.models import (
+            Document,
+            ProcessingIssue,
+            Status,
+            serialize_issue_list,
+        )
+
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")  # nosec B105 - moto
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+        monkeypatch.delenv("AWS_PROFILE", raising=False)
+        with mock_aws():
+            boto3.client("dynamodb", region_name="us-east-1").create_table(
+                TableName="Tracking",
+                KeySchema=[
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": "PK", "AttributeType": "S"},
+                    {"AttributeName": "SK", "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            documents = DocumentDynamoDBService(
+                dynamodb_client=DynamoDBClient(
+                    table_name="Tracking", region="us-east-1"
+                )
+            )
+            earlier = ProcessingIssue(
+                stage="ingest", severity="warning", code="x", message="m"
+            )
+            documents.update_document(
+                Document(id="scan.pdf", input_key="scan.pdf", status=Status.OCR)
+            )
+            # An issue an earlier step left, and its count.
+            documents.update_review_attributes(
+                "scan.pdf",
+                {
+                    "ProcessingIssues": serialize_issue_list([earlier]),
+                    "ProcessingIssueCount": 1,
+                },
+            )
+            tracking = boto3.resource("dynamodb", region_name="us-east-1").Table(
+                "Tracking"
+            )
+            monkeypatch.setattr(mod, "_TRACKING_TABLE", "Tracking")
+            monkeypatch.setattr(mod._dynamodb, "Table", lambda name: tracking)
+            entry = mod._tables_from_payload(_row(tables=[_table()]), "postOcr")[0]
+
+            mod._record_table_failure(_DOC, entry, mod.HookFatalError("stopped"))
+
+            row = documents.get_document("scan.pdf")
+            raw = tracking.get_item(Key={"PK": "doc#scan.pdf", "SK": "none"})["Item"]
+        assert [(i.code, i.message) for i in row.processing_issues] == [
+            ("x", "m"),
+            ("routing_table_failed", "stopped"),
+        ]
+        assert row.processing_issues[1].details == {
+            "stage": "post_ocr",
+            "table_id": "ocr-quality",
+        }
+        assert raw["HasProcessingIssues"] == "true"
+        assert raw["ProcessingIssueCount"] == 2
+
+    @pytest.mark.parametrize(
+        "error_type", ["RoutingTableError", "RoutingOutcomeRefused"]
+    )
+    def test_one_the_routing_function_recorded_is_not_recorded_twice(
+        self, monkeypatch, mod, error_type
+    ):
+        def failed(event):
+            raise _FunctionError(error_type, "Routing table 'ocr-quality' ...")
+
+        _, rows = _wire(
+            monkeypatch, mod, _row(tables=[_table()]), {ROUTING_ARN: failed}
+        )
+        writes = self._tracking(monkeypatch, mod, rows)
+
+        with pytest.raises(mod.HookFatalError):
+            _dispatch(mod)
+
+        assert writes == []
+
     def test_a_transient_answer_is_tried_again(self, monkeypatch, mod):
         payload = _row(tables=[_table()])
         answers = [_FunctionError("TransientError", "throttled"), None]

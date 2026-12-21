@@ -610,9 +610,11 @@ How a table at a hook point runs:
 - Tables at `post_extraction` run in the order the `tables` list holds them. The
   `extraction.postHook` hooks run once per section, before them.
 - A table fails closed. When it can't be evaluated, or the document can't run
-  again where its outcome says, the document ends as `FAILED` with the reason. A
-  hook's `onError` setting doesn't apply to a table, and a hook that stops the
-  hooks after it (`skip-remaining`) doesn't stop a table.
+  again where its outcome says, the document ends as `FAILED` with the reason.
+  The document carries the reason as a processing issue (`routing_table_failed`),
+  which the web UI shows and `idp-cli status` prints, and the execution history
+  names the table too. A hook's `onError` setting doesn't apply to a table, and a
+  hook that stops the hooks after it (`skip-remaining`) doesn't stop a table.
 - When the table's engine can't be called for a moment (throttled or timed out),
   the table is tried again before the document stops: first after 10 seconds,
   then 2.5 times longer each time, up to 8 times. At `post_extraction` the step
@@ -1393,8 +1395,9 @@ error. When its engine couldn't answer, the line says `cause=engine` with the
 engine and the reason, and `RoutingEngineErrors` counts it, as at the Review
 Routing step. An engine that couldn't be called is tried again before the document
 stops, and each try that fails is logged and counted. A table whose `run_from` the document can't follow logs
-`event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, and the
-execution history names the table and the reason. The pipeline hooks dispatcher
+`event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, with the reason
+in a `routing_table_failed` processing issue, and the execution history names the
+table and the reason. The pipeline hooks dispatcher
 records the table's decision in the point's `$.HookResults` entry, with no value the
 table read.
 

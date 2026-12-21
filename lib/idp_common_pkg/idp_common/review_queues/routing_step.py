@@ -123,6 +123,7 @@ __all__ = [
     "decide_at_hook",
     "evaluate_table",
     "fallback_text",
+    "record_table_failure",
     "hook_tables",
     "routing_table",
     "runs_tables_at",
@@ -1291,6 +1292,65 @@ def _hook_evaluation_failure(
 #: ``decision_tables.kie.CODE_INVOKE_FAILED`` (not imported: this module does not
 #: load the engine's client code).
 _ENGINE_INVOKE_FAILED = "INVOKE_FAILED"
+
+#: The processing issue a table at a hook point that stopped the document leaves
+#: on its tracking row (``record_table_failure``). The pipeline hooks dispatcher
+#: writes one of the same shape for a failure it finds itself.
+TABLE_FAILED_ISSUE = "routing_table_failed"
+
+
+def record_table_failure(
+    document_service: Any,
+    object_key: str,
+    error: Exception,
+    *,
+    stage: str,
+    table_id: Optional[str] = None,
+) -> None:
+    """Keep why a table at a hook point stopped the document on its tracking row.
+
+    The run ends as ``FAILED`` with the reason only in the execution's failure, so
+    the row gets it as a document-level processing issue (``routing``, ``error``,
+    ``routing_table_failed``), which the document's status and the web UI read.
+    The message is the ``RoutingTableError``'s, which names no value the table
+    read. One targeted write of the issue list and its count, so it races no
+    whole-document write. Never raises: the document stops either way, and a write
+    that failed is logged.
+    """
+    from idp_common.models import ProcessingIssue, serialize_issue_list
+
+    try:
+        row = document_service.get_document(object_key)
+        if row is None:
+            return
+        row.processing_issues = [
+            *(row.processing_issues or []),
+            ProcessingIssue(
+                stage="routing",
+                severity="error",
+                code=TABLE_FAILED_ISSUE,
+                message=str(error),
+                details={
+                    "stage": stage,
+                    **({"table_id": table_id} if table_id else {}),
+                },
+            ),
+        ]
+        document_service.update_review_attributes(
+            object_key,
+            {
+                "ProcessingIssues": serialize_issue_list(row.processing_issues),
+                "ProcessingIssueCount": row.processing_issue_count,
+                "HasProcessingIssues": "true",
+            },
+        )
+    except Exception:  # noqa: BLE001 — the document stops either way
+        logger.warning(
+            "event=routing_table_failure_unrecorded stage=%s table=%s",
+            stage,
+            table_id or "-",
+            exc_info=True,
+        )
 
 
 def decide_at_hook(

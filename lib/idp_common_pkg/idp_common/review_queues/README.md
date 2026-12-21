@@ -516,7 +516,12 @@ It fails closed: an evaluation error, a stored `review_queue` outcome and a
 stage and the kind of error, and no value the table read (it reaches the execution
 history). The last two raise its subclass `RoutingOutcomeRefused`, by whose name
 the pipeline hooks dispatcher reports a table that was evaluated and whose outcome
-the document cannot follow, rather than one that could not be evaluated. A table whose engine could not answer (`EngineError`) is logged with
+the document cannot follow, rather than one that could not be evaluated. The
+routing handler then calls `record_table_failure`, which appends a document-level
+processing issue (`routing`, `error`, `TABLE_FAILED_ISSUE`) with that message to
+the tracking row in one targeted write, so the document carries the reason and not
+only the execution; the dispatcher writes one of the same shape for a failure it
+finds itself, such as an engine that stayed unreachable. A table whose engine could not answer (`EngineError`) is logged with
 `cause=engine` and counted in `RoutingEngineErrors`, as at the Review Routing step,
 and one whose engine could not be called (`kie` `INVOKE_FAILED`) raises
 `TransientError` instead, so the dispatcher or the state tries again. A `run_from`

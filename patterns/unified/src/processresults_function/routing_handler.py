@@ -26,7 +26,8 @@ tables, with the run's ``$.HookResults``. It answers
 ``rerun`` with ``rerun`` and ``document`` as above. ``tables`` lists each table
 evaluated with its own decision, reason and rule, which is how the
 ``post_extraction`` answer names every table rather than the last. A table that
-cannot be evaluated raises, which stops the document.
+cannot be evaluated raises, which stops the document, after putting the reason on
+the document's tracking row as a processing issue (``record_table_failure``).
 """
 
 import json
@@ -39,7 +40,13 @@ from idp_common.config import get_config
 from idp_common.docs_service import create_document_service
 from idp_common.models import Document
 from idp_common.review_queues.hook_results import HookResults
-from idp_common.review_queues.routing_step import RERUN, decide, decide_at_hook
+from idp_common.review_queues.routing_step import (
+    RERUN,
+    RoutingTableError,
+    decide,
+    decide_at_hook,
+    record_table_failure,
+)
 from idp_common.review_queues.store import create_review_store
 from idp_common.run_plan.routing_rerun import (
     OUTPUT_KEY,
@@ -189,20 +196,31 @@ def _handle_at_hook(event, context):
     execution_input = event.get("execution_input") or {}
     execution_arn = event.get("execution_arn", "")
     documents = create_document_service()
-    decision = decide_at_hook(
-        document,
-        config,
-        stage=event["hook_stage"],
-        table_id=event.get("table_id"),
-        mode=processing_mode(execution_input),
-        execution_arn=execution_arn,
-        run_plan=execution_input.get("runPlan"),
-        hook_results=HookResults.from_event(event.get("hook_results")),
-        store=_REVIEW_STORE,
-        document_service=documents,
-        output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
-        rerun_check=_rerun_check(document),
-    )
+    try:
+        decision = decide_at_hook(
+            document,
+            config,
+            stage=event["hook_stage"],
+            table_id=event.get("table_id"),
+            mode=processing_mode(execution_input),
+            execution_arn=execution_arn,
+            run_plan=execution_input.get("runPlan"),
+            hook_results=HookResults.from_event(event.get("hook_results")),
+            store=_REVIEW_STORE,
+            document_service=documents,
+            output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
+            rerun_check=_rerun_check(document),
+        )
+    except RoutingTableError as error:
+        # The document stops: its row says why, and not only the execution.
+        record_table_failure(
+            documents,
+            document.input_key,
+            error,
+            stage=event["hook_stage"],
+            table_id=event.get("table_id"),
+        )
+        raise
     response = {
         "decision": decision.decision,
         "reason": decision.reason,

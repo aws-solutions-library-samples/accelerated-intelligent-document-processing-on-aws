@@ -782,6 +782,55 @@ class TestAtAHookPoint:
         )
         assert _HOOK_VALUE not in caplog.text
 
+    @pytest.mark.parametrize("check", ["", "gone"], ids=["unevaluable", "refused"])
+    def test_the_reason_goes_onto_the_documents_row(self, review_env, check):
+        """S2-F2: the row names why the table stopped the document, not only the
+        execution's failure."""
+        from idp_common.models import ProcessingIssue
+        from idp_common.review_queues.routing_step import RoutingTableError
+
+        documents = MagicMock()
+        row = document()
+        row.processing_issues = [
+            ProcessingIssue(stage="ingest", severity="warning", code="x", message="m")
+        ]
+        documents.get_document.return_value = row
+        cfg = None if check else _post_ocr_config(test='"a" and > 1')
+
+        with pytest.raises(RoutingTableError) as raised:
+            self._call(
+                review_env,
+                _hook_event(document()),
+                cfg=cfg,
+                documents=documents,
+                check=check,
+            )
+
+        ((key, attributes), _) = documents.update_review_attributes.call_args
+        assert key == KEY
+        issues = attributes["ProcessingIssues"]
+        assert [issue["code"] for issue in issues] == ["x", "routing_table_failed"]
+        assert issues[1]["stage"] == "routing"
+        assert issues[1]["severity"] == "error"
+        assert issues[1]["message"] == str(raised.value)
+        assert json.loads(issues[1]["details"]) == {
+            "stage": "post_ocr",
+            "table_id": "ocr-quality",
+        }
+        assert attributes["ProcessingIssueCount"] == 2
+        assert _HOOK_VALUE not in json.dumps(attributes)
+
+    def test_a_row_that_cannot_be_written_still_stops_the_document(self, review_env):
+        from idp_common.review_queues.routing_step import RoutingTableError
+
+        documents = MagicMock()
+        documents.get_document.side_effect = RuntimeError("throttled")
+
+        with pytest.raises(RoutingTableError, match="and it cannot: gone"):
+            self._call(
+                review_env, _hook_event(document()), documents=documents, check="gone"
+            )
+
     def test_a_profile_it_cannot_run_again_under_fails_the_invocation(self, review_env):
         from idp_common.review_queues.routing_step import RoutingTableError
 
