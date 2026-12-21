@@ -106,3 +106,26 @@ def test_an_sdk_error_exits_1_on_stderr():
 def test_an_unknown_kind_is_refused_by_click():
     result = _run("--kind", "everything")
     assert result.exit_code == 2
+
+
+def test_an_entry_with_no_run_or_cycle_shows_neither():
+    """S2-F7: an ``overridden_by_routing`` entry has no run id while its run goes on,
+    as a ``run_finished`` of a run that did not succeed has none."""
+    entry = DocumentHistoryItem(
+        id="e1",
+        at="2026-01-01T00:00:00Z",
+        event="overridden_by_routing",
+        label=EVENT_LABELS["overridden_by_routing"],
+        source="run",
+        details={"override_keys": ["extraction.model"]},
+        run_id=None,
+        cycle_id=None,
+    )
+    with patch("idp_sdk.IDPClient") as cls:
+        cls.return_value.document.get_history.return_value = _page([entry])
+        result = _run()
+    assert result.exit_code == 0, result.output
+    # The table wraps the label in a narrow terminal; its first word is enough.
+    assert "Settings" in result.stderr
+    assert "arn:" not in result.stderr
+    assert "None" not in result.stderr

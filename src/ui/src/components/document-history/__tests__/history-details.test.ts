@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DocumentHistoryEntry } from '../history-api';
 
-import { historyDetailLines } from '../history-details';
+import { historyDetailLines, historyRunOrCycle } from '../history-details';
 
 const intl = createIntl({ locale: 'en', messages: {} });
 
@@ -155,5 +155,22 @@ describe('a Settings changed by a routing rule entry', () => {
 
   it('shows no value it set', () => {
     expect(historyDetailLines(intl, overridden).join('\n')).not.toContain('claude-sonnet');
+  });
+});
+
+describe('the run an entry belongs to', () => {
+  const withRun = (event: string, runId: string | null): DocumentHistoryEntry =>
+    ({ ...entry(event, {}), source: 'run', runId, cycleId: null }) as DocumentHistoryEntry;
+
+  it('is none for a Settings changed by a routing rule entry, whose run has no id yet', () => {
+    expect(historyRunOrCycle(withRun('overridden_by_routing', null))).toBeUndefined();
+  });
+
+  it('is none for a run that ended without an id, as the same column reads it', () => {
+    expect(historyRunOrCycle(withRun('run_finished', null))).toBeUndefined();
+  });
+
+  it('is the run id when the entry has one', () => {
+    expect(historyRunOrCycle(withRun('run_finished', '20261221T194037Z-doc.pdf-1d4053bc'))).toBe('20261221T194037Z-doc.pdf-1d4053bc');
   });
 });

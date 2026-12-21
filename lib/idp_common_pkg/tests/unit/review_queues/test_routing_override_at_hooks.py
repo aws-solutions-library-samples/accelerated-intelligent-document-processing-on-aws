@@ -368,11 +368,9 @@ class TestTheHistory:
         (entry,) = override_history_entries(document, decision, execution_arn=ARN)
 
         assert entry.event == HISTORY_OVERRIDE_EVENT == "overridden_by_routing"
-        assert (entry.object_key, entry.source, entry.run_id) == (
-            "claim.pdf",
-            "run",
-            ARN,
-        )
+        assert (entry.object_key, entry.source) == ("claim.pdf", "run")
+        # S2-F7: no run id while the run goes on, and never the execution ARN.
+        assert entry.run_id is None
         assert entry.source_id == f"{ARN}/post_classification/escalate"
         assert entry.details["override_keys"] == ["extraction.model"]
         assert (entry.details["stage"], entry.details["table_id"]) == (
@@ -384,6 +382,21 @@ class TestTheHistory:
             "Long documents",
         )
         assert entry.details["routed_by"]["overrides"] == {"extraction.model": SONNET}
+
+    def test_the_stored_entry_has_no_run_id(self):
+        """S2-F7: the item carries no ``RunId``, so the API answers ``runId: null``
+        and the History report and ``idp-cli document-history`` show no run."""
+        from idp_common.document_history.keys import from_item, to_item
+
+        document = _document()
+        decision = _at_hook(_config(_table()), document=document)
+        (entry,) = override_history_entries(document, decision, execution_arn=ARN)
+
+        item = to_item(entry, None)
+
+        assert "RunId" not in item
+        assert from_item(item).run_id is None
+        assert entry.to_api()["runId"] is None
 
     def test_no_override_writes_no_entry(self):
         document = _document(num_pages=2)
