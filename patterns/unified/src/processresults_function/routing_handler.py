@@ -22,9 +22,11 @@ sends one for each table it runs among a point's Lambda hooks, with
 ``table_id`` and ``hook_results`` (what the hooks before the table returned),
 and the state after the section map sends one for the ``post_extraction``
 tables, with the run's ``$.HookResults``. It answers
-``{decision, reason, rule_id, table_id, stage}``: ``continue``, or ``rerun`` with
-``rerun`` and ``document`` as above. A table that cannot be evaluated raises,
-which stops the document.
+``{decision, reason, rule_id, table_id, stage, tables}``: ``continue``, or
+``rerun`` with ``rerun`` and ``document`` as above. ``tables`` lists each table
+evaluated with its own decision, reason and rule, which is how the
+``post_extraction`` answer names every table rather than the last. A table that
+cannot be evaluated raises, which stops the document.
 """
 
 import json
@@ -207,6 +209,7 @@ def _handle_at_hook(event, context):
         "rule_id": decision.rule_id,
         "table_id": decision.table_id,
         "stage": decision.stage,
+        "tables": [entry.model_dump() for entry in decision.tables],
     }
     if decision.decision == RERUN:
         # The run ends here: the document goes to the workflow tracker with this

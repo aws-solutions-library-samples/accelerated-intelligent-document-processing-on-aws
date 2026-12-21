@@ -117,6 +117,7 @@ __all__ = [
     "RerunCheck",
     "RoutingDecision",
     "RoutingTableError",
+    "TableDecision",
     "decide",
     "decide_at_hook",
     "evaluate_table",
@@ -202,6 +203,17 @@ class RoutingTableError(Exception):
     """
 
 
+class TableDecision(BaseModel):
+    """What one table at a hook stage decided."""
+
+    table_id: str
+    decision: Literal["continue", "rerun"]
+    #: ``REASON_RULE`` or ``REASON_DEFAULT_OUTCOME``.
+    reason: str
+    #: The rule that matched; empty when none did.
+    rule_id: str = ""
+
+
 class RoutingDecision(BaseModel):
     """What the run does next.
 
@@ -224,8 +236,13 @@ class RoutingDecision(BaseModel):
     profile: str = ""
     overrides: Dict[str, Any] = Field(default_factory=dict)
     #: At a hook stage: the stage, and the table that decided (or was asked).
+    #: Empty when several tables were evaluated and none ran the document again;
+    #: ``tables`` has each one's decision then.
     stage: str = ""
     table_id: str = ""
+    #: At a hook stage: each table evaluated, in the order it was, with its
+    #: decision. Empty when none was (``test_studio``, ``no_table``).
+    tables: List[TableDecision] = Field(default_factory=list)
     #: For ``rerun``: the routing decision, for the run left behind to record.
     #: Its ``inputs`` can hold extracted values, so it is left out of a dump of
     #: the decision and the handler does not log it.
@@ -1110,18 +1127,17 @@ _ROUTING_RERUN = "routing_rerun"
 _REVIEW_COMPLETED = "review_completed"
 
 
-def _done_at_hook(
-    decision: Literal["continue", "rerun"],
-    reason: str,
-    *,
+def _log_hook_decision(
     stage: str,
-    table_id: str = "",
-    rule_id: str = "",
+    table_id: str,
+    decision: str,
+    reason: str,
+    rule_id: str,
     start_at: str = "",
     profile: str = "",
-    overrides: Optional[Dict[str, Any]] = None,
-    routed_by: Optional[RoutedBy] = None,
-) -> RoutingDecision:
+    overrides: Optional[Mapping[str, Any]] = None,
+) -> None:
+    """One ``routing_decision`` line and one ``RoutingDecisions`` count."""
     rerun = f" start_at={start_at} profile={profile}" if decision == RERUN else ""
     if decision == RERUN and overrides:
         # The keys only: the values stay in the record and the request.
@@ -1139,6 +1155,40 @@ def _done_at_hook(
         "RoutingDecisions",
         [{"Name": "Decision", "Value": decision}, {"Name": "Stage", "Value": stage}],
     )
+
+
+def _table_decided(
+    stage: str,
+    table_id: str,
+    decision: Literal["continue", "rerun"],
+    reason: str,
+    rule_id: str,
+    **rerun: Any,
+) -> TableDecision:
+    """What one table decided, logged and counted as its own decision."""
+    _log_hook_decision(stage, table_id, decision, reason, rule_id, **rerun)
+    return TableDecision(
+        table_id=table_id, decision=decision, reason=reason, rule_id=rule_id
+    )
+
+
+def _done_at_hook(
+    decision: Literal["continue", "rerun"],
+    reason: str,
+    *,
+    stage: str,
+    table_id: str = "",
+    rule_id: str = "",
+    start_at: str = "",
+    profile: str = "",
+    overrides: Optional[Dict[str, Any]] = None,
+    routed_by: Optional[RoutedBy] = None,
+    tables: Optional[List[TableDecision]] = None,
+) -> RoutingDecision:
+    """The answer at a hook stage. With ``tables`` each was logged and counted as
+    it decided; without, no table was evaluated, and this is the one decision."""
+    if tables is None:
+        _log_hook_decision(stage, table_id, decision, reason, rule_id)
     return RoutingDecision(
         decision=decision,
         reason=reason,
@@ -1148,6 +1198,7 @@ def _done_at_hook(
         overrides=dict(overrides or {}),
         stage=stage,
         table_id=table_id,
+        tables=list(tables or []),
         routed_by=routed_by,
     )
 
@@ -1248,7 +1299,10 @@ def decide_at_hook(
        whose outcome is ``run_from`` decides: ``rerun_check`` is asked with its
        step, profile and overrides, a live review an earlier run left behind is
        withdrawn, and the answer carries the overrides and the routing record
-       (``RoutedBy``). When none does, the run continues.
+       (``RoutedBy``). When none does, the run continues. Each table evaluated is
+       logged and counted as a decision of its own and listed in ``tables``; with
+       several and no ``rerun``, the answer names no table and its reason is
+       ``rule`` when any table's rule matched.
 
     Raises:
         RoutingTableError: a table could not be evaluated, its outcome names a
@@ -1290,7 +1344,7 @@ def decide_at_hook(
     reader = InputReader(
         document, config, mode, s3, MAX_WORKERS, hook_results=hook_results
     )
-    reason, decided_by, last_rule = REASON_DEFAULT_OUTCOME, "", ""
+    decided: List[TableDecision] = []
     for table in tables:
         evaluated = without_run_from(table) if skip_run_from else table
         try:
@@ -1303,7 +1357,6 @@ def decide_at_hook(
         rule = _rule(evaluated, result.matched_rule_id)
         rule_id = rule.id if rule is not None else ""
         reason = REASON_RULE if rule is not None else REASON_DEFAULT_OUTCOME
-        decided_by, last_rule = table.id, rule_id
         outcome_kind = result.outputs.get(OUTPUT_OUTCOME)
         if outcome_kind == KIND_QUEUE:
             # A save refuses it; a stored one is not followed.
@@ -1312,6 +1365,7 @@ def decide_at_hook(
                 f"review queue, which only the Review Routing step can do"
             )
         if outcome_kind != KIND_RUN_FROM:
+            decided.append(_table_decided(stage, table.id, CONTINUE, reason, rule_id))
             continue
         start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
         target = str(result.outputs.get(OUTPUT_PROFILE) or "")
@@ -1365,6 +1419,18 @@ def decide_at_hook(
             overrides=overrides or None,
             stage=stage,
         )
+        decided.append(
+            _table_decided(
+                stage,
+                table.id,
+                RERUN,
+                reason,
+                rule_id,
+                start_at=start_at,
+                profile=target,
+                overrides=overrides,
+            )
+        )
         return _done_at_hook(
             RERUN,
             reason,
@@ -1375,9 +1441,26 @@ def decide_at_hook(
             profile=target,
             overrides=overrides,
             routed_by=routed_by,
+            tables=decided,
         )
+    if len(decided) == 1:
+        (only,) = decided
+        return _done_at_hook(
+            CONTINUE,
+            only.reason,
+            stage=stage,
+            table_id=only.table_id,
+            rule_id=only.rule_id,
+            tables=decided,
+        )
+    # Several tables and none ran the document again: no one of them decided, so
+    # the answer names none, and each one's decision is in ``tables``.
+    matched = any(entry.reason == REASON_RULE for entry in decided)
     return _done_at_hook(
-        CONTINUE, reason, stage=stage, table_id=decided_by, rule_id=last_rule
+        CONTINUE,
+        REASON_RULE if matched else REASON_DEFAULT_OUTCOME,
+        stage=stage,
+        tables=decided,
     )
 
 

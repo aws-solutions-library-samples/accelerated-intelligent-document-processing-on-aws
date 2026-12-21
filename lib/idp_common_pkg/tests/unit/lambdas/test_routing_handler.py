@@ -597,7 +597,7 @@ class _nothing:
 #: personal data, as an extracted value can.
 _HOOK_VALUE = "LOW-SCAN-4111"
 
-HOOK_RESPONSE_KEYS = {"decision", "reason", "rule_id", "table_id", "stage"}
+HOOK_RESPONSE_KEYS = {"decision", "reason", "rule_id", "table_id", "stage", "tables"}
 
 
 def _post_ocr_config(test=f'"{_HOOK_VALUE}"'):
@@ -756,6 +756,15 @@ class TestAtAHookPoint:
         response, _ = self._call(review_env, event, cfg=cfg)
 
         assert (response["decision"], response["stage"]) == ("rerun", "post_extraction")
+        # Each table's decision is in the answer ($.RoutingResult), no value.
+        assert response["tables"] == [
+            {
+                "table_id": "ocr-quality",
+                "decision": "rerun",
+                "reason": "rule",
+                "rule_id": response["rule_id"],
+            }
+        ]
 
     def test_a_table_that_cannot_be_evaluated_fails_the_invocation(
         self, review_env, caplog

@@ -1372,7 +1372,11 @@ event=routing_decision stage=post_ocr table=ocr-quality decision=rerun reason=ru
 ```
 
 Its `reason` is `rule`, `default_outcome`, `test_studio`, or `no_table` when the
-revision the document is processed with has no table on with that id. A table that
+revision the document is processed with has no table on with that id. At
+`post_extraction` one call evaluates every table there, and each table writes its
+own line and counts its own decision. The call's answer, `$.RoutingResult` in the
+execution, lists each table's decision under `tables`. When no table runs the
+document again, the answer names no table. A table that
 can't be evaluated logs `event=routing_table_evaluation_failed` with the kind of
 error. When its engine couldn't answer, the line says `cause=engine` with the
 engine and the reason, and `RoutingEngineErrors` counts it, as at the Review
@@ -1391,9 +1395,9 @@ rule's id and the kind of error.
 | Metric | Meaning |
 |---|---|
 | `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue`, `rejected` or `rerun` |
-| `RoutingDecisions` (dimensions `Decision`, `Stage`) | Decisions of tables at hook points, by decision (`continue` or `rerun`) and stage |
+| `RoutingDecisions` (dimensions `Decision`, `Stage`) | Decisions of tables at hook points, one per table evaluated, by decision (`continue` or `rerun`) and stage |
 | `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it, or the overrides don't apply. The document ends as `FAILED` |
-| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
+| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read). Each table counts the references its own conditions read |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
 | `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer, so the document went to the Default queue. `Code` says why (see [Engines](#engines)) |

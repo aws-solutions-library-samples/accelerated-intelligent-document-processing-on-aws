@@ -328,14 +328,180 @@ class TestTheTablesAfterTheSectionMap:
 
         assert (decision.table_id, decision.profile) == ("second", "other")
 
-    def test_with_none_that_reruns_the_run_continues(self):
+    def test_with_none_that_reruns_the_run_continues_and_names_no_table(self):
+        """No one table decided, so the answer does not credit the last one."""
         tables = [
             _quality_table(f"t{n}", "post_extraction", test='"HIGH"') for n in (1, 2)
         ]
 
         decision = _at_hook(_config(*tables), stage="post_extraction", table_id=None)
 
-        assert (decision.decision, decision.table_id) == ("continue", "t2")
+        assert (decision.decision, decision.table_id, decision.rule_id) == (
+            "continue",
+            "",
+            "",
+        )
+        assert [(t.table_id, t.decision) for t in decision.tables] == [
+            ("t1", "continue"),
+            ("t2", "continue"),
+        ]
+
+    def test_each_tables_decision_is_reported_logged_and_counted(self, caplog, metrics):
+        """S1-F1: the first table's matched rule is not lost behind the last's."""
+        caplog.set_level(logging.INFO, logger=routing_step.__name__)
+        matches = _quality_table(
+            "t-any", "post_extraction", actions=[]
+        )  # matches, does nothing
+        misses = _quality_table("t-count", "post_extraction", test='"HIGH"')
+
+        decision = _at_hook(
+            _config(matches, misses), stage="post_extraction", table_id=None
+        )
+
+        assert [t.model_dump() for t in decision.tables] == [
+            {
+                "table_id": "t-any",
+                "decision": "continue",
+                "reason": "rule",
+                "rule_id": "low-quality-scan",
+            },
+            {
+                "table_id": "t-count",
+                "decision": "continue",
+                "reason": "default_outcome",
+                "rule_id": "",
+            },
+        ]
+        assert decision.reason == "rule"
+        lines = [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_decision" in r.getMessage()
+        ]
+        assert lines == [
+            "event=routing_decision stage=post_extraction table=t-any "
+            "decision=continue reason=rule rule=low-quality-scan",
+            "event=routing_decision stage=post_extraction table=t-count "
+            "decision=continue reason=default_outcome rule=-",
+        ]
+        counted = [d for name, d in metrics if name == "RoutingDecisions"]
+        assert (
+            counted
+            == [
+                [
+                    {"Name": "Decision", "Value": "continue"},
+                    {"Name": "Stage", "Value": "post_extraction"},
+                ]
+            ]
+            * 2
+        )
+
+    def test_a_rerun_lists_the_tables_before_it(self, metrics):
+        first = _quality_table("first", "post_extraction", test='"HIGH"')
+        second = _quality_table(
+            "second", "post_extraction", actions=_run_from(profile="other")
+        )
+
+        decision = _at_hook(
+            _config(first, second), stage="post_extraction", table_id=None
+        )
+
+        assert (decision.decision, decision.table_id) == ("rerun", "second")
+        assert [(t.table_id, t.decision) for t in decision.tables] == [
+            ("first", "continue"),
+            ("second", "rerun"),
+        ]
+        assert [d[0]["Value"] for name, d in metrics if name == "RoutingDecisions"] == [
+            "continue",
+            "rerun",
+        ]
+
+    def test_one_table_is_the_answer_as_before(self):
+        decision = _at_hook(
+            _config(_quality_table(test='"HIGH"')), hook_results=_scorer("LOW")
+        )
+
+        assert (decision.table_id, decision.reason) == (
+            "ocr-quality",
+            "default_outcome",
+        )
+        assert [t.table_id for t in decision.tables] == ["ocr-quality"]
+
+
+class TestStaleReferencesPerTable:
+    """S1-F2: tables at post_extraction share one reader; each names only the
+    references its own conditions read."""
+
+    def _stale_lines(self, caplog):
+        return [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_stale_reference" in r.getMessage()
+        ]
+
+    def test_a_later_table_does_not_repeat_an_earlier_tables_reference(
+        self, caplog, metrics
+    ):
+        caplog.set_level(logging.WARNING)
+        reads_the_hook = _quality_table("t-any", "post_extraction")
+        reads_pages = RoutingTable(
+            id="t-count",
+            stage="post_extraction",
+            rules=[
+                RoutingRule(
+                    id="long",
+                    conditions=[RoutingCondition(input="page_count", test="> 100")],
+                    actions=_run_from(),
+                )
+            ],
+        )
+
+        _at_hook(
+            _config(reads_the_hook, reads_pages),
+            stage="post_extraction",
+            table_id=None,
+            hook_results=HookResults(),
+        )
+
+        assert self._stale_lines(caplog) == [
+            "event=routing_stale_reference table=t-any "
+            "references=hook_result:ocr-scorer.ocr_quality"
+        ]
+        assert [name for name, _ in metrics].count("RoutingStaleReference") == 1
+
+    def test_two_tables_that_read_it_both_name_it(self, caplog):
+        caplog.set_level(logging.WARNING)
+
+        _at_hook(
+            _config(
+                _quality_table("a", "post_extraction", test='"HIGH"'),
+                _quality_table("b", "post_extraction", test='"HIGH"'),
+            ),
+            stage="post_extraction",
+            table_id=None,
+            hook_results=HookResults(),
+        )
+
+        assert self._stale_lines(caplog) == [
+            f"event=routing_stale_reference table={t} "
+            "references=hook_result:ocr-scorer.ocr_quality"
+            for t in ("a", "b")
+        ]
+
+    def test_a_cached_unreadable_section_is_each_readers(self):
+        """The section read is cached, and a second table still names it."""
+        from idp_common.review_queues.routing_inputs import InputReader
+
+        reader = InputReader(_document(), _config().routing, "pipeline", s3=object())
+        reader._facts = {"1": SimpleNamespace(readable=False)}
+
+        with reader.stale_of() as first:
+            reader.facts()
+        with reader.stale_of() as second:
+            reader.facts()
+
+        assert first == second == ["section:1"]
+        assert reader.stale == ["section:1"]
 
 
 class _Store:

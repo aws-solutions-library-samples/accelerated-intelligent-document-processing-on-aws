@@ -500,10 +500,14 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
    a review, the tables are evaluated with their `run_from` outcomes skipped
    (`without_run_from`).
 4. The tables are evaluated in the section's order, with one `InputReader` (and so
-   one read of a section result) for the tables. The first whose outcome is
-   `run_from` decides: `rerun_check` is asked, a live review of an earlier run is
-   withdrawn (`superseded_rerun`), and the answer carries the routed-by record with
-   `stage` set. With none, the run continues.
+   one read of a section result) for the tables. Each table's stale references are
+   its own (`InputReader.stale_of`), so a later table does not log or count an
+   earlier one's. The first whose outcome is `run_from` decides: `rerun_check` is
+   asked, a live review of an earlier run is withdrawn (`superseded_rerun`), and
+   the answer carries the routed-by record with `stage` set. With none, the run
+   continues. The answer lists each table evaluated in `tables`
+   (`TableDecision`: table, decision, reason, rule); with several and no `rerun`
+   its own `table_id` and `rule_id` are empty, as no one table decided.
 
 It fails closed: an evaluation error, a stored `review_queue` outcome and a
 `rerun_check` refusal raise `RoutingTableError`, whose message names the table, the
@@ -516,7 +520,7 @@ carries its overrides: `rerun_check` gets them, and the decision and the routed-
 record keep them, as `decide` does. A check that raises for a transient cause is re-raised as it is, so the
 dispatcher tries again. Hook-stage decisions are logged as `event=routing_decision
 stage=… table=… decision=… reason=… rule=…` and counted in `RoutingDecisions` with
-the dimensions `Decision` and `Stage`. It does not read the Review Routing switch,
+the dimensions `Decision` and `Stage`, once per table evaluated. It does not read the Review Routing switch,
 the review store's queues or the Default queue: a table there holds no document.
 
 `hook_results.HookResults` is what `hook_result` reads: `from_event` takes the
