@@ -591,6 +591,13 @@ How a table at a hook point runs:
   engines and routing record. The pipeline hooks dispatcher calls it among the
   hooks of its point. For `post_extraction` a state after the section map calls
   it.
+- The tables are those of the configuration revision the document is processed
+  with, as at the Review Routing step. A document pinned to an earlier revision
+  runs that revision's tables, and a table you turn off or remove later stops only
+  the documents that start after the save. A profile with no `routing` section
+  takes the tables `default` holds. The Lambda hooks at a point are the profile's
+  current ones, whatever revision the document is pinned to, because an extension
+  installs its hook in the profile without saving a revision.
 - An outcome runs the document again (`run_from`) or does nothing (`actions:
   []`). Its `overrides` follow the rules of
   [Overriding settings for the run](#overriding-settings-for-the-run). It can't send the document to a review queue, as a person reviews it at

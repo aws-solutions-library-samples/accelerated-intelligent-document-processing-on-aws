@@ -422,6 +422,190 @@ class TestARerun:
             _dispatch(mod)
 
 
+class _Rows:
+    """The configuration table: one item per key, read with get_item."""
+
+    def __init__(self, items):
+        self.items = items
+        self.keys = []
+
+    def get_item(self, Key, **kwargs):
+        self.keys.append(Key["Configuration"])
+        item = self.items.get(Key["Configuration"])
+        return {"Item": {"Configuration": Key["Configuration"], **item}} if item else {}
+
+
+class _Bodies:
+    """The Configuration bucket's revision bodies, as gzip-compressed JSON."""
+
+    def __init__(self, bodies):
+        self.bodies = bodies
+        self.keys = []
+
+    def get_object(self, Bucket, Key):
+        import gzip
+
+        from botocore.exceptions import ClientError
+
+        self.keys.append((Bucket, Key))
+        if Key not in self.bodies:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        body = gzip.compress(json.dumps(self.bodies[Key]).encode("utf-8"))
+        return {"Body": io.BytesIO(body)}
+
+
+class TestTheRevisionTheRunUses:
+    """The tables at a point are the ones the Review Routing function evaluates
+    for the run: those of the revision the document is pinned to, resolved against
+    `default`. The Lambda hooks stay the head's."""
+
+    BUCKET = "config-bucket"
+
+    def _wire(self, monkeypatch, mod, items, bodies=None, handlers=None):
+        rows = _Rows(items)
+        s3 = _Bodies(bodies or {})
+        monkeypatch.setattr(mod._dynamodb, "Table", lambda name: rows)
+        monkeypatch.setattr(mod, "_s3", s3)
+        monkeypatch.setattr(mod, "_CONFIG_BUCKET", self.BUCKET)
+        client = _Lambda({ROUTING_ARN: _continue, **(handlers or {})})
+        monkeypatch.setattr(mod, "_lambda", client)
+        return client, rows, s3
+
+    @staticmethod
+    def _doc(revision):
+        return {**_DOC, "config_revision": revision}
+
+    @staticmethod
+    def _asked(client):
+        return [
+            event["table_id"] for name, event in client.calls if name == ROUTING_ARN
+        ]
+
+    def test_a_table_only_the_pinned_revision_has_runs(self, monkeypatch, mod):
+        """r3 has the table; the head (r5) has since removed it."""
+        head = {**_row(), "PublishedRevision": 5}
+        client, _, s3 = self._wire(
+            monkeypatch,
+            mod,
+            {"Config#fast": head},
+            {"config_revisions/fast/000003.json.gz": _row(tables=[_table("old")])},
+        )
+
+        out = _dispatch(mod, document=self._doc(3))
+
+        assert self._asked(client) == ["old"]
+        assert out["results"][0]["routingTable"] == "old"
+        assert s3.keys == [(self.BUCKET, "config_revisions/fast/000003.json.gz")]
+
+    def test_a_table_the_head_added_since_does_not_run(self, monkeypatch, mod):
+        head = {**_row(tables=[_table("new")]), "PublishedRevision": 5}
+        client, _, _ = self._wire(
+            monkeypatch,
+            mod,
+            {"Config#fast": head},
+            {
+                "config_revisions/fast/000003.json.gz": _row(
+                    tables=[_table("new", enabled=False)]
+                )
+            },
+        )
+
+        out = _dispatch(mod, document=self._doc(3))
+
+        assert self._asked(client) == []
+        assert out["invoked"] == 0
+
+    @pytest.mark.parametrize("revision", [None, 5, "5"])
+    def test_the_published_revision_and_no_pin_read_the_head(
+        self, monkeypatch, mod, revision
+    ):
+        head = {**_row(tables=[_table("current")]), "PublishedRevision": 5}
+        client, rows, s3 = self._wire(monkeypatch, mod, {"Config#fast": head})
+        document = {**_DOC}
+        if revision is not None:
+            document["config_revision"] = revision
+
+        _dispatch(mod, document=document)
+
+        assert self._asked(client) == ["current"]
+        assert s3.keys == []
+        assert rows.keys == ["Config#fast"]
+
+    def test_the_lambda_hooks_stay_the_heads(self, monkeypatch, mod):
+        """The feature platform registers hooks on the head without a revision."""
+        head = {**_row(hooks=[_hook("installed", 10)]), "PublishedRevision": 5}
+        body = _row(hooks=[_hook("uninstalled", 10)], tables=[_table(order=20)])
+        client, _, _ = self._wire(
+            monkeypatch,
+            mod,
+            {"Config#fast": head},
+            {"config_revisions/fast/000003.json.gz": body},
+            {"arn:installed": _echo({}), "arn:uninstalled": _echo({})},
+        )
+
+        _dispatch(mod, document=self._doc(3))
+
+        assert client.names() == ["arn:installed", ROUTING_ARN]
+
+    def test_a_revision_whose_body_is_gone_is_unreadable(self, monkeypatch, mod):
+        head = {**_row(), "PublishedRevision": 5}
+        self._wire(monkeypatch, mod, {"Config#fast": head})
+
+        with pytest.raises(
+            mod.HookConfigUnreadable, match="r3 of 'fast' is not available"
+        ):
+            _dispatch(mod, document=self._doc(3))
+
+    def test_the_policy_check_counts_the_pinned_revisions_table(self, monkeypatch, mod):
+        head = {**_row(), "PublishedRevision": 5}
+        self._wire(
+            monkeypatch,
+            mod,
+            {"Config#fast": head},
+            {"config_revisions/fast/000003.json.gz": _row(tables=[_table("old")])},
+        )
+
+        out = _dispatch(mod, document=self._doc(3), policyCheck=True)
+
+        assert out["failClosedHooks"] == ["routing-table:old"]
+
+    @pytest.mark.parametrize(
+        "own",
+        [{}, {"routing": {"max_consecutive_placements": 2}}],
+        ids=["none", "no-tables"],
+    )
+    def test_a_profile_without_tables_takes_defaults(self, monkeypatch, mod, own):
+        """As `_resolve_against_default` merges the routing section."""
+        client, rows, _ = self._wire(
+            monkeypatch,
+            mod,
+            {
+                "Config#fast": {"ocr": {"postHook": []}, **own},
+                "Config#default": _row(tables=[_table("shared")]),
+            },
+        )
+
+        _dispatch(mod)
+
+        assert self._asked(client) == ["shared"]
+        assert rows.keys == ["Config#fast", "Config#default"]
+
+    def test_a_profile_with_tables_does_not_read_defaults(self, monkeypatch, mod):
+        client, rows, _ = self._wire(
+            monkeypatch,
+            mod,
+            {
+                "Config#fast": _row(),
+                "Config#default": _row(tables=[_table("shared")]),
+            },
+        )
+
+        _dispatch(mod)
+
+        assert self._asked(client) == []
+        assert rows.keys == ["Config#fast"]
+
+
 class TestFailsClosed:
     def test_a_table_that_cannot_be_evaluated_stops_the_document(
         self, monkeypatch, mod

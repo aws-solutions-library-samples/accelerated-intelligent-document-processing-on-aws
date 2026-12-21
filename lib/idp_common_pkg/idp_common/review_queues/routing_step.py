@@ -1263,8 +1263,9 @@ def decide_at_hook(
     if table_id is not None:
         tables = [table for table in tables if table.id == table_id]
     if not tables:
-        # The dispatcher reads the profile's current tables, and the document is
-        # processed with its pinned revision, which may not have this one.
+        # The dispatcher picks the tables from the revision this function loads,
+        # so this is a table `default` lost between the two reads, or a caller
+        # that named a table the revision does not have.
         logger.warning(
             "event=routing_table_not_in_revision stage=%s table=%s",
             stage,

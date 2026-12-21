@@ -493,8 +493,9 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
 
 1. A Test Studio document continues (`test_studio`).
 2. With no enabled table at the stage in the document's revision, or none with
-   `table_id`, the run continues (`no_table`). The dispatcher reads the profile's
-   current tables, so a table added after the document was pinned is not there.
+   `table_id`, the run continues (`no_table`). The dispatcher picks a point's
+   tables from the configuration this loads (the document's pinned revision,
+   resolved against `default`), so it names a table the revision has.
 3. On a `routing_rerun` run, on a `review_completed` run and on the finalize run of
    a review, the tables are evaluated with their `run_from` outcomes skipped
    (`without_run_from`).

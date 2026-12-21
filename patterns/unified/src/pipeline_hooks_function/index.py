@@ -108,8 +108,16 @@ Lambda hooks run first). The dispatcher does not evaluate a table: it invokes
 the Review Routing function (`ROUTING_FUNCTION_ARN`) with the table id, the
 stage, and the results of the hooks before it (those of this point, and the
 earlier points' results the state machine passes as `hookResults`), so the
-inputs, the engine and the decision record are the Review Routing step's. A
-table entry fails closed: one that cannot be evaluated raises HookFatalError,
+inputs, the engine and the decision record are the Review Routing step's.
+
+The tables come from the configuration the run is processed with, as the Review
+Routing function reads it: the revision the document is pinned to, resolved
+against `default` (:func:`_routing_for_run`). The Lambda hooks come from the
+profile head, as they always have: the feature platform registers a hook there
+without cutting a revision, so a revision can lack a hook the head runs, and an
+older revision can name a hook whose stack is gone.
+
+A table entry fails closed: one that cannot be evaluated raises HookFatalError,
 whatever the hooks around it declare, and a policy check counts it as a gate.
 A table that answers `rerun` ends the point there: later entries do not run,
 and the result carries `routing` (the decision, the document and the `rerun`
@@ -126,11 +134,13 @@ import gzip
 import json
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
+from botocore.exceptions import ClientError
 from hook_errors import HookConfigUnreadable, HookFatalError
 from hook_point_reachability import unreachable_hook_points
 from review_results import event_fields_or_error as review_result_fields_or_error
@@ -149,6 +159,13 @@ _WORKING_BUCKET = os.environ.get("WORKING_BUCKET", "")
 _HITL_TABLE = os.environ.get("HITL_TABLE_NAME", "")
 # The Review Routing function, invoked for each routing table at a hook point.
 _ROUTING_FUNCTION_ARN = os.environ.get("ROUTING_FUNCTION_ARN", "")
+# Where the revision bodies are: the routing tables of a document pinned to a
+# revision other than its profile's published one are read from there.
+_CONFIG_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
+# idp_common.config.revisions.REVISION_S3_PREFIX and the profile names it puts in
+# a key, restated: this package is boto3-only.
+_REVISION_PREFIX = "config_revisions"
+_SAFE_PROFILE_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 
 # The key a hook sets to hand a modified document to the next workflow step.
 # Deliberately NOT "document": no existing hook returns `updatedDocument`, so a
@@ -621,6 +638,16 @@ def _load_config_payload(
     unreadable row cannot be mistaken for one with no hooks; the unreachable-hook
     audit reads leniently, because it reports and never gates.
     """
+    item = _load_config_item(table, version, strict=strict)
+    return _decompress_item(item, strict=strict) if item else {}
+
+
+def _load_config_item(
+    table: Any, version: str, strict: bool = False
+) -> Dict[str, Any]:
+    """The ``Config#<version>`` item as stored, with its metadata attributes
+    (``PublishedRevision``), or ``{}``. :func:`_load_config_payload` says when it
+    raises instead."""
     try:
         resp = table.get_item(Key={"Configuration": f"Config#{version}"})
     except Exception as exc:  # noqa: BLE001
@@ -641,11 +668,138 @@ def _load_config_payload(
             # not "no hooks registered".
             raise HookConfigUnreadable(f"Config row for version={version} is absent")
         return {}
-    return _decompress_item(item, strict=strict)
+    return item
+
+
+def _whole_number(raw: Any) -> Optional[int]:
+    """A stored revision number (a DynamoDB ``Decimal``, an int or text) as an
+    int, else None."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        number = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 1 else None
+
+
+def _revision_body(version: str, revision: int) -> Optional[Dict[str, Any]]:
+    """The stored body of revision ``revision`` of ``version``, or None when it is
+    not there (deleted, pruned or expired).
+
+    The object ``idp_common.config.revisions.ConfigRevisionStore.get_body`` reads:
+    gzip-compressed JSON under ``config_revisions/<profile>/<nnnnnn>.json.gz`` in
+    the Configuration bucket. Any other failure raises
+    :class:`HookConfigUnreadable`: a body that could not be read says nothing
+    about the tables in it.
+    """
+    if not _CONFIG_BUCKET:
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' cannot be read: "
+            "CONFIGURATION_BUCKET is not set"
+        )
+    if not _SAFE_PROFILE_RE.match(version):
+        raise HookConfigUnreadable(
+            f"Invalid configuration profile name: {version!r}"
+        )
+    key = f"{_REVISION_PREFIX}/{version}/{revision:06d}.json.gz"
+    try:
+        raw = _s3.get_object(Bucket=_CONFIG_BUCKET, Key=key)["Body"].read()
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        if code in ("NoSuchKey", "404", "NotFound"):
+            return None
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' could not be read: {exc}"
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' could not be read: {exc}"
+        ) from exc
+    try:
+        try:
+            text = gzip.decompress(raw).decode("utf-8")
+        except OSError:
+            # Tolerated, as the configuration manager tolerates it: every write
+            # is gzipped.
+            text = raw.decode("utf-8")
+        body = json.loads(text)
+    except Exception as exc:  # noqa: BLE001
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' could not be decoded: {exc}"
+        ) from exc
+    if not isinstance(body, dict):
+        raise HookConfigUnreadable(
+            f"Revision r{revision} of '{version}' is not an object"
+        )
+    return body
+
+
+def _routing_for_run(
+    table: Any,
+    version: str,
+    head_item: Dict[str, Any],
+    head_payload: Dict[str, Any],
+    document: Any,
+) -> Dict[str, Any]:
+    """``{"routing": <section>}``: the routing section whose tables run at a hook
+    point, the one the Review Routing function evaluates for this run.
+
+    That function loads the configuration with ``get_config(version, revision)``,
+    so this reads what that reads:
+
+    - The revision the document is pinned to (``config_revision``). When it is
+      the profile's published revision, or the document names none, that is the
+      head: the configuration manager reads the head for an unpinned document,
+      and the head holds the published revision's content. Any other revision is
+      read from its stored body.
+    - Resolved against ``default``, as ``_resolve_against_default`` merges: a
+      ``routing`` section that holds ``tables`` keeps them, and one that does not
+      (absent, or without the key) takes ``default``'s.
+
+    A revision whose body is gone, and a read that fails, raise
+    :class:`HookConfigUnreadable`: the Review Routing function cannot load that
+    configuration either, so the document does not go on without its tables.
+    """
+    raw_revision = (
+        document.get("config_revision") if isinstance(document, dict) else None
+    )
+    revision = _whole_number(raw_revision)
+    if raw_revision not in (None, "") and revision is None:
+        raise HookConfigUnreadable(
+            f"The document's revision {raw_revision!r} is no number"
+        )
+    published = _whole_number((head_item or {}).get("PublishedRevision"))
+    if revision is None or revision == published:
+        source = head_payload
+    else:
+        body = _revision_body(version, revision)
+        if body is None:
+            raise HookConfigUnreadable(
+                f"Revision r{revision} of '{version}' is not available"
+            )
+        source = body
+    routing = source.get("routing")
+    if isinstance(routing, dict) and "tables" in routing:
+        return {"routing": routing}
+    if routing is not None and not isinstance(routing, dict):
+        # A section of the wrong shape, which the strict read refuses.
+        return {"routing": routing}
+    if version == _FALLBACK_VERSION:
+        return {"routing": routing}
+    default_routing = _load_config_payload(table, _FALLBACK_VERSION, strict=True).get(
+        "routing"
+    )
+    if not isinstance(default_routing, dict):
+        return {"routing": routing}
+    return {"routing": {**default_routing, **(routing or {})}}
 
 
 def _hooks_from_payload(
-    payload: Dict[str, Any], point: str, strict: bool = False
+    payload: Dict[str, Any],
+    point: str,
+    strict: bool = False,
+    routing: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """The enabled, normalized hooks registered at `point` in a config payload.
 
@@ -653,6 +807,10 @@ def _hooks_from_payload(
       - flat points (`preprocessing`, `postprocessing`): a SINGLE inline hook —
         arn/args/onError/enabled live directly on the section (not a list).
       - post-step points: a `<section>.postHook` LIST.
+
+    The routing tables at the point's stage are entries of the list too, read
+    from ``routing`` (``{"routing": <section>}``, see :func:`_routing_for_run`)
+    when it is given, else from ``payload``.
 
     ``strict`` raises :class:`HookConfigUnreadable` for a section or hook list of
     the wrong shape, which the lenient form reads as "no hooks".
@@ -684,7 +842,9 @@ def _hooks_from_payload(
             raise HookConfigUnreadable(f"Config {step}.postHook is not a list")
         return []
     valid = [n for n in (_normalize_hook(h) for h in raw) if n]
-    tables = _tables_from_payload(payload, point, strict=strict)
+    tables = _tables_from_payload(
+        payload if routing is None else routing, point, strict=strict
+    )
     # Lower order first; on a tie the Lambda hooks run before a table, the hooks
     # by featureId and the tables in the order the section lists them.
     valid.sort(key=lambda h: (h["order"], h["featureId"]))
@@ -761,12 +921,26 @@ def _tables_from_payload(
 
 
 def _read_hooks_from_config(
-    table: Any, version: str, point: str, strict: bool = False
+    table: Any,
+    version: str,
+    point: str,
+    strict: bool = False,
+    document: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Read the enabled, normalized hooks for `point` from Config#<version>."""
-    return _hooks_from_payload(
-        _load_config_payload(table, version, strict=strict), point, strict=strict
-    )
+    """Read the enabled, normalized hooks for `point` from Config#<version>, and
+    the routing tables at its stage from the configuration ``document`` is
+    processed with (:func:`_routing_for_run`)."""
+    item = _load_config_item(table, version, strict=strict)
+    payload = _decompress_item(item, strict=strict) if item else {}
+    routing = None
+    if point in _HOOK_TO_STAGE:
+        try:
+            routing = _routing_for_run(table, version, item, payload, document)
+        except HookConfigUnreadable:
+            if strict:
+                raise
+            routing = {"routing": None}
+    return _hooks_from_payload(payload, point, strict=strict, routing=routing)
 
 
 def _coerce_bool(raw: Any) -> Optional[bool]:
@@ -1384,7 +1558,9 @@ def _policy_check(
         # A version that cannot be named is not "no gate configured": that is the
         # one answer that can be wrong in the dangerous direction.
         raise HookConfigUnreadable("No configuration version could be resolved")
-    hooks = _read_hooks_from_config(table, version, point, strict=True)
+    hooks = _read_hooks_from_config(
+        table, version, point, strict=True, document=event.get("document")
+    )
     gating = [h["featureId"] for h in hooks if h["onError"] == "fail"]
     if gating:
         logger.error(
@@ -1434,7 +1610,9 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
         # registered", so a declared `onError: fail` gate is not skipped.
         raise HookConfigUnreadable("No configuration version could be resolved")
 
-    hooks = _read_hooks_from_config(table, version, point, strict=True)
+    hooks = _read_hooks_from_config(
+        table, version, point, strict=True, document=document
+    )
 
     # `preprocessing` is the only point ahead of the BDA/pipeline routing Choice,
     # so it is the only one guaranteed to run whichever branch this document
