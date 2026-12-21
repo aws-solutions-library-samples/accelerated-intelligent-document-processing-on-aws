@@ -15,6 +15,7 @@ which is when ``build_reasons`` gives a reason.
 import itertools
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -2685,6 +2686,45 @@ class TestRunFrom:
         assert asked == []
         assert store.get_item(key).state == "FINALIZING"
 
+    def test_a_review_completed_run_skips_run_from_rules_without_its_item(
+        self, store, s3
+    ):
+        """C19: the run after a completed review continues its chain whether or
+        not it is the item's finalize execution (a restart of one is not)."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(_run_from())
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=FINALIZE_PLAN)
+
+        assert decision.decision != "rerun"
+        assert asked == []
+
+    def test_a_refused_outcome_is_logged_apart_from_an_evaluation_error(
+        self, store, s3, caplog
+    ):
+        """S2-F3: the table was evaluated; its run_from outcome was refused."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        secret = "ZETA-CORP-771"
+        why = f"The profile 'careful' could not be read. {secret}"
+
+        with caplog.at_level(logging.WARNING, logger=routing_step.__name__):
+            _decide_rerun(
+                document,
+                store,
+                s3,
+                _rerun_config(_run_from()),
+                check=lambda start_at, profile, overrides: why,
+            )
+
+        (line,) = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert line.startswith("event=routing_rerun_refused table=")
+        assert "rule=rescan start_at=extraction profile=careful" in line
+        assert "evaluat" not in line and secret not in line
+
     def test_a_profile_the_document_cannot_run_under_holds_it_in_default(
         self, store, s3
     ):
@@ -2989,6 +3029,27 @@ class TestModelEscalation:
         assert asked == []
 
 
+class TestOncePerChain:
+    """C19: one predicate, which every decider asks."""
+
+    @pytest.mark.parametrize(
+        ("kind", "finalizing", "skips"),
+        [
+            ("routing_rerun", False, True),
+            ("review_completed", False, True),
+            ("reprocess", True, True),
+            ("reprocess", False, False),
+            ("sent_back", False, False),
+            ("new_upload", False, False),
+            (None, False, False),
+        ],
+    )
+    def test_which_runs_skip_run_from(self, kind, finalizing, skips):
+        plan = {"kind": kind} if kind else None
+
+        assert routing_step.skips_run_from(plan, finalizing=finalizing) is skips
+
+
 class TestWithoutRunFrom:
     def test_a_table_without_run_from_is_returned_as_it_is(self):
         table = RoutingTable()
@@ -3119,6 +3180,195 @@ class TestATableOnTheKieEngine:
             if "routing_evaluation" in r.getMessage()
         ]
         assert "cause=engine" in line and "code=INVOKE_FAILED" in line
+        # The last attempt (``retry_engine_errors`` false) falls back.
+        assert "retry=false" in line
+
+    def _decide_with_retries_left(self, document, store, s3, *, plan=PLAN):
+        return decide(
+            document,
+            _config(table=self._table()),
+            mode="pipeline",
+            execution_arn=ARN,
+            run_plan=plan,
+            store=store,
+            s3=s3,
+            document_service=MagicMock(),
+            output_bucket=BUCKET,
+            now=NOW,
+            retry_engine_errors=True,
+        )
+
+    def test_a_failed_engine_call_is_retried_while_the_state_can(
+        self, store, s3, metrics, monkeypatch, caplog
+    ):
+        """A throttle or a dropped connection does not send the document to people
+        in the Default queue: the step raises for the state to retry, writes nothing,
+        and the error the state records carries no text of the engine's."""
+        self._engine(monkeypatch, ConnectionError("engine unreachable 123-45-6789"))
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(TransientError) as raised:
+                self._decide_with_retries_left(document, store, s3)
+
+        assert "123-45-6789" not in str(raised.value)
+        assert raised.value.__cause__ is None
+        assert store.get_item(key) is None
+        assert (
+            "RoutingEngineErrors",
+            [
+                {"Name": "Engine", "Value": "kie"},
+                {"Name": "Code", "Value": "INVOKE_FAILED"},
+            ],
+        ) in metrics
+        [line] = [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_evaluation_failed" in r.getMessage()
+        ]
+        assert "code=INVOKE_FAILED" in line and "retry=true" in line
+
+    def test_a_failed_engine_environment_is_retried_too(self, store, s3, monkeypatch):
+        from idp_common.decision_tables.kie import EngineRefusal
+
+        self._engine(
+            monkeypatch,
+            EngineRefusal("ENGINE_ERROR", "Runtime exited", retry_later=True),
+        )
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+
+        with pytest.raises(TransientError):
+            self._decide_with_retries_left(document, store, s3)
+        assert store.get_item(key) is None
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            {"ok": False, "error": {"code": "MODEL_REFUSED", "message": "no"}},
+            "unhandled",
+        ],
+        ids=["refusal", "unhandled-engine-error"],
+    )
+    def test_an_engine_that_answered_falls_back_even_with_retries_left(
+        self, store, s3, monkeypatch, answer
+    ):
+        """A refusal, or the engine's own unhandled exception, fails the same way on
+        every attempt, so the document goes to the Default queue at once."""
+        from idp_common.decision_tables.kie import EngineRefusal
+
+        self._engine(
+            monkeypatch,
+            EngineRefusal("ENGINE_ERROR", "java.lang.NullPointerException")
+            if answer == "unhandled"
+            else answer,
+        )
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+
+        decision = self._decide_with_retries_left(document, store, s3)
+
+        assert (decision.decision, decision.reason, decision.queue) == (
+            "hold",
+            "evaluation_error",
+            "default",
+        )
+
+    def test_after_a_review_a_failed_engine_call_is_retried_not_continued(
+        self, store, s3, monkeypatch
+    ):
+        """The run after a completed review continued when the engine could not be
+        called, so a throttle let a reviewed document skip its second-level queue."""
+        self._engine(monkeypatch, ConnectionError("engine unreachable"))
+        key = "a.pdf"
+        item = _finalizing(store, key, "complete")
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+
+        with pytest.raises(TransientError):
+            self._decide_with_retries_left(document, store, s3, plan=FINALIZE_PLAN)
+
+        assert store.get_item(key).state == "FINALIZING"
+        assert _events(store, key, item.cycle_id) == []
+
+    def test_on_the_last_attempt_after_a_review_the_document_continues(
+        self, store, s3, monkeypatch
+    ):
+        self._engine(monkeypatch, ConnectionError("engine unreachable"))
+        key = "a.pdf"
+        item = _finalizing(store, key, "complete")
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+
+        decision = _decide(
+            document, store, s3, _config(table=self._table()), plan=FINALIZE_PLAN
+        )
+
+        assert (decision.decision, decision.reason) == ("continue", "evaluation_error")
+        assert _events(store, key, item.cycle_id) == [
+            (
+                "routing_evaluation_failed",
+                {"table_id": "review-routing", "error": "EngineError"},
+            )
+        ]
+
+    def _failed_evaluation(self, text):
+        """The engine compiled the table and the decision failed, its message quoting
+        ``text``, as a FEEL error can quote the value it could not compare."""
+        answer = _kie_answer()
+        answer["decisions"][0].update(
+            status="FAILED", result=None, messages=[{"text": text}]
+        )
+        return answer
+
+    def test_an_engine_error_is_logged_by_code_and_hash_never_by_its_text(
+        self, store, s3, monkeypatch, caplog
+    ):
+        quoted = "123-45-6789"
+        lines = []
+        for key, text in (
+            ("a.pdf", f"cannot compare '{quoted}' with 10000"),
+            ("b.pdf", f"cannot compare '{quoted}' with 10000"),
+            ("c.pdf", "cannot compare '987-65-4321' with 10000"),
+        ):
+            self._engine(monkeypatch, self._failed_evaluation(text))
+            document = _document(key, _section(key, s3, "1", values={"Total": 1}))
+            caplog.clear()
+            with caplog.at_level(logging.DEBUG):
+                _decide(document, store, s3, _config(table=self._table()))
+            for record in caplog.records:
+                assert quoted not in record.getMessage()
+                assert record.exc_info is None and not record.exc_text
+            [line] = [
+                r.getMessage()
+                for r in caplog.records
+                if "routing_evaluation_failed" in r.getMessage()
+            ]
+            lines.append(line)
+
+        assert all("code=EVALUATION_FAILED" in line for line in lines)
+        hashes = [re.search(r"error_hash=([0-9a-f]{12})\b", line) for line in lines]
+        assert all(hashes), lines
+        first, again, other = (match.group(1) for match in hashes if match)
+        # One failure repeated shares its hash; a different message does not.
+        assert first == again != other
+
+    def test_a_test_of_the_table_does_not_log_the_engine_s_text(
+        self, store, s3, monkeypatch, caplog
+    ):
+        self._engine(monkeypatch, self._failed_evaluation("'123-45-6789' is no number"))
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 1}))
+
+        with caplog.at_level(logging.DEBUG):
+            routing_step.test_table(
+                document,
+                _config(table=self._table()),
+                mode="pipeline",
+                store=store,
+                s3=s3,
+            )
+
+        assert not [r for r in caplog.records if "123-45-6789" in r.getMessage()]
 
     def test_a_table_that_cannot_be_read_is_not_an_engine_failure(
         self, store, s3, metrics, caplog

@@ -13,6 +13,7 @@ import json
 import logging
 from unittest.mock import MagicMock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
 
@@ -59,14 +60,14 @@ FINALIZE_PLAN = {
 }
 
 
-def _event(doc, execution_input="absent"):
-    event = {"execution_arn": EXEC, "document": doc.to_dict()}
+def _event(doc, execution_input="absent", more=None):
+    event = {"execution_arn": EXEC, "document": doc.to_dict(), **(more or {})}
     if execution_input != "absent":
         event["execution_input"] = execution_input
     return event
 
 
-def _run(env, doc, execution_input="absent", *, cfg=None, **swaps):
+def _run(env, doc, execution_input="absent", *, cfg=None, event=None, **swaps):
     """Run the handler; returns (response, the configuration reads)."""
     reads = []
 
@@ -81,7 +82,9 @@ def _run(env, doc, execution_input="absent", *, cfg=None, **swaps):
     )
     attributes.update(swaps)
     with swapped(routing_index, **attributes):
-        response = routing_index.handler(_event(doc, execution_input), LAMBDA_CONTEXT)
+        response = routing_index.handler(
+            _event(doc, execution_input, event), LAMBDA_CONTEXT
+        )
     return response, reads
 
 
@@ -317,6 +320,34 @@ class TestMetering:
         assert "gb_seconds" in metering["Routing/lambda/duration"]
         # What the document carried is kept.
         assert metering["Extraction/bedrock/m"] == {"inputTokens": 7}
+
+
+class TestTheEngineRetry:
+    """``decide`` retries an engine that could not answer only while the state will:
+    the state passes its retry count and its ``TransientError`` retrier's limit."""
+
+    @pytest.mark.parametrize(
+        "more, retries_left",
+        [
+            ({"retry_count": 0, "transient_retry_limit": 8}, True),
+            ({"retry_count": 7, "transient_retry_limit": 8}, True),
+            ({"retry_count": 8, "transient_retry_limit": 8}, False),
+            ({"retry_count": 9, "transient_retry_limit": 8}, False),
+            ({"transient_retry_limit": 8}, False),
+            ({"retry_count": 0}, False),
+            ({}, False),
+            ({"retry_count": False, "transient_retry_limit": True}, False),
+            ({"retry_count": "0", "transient_retry_limit": 8}, False),
+        ],
+    )
+    def test_decide_is_told_whether_the_state_retries(
+        self, review_env, more, retries_left
+    ):
+        decide, calls = _spy()
+
+        _run(review_env, document(section(review_env, "1")), decide=decide, event=more)
+
+        assert calls[0][2]["retry_engine_errors"] is retries_left
 
 
 class TestFailures:
@@ -583,6 +614,66 @@ class TestARerunWithOverrides:
         # The routing record on the row holds them too, for the history entry.
         ((_, attributes), _kwargs) = documents.update_review_attributes.call_args
         assert attributes["RoutingRerun"]["routed_by"]["overrides"] == overrides
+
+
+class TestARerunWithAFloatOverride:
+    """C1: a number that is not an integer (a temperature) reaches DynamoDB.
+
+    Through the real document service on a moto tracking table, where boto3
+    refuses a float: the doubles above accept anything."""
+
+    @pytest.fixture(autouse=True)
+    def no_configuration_table(self, monkeypatch):
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+
+    def test_the_routing_record_is_stored_and_read_back(self, review_env):
+        from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.run_plan.routing_rerun import read_record, rerun_token
+
+        boto3.client("dynamodb", region_name="us-east-1").create_table(
+            TableName="tracking",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        documents = DocumentDynamoDBService(table_name="tracking")
+        documents.client.put_item({"PK": f"doc#{KEY}", "SK": "none"})
+        config = _rescan_config()
+        action = config.routing.tables[0].rules[0].actions[0]
+        action.profile = ""
+        action.overrides = {"extraction.temperature": 0.2, "extraction.top_p": 0.9}
+        doc = document(
+            section(
+                review_env,
+                "1",
+                result={"inference_result": {"Vendor": _READ_VALUE, "Total": 100}},
+            )
+        )
+
+        response, _ = _run(
+            review_env,
+            doc,
+            {"runPlan": PLAN},
+            cfg=config,
+            create_document_service=lambda *a, **kw: documents,
+            rerun_check=lambda document, manager: lambda *args: "",
+        )
+
+        assert response["decision"] == "rerun"
+        routed_by = read_record(documents, KEY, rerun_token(EXEC))
+        assert routed_by["overrides"] == {
+            "extraction.temperature": 0.2,
+            "extraction.top_p": 0.9,
+        }
 
 
 class _nothing:

@@ -358,8 +358,14 @@ which answers alike (see
 [`decision_tables/README.md`](../decision_tables/README.md#the-kie-engine-evaluates-a-table-as-builtin-does)).
 An engine that cannot answer raises `decision_tables.models.EngineError`; `decide`
 then places an unreviewed document in the Default queue (`evaluation_error`), logs
-`cause=engine` with the code, and counts it in `RoutingEngineErrors`. Its
-outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
+`cause=engine` with the code and `error_hash`, a digest of the engine's message (the
+message itself can quote a value the table read, so it is not logged), and counts it
+in `RoutingEngineErrors`. While the state has retries left (`retry_engine_errors`,
+which the routing handler reads from the state's `$$.State.RetryCount` and its
+`TransientError` retrier's limit), an `EngineError` with `retry_later` (a failed call,
+or an engine environment that failed) raises `TransientError` instead, with a message
+naming the engine and the code only, so the state retries before the fallback. The
+table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as
 their defaults. A table with a `run_from` action has the outputs `start_at` and
@@ -424,13 +430,14 @@ log line (`reason=`):
    failure is logged and reads as no queue.
 6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
-   (`superseded_no_review`). On a run whose plan kind is `routing_rerun`, and on the
-   run after a review (the item's finalize run, or a `review_completed` run that is
-   not it, such as a restart), the table is evaluated with its `run_from` outcomes
-   skipped (`without_run_from`). `skips_run_from` answers which runs those are, for
-   `decide` and `decide_at_hook` alike: a routing rule with one is left out and evaluation goes on
-   to the next, and a default outcome with one is no review. So a document runs
-   again once per chain, and a reviewed document is not extracted again.
+   (`superseded_no_review`). On a run whose plan kind is `routing_rerun` or
+   `review_completed`, and on the item's finalize run, the table is evaluated with
+   its `run_from` outcomes skipped (`without_run_from`): a routing rule with one is
+   left out and evaluation goes on to the next, and a default outcome with one is
+   no review. So a document runs again once per chain, and a reviewed document is
+   not extracted again. `skips_run_from(run_plan, finalizing=...)` is that test;
+   `decide` and `decide_at_hook` both ask it, so they agree. A send-back and a
+   reprocess start a new chain.
    A `run_from` outcome asks `rerun_check(start_at, profile, overrides)` (the
    handler builds it with `run_plan.routing_rerun.rerun_check`). The overrides
    come from the table's `overrides` output (`routing_dmn.overrides_of`). With no
@@ -440,8 +447,9 @@ log line (`reason=`):
    earlier run is withdrawn (`superseded_rerun`). The decision line names the
    override keys, not their values. With one, the document goes to the Default queue with
    `fallback_reason = rerun_unavailable`, a generated reason that says why, and the
-   decision reason `rerun_unavailable`. A check that raises is re-raised, so the
-   state retries.
+   decision reason `rerun_unavailable`, and the refusal is logged at WARNING as
+   `event=routing_rerun_refused`, apart from a table that could not be evaluated.
+   A check that raises is re-raised, so the state retries.
 7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why

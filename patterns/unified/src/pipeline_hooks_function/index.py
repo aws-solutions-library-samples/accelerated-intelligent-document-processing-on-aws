@@ -191,6 +191,17 @@ _IMMUTABLE_DOC_FIELDS = (
 # (see _hold_config_pin), because its real intent is the content change.
 _CONFIG_PIN_FIELDS = ("config_version", "config_revision")
 
+# The settings a routing rule changed for the run (a run_from action's overrides),
+# which decide the configuration of the steps still to run just as the pin does. A
+# hook that changes, drops or adds them has the inbound value restored (see
+# _hold_run_overrides). They live in the document body and, written by
+# Document.compress, in the wrapper, which decompress takes them from.
+_RUN_OVERRIDES_FIELD = "config_overrides"
+
+# The kind of a dispatch entry whose document may change the run's overrides on
+# purpose: a routing table's answer. Every Lambda hook's document is held.
+_OVERRIDES_EXEMPT_KINDS = frozenset({"routing_table"})
+
 # Ceiling on an inline document dict returned by a hook, before compression.
 # Lambda's own 6MB synchronous response limit is the real gate; this bounds the
 # JSON we will re-serialize and PutObject.
@@ -1237,6 +1248,12 @@ def _compress_inline_document(
         "sections": [str(s) for s in sections],
         "config_version": doc.get("config_version"),
         "config_revision": doc.get("config_revision"),
+        # As Document.compress writes it: present when the document carries them.
+        **(
+            {_RUN_OVERRIDES_FIELD: doc[_RUN_OVERRIDES_FIELD]}
+            if isinstance(doc.get(_RUN_OVERRIDES_FIELD), dict)
+            else {}
+        ),
         "compressed": True,
     }, None
 
@@ -1260,6 +1277,41 @@ def _hold_config_pin(doc: Dict[str, Any], previous: Any, feature_id: str) -> Non
                 doc.get(field),
             )
             doc[field] = previous[field]
+
+
+def _hold_run_overrides(
+    doc: Dict[str, Any], previous: Any, hook: Dict[str, Any], *, wrapper: bool
+) -> None:
+    """Set ``doc``'s run overrides back to ``previous``'s, in place.
+
+    A run's overrides are ``previous``'s ``config_overrides``; absent means the
+    run has none. An inline body gets them back, or loses any the hook added. A
+    compressed reference points at a body the hook wrote, so its wrapper is given
+    them, ``{}`` for none, and decompress takes them from it rather than the
+    body. Logged by key, never by value. An entry whose kind may change them
+    (``_OVERRIDES_EXEMPT_KINDS``) is left as it is.
+    """
+    if not isinstance(previous, dict) or hook.get("kind") in _OVERRIDES_EXEMPT_KINDS:
+        return
+    inbound = previous.get(_RUN_OVERRIDES_FIELD)
+    held: Optional[Dict[str, Any]] = (
+        dict(inbound) if isinstance(inbound, dict) else None
+    )
+    if wrapper and held is None:
+        held = {}
+    returned = doc.get(_RUN_OVERRIDES_FIELD)
+    if (returned or None) != (held or None):
+        logger.warning(
+            "Hook %s changed %s (keys %s -> %s); restoring the inbound value",
+            hook["featureId"],
+            _RUN_OVERRIDES_FIELD,
+            sorted(held or {}),
+            sorted(returned) if isinstance(returned, dict) else returned,
+        )
+    if held is None:
+        doc.pop(_RUN_OVERRIDES_FIELD, None)
+    else:
+        doc[_RUN_OVERRIDES_FIELD] = held
 
 
 def _resolve_updated_document(
@@ -1312,6 +1364,7 @@ def _resolve_updated_document(
         else:
             candidate.pop("review_results", None)
         _hold_config_pin(candidate, previous, hook["featureId"])
+        _hold_run_overrides(candidate, previous, hook, wrapper=False)
         resolved, reason = _compress_inline_document(
             candidate, point, hook["featureId"]
         )
@@ -1322,8 +1375,10 @@ def _resolve_updated_document(
     # so a hook must not drop or repoint either. Restore the inbound values rather
     # than rejecting the whole update, since the hook's real intent is the
     # document content. A compressed reference points at a body the hook wrote,
-    # so Document.decompress takes both from this wrapper.
+    # so Document.decompress takes both from this wrapper. The run's overrides
+    # decide it too, and are held the same way.
     _hold_config_pin(resolved, previous, hook["featureId"])
+    _hold_run_overrides(resolved, previous, hook, wrapper=True)
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the

@@ -98,8 +98,12 @@ def handler(event, context):
         # file's state, and leave the job open. finalize_job_file refuses a
         # non-terminal status by design; the execution that ends the review, or
         # the run the routing rule asked for, reaches this handler again with a
-        # terminal one.
-        if not job_service.update_file_status(job_id, filename, file_status):
+        # terminal one. When the run the routing rule asked for is not queued
+        # (an abort, or a refusal), the workflow tracker finishes the file
+        # instead, from the same event, so QUEUED never overwrites the status it
+        # wrote.
+        options = {"unless_final": True} if file_status == Status.QUEUED else {}
+        if not job_service.update_file_status(job_id, filename, file_status, **options):
             return {"statusCode": 404, "body": "Job not found"}
         return {"statusCode": 200, "body": "Job still processing"}
 

@@ -215,7 +215,11 @@ class TestHandler:
         self, mock_s3, job_svc
     ):
         """QUEUED (a routing rule runs the document again) is not terminal either:
-        the run that follows reaches this handler with the file's final status."""
+        the run that follows reaches this handler with the file's final status.
+
+        Written only over a status that is not final: when the run that follows
+        is not queued, the workflow tracker finishes the file from the same
+        event, and either may land first."""
         from index import handler
 
         job_svc.update_file_status.return_value = {"b.pdf": "QUEUED"}
@@ -228,7 +232,7 @@ class TestHandler:
 
         assert response == {"statusCode": 200, "body": "Job still processing"}
         job_svc.update_file_status.assert_called_once_with(
-            "test-uuid", "b.pdf", Status.QUEUED
+            "test-uuid", "b.pdf", Status.QUEUED, unless_final=True
         )
         mock_s3.put_object.assert_not_called()
 
