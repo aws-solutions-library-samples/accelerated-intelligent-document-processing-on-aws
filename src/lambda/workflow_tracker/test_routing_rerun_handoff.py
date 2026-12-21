@@ -181,9 +181,7 @@ def _stored(env, key=KEY):
     service = env.module.document_service
     service.create_document(_document(key))
     service.update_document(_document(key))
-    store_record(
-        service, key, rerun_token(RUN_1), {"rule_id": "rescan", "inputs": {}}
-    )
+    store_record(service, key, rerun_token(RUN_1), {"rule_id": "rescan", "inputs": {}})
 
 
 def _event(key=KEY, status="SUCCEEDED", rerun=None, input_extra=None):
