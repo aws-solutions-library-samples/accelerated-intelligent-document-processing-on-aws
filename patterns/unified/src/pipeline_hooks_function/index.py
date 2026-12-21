@@ -198,10 +198,6 @@ _CONFIG_PIN_FIELDS = ("config_version", "config_revision")
 # Document.compress, in the wrapper, which decompress takes them from.
 _RUN_OVERRIDES_FIELD = "config_overrides"
 
-# The kind of a dispatch entry whose document may change the run's overrides on
-# purpose: a routing table's answer. Every Lambda hook's document is held.
-_OVERRIDES_EXEMPT_KINDS = frozenset({"routing_table"})
-
 # Ceiling on an inline document dict returned by a hook, before compression.
 # Lambda's own 6MB synchronous response limit is the real gate; this bounds the
 # JSON we will re-serialize and PutObject.
@@ -315,6 +311,10 @@ _HOOK_TO_STAGE = {
 
 # The `kind` of a routing-table entry in a point's list; Lambda hooks have none.
 _TABLE_ENTRY = "routing_table"
+# The kinds of dispatch entry whose document may change the run's overrides on
+# purpose: a routing table's answer (_table_document). Every Lambda hook's document
+# is held (_hold_run_overrides).
+_OVERRIDES_EXEMPT_KINDS = frozenset({_TABLE_ENTRY})
 # A table's place when it names no `order`, as for a hook.
 _DEFAULT_ORDER = 100
 
@@ -1668,7 +1668,9 @@ def _table_document(
     (``Routing``), so the cost of a table that changes nothing is on the document
     as a rerun's is. It is taken as a hook's ``updatedDocument`` is
     (:func:`_resolve_updated_document`: the identity checked, the profile, the
-    revision and the run's fields held). An answer with none, or one that is
+    revision and the run's fields held), as an entry of kind ``routing_table``: the
+    run's overrides are the ones the function returned, where a Lambda hook's are
+    held (``_OVERRIDES_EXEMPT_KINDS``). An answer with none, or one that is
     refused, keeps the document as it was: only the usage is lost.
     """
     returned = answer.get("document")
@@ -1677,7 +1679,11 @@ def _table_document(
     taken, reason = _resolve_updated_document(
         {"result": {_UPDATED_DOC_KEY: returned}},
         current,
-        {"featureId": table["featureId"], "allowDocumentUpdate": True},
+        {
+            "featureId": table["featureId"],
+            "kind": _TABLE_ENTRY,
+            "allowDocumentUpdate": True,
+        },
         str(point),
     )
     if taken is None:

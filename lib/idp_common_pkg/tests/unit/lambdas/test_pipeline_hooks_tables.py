@@ -378,6 +378,64 @@ class TestTheInvocation:
             "rule_id": "",
         }
 
+    def test_the_tables_document_keeps_the_overrides_it_carries(
+        self, monkeypatch, mod
+    ):
+        """C6: a Lambda hook's document has the run's overrides held to the inbound
+        ones; a routing table's answer is the entry that may change them, so the
+        document it returns is taken with its own."""
+        monkeypatch.setattr(mod, "_WORKING_BUCKET", "work")
+        inbound = {**_DOC, "config_overrides": {"extraction.model": "small"}}
+        returned = {
+            "document_id": "scan.pdf",
+            "s3_uri": "s3://work/compressed_documents/scan.pdf/1_routing_state.json",
+            "compressed": True,
+            "num_pages": 1,
+            "status": "OCR",
+            "sections": [],
+            "config_version": "fast",
+            "config_overrides": {"extraction.model": "larger"},
+        }
+        answer = {"decision": "continue", "reason": "rule", "rule_id": "r"}
+        _wire(
+            monkeypatch,
+            mod,
+            _row(tables=[_table()]),
+            {ROUTING_ARN: _echo({**answer, "document": returned})},
+        )
+
+        out = _dispatch(mod, document=inbound)
+
+        assert out["document"]["config_overrides"] == {"extraction.model": "larger"}
+
+    def test_a_hooks_document_after_a_table_still_has_them_held(
+        self, monkeypatch, mod
+    ):
+        monkeypatch.setattr(mod, "_WORKING_BUCKET", "work")
+        inbound = {**_DOC, "config_overrides": {"extraction.model": "small"}}
+        changed = {
+            **inbound,
+            "s3_uri": "s3://work/compressed_documents/scan.pdf/2_hook_state.json",
+            "num_pages": 1,
+            "status": "OCR",
+            "sections": [],
+            "config_overrides": {"extraction.model": "any"},
+        }
+        _wire(
+            monkeypatch,
+            mod,
+            _row(hooks=[_hook("after", 30)], tables=[_table(order=20)]),
+            {
+                ROUTING_ARN: _continue,
+                "arn:after": _echo({"updatedDocument": changed}),
+            },
+        )
+
+        out = _dispatch(mod, document=inbound)
+
+        assert out["document"]["s3_uri"] == changed["s3_uri"]
+        assert out["document"]["config_overrides"] == {"extraction.model": "small"}
+
     def test_a_returned_document_that_is_another_one_is_not_taken(
         self, monkeypatch, mod
     ):
