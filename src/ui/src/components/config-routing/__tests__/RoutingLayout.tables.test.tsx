@@ -132,6 +132,47 @@ describe('the routing tables', () => {
   });
 });
 
+describe('a section as the configuration API returns it', () => {
+  // getConfigVersion answers a stored number as its text: order "20", limit "3".
+  const AS_RETURNED = {
+    tables: [
+      { ...table('review-routing', 'after_policy_rule_validation'), rules: [rule('claims')] },
+      { ...table('poor-scans-copy', 'post_ocr'), label: 'Poor scans copy', order: '30' },
+      { ...table('poor-scans', 'post_ocr'), label: 'Poor scans', order: '20' },
+    ],
+    max_consecutive_placements: '3',
+  };
+
+  it('shows the order stored as text, and runs the tables by it', async () => {
+    await renderTab({ routing: AS_RETURNED });
+
+    expect(titles()).toEqual(['Poor scans', 'Poor scans copy', 'review-routing']);
+    expect(widget('Poor scans').findHeader()!.findInput()!.getInputValue()).toBe('20');
+    expect(within(widget('review-routing').getElement()).getByDisplayValue('3')).toBeTruthy();
+  });
+
+  it('keeps the order, as a number, when another setting of the table changes', async () => {
+    const onChange = await renderTab({ routing: AS_RETURNED });
+
+    act(() => widget('Poor scans').findHeader()!.findToggle()!.findNativeInput().click());
+
+    expect(tableIn(last(onChange), 'poor-scans')).toMatchObject({ enabled: false, order: 20 });
+    expect(tableIn(last(onChange), 'poor-scans-copy').order).toBe(30);
+    expect(last(onChange).max_consecutive_placements).toBe(3);
+  });
+
+  it('exports the order to DMN', async () => {
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { xml: '<definitions/>', routing: null } } });
+    await renderTab({ routing: AS_RETURNED });
+
+    act(() => menu('Poor scans').openDropdown());
+    await act(async () => menu('Poor scans').findItemById('export-1.5')!.click());
+
+    const sent = JSON.parse((graphql.mock.calls.at(-1)![0] as { variables: { content: string } }).variables.content);
+    expect(sent.tables).toEqual([expect.objectContaining({ id: 'poor-scans', order: 20 })]);
+  });
+});
+
 describe('a table after extraction', () => {
   const AFTER_SECTIONS: RoutingConfig = {
     ...SECTION,

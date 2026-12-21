@@ -135,6 +135,20 @@ describe("a step's hook list", () => {
     ]);
   });
 
+  it('reads the orders the configuration API returns as text, of hooks and tables alike', () => {
+    const asText = [
+      { featureId: 'ocr-scorer', arn: 'arn:a', order: '10' },
+      { featureId: 'late-check', arn: 'arn:b', order: '30' },
+    ];
+    const routing = readRouting({ tables: [{ id: 'poor-scans', stage: 'post_ocr', order: '20' }] });
+
+    expect(hookListOrder(asText, routing, 'post_ocr')).toEqual([
+      { kind: 'lambda', index: 0, order: 10 },
+      { kind: 'table', index: 0, order: 20 },
+      { kind: 'lambda', index: 1, order: 30 },
+    ]);
+  });
+
   it('breaks a tie as the dispatcher does: Lambda hooks by feature id, tables as the section lists them', () => {
     const tied = [
       { featureId: 'b-hook', arn: 'arn:b', order: 50 },

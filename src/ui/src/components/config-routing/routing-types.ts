@@ -199,12 +199,35 @@ export const readsPolicyResult = (rule: Pick<RoutingRule, 'conditions' | 'reason
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
+/** The text of a number, as the configuration API returns a stored number: `20`, `-1`, `0.2`, `1E+3`. */
+const NUMBER_TEXT = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+
+/**
+ * A number read from the configuration: a number, or the text of one, since the
+ * configuration API can return a stored number as its text (`"20"`). None for anything
+ * else. The value is written back as a number.
+ */
+const asNumber = (value: unknown): number | undefined => {
+  const number = typeof value === 'string' && NUMBER_TEXT.test(value.trim()) ? Number(value) : value;
+  return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+};
+
+// An override value that is the text of a number is read as the number: the
+// configuration API can return a stored number as its text, and the server refuses text
+// for a number setting. No override setting takes a number's text (the text settings are
+// model ids). Other values are kept as read.
+const asOverrides = (value: unknown): unknown =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typeof item === 'string' ? (asNumber(item) ?? item) : item]))
+    : value;
+
 // Every key of an action is kept, and its type is kept as read, so an action this editor
 // does not know is saved as it was and the server says what is wrong with it. A review
 // queue action always has a queue; another action keeps the queue it was read with.
 const asActions = (value: unknown): RoutingAction[] =>
   (Array.isArray(value) ? value : []).map((entry) => {
-    const action = asRecord(entry);
+    const read = asRecord(entry);
+    const action = 'overrides' in read ? { ...read, overrides: asOverrides(read.overrides) } : read;
     const type = typeof action.type === 'string' ? action.type : ACTION_REVIEW_QUEUE;
     const queue = typeof action.queue === 'string' ? action.queue : '';
     return type === ACTION_REVIEW_QUEUE || 'queue' in action ? { ...action, type, queue } : { ...action, type };
@@ -239,6 +262,7 @@ const DEFAULT_TABLE_ID = 'review-routing';
 
 const asTable = (value: unknown): RoutingTable => {
   const table = asRecord(value);
+  const order = asNumber(table.order);
   return {
     id: typeof table.id === 'string' && table.id ? table.id : DEFAULT_TABLE_ID,
     // The new settings are kept only when the profile has them, so a profile that has
@@ -246,7 +270,7 @@ const asTable = (value: unknown): RoutingTable => {
     ...(typeof table.label === 'string' ? { label: table.label } : {}),
     ...(typeof table.enabled === 'boolean' ? { enabled: table.enabled } : {}),
     stage: typeof table.stage === 'string' && table.stage ? table.stage : REVIEW_ROUTING_STAGE,
-    ...(typeof table.order === 'number' && Number.isFinite(table.order) ? { order: table.order } : {}),
+    ...(order === undefined ? {} : { order }),
     hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
     engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
     rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
@@ -262,7 +286,7 @@ const asTable = (value: unknown): RoutingTable => {
 export const readRouting = (value: unknown): RoutingConfig => {
   const section = asRecord(value);
   const tables = Array.isArray(section.tables) ? section.tables : [];
-  const placements = Number(section.max_consecutive_placements);
+  const placements = asNumber(section.max_consecutive_placements) ?? Number.NaN;
   return {
     tables: (tables.length > 0 ? tables : [undefined]).map(asTable),
     max_consecutive_placements: Number.isInteger(placements) && placements >= MIN_PLACEMENTS ? placements : 3,
