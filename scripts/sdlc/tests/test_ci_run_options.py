@@ -75,7 +75,8 @@ def test_the_options_are_written_in_the_documented_shape(itd):
         '  "terraform_upgrade": false,\n'
         '  "terraform_no_cloudformation": false,\n'
         '  "terraform_vpc": false,\n'
-        '  "load_probe": {}\n'
+        '  "load_probe": {},\n'
+        '  "rbac_real_create": false\n'
         "}\n"
     )
     assert json.loads(text) == returned
@@ -100,6 +101,7 @@ def test_a_variable_gitlab_did_not_set_is_written_empty(itd):
         "terraform_no_cloudformation": False,
         "terraform_vpc": False,
         "load_probe": {},
+        "rbac_real_create": False,
     }
     assert json.loads(Path("elsewhere.json").read_text(encoding="utf-8")) == returned
 

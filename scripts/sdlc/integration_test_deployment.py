@@ -120,6 +120,35 @@ def variant_probes_requested(environ: dict | None = None) -> bool:
     )
 
 
+#: The pipeline variable the nightly primary schedule carries to make the RBAC
+#: matrix's `createUser[Admin]` cell a real create. The same name
+#: codebuild_deployment.py passes to scripts/test_api_rbac.py.
+RBAC_REAL_CREATE_VARIABLE = "IDP_RBAC_REAL_CREATE"
+
+
+def rbac_real_create_requested(environ: dict | None = None) -> bool:
+    """Whether this run's RBAC matrix creates a real user through `createUser`.
+
+    The stack's `createUser` sends the new user an invitation email through
+    Cognito's default email configuration, whose daily quota for the CI account is
+    about a dozen emails (measured from CloudTrail over two days); one real create
+    per primary-suite run spends it on any busy day and then fails every run that
+    creates a user. So the real create runs once a day, on the schedule that sets
+    ``IDP_RBAC_REAL_CREATE=true`` (the nightly primary), and every other run calls
+    `createUser` with an argument the resolver rejects before it writes anything,
+    which still checks the dispatcher's authorization of the operation.
+
+    Honoured on a scheduled pipeline only, for the reason variant_probes_requested
+    gives: a project-level variable or the "Run pipeline" form cannot turn it on
+    for a button press.
+    """
+    env = os.environ if environ is None else environ
+    return (
+        env.get("CI_PIPELINE_SOURCE", "") == "schedule"
+        and str(env.get(RBAC_REAL_CREATE_VARIABLE, "")).strip().lower() == "true"
+    )
+
+
 #: The pipeline variable a weekly region schedule carries: the region the run
 #: deploys and tests in. Unset, the run is in PRIMARY_CI_REGION.
 REGION_RUN_VARIABLE = "IDP_TEST_REGION"
@@ -811,6 +840,7 @@ def write_ci_run_options(
         "terraform_no_cloudformation": terraform_no_cloudformation_requested(env),
         "terraform_vpc": terraform_vpc_requested(env),
         "load_probe": load_probe_request(env),
+        "rbac_real_create": rbac_real_create_requested(env),
     }
     try:
         pathlib.Path(path).write_text(

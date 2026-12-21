@@ -42,7 +42,10 @@ SAFETY
   creates a Cognito user. It targets test_email(CREATED), which is deleted
   before the matrix runs and again in teardown, so the cell asserts "an allowed
   role creates" on every run rather than "created" once and "already exists"
-  thereafter.
+  thereafter. That create sends the user a Cognito invitation email, so with
+  IDP_RBAC_REAL_CREATE=0 (every CI run but the nightly primary) the cell instead
+  sends an address the resolver rejects before any write: the dispatcher's
+  authorization is still exercised, and the allowed role reads 400 BadRequest.
 * Ops flagged skip_allowed in the YAML (live-agent / KB / chat starts) are
   exercised ONLY for their denied cells; the allowed-role call is skipped.
 * Test users (test-rbac-<role>@example.invalid) are created in setup with a
@@ -154,6 +157,23 @@ SCOPED_REVIEWER = "ScopedReviewer"
 #: apply_dynamic_args for why a fixed address that is always removed is what
 #: keeps that cell asserting one property instead of two.
 CREATED = "CreateUserTarget"
+#: Set to 0 (CI does this on every run but the nightly primary) for the
+#: validation-only createUser call; unset or 1 for the real create. The real create
+#: sends a Cognito invitation email, and the CI account's daily quota for those is
+#: about a dozen (see integration_test_deployment.rbac_real_create_requested).
+REAL_CREATE_ENV = "IDP_RBAC_REAL_CREATE"
+#: An address createUser's own format check rejects (no "@"), so the call stops in
+#: the resolver before any write. It is not a user anyone can hold.
+VALIDATION_ONLY_CREATE_EMAIL = "rbac-createuser-validation-only"
+
+
+def real_create_requested(environ=None):
+    """False only when REAL_CREATE_ENV says so; a run by hand keeps the real create."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(REAL_CREATE_ENV, "1")).strip().lower()
+    return value not in ("0", "false", "no", "off")
+
+
 # Random per-run password (one test user is an Admin — a static password in a
 # public repo would be a standing credential if teardown is ever skipped/killed).
 # The "Aa1!" prefix guarantees the Cognito policy classes regardless of what
@@ -506,6 +526,9 @@ def _seed_annotator_scope(ctx, ops):
         "email": {"S": email},
         "persona": {"S": ANNOTATOR_ROLE},
         "status": {"S": "active"},
+        # The Cognito account exists already (created with SUPPRESS); this marker
+        # stops the UsersTable stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
         "allowedTestSets": {"L": [{"S": i} for i in ids]},
     }
     sub = _cognito_sub(ctx, email)
@@ -596,6 +619,9 @@ def _seed_scoped_user(ctx):
         "email": {"S": email},
         "persona": {"S": "Author"},
         "status": {"S": "active"},
+        # The Cognito account exists already (created with SUPPRESS); this marker
+        # stops the UsersTable stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
         "allowedConfigVersions": {"L": [{"S": SCOPE_VERSION}]},
     }
     if sub:
@@ -1701,6 +1727,9 @@ def _seed_scoped_reviewer(ctx, table):
         "email": {"S": SCOPED_REVIEWER_EMAIL},
         "persona": {"S": "Reviewer"},
         "status": {"S": "active"},
+        # The Cognito account exists already (created with SUPPRESS); this marker
+        # stops the UsersTable stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
         "allowedConfigVersions": {"L": [{"S": in_profile}]},
     }
     aws(
@@ -2525,14 +2554,24 @@ def apply_dynamic_args(ops, ctx, tokens):
     #
     # A per-run address makes the assertion the same one every time: an allowed
     # role creates, a disallowed role gets the dispatcher's 403. The user is then
-    # torn down with the harness's own, because it now carries its prefix.
+    # torn down with the harness's own, because it now carries its prefix. That
+    # holds for the real create; with REAL_CREATE_ENV=0 (every CI run but the
+    # nightly primary) the allowed role is refused by the resolver's own format
+    # check instead, with 400, and nothing is created.
     if "createUser" in ops:
         args = dict(ops["createUser"].get("args") or {})
-        args["email"] = test_email(CREATED)
+        if real_create_requested():
+            args["email"] = test_email(CREATED)
+            # Delete it first, so a run that crashed before teardown cannot make
+            # the NEXT run pass on "already exists" instead of on "created".
+            delete_cognito_user(ctx, test_email(CREATED))
+        else:
+            # The validation-only call: the dispatcher authorizes the operation as
+            # usual, and the resolver rejects the address before it writes a row
+            # or calls Cognito, so an allowed role gets 400 BadRequest (a PASS, as
+            # for the other mutation ops) and no invitation email is sent.
+            args["email"] = VALIDATION_ONLY_CREATE_EMAIL
         ops["createUser"]["args"] = args
-        # Delete it first, so a run that crashed before teardown cannot make the
-        # NEXT run pass on "already exists" instead of on "created".
-        delete_cognito_user(ctx, test_email(CREATED))
 
     # getFileContents / getFilePresignedUrl: the bucket allow-list is a DIFFERENT
     # control from the group floor, and the matrix can only exercise one at a time.
@@ -3257,6 +3296,12 @@ def write_report(report_dir, ctx, results, known_gaps, stamp, account):
                 "timestamp": stamp,
                 "git_sha": _git_sha(),
                 "circuit_breaker_enabled": ctx.get("circuit_breaker", False),
+                # Which createUser[Admin] call ran: "real" (a user was created,
+                # 200) or "validation-only" (refused by the resolver's format
+                # check, 400), so a snapshot built from this report says why.
+                "create_user_mode": (
+                    "real" if real_create_requested() else "validation-only"
+                ),
                 "totals": {
                     "checks": len(results),
                     "passed": len(parts["pass"]),

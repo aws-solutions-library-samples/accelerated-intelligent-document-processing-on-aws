@@ -3044,8 +3044,13 @@ def test_step12_api_rbac(stack_name):
     # enforcement into a regression gate (was WARN-only / GAP-SEC-INPUT before
     # this feature existed). An env override is honored if already set.
     strict = os.environ.get("IDP_SECTEST_STRICT_INPUT", "true")
+    # The matrix's createUser[Admin] cell makes a real create (and so an emailed
+    # Cognito invitation) only on the run the nightly primary schedule asked for;
+    # every other run makes the validation-only call. See
+    # integration_test_deployment.rbac_real_create_requested for the quota.
+    real_create = "1" if rbac_real_create_option(read_ci_run_options()) else "0"
     cmd = (
-        f"IDP_SECTEST_STRICT_INPUT={strict} "
+        f"IDP_SECTEST_STRICT_INPUT={strict} {RBAC_REAL_CREATE_ENV}={real_create} "
         f"make api-test STACK_NAME={stack_name} REGION={region} REPORT_DIR={report_dir}"
     )
     result = run_command(cmd, check=False, timeout=1800)
@@ -13546,6 +13551,24 @@ def read_ci_run_options(path: str = CI_RUN_OPTIONS_FILE) -> dict:
     except (OSError, ValueError):
         return {}
     return options if isinstance(options, dict) else {}
+
+
+#: What Step 12 tells scripts/test_api_rbac.py: ``1`` for the real createUser[Admin]
+#: create, ``0`` for the validation-only call. Unset (a run by hand), the harness
+#: keeps making the real create.
+RBAC_REAL_CREATE_ENV = "IDP_RBAC_REAL_CREATE"
+
+
+def rbac_real_create_option(options: dict) -> bool:
+    """Whether the run options ask for the RBAC matrix's real createUser create.
+
+    Only an explicit ``True`` counts, which integration_test_deployment writes only
+    on a scheduled pipeline carrying ``IDP_RBAC_REAL_CREATE=true`` (the nightly
+    primary schedule). A missing file, a missing key or any other value is the
+    validation-only call, so a run that cannot say it is the nightly does not send
+    an invitation email.
+    """
+    return isinstance(options, dict) and options.get("rbac_real_create") is True
 
 
 def ux_nightly_update_requested(options: dict, environ: dict | None = None) -> bool:
