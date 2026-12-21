@@ -1378,7 +1378,14 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
 
       console.log('Save parameters:', { currentVersionName, configToSave, versionDescription });
-      const success = await updateConfiguration(currentVersionName, configToSave, versionDescription);
+      // The server's reason for a refusal, which the page shows beside the edits; a
+      // refusal about the routing section also shows on the Routing Rules tab.
+      let refusal: string | null = null;
+      const success = await updateConfiguration(currentVersionName, configToSave, versionDescription, {
+        onError: (message) => {
+          refusal = message;
+        },
+      });
 
       if (success) {
         setSuccessMessage(saveAsDefault ? 'Configuration saved as new default.' : 'Configuration saved successfully.');
@@ -1388,7 +1395,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         // Refresh versions list after successful save
         await fetchVersions();
       } else {
-        setSaveError('Failed to save configuration. Please try again.');
+        setSaveError(refusal ?? 'Failed to save configuration. Please try again.');
       }
     } catch (err) {
       console.error('Save error:', err);
@@ -1506,7 +1513,12 @@ const ConfigurationLayout = (): React.JSX.Element => {
     try {
       // Reset custom configuration by sending a special reset flag
       // Backend will clear Custom, and on next read it will copy Default -> Custom
-      const success = await updateConfiguration(currentVersionName, { resetToDefault: true });
+      let refusal: string | null = null;
+      const success = await updateConfiguration(currentVersionName, { resetToDefault: true }, null, {
+        onError: (message) => {
+          refusal = message;
+        },
+      });
 
       if (success) {
         setSuccessMessage('Configuration reset to default.');
@@ -1516,7 +1528,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         // Reset description to current version's description
         setVersionDescription(currentVersion?.description || '');
       } else {
-        setSaveError('Failed to reset configuration. Please try again.');
+        setSaveError(refusal ?? 'Failed to reset configuration. Please try again.');
       }
     } catch (err) {
       console.error('Reset error:', err);
@@ -1677,7 +1689,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
           <SpaceBetween size="s">
             <div>{error}</div>
             <Box>
-              <Button {...({ onClick: fetchConfiguration } as Record<string, unknown>)} variant="primary">
+              <Button onClick={() => fetchConfiguration(currentVersionName)} variant="primary">
                 Retry
               </Button>
             </Box>
@@ -1694,7 +1706,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
           <SpaceBetween size="s">
             <div>Unable to load configuration schema or values.</div>
             <Box>
-              <Button {...({ onClick: fetchConfiguration } as Record<string, unknown>)} variant="primary">
+              <Button onClick={() => fetchConfiguration(currentVersionName)} variant="primary">
                 Retry
               </Button>
             </Box>
