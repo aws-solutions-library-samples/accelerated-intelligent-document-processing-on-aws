@@ -481,6 +481,84 @@ class StackDeleteOutcome:
         return text + (f" ({self.reason})" if self.reason else "")
 
 
+#: Nested stacks followed by :func:`deleted_roles_behind_delete_failure`.
+MAX_NESTED_STACK_DEPTH = 5
+
+
+def _delete_failures(cf: Any, stack: str, depth: int = 0) -> List[tuple]:
+    """``(resource type, physical id)`` of every resource that failed to delete in
+    ``stack``'s most recent delete, following failed nested stacks into theirs.
+
+    Events are read newest first and stop at the stack's own DELETE_IN_PROGRESS,
+    so a failure from an earlier delete attempt is not counted. A nested stack is
+    named by its ARN, which reads its events even once it is DELETE_FAILED.
+    """
+    found: List[tuple] = []
+    seen = set()
+    token = None
+    while True:
+        kwargs: Dict[str, Any] = {"StackName": stack}
+        if token:
+            kwargs["NextToken"] = token
+        page = cf.describe_stack_events(**kwargs)
+        for event in page.get("StackEvents") or []:
+            own = event.get("LogicalResourceId") == event.get("StackName")
+            status = event.get("ResourceStatus")
+            if own and status == "DELETE_IN_PROGRESS":
+                return found
+            if own or status != "DELETE_FAILED":
+                continue
+            kind = str(event.get("ResourceType") or "")
+            physical = str(event.get("PhysicalResourceId") or "")
+            if (kind, physical) in seen:
+                continue
+            seen.add((kind, physical))
+            if kind == "AWS::CloudFormation::Stack" and physical.startswith("arn:"):
+                if depth >= MAX_NESTED_STACK_DEPTH:
+                    found.append((kind, physical))
+                else:
+                    found += _delete_failures(cf, physical, depth + 1)
+            else:
+                found.append((kind, physical))
+        token = page.get("NextToken")
+        if not token:
+            return found
+
+
+def deleted_roles_behind_delete_failure(
+    cf: Any, iam: Any, stack_name: str
+) -> Optional[List[str]]:
+    """The roles, when a DELETE_FAILED stack failed only on IAM roles that are gone.
+
+    CloudFormation's role handler retries its calls while IAM throttles, and a
+    retried ``iam:DeleteRolePolicy`` that arrives after the role itself was deleted
+    is refused ``AccessDenied`` by a service role whose allow requires the role's
+    permissions boundary: a deleted role carries none. The stack ends
+    DELETE_FAILED on a role that no longer exists, and deleting it again completes
+    (CloudFormation reads the role, finds it gone, and moves on). Returns the role
+    names when every resource that failed to delete in the latest attempt, nested
+    stacks followed, is an ``AWS::IAM::Role`` that ``GetRole`` reports missing;
+    ``None`` otherwise, including when there is no failure to read. Raises only
+    what the clients raise, for the caller to treat as "do not retry".
+    """
+    failures = _delete_failures(cf, stack_name)
+    if not failures:
+        return None
+    roles = []
+    for kind, physical in failures:
+        if kind != "AWS::IAM::Role" or not physical:
+            return None
+        try:
+            iam.get_role(RoleName=physical)
+        except Exception as e:  # noqa: BLE001 - only an absence qualifies
+            if _is_no_such_entity(e):
+                roles.append(physical)
+                continue
+            raise
+        return None
+    return roles
+
+
 def _is_stack_not_found(exc: BaseException) -> bool:
     """Whether a DescribeStacks failure says the stack does not exist.
 

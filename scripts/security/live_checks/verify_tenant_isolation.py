@@ -45,9 +45,14 @@ from pathlib import Path
 from typing import Any, Callable, List, Tuple
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 PROFILE_A, PROFILE_B = "tivA-default", "tivB-default"
+#: The harness's control-plane clients (IAM, STS, CloudFormation, KMS): adaptive
+#: client-side rate limiting and ten retries. A waiter does not retry a throttled
+#: poll itself, so its client must.
+IAM_RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 TENANT_A, TENANT_B = "tiv-a", "tiv-b"
 PREFIX_A, PREFIX_B = "tenancy-verify/a/", "tenancy-verify/b/"
 
@@ -128,7 +133,7 @@ def _mapping_store(stack: str, region: str):
     """The stack's prefix-mapping store, found the way the SDK finds its tables."""
     from idp_common.config.prefix_mappings import PrefixMappingStore
 
-    cfn = boto3.client("cloudformation", region_name=region)
+    cfn = boto3.client("cloudformation", region_name=region, config=IAM_RETRY_CONFIG)
     table = None
     for page in cfn.get_paginator("list_stack_resources").paginate(StackName=stack):
         for r in page["StackResourceSummaries"]:
@@ -157,9 +162,12 @@ def _verify(client, stack: str, document: Path, rows: List[Row]) -> None:
 def _access_points(
     client, stack: str, region: str, rows: List[Row], cleanup: list
 ) -> None:
-    iam = boto3.client("iam")
-    sts = boto3.client("sts", region_name=region)
-    cfn = boto3.client("cloudformation", region_name=region)
+    # IAM's mutating-call rate is account-wide, and in CI the account is shared with
+    # the primary suite and the other probes; adaptive retries ride out a throttle
+    # in the role setup and in the cleanup rather than turning it into a failed row.
+    iam = boto3.client("iam", config=IAM_RETRY_CONFIG)
+    sts = boto3.client("sts", region_name=region, config=IAM_RETRY_CONFIG)
+    cfn = boto3.client("cloudformation", region_name=region, config=IAM_RETRY_CONFIG)
     caller = sts.get_caller_identity()["Arn"]
     suffix = uuid.uuid4().hex[:8]
     roles = {}
@@ -221,9 +229,9 @@ def _access_points(
     key_id = resources.get("CustomerManagedEncryptionKey")
     # The resource's physical id is the key id; an IAM policy needs the ARN.
     key_arn = (
-        boto3.client("kms", region_name=region).describe_key(KeyId=key_id)[
-            "KeyMetadata"
-        ]["Arn"]
+        boto3.client("kms", region_name=region, config=IAM_RETRY_CONFIG).describe_key(
+            KeyId=key_id
+        )["KeyMetadata"]["Arn"]
         if key_id
         else None
     )

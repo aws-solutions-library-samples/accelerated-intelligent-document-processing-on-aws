@@ -628,3 +628,158 @@ def test_probe_lifecycle_uses_the_boundary_retries_propagation_and_cleans_up(
     # Detached from the VPC before it is deleted, and the role goes last.
     assert names[-2:] == ["update_function_configuration", "delete_function"]
     assert [c[0] for c in iam.calls][-2:] == ["delete_role_policy", "delete_role"]
+
+
+class _RecordingSession:
+    """Records how each client is built; one fake object per client built."""
+
+    def __init__(self):
+        self.built = []
+
+    def client(self, name, **kwargs):
+        fake = type(f"_Fake_{name}", (), {})()
+        self.built.append((name, kwargs, fake))
+        return fake
+
+
+def _retries(kwargs):
+    config = kwargs.get("config")
+    return dict(config.retries) if config is not None else {}
+
+
+def test_control_plane_clients_ride_out_a_throttle_and_the_invoke_is_never_retried():
+    """The account is shared with the primary suite and the other probes, and its
+    Lambda and IAM control-plane rates are account-wide: a single-attempt
+    create_function failed a weekly run with TooManyRequestsException before the
+    probe sent a request. The control-plane clients retry adaptively; the invoke,
+    which carries the probe's requests, keeps one attempt so they are never sent
+    twice."""
+    session = _RecordingSession()
+    probe = jap.Probe(session, "idp-s", {}, name="idp-jobsprobe-t")
+    by_object = {id(fake): (name, kwargs) for name, kwargs, fake in session.built}
+
+    for attr in ("iam", "lam"):
+        name, kwargs = by_object[id(getattr(probe, attr))]
+        retries = _retries(kwargs)
+        assert retries.get("mode") == "adaptive", (attr, retries)
+        assert retries.get("max_attempts", 0) >= 10, (attr, retries)
+
+    name, kwargs = by_object[id(probe.lam_invoke)]
+    assert name == "lambda"
+    assert _retries(kwargs) == {"total_max_attempts": 1}
+    assert probe.lam_invoke is not probe.lam
+
+
+def test_the_probe_invokes_through_the_single_attempt_client():
+    calls = []
+
+    class _Invoker:
+        def invoke(self, **kwargs):
+            calls.append(kwargs["FunctionName"])
+            return {"Payload": io.BytesIO(b'{"responses": []}')}
+
+    probe = jap.Probe(_RecordingSession(), "idp-s", {}, name="idp-jobsprobe-t")
+    probe.lam_invoke = _Invoker()
+    assert probe.invoke({}) == []
+    assert calls == ["idp-jobsprobe-t"]
+
+
+class _InvokeOnly:
+    """The single-attempt client: anything but invoke is a control-plane call on it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def invoke(self, **kwargs):
+        self.calls.append(kwargs["FunctionName"])
+        return {"Payload": io.BytesIO(b'{"responses": []}')}
+
+
+class _TwoLambdaSession:
+    """Separate fakes for the retrying and the single-attempt Lambda clients."""
+
+    def __init__(self, control=None):
+        self.control = control or _FakeLambda(propagation_failures=0)
+        self.invoker = _InvokeOnly()
+        self.clients = {"iam": _FakeIam(), "ec2": _FakeEc2()}
+
+    def client(self, name, **kwargs):
+        if name != "lambda":
+            return self.clients[name]
+        single = _retries(kwargs) == {"total_max_attempts": 1}
+        return self.invoker if single else self.control
+
+
+def test_every_control_plane_call_goes_through_the_retrying_client(monkeypatch):
+    """The incident's shape: a control-plane call on the single-attempt client fails
+    on the first throttle. The single-attempt fake has only invoke, so create, wait,
+    detach or delete routed to it raises here."""
+    monkeypatch.setattr(jap.time, "sleep", lambda s: None)
+    session = _TwoLambdaSession()
+    probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
+    probe.create()
+    probe.invoke({})
+    assert probe.delete() == []
+    assert [c[0] for c in session.control.calls] == [
+        "create_function",
+        "update_function_configuration",
+        "delete_function",
+    ]
+    assert session.invoker.calls == [probe.name]
+
+
+def test_a_create_that_landed_before_its_retry_is_still_torn_down(monkeypatch):
+    """With retries, CreateFunction can succeed, lose its response, and meet its own
+    function on the retry (ResourceConflictException). The function exists, so the
+    probe goes on and its teardown deletes it."""
+    from botocore.exceptions import ClientError
+
+    class _ConflictOnce(_FakeLambda):
+        def create_function(self, **kwargs):
+            self.calls.append(("create_function", kwargs))
+            raise ClientError(
+                {"Error": {"Code": "ResourceConflictException", "Message": "exists"}},
+                "CreateFunction",
+            )
+
+    monkeypatch.setattr(jap.time, "sleep", lambda s: None)
+    session = _TwoLambdaSession(control=_ConflictOnce(propagation_failures=0))
+    probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
+    probe.create()
+    assert probe.function_created
+    assert probe.delete() == []
+    assert [c[0] for c in session.control.calls][-1] == "delete_function"
+
+
+def test_a_role_create_that_landed_before_its_retry_is_still_used_and_torn_down(
+    monkeypatch,
+):
+    """With retries, CreateRole can succeed, lose its response, and meet its own role
+    on the retry (EntityAlreadyExists). The name is this probe's own, so the probe
+    reads the role back, goes on, and deletes it at teardown."""
+    from botocore.exceptions import ClientError
+
+    class _ExistsOnce(_FakeIam):
+        def create_role(self, **kwargs):
+            self.calls.append(("create_role", kwargs))
+            raise ClientError(
+                {"Error": {"Code": "EntityAlreadyExists", "Message": "exists"}},
+                "CreateRole",
+            )
+
+        def get_role(self, **kwargs):
+            self.calls.append(("get_role", kwargs))
+            return {
+                "Role": {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{kwargs['RoleName']}"}
+            }
+
+    monkeypatch.setattr(jap.time, "sleep", lambda s: None)
+    session = _TwoLambdaSession()
+    session.clients["iam"] = _ExistsOnce()
+    probe = jap.Probe(session, "idp-s", {"subnet_ids": ["s"], "security_group_id": "g"})
+    probe.create()
+    assert probe.role_created
+    created = [c for c in session.control.calls if c[0] == "create_function"]
+    assert created[-1][1]["Role"].endswith(f":role/{probe.name}")
+    assert probe.delete() == []
+    assert [c[0] for c in session.clients["iam"].calls][-1] == "delete_role"

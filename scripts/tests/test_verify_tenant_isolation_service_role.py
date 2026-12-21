@@ -69,3 +69,63 @@ def test_the_access_point_stack_is_created_with_it():
             isinstance(v, ast.Call) and getattr(v.func, "id", "") == "service_role"
             for v in spread
         ), "create_stack is not given the host's service role"
+
+
+def _harness():
+    spec = importlib.util.spec_from_file_location("verify_tenant_isolation", HARNESS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _StopAfterClients(Exception):
+    pass
+
+
+def test_the_uploader_roles_iam_client_rides_out_a_throttle(monkeypatch):
+    """IAM's mutating-call rate is account-wide and CI shares the account with the
+    primary suite and the other probes. With botocore's default retries (3
+    attempts) a
+    throttled DeleteRolePolicy in the cleanup turned a run whose every check passed
+    into a failed one, so the uploader roles' client must use adaptive retries."""
+    module = _harness()
+    built = {}
+
+    class _Sts:
+        def get_caller_identity(self):
+            raise _StopAfterClients
+
+    def client(name, **kwargs):
+        built[name] = kwargs
+        return _Sts() if name == "sts" else object()
+
+    monkeypatch.setattr(module.boto3, "client", client)
+    with pytest.raises(_StopAfterClients):
+        module._access_points(None, "idp-s", "us-east-1", [], [])
+    # CloudFormation too: its waiters do not retry a throttled poll themselves, and a
+    # throttled one in the cleanup fails the run the same way.
+    for name in ("iam", "sts", "cloudformation"):
+        retries = built[name]["config"].retries
+        assert retries["mode"] == "adaptive", (name, retries)
+        assert retries["max_attempts"] >= 10, (name, retries)
+
+
+def test_the_mapping_store_lookup_rides_out_a_throttle(monkeypatch):
+    """The prefix-mapping lookup lists the host stack's resources through its own
+    CloudFormation client, which must retry the same way the others do."""
+    module = _harness()
+    built = {}
+
+    class _Cfn:
+        def get_paginator(self, name):
+            raise _StopAfterClients
+
+    def client(name, **kwargs):
+        built[name] = kwargs
+        return _Cfn()
+
+    monkeypatch.setattr(module.boto3, "client", client)
+    with pytest.raises(_StopAfterClients):
+        module._mapping_store("idp-s", "us-east-1")
+    retries = built["cloudformation"]["config"].retries
+    assert retries["mode"] == "adaptive" and retries["max_attempts"] >= 10, retries
