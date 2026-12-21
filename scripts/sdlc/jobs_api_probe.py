@@ -90,6 +90,10 @@ _HANDLER_FILE = Path(__file__).resolve().parent / "jobs_api_probe_handler.py"
 
 #: Seconds to keep retrying CreateFunction while a new role propagates in IAM.
 ROLE_PROPAGATION_TIMEOUT_SECONDS = 120
+#: IAM and Lambda control-plane calls: adaptive client-side rate limiting and ten
+#: attempts, so an account-wide throttle (TooManyRequestsException, Throttling)
+#: delays the probe rather than failing it.
+THROTTLE_RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 
 
 # --------------------------------------------------------------------------- #
@@ -419,8 +423,13 @@ class Probe:
     """Create, invoke and delete the throwaway Lambda and its role."""
 
     def __init__(self, session, stack_name, wiring, name=None):
-        self.iam = session.client("iam")
-        self.lam = session.client(
+        # The account is shared with the primary suite and the other probes, so its
+        # IAM and Lambda control-plane calls can be throttled; ride that out the way
+        # codebuild_deployment's _THROTTLE_RETRY_CONFIG does. Only the invoke stays at
+        # one attempt: it runs the probe's requests, and a retry would send them twice.
+        self.iam = session.client("iam", config=THROTTLE_RETRY_CONFIG)
+        self.lam = session.client("lambda", config=THROTTLE_RETRY_CONFIG)
+        self.lam_invoke = session.client(
             "lambda",
             config=Config(read_timeout=180, retries={"total_max_attempts": 1}),
         )
@@ -481,7 +490,7 @@ class Probe:
         self.lam.get_waiter("function_active_v2").wait(FunctionName=self.name)
 
     def invoke(self, event):
-        resp = self.lam.invoke(
+        resp = self.lam_invoke.invoke(
             FunctionName=self.name,
             InvocationType="RequestResponse",
             Payload=json.dumps(event).encode("utf-8"),

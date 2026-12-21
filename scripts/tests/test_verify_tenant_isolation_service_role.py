@@ -69,3 +69,38 @@ def test_the_access_point_stack_is_created_with_it():
             isinstance(v, ast.Call) and getattr(v.func, "id", "") == "service_role"
             for v in spread
         ), "create_stack is not given the host's service role"
+
+
+def _harness():
+    spec = importlib.util.spec_from_file_location("verify_tenant_isolation", HARNESS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _StopAfterClients(Exception):
+    pass
+
+
+def test_the_uploader_roles_iam_client_rides_out_a_throttle(monkeypatch):
+    """IAM's mutating-call rate is account-wide and CI shares the account with the
+    primary suite and the other probes. With boto3's default (legacy, 3 retries) a
+    throttled DeleteRolePolicy in the cleanup turned a run whose every check passed
+    into a failed one, so the uploader roles' client must use adaptive retries."""
+    module = _harness()
+    built = {}
+
+    class _Sts:
+        def get_caller_identity(self):
+            raise _StopAfterClients
+
+    def client(name, **kwargs):
+        built[name] = kwargs
+        return _Sts() if name == "sts" else object()
+
+    monkeypatch.setattr(module.boto3, "client", client)
+    with pytest.raises(_StopAfterClients):
+        module._access_points(None, "idp-s", "us-east-1", [], [])
+    retries = built["iam"]["config"].retries
+    assert retries["mode"] == "adaptive", retries
+    assert retries["max_attempts"] >= 10, retries

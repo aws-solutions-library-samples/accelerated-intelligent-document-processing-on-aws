@@ -628,3 +628,57 @@ def test_probe_lifecycle_uses_the_boundary_retries_propagation_and_cleans_up(
     # Detached from the VPC before it is deleted, and the role goes last.
     assert names[-2:] == ["update_function_configuration", "delete_function"]
     assert [c[0] for c in iam.calls][-2:] == ["delete_role_policy", "delete_role"]
+
+
+class _RecordingSession:
+    """Records how each client is built; one fake object per client built."""
+
+    def __init__(self):
+        self.built = []
+
+    def client(self, name, **kwargs):
+        fake = type(f"_Fake_{name}", (), {})()
+        self.built.append((name, kwargs, fake))
+        return fake
+
+
+def _retries(kwargs):
+    config = kwargs.get("config")
+    return dict(config.retries) if config is not None else {}
+
+
+def test_control_plane_clients_ride_out_a_throttle_and_the_invoke_is_never_retried():
+    """The account is shared with the primary suite and the other probes, and its
+    Lambda and IAM control-plane rates are account-wide: a single-attempt
+    create_function failed a weekly run with TooManyRequestsException before the
+    probe sent a request. The control-plane clients retry adaptively; the invoke,
+    which carries the probe's requests, keeps one attempt so they are never sent
+    twice."""
+    session = _RecordingSession()
+    probe = jap.Probe(session, "idp-s", {}, name="idp-jobsprobe-t")
+    by_object = {id(fake): (name, kwargs) for name, kwargs, fake in session.built}
+
+    for attr in ("iam", "lam"):
+        name, kwargs = by_object[id(getattr(probe, attr))]
+        retries = _retries(kwargs)
+        assert retries.get("mode") == "adaptive", (attr, retries)
+        assert retries.get("max_attempts", 0) >= 10, (attr, retries)
+
+    name, kwargs = by_object[id(probe.lam_invoke)]
+    assert name == "lambda"
+    assert _retries(kwargs) == {"total_max_attempts": 1}
+    assert probe.lam_invoke is not probe.lam
+
+
+def test_the_probe_invokes_through_the_single_attempt_client():
+    calls = []
+
+    class _Invoker:
+        def invoke(self, **kwargs):
+            calls.append(kwargs["FunctionName"])
+            return {"Payload": io.BytesIO(b'{"responses": []}')}
+
+    probe = jap.Probe(_RecordingSession(), "idp-s", {}, name="idp-jobsprobe-t")
+    probe.lam_invoke = _Invoker()
+    assert probe.invoke({}) == []
+    assert calls == ["idp-jobsprobe-t"]

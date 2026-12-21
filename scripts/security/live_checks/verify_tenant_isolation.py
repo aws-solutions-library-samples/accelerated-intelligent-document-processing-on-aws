@@ -45,9 +45,12 @@ from pathlib import Path
 from typing import Any, Callable, List, Tuple
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 PROFILE_A, PROFILE_B = "tivA-default", "tivB-default"
+#: The uploader roles' IAM calls: adaptive client-side rate limiting and ten attempts.
+IAM_RETRY_CONFIG = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 TENANT_A, TENANT_B = "tiv-a", "tiv-b"
 PREFIX_A, PREFIX_B = "tenancy-verify/a/", "tenancy-verify/b/"
 
@@ -157,7 +160,10 @@ def _verify(client, stack: str, document: Path, rows: List[Row]) -> None:
 def _access_points(
     client, stack: str, region: str, rows: List[Row], cleanup: list
 ) -> None:
-    iam = boto3.client("iam")
+    # IAM's mutating-call rate is account-wide, and in CI the account is shared with
+    # the primary suite and the other probes; adaptive retries ride out a throttle
+    # in the role setup and in the cleanup rather than turning it into a failed row.
+    iam = boto3.client("iam", config=IAM_RETRY_CONFIG)
     sts = boto3.client("sts", region_name=region)
     cfn = boto3.client("cloudformation", region_name=region)
     caller = sts.get_caller_identity()["Arn"]
