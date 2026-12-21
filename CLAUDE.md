@@ -528,6 +528,13 @@ green run rather than reading the failing pipeline's own commit. That button run
 the primary suite only (`IDP_RUN_PROBES` counts only on a schedule), so a change to
 the probe path is verified with `make stacktest-*` or by pressing Run on the weekly
 schedule, not by the button.
+⚠️ **Press it once per batch, not once per PR.** Every `integration_tests` job and
+every scheduled deploy run share the `integration_deploy` resource group. That group
+runs one job at a time, in no set order, and each run takes one to three hours, so a
+queue of separately tested PRs runs one after another and can take most of a day.
+When several deploy-path PRs are ready, merge their heads into one batch branch, run
+the button on that batch's merge request, and merge the batch once it is green. The
+rule is in `.claude/rules/lint-and-gates.md`.
 `.deploy_affecting_changes` in `.gitlab-ci.yml` is still the
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
