@@ -376,11 +376,17 @@ class ProfileInfo(NamedTuple):
     """What validation needs to know about the profile a run_from action names."""
 
     name: str
-    #: ``use_aws_blueprints`` of the profile's configuration: True for Blueprint
-    #: mode, False for Pipeline mode, ``None`` when it could not be read.
+    #: The mode the profile's documents run in, decided as a run decides it
+    #: (``run_plan.mode.runs_in_blueprint_mode``): True for Blueprint mode, False
+    #: for Pipeline mode, ``None`` when it could not be read. A profile that
+    #: selects Blueprint mode with no blueprint project linked runs in Pipeline
+    #: mode.
     blueprint_mode: Optional[bool]
     #: The profile runs an enabled preprocessing hook, which a later start skips.
     has_preprocessing_hook: bool
+    #: A blueprint project is linked to the profile. With ``use_aws_blueprints``
+    #: in the configuration being saved, it decides that profile's own mode.
+    project_linked: bool = False
 
 
 #: Returns the profile with that name, or ``None`` when the saving caller cannot
@@ -786,6 +792,11 @@ def _check_run_from(
     with ``profile_lookup``, that the saving caller can use the profile, that it
     has this profile's processing mode and that it runs no preprocessing hook,
     which a later start would skip.
+
+    Both modes are decided as a run decides them
+    (``run_plan.mode.runs_in_blueprint_mode``): a profile that selects Blueprint
+    mode runs in it only with a blueprint project linked. Without
+    ``profile_lookup`` this profile's mode is its ``use_aws_blueprints`` flag.
     """
     from idp_common.run_plan.steps import (
         BDA,
@@ -827,6 +838,11 @@ def _check_run_from(
             f"{', '.join(starts)}"
         )
     blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    if blueprint_mode and profile_lookup is not None and profile:
+        # This configuration selects Blueprint mode; its documents run in it
+        # only with a project linked to the profile, as at run time.
+        own = profile_lookup(profile)
+        blueprint_mode = own is not None and own.project_linked
     try:
         resolved = resolve_start(action.start_at, BDA if blueprint_mode else PIPELINE)
     except RunPlanError:
@@ -1203,6 +1219,7 @@ def validate_routing(
     profile: Optional[str] = None,
     profile_lookup: Optional[ProfileLookup] = None,
     model_choices: Optional[ModelChoices] = None,
+    engines: Optional[Sequence[str]] = None,
 ) -> None:
     """Refuse a configuration whose ``routing`` section could not be evaluated.
 
@@ -1235,6 +1252,13 @@ def validate_routing(
         model_choices: Returns the models the stack offers for an override's
             model setting. Without one, a model id is checked for its form, and
             refused when it reached end of life.
+        engines: The engines the stack can run, when the saving caller knows
+            (a headless stack deploys no DMN engine, so only ``builtin``). A table
+            at a hook stage that names another one is refused: it fails closed,
+            so every document would stop there. Without it, an engine is checked
+            for being registered only. At the Review Routing step a table whose
+            engine is not deployed sends documents to the Default queue, and a
+            headless stack does not route there at all, so it is not refused.
 
     Raises:
         ConfigurationValidationError: naming the table, the rule, and the input
@@ -1273,6 +1297,17 @@ def validate_routing(
     blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
     for table in routing.tables:
         _check_table_settings(table, blueprint_mode, ENGINES)
+        if (
+            engines is not None
+            and table.stage in HOOK_STAGES
+            and table.engine not in engines
+        ):
+            _refuse(
+                table.id,
+                f"the engine '{table.engine}' is not deployed on this stack, and a "
+                f"table at {table.stage} stops every document it cannot evaluate; "
+                f"the engines here are {', '.join(sorted(engines))}",
+            )
     review_tables = [
         table.id
         for table in routing.tables

@@ -15,6 +15,8 @@ import {
   placeTable,
   placementProblems,
   removeTable,
+  reviewRoutingUsesBuiltIn,
+  ruleStageProblems,
   setTableEnabled,
   setTableOrder,
   setTableStage,
@@ -24,7 +26,7 @@ import {
   tablesToAdd,
   unplaceTable,
 } from '../routing-tables';
-import { readRouting, refusedTableId, routingRefusal, type RoutingConfig, type RoutingTable } from '../routing-types';
+import { readRouting, refusedTableId, routingRefusal, type RoutingConfig, type RoutingRule, type RoutingTable } from '../routing-types';
 
 const table = (id: string, stage: string, extra: Partial<RoutingTable> = {}): RoutingTable => ({
   id,
@@ -75,8 +77,15 @@ describe('reading a section with several tables', () => {
 });
 
 describe('the order tables run in', () => {
-  it('is by stage, then by order at a hook point, with off tables last', () => {
-    expect(ids(tablesInRunOrder(SECTION))).toEqual(['ocr-quality', 'ocr-late', 'escalate', 'review-routing', 'statement-checks']);
+  it('is by stage, then by order at a hook point, with an off table where it would run', () => {
+    expect(ids(tablesInRunOrder(SECTION))).toEqual(['ocr-quality', 'ocr-late', 'statement-checks', 'escalate', 'review-routing']);
+  });
+
+  it('does not move a table that is turned off or on', () => {
+    const before = ids(tablesInRunOrder(SECTION));
+
+    expect(ids(tablesInRunOrder(setTableEnabled(SECTION, 4, false)))).toEqual(before);
+    expect(ids(tablesInRunOrder(setTableEnabled(SECTION, 2, true)))).toEqual(before);
   });
 
   it('puts the tables after extraction between Classification and Policy rule validation, ignoring their order', () => {
@@ -132,6 +141,20 @@ describe("a step's hook list", () => {
       // A Lambda hook with no order runs at 100, as the dispatcher reads it.
       { kind: 'lambda', index: 1, order: 100 },
       { kind: 'table', index: 3, order: 200 },
+    ]);
+  });
+
+  it('reads the orders the configuration API returns as text, of hooks and tables alike', () => {
+    const asText = [
+      { featureId: 'ocr-scorer', arn: 'arn:a', order: '10' },
+      { featureId: 'late-check', arn: 'arn:b', order: '30' },
+    ];
+    const routing = readRouting({ tables: [{ id: 'poor-scans', stage: 'post_ocr', order: '20' }] });
+
+    expect(hookListOrder(asText, routing, 'post_ocr')).toEqual([
+      { kind: 'lambda', index: 0, order: 10 },
+      { kind: 'table', index: 0, order: 20 },
+      { kind: 'lambda', index: 1, order: 30 },
     ]);
   });
 
@@ -241,8 +264,9 @@ describe('what is wrong with where tables run', () => {
     expect(placementProblems(routing, false)).toEqual([[], ['reviewRoutingTaken'], []]);
   });
 
-  it('is a table after OCR or classification in Blueprint mode', () => {
-    expect(placementProblems(SECTION, true)).toEqual([[], [], [], ['notInBlueprintMode'], ['notInBlueprintMode']]);
+  it('is a table after OCR or classification in Blueprint mode, on or off, as the server refuses both', () => {
+    // statement-checks is off after classification.
+    expect(placementProblems(SECTION, true)).toEqual([[], [], ['notInBlueprintMode'], ['notInBlueprintMode'], ['notInBlueprintMode']]);
     expect(placementProblems(SECTION, false)).toEqual([[], [], [], [], []]);
     expect(placementProblems({ ...SECTION, tables: [table('sections', 'post_extraction')] }, true)).toEqual([['notInBlueprintMode']]);
   });
@@ -255,5 +279,53 @@ describe('a refusal from the server', () => {
       'The routing section must hold exactly one table; it holds 2',
     );
     expect(refusedTableId('The routing section must hold exactly one table; it holds 2')).toBeUndefined();
+  });
+});
+
+describe('the routing rules a table cannot run at its stage', () => {
+  const ruleOf = (id: string, inputs: string[], actions: RoutingRule['actions'] = []): RoutingRule => ({
+    id,
+    label: '',
+    enabled: true,
+    conditions: inputs.map((input) => ({ input, path: input === 'field_value' ? 'Invoice:Total' : '', aggregate: 'any', test: '> 0' })),
+    actions,
+    reason: '',
+  });
+  const TO_QUEUE = [{ type: 'review_queue', queue: 'default' }];
+  // The rules of a Review Routing table, as they would be read after a move to OCR.
+  const RULES = [
+    ruleOf('alerts', ['confidence_alert_count'], TO_QUEUE),
+    ruleOf('pages', ['page_count']),
+    ruleOf('totals', ['field_value', 'field_value', 'document_class']),
+    { ...ruleOf('off', ['confidence_alert_count']), enabled: false },
+    ruleOf('again', [], [{ type: 'run_from', start_at: 'extraction', profile: 'other' }]),
+  ];
+
+  it('are those reading an input with no value there, each input once, and those whose outcome a table there cannot take', () => {
+    expect(ruleStageProblems(RULES, 'post_ocr')).toEqual([
+      { index: 0, ruleId: 'alerts', inputs: ['confidence_alert_count'], outcome: true },
+      { index: 2, ruleId: 'totals', inputs: ['field_value', 'document_class'], outcome: false },
+      // The server checks a disabled rule too.
+      { index: 3, ruleId: 'off', inputs: ['confidence_alert_count'], outcome: false },
+      // After OCR a document can run again from classification only.
+      { index: 4, ruleId: 'again', inputs: [], outcome: true },
+    ]);
+  });
+
+  it('are none at the Review Routing step, where the rules came from', () => {
+    expect(ruleStageProblems(RULES, 'after_policy_rule_validation')).toEqual([]);
+  });
+
+  it('include a start step Blueprint mode does not have', () => {
+    expect(ruleStageProblems([RULES[4]], 'post_rule_validation', true)).toEqual([{ index: 0, ruleId: 'again', inputs: [], outcome: true }]);
+    expect(ruleStageProblems([RULES[4]], 'post_rule_validation', false)).toEqual([]);
+  });
+});
+
+describe('the Review Routing step with no table', () => {
+  it('uses the built-in routing rules, and not when a table there is only off', () => {
+    expect(reviewRoutingUsesBuiltIn({ ...SECTION, tables: [table('a', 'post_ocr')] })).toBe(true);
+    expect(reviewRoutingUsesBuiltIn({ ...SECTION, tables: [table('a', 'after_policy_rule_validation', { enabled: false })] })).toBe(false);
+    expect(reviewRoutingUsesBuiltIn(SECTION)).toBe(false);
   });
 });

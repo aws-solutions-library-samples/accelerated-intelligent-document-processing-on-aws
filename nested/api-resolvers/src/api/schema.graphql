@@ -152,7 +152,7 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   ConfigRevision: Int
   # WHERE that profile came from: "metadata" (the upload said so),
   # "prefix-mapping", "attribute-mapping", "active-profile", "document-pin",
-  # "explicit-request", "internal-producer" or "rejected". There are several sources and the profile
+  # "explicit-request", "routing-rule", "internal-producer" or "rejected". There are several sources and the profile
   # name alone does not say which one applied, which makes a surprising profile
   # unexplainable without correlating logs across two Lambdas.
   ConfigSource: String

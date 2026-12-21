@@ -133,6 +133,7 @@ type ConfigSourceValue =
   | 'active-profile'
   | 'document-pin'
   | 'explicit-request'
+  | 'routing-rule'
   | 'internal-producer'
   | 'attribute-mapping'
   | 'rejected';
@@ -173,6 +174,11 @@ const configSourceMessages = defineMessages<Record<ConfigSourceValue, NoMessageV
     id: 'documents.configSource.explicitRequest',
     defaultMessage: 'Chosen when reprocessing',
     description: 'Why the document got its configuration profile: a user chose it when reprocessing.',
+  },
+  'routing-rule': {
+    id: 'documents.configSource.routingRule',
+    defaultMessage: 'Chosen by a routing rule',
+    description: 'Why the document got its configuration profile: a routing rule ran the document again under the profile it names.',
   },
   'internal-producer': {
     id: 'documents.configSource.internalProducer',

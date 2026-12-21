@@ -60,16 +60,39 @@ Invoker = Callable[[dict[str, Any]], dict[str, Any]]
 CODE_NOT_CONFIGURED = "NOT_CONFIGURED"
 CODE_INVOKE_FAILED = "INVOKE_FAILED"
 CODE_EVALUATION_FAILED = "EVALUATION_FAILED"
+CODE_ENGINE_ERROR = "ENGINE_ERROR"
+
+#: A Lambda function error whose ``errorType`` starts with this is the engine's
+#: execution environment failing (the process exited or was killed), not the engine
+#: answering: Lambda replaces the environment, so the same call can succeed. An
+#: unhandled exception of the engine's own, or a timeout, is not retried.
+RUNTIME_ERROR_PREFIX = "Runtime."
 
 
 class EngineRefusal(EngineError):
     """The engine refused the models or the request. ``code`` and ``findings`` say why."""
 
     def __init__(
-        self, code: str, message: str, findings: Optional[list[dict]] = None
+        self,
+        code: str,
+        message: str,
+        findings: Optional[list[dict]] = None,
+        *,
+        retry_later: bool = False,
     ) -> None:
-        super().__init__(f"{code}: {message}", engine=KIE, code=code)
+        super().__init__(
+            f"{code}: {message}", engine=KIE, code=code, retry_later=retry_later
+        )
         self.findings = findings or []
+
+
+def _function_error_type(payload: bytes) -> str:
+    """The ``errorType`` of a Lambda function error's payload, or ``""``."""
+    try:
+        error = json.loads(payload)
+    except ValueError:
+        return ""
+    return str(error.get("errorType") or "") if isinstance(error, dict) else ""
 
 
 @dataclass
@@ -158,7 +181,11 @@ def _lambda_invoker(function_name: str) -> Invoker:
         payload = response["Payload"].read()
         if response.get("FunctionError"):
             raise EngineRefusal(
-                "ENGINE_ERROR", payload.decode("utf-8", "replace")[:2000]
+                CODE_ENGINE_ERROR,
+                payload.decode("utf-8", "replace")[:2000],
+                retry_later=_function_error_type(payload).startswith(
+                    RUNTIME_ERROR_PREFIX
+                ),
             )
         return loads_exact(payload)
 
@@ -189,7 +216,7 @@ class KieEngine:
         if not response.get("ok"):
             error = response.get("error") or {}
             raise EngineRefusal(
-                error.get("code", "ENGINE_ERROR"),
+                error.get("code", CODE_ENGINE_ERROR),
                 error.get("message", "the engine returned no result"),
                 error.get("findings"),
             )
@@ -249,7 +276,9 @@ class KieEngine:
                 tables ``builtin`` refuses, and ``allowed_values``).
             EngineError: the engine could not answer: it is not configured, the call
                 failed, the engine refused the model, or the decision did not evaluate.
-                ``code`` says which.
+                ``code`` says which, and ``retry_later`` whether the same call can
+                succeed in a moment (a failed call, or an engine environment that
+                failed).
         """
         model = table_model(table)
         values = {
@@ -270,10 +299,13 @@ class KieEngine:
         except EngineError:
             raise
         except Exception as error:  # noqa: BLE001 — the call failed: kept as the cause
+            # The call did not reach the engine (throttled, timed out, a connection
+            # that failed): the same call can succeed in a moment.
             raise EngineError(
                 f"the kie engine could not be called for table {table.id!r}: {error}",
                 engine=KIE,
                 code=CODE_INVOKE_FAILED,
+                retry_later=True,
             ) from error
         decision = evaluation.decisions.get(MODEL_DECISION)
         if decision is None or decision.status != "SUCCEEDED":

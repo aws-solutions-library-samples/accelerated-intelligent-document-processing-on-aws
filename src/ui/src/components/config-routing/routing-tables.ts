@@ -6,8 +6,9 @@
 // in Processing Settings change the same `stage`, `order` and `enabled` through these
 // functions, so the two always agree. Each returns a new section and leaves the one it
 // was given unchanged.
+import { outcomeOf, outcomeProblems } from './routing-actions';
 import { BLUEPRINT_STAGES, REVIEW_ROUTING_STAGE, STAGES, STAGE_POST_RULE_VALIDATION, usesOrder } from './routing-stages';
-import type { RoutingConfig, RoutingTable } from './routing-types';
+import { inputsForStage, routingInput, type RoutingConfig, type RoutingRule, type RoutingTable } from './routing-types';
 
 /** The most tables a section holds. */
 export const MAX_TABLES = 20;
@@ -39,17 +40,13 @@ const compareAtPoint = (a: PlacedTable, b: PlacedTable): number =>
 
 /**
  * The tables in the order they run: by stage, then by order among a hook point's
- * tables. Off tables come last, in the same order.
+ * tables. An off table is listed where it would run, so turning a table off or on does
+ * not move it.
  */
 export const tablesInRunOrder = (routing: RoutingConfig): PlacedTable[] =>
   routing.tables
     .map((table, index) => ({ index, table }))
-    .sort(
-      (a, b) =>
-        Number(!tableEnabled(a.table)) - Number(!tableEnabled(b.table)) ||
-        stageRank(a.table.stage) - stageRank(b.table.stage) ||
-        compareAtPoint(a, b),
-    );
+    .sort((a, b) => stageRank(a.table.stage) - stageRank(b.table.stage) || compareAtPoint(a, b));
 
 /** The enabled tables that run at a stage, in the order they run. */
 export const tablesAtStage = (routing: RoutingConfig, stage: string): PlacedTable[] =>
@@ -123,14 +120,15 @@ export type PlacementProblem = 'reviewRoutingTaken' | 'notInBlueprintMode';
 /**
  * The problems of each table's placement, by its position in `routing.tables`: a second
  * enabled table at the Review Routing step (the step runs one), and a table at a point
- * Blueprint mode does not reach. The server checks the section again when it is saved.
+ * Blueprint mode does not reach. The server refuses the second whether the table is on
+ * or off (`_check_table_settings` in routing_validation.py checks every table), so it is
+ * reported for an off table too. The server checks the section again when it is saved.
  */
 export const placementProblems = (routing: RoutingConfig, blueprintMode: boolean): PlacementProblem[][] => {
   const firstAtReviewRouting = routing.tables.findIndex((table) => table.stage === REVIEW_ROUTING_STAGE && tableEnabled(table));
   return routing.tables.map((table, index) => {
     const problems: PlacementProblem[] = [];
-    if (!tableEnabled(table)) return problems;
-    if (table.stage === REVIEW_ROUTING_STAGE && index !== firstAtReviewRouting) problems.push('reviewRoutingTaken');
+    if (tableEnabled(table) && table.stage === REVIEW_ROUTING_STAGE && index !== firstAtReviewRouting) problems.push('reviewRoutingTaken');
     if (blueprintMode && STAGES.includes(table.stage) && !BLUEPRINT_STAGES.includes(table.stage)) problems.push('notInBlueprintMode');
     return problems;
   });
@@ -181,3 +179,41 @@ export const hookListOrder = (lambdaHooks: readonly Record<string, unknown>[], r
 /** The tables a step's hook list can add: those not already on at its stage. */
 export const tablesToAdd = (routing: RoutingConfig, stage: string): PlacedTable[] =>
   routing.tables.map((table, index) => ({ index, table })).filter(({ table }) => !(table.stage === stage && tableEnabled(table)));
+
+/** A routing rule that a table at a stage could not save: what it reads or does that the stage does not have. */
+export interface RuleStageProblem {
+  /** The position of the rule in the table. */
+  index: number;
+  ruleId: string;
+  /** The inputs its conditions read that have no value at the stage, each once. */
+  inputs: string[];
+  /** True when its outcome is not one a table at the stage can take: a review queue at a hook point, an override at the Review Routing step, a start step the stage cannot run again from, or an override setting of a step that has run. */
+  outcome: boolean;
+}
+
+/**
+ * The routing rules a table could not be saved with at `stage`, by the server's stage
+ * rules: an input that has no value there (`_stage_problem` in routing_validation.py),
+ * and an outcome a table there cannot take. Disabled rules count: the server checks
+ * them too. Other problems of a rule (an empty test, a missing profile) are not
+ * reported here; the rule dialog shows them.
+ */
+export const ruleStageProblems = (rules: readonly RoutingRule[], stage: string, blueprintMode = false): RuleStageProblem[] => {
+  const available = new Set(inputsForStage(stage).map((input) => input.name));
+  return rules.flatMap((rule, index) => {
+    const inputs = [...new Set(rule.conditions.map((condition) => condition.input))].filter(
+      (name) => routingInput(name) !== undefined && !available.has(name),
+    );
+    const problems = outcomeProblems(outcomeOf(rule.actions), stage, blueprintMode);
+    const outcome =
+      problems.kind === 'notHere' ||
+      problems.startAt === 'notHere' ||
+      problems.startAt === 'notInBlueprintMode' ||
+      problems.rows.some((row) => row.key === 'notAllowed');
+    return inputs.length > 0 || outcome ? [{ index, ruleId: rule.id, inputs, outcome }] : [];
+  });
+};
+
+/** True when no table of the section runs at the Review Routing step, so the step uses the built-in routing rules. */
+export const reviewRoutingUsesBuiltIn = (routing: RoutingConfig): boolean =>
+  !routing.tables.some((table) => table.stage === REVIEW_ROUTING_STAGE);

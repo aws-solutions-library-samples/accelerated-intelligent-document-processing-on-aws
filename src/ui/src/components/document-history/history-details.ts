@@ -7,7 +7,7 @@
 // recorded (`details.review`, snake_case as the server stores it), and the field changes
 // of a `field_edited` entry, as History › Field Edits rows. An `overridden_by_routing`
 // entry lists the keys of the settings it changed (`details.override_keys`), not their values.
-import { defineMessages, type IntlShape } from 'react-intl';
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ReviewResultEntry } from '../../graphql/generated/operation-types';
 import { statusLabel } from '../common/object-status-renderer';
@@ -21,7 +21,13 @@ const messages = defineMessages<{
   runStatus: { readonly status: string };
   sections: { readonly sections: string };
   pages: { readonly pages: string };
-  overrideKeys: { readonly settings: string };
+  profiles: { readonly from: string; readonly to: string };
+  toProfile: { readonly to: string };
+  notRunAborted: NoMessageValues;
+  notRunUnreadable: NoMessageValues;
+  notRunRunEnded: { readonly status: string };
+  notRunRefused: { readonly why: string };
+  overrideKeys: { readonly keys: string };
 }>({
   section: {
     id: 'documentHistory.detail.section',
@@ -49,13 +55,82 @@ const messages = defineMessages<{
     defaultMessage: 'Pages: {pages}',
     description: "Details of an entry in a document's History: the pages the change was about. {pages} is the list of their numbers.",
   },
+  profiles: {
+    id: 'documentHistory.detail.profiles',
+    defaultMessage: 'Profile: {from} → {to}',
+    description:
+      "Details of a Run again by a routing rule entry in a document's History: the configuration profile of the run that ended ({from}) and the one the document runs again under ({to}).",
+  },
+  toProfile: {
+    id: 'documentHistory.detail.toProfile',
+    defaultMessage: 'Profile: {to}',
+    description:
+      "Details of a Run again by a routing rule entry in a document's History, when the profile of the run that ended is not recorded: the configuration profile the document runs again under.",
+  },
+  notRunAborted: {
+    id: 'documentHistory.detail.notRunAborted',
+    defaultMessage: 'Not started: the document was aborted.',
+    description: "Details of a Run again by a routing rule: not started entry in a document's History: why the run did not start.",
+  },
+  notRunUnreadable: {
+    id: 'documentHistory.detail.notRunUnreadable',
+    defaultMessage: 'Not started: the request the run left could not be read.',
+    description:
+      "Details of a Run again by a routing rule: not started entry in a document's History: the request the routing rule left could not be read, for example during a stack update.",
+  },
+  notRunRunEnded: {
+    id: 'documentHistory.detail.notRunRunEnded',
+    defaultMessage: 'Not started: the run ended as {status}.',
+    description:
+      "Details of a Run again by a routing rule: not started entry in a document's History: the run ended before the next one could be queued. {status} is the status it ended with, such as Failed.",
+  },
+  notRunRefused: {
+    id: 'documentHistory.detail.notRunRefused',
+    defaultMessage: 'Not started: {why}',
+    description:
+      "Details of a Run again by a routing rule: not started entry in a document's History: the profile could no longer be used. {why} is the server's explanation, in English.",
+  },
   overrideKeys: {
     id: 'documentHistory.detail.overrideKeys',
-    defaultMessage: 'Settings changed: {settings}',
+    defaultMessage: 'Settings changed: {keys}',
     description:
-      "Details of a Settings changed by a routing rule entry in a document's History: the configuration settings the rule changed for the rest of the run. {settings} is the list of their keys, such as extraction.model.",
+      "Details of a Run again by a routing rule or a Settings changed by a routing rule entry in a document's History: the configuration settings the routing rule changed, for the run it asked for or for the rest of this run, by name, such as extraction.model. {keys} is the list of names.",
   },
 });
+
+/** The events a routing rule's run_from action records, whose details are the routing record. */
+const RERUN_EVENTS = new Set(['rerun_by_routing', 'rerun_by_routing_not_run']);
+
+/** The run statuses a not-started rerun can name as its reason, lower-case as the server stores them. */
+const RUN_ENDED_REASONS = new Set(['failed', 'timed_out']);
+
+/**
+ * The lines of a routing rule's run_from entry: the profiles, the settings it changed
+ * by name, and for one that was not started, why. The routing record's input values
+ * are never shown, as they can hold extracted values, and nor are the settings'
+ * values: the entry keeps them as the audit record.
+ */
+const rerunLines = (intl: IntlShape, entry: DocumentHistoryEntry, details: Details): string[] => {
+  const lines: string[] = [];
+  const from = text(details.from_profile);
+  const to = text(details.to_profile);
+  if (from && to) lines.push(intl.formatMessage(messages.profiles, { from, to }));
+  else if (to) lines.push(intl.formatMessage(messages.toProfile, { to }));
+  const overrides = record(details.overrides) ?? record(record(details.routed_by)?.overrides);
+  const keys = overrides ? Object.keys(overrides).sort() : [];
+  if (keys.length > 0) lines.push(intl.formatMessage(messages.overrideKeys, { keys: intl.formatList(keys, { type: 'conjunction' }) }));
+  if (entry.event !== 'rerun_by_routing_not_run') return lines;
+  const reason = text(details.reason);
+  if (reason === 'aborted') lines.push(intl.formatMessage(messages.notRunAborted));
+  else if (reason === 'unreadable') lines.push(intl.formatMessage(messages.notRunUnreadable));
+  else if (reason && RUN_ENDED_REASONS.has(reason)) {
+    lines.push(intl.formatMessage(messages.notRunRunEnded, { status: statusLabel(reason.toUpperCase(), intl) }));
+  } else {
+    const why = text(details.message);
+    if (why) lines.push(intl.formatMessage(messages.notRunRefused, { why }));
+  }
+  return lines;
+};
 
 type Details = Record<string, unknown>;
 
@@ -120,15 +195,23 @@ export const historyNote = (entry: DocumentHistoryEntry): string | undefined => 
 export const historyDetailLines = (intl: IntlShape, entry: DocumentHistoryEntry): string[] => {
   const details = historyDetails(entry);
   const review = record(details.review);
+  const rerun = RERUN_EVENTS.has(entry.event);
+  const routedBy = rerun ? record(details.routed_by) : undefined;
   // The queue's details as the review item's history reads them: a reprocess's `start` is
-  // its start step, and a result event's result is in `details.review`.
+  // its start step, and a result event's result is in `details.review`. A routing rule's
+  // run_from entry names its start as `start_at`, and its rule in the routing record; its
+  // `reason` is a code, said in its own line below.
   const queueDetails = {
     ...details,
-    start_step: details.start_step ?? details.start,
+    start_step: details.start_step ?? details.start ?? details.start_at,
     result: details.result ?? review?.review_result,
     note: undefined,
+    ...(rerun
+      ? { rule_id: text(routedBy?.rule_id) ?? (routedBy ? '' : undefined), rule_label: routedBy?.rule_label, reason: undefined }
+      : {}),
   };
   const lines = entryDetailLines(intl, { at: entry.at, event: entry.event, actor: entry.actor, details: JSON.stringify(queueDetails) });
+  if (rerun) lines.push(...rerunLines(intl, entry, details));
   const section = text(details.section_id) ?? text(details.sectionId);
   if (section) lines.push(intl.formatMessage(messages.section, { section }));
   if (typeof details.change_count === 'number') lines.push(intl.formatMessage(messages.fieldCount, { count: details.change_count }));
@@ -140,7 +223,7 @@ export const historyDetailLines = (intl: IntlShape, entry: DocumentHistoryEntry)
   const pages = ids(details.pages);
   if (pages) lines.push(intl.formatMessage(messages.pages, { pages: intl.formatList(pages, { type: 'conjunction' }) }));
   const settings = Array.isArray(details.override_keys) ? details.override_keys.filter((key): key is string => !!text(key)) : [];
-  if (settings.length > 0) lines.push(intl.formatMessage(messages.overrideKeys, { settings: settings.join(', ') }));
+  if (settings.length > 0) lines.push(intl.formatMessage(messages.overrideKeys, { keys: intl.formatList(settings, { type: 'conjunction' }) }));
   return lines;
 };
 

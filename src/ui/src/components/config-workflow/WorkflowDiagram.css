@@ -26,9 +26,10 @@
   stroke-width: 1.4;
 }
 
+/* A hook is solid and blue, so it is not taken for a step that is off, which is dashed and grey. */
 .workflow-shape-hook {
-  fill: #f4f4f4;
-  stroke-dasharray: 2 3;
+  fill: #f2f8fd;
+  stroke: #0972d3;
 }
 
 .workflow-shape-queue,
@@ -62,6 +63,10 @@
 .workflow-edge.workflow-disabled {
   stroke: #8d99a8;
   stroke-dasharray: 5 4;
+}
+
+.workflow-shape.workflow-disabled {
+  fill: #ffffff;
 }
 
 .workflow-arrow.workflow-disabled {
@@ -166,7 +171,6 @@ button.workflow-node:focus-visible {
 
 .workflow-node-hook .workflow-node-title {
   font-weight: 400;
-  color: #5f6b7a;
 }
 
 .workflow-node-detail {
@@ -190,6 +194,38 @@ button.workflow-node:focus-visible {
   flex: 0 1 auto;
   max-width: 55%;
   font-weight: 700;
+}
+
+/* The hold conditions: the outcome goes under the title when the two do not fit on one
+   line, and the conditions take two lines. */
+.workflow-node-tall .workflow-node-row {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.workflow-node-tall .workflow-node-outcome {
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.workflow-node-tall .workflow-node-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* The connections, for a screen reader: hidden from view, as the edges are drawn. */
+.workflow-connections {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .workflow-node.workflow-disabled .workflow-node-title,

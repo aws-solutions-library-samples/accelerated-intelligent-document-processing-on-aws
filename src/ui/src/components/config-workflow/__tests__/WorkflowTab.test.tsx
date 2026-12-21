@@ -7,8 +7,10 @@
  * browser. Hooks and tables the drawing leaves out are listed under it.
  */
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { IntlProvider } from 'react-intl';
 
@@ -93,5 +95,77 @@ describe('the Workflow tab', () => {
 
     expect(screen.getByText('Not drawn')).toBeTruthy();
     expect(screen.getByText('Routing table later runs at post_review, a point this view does not draw yet.')).toBeTruthy();
+  });
+});
+
+describe('the connections of the diagram', () => {
+  it('are listed in words for a screen reader, with their labels, as the drawing hides them', () => {
+    renderTab({ onOpen: vi.fn() });
+
+    const list = screen.getByRole('list', { name: 'Connections' });
+    const items = within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(items).toContain('OCR to Classification');
+    expect(items).toContain('Upload to OCR');
+    expect(items.length).toBeGreaterThan(5);
+  });
+
+  it('say which are off, while disabled items are shown', () => {
+    window.localStorage.setItem(SHOW_DISABLED_STORAGE_KEY, 'true');
+    renderTab({ onOpen: vi.fn() });
+
+    const items = within(screen.getByRole('list', { name: 'Connections' }))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(items.some((item) => item?.endsWith('(disabled)'))).toBe(true);
+  });
+});
+
+describe('the Review Routing step with no table there', () => {
+  it('draws the built-in routing rules of the system defaults, which it runs', () => {
+    const defaults = {
+      tables: [
+        {
+          id: 'review-routing',
+          rules: [
+            {
+              id: 'builtin-confidence-alerts',
+              label: 'Confidence alerts',
+              conditions: [{ input: 'confidence_alert_count', test: '> 0' }],
+              actions: [{ type: 'review_queue', queue: 'default' }],
+            },
+            { id: 'custom', label: 'Not built in', conditions: [], actions: [] },
+          ],
+        },
+      ],
+    };
+    renderTab({
+      onOpen: vi.fn(),
+      defaults,
+      formValues: { ...FORM, hitl: { enabled: true }, routing: { tables: [{ id: 'review-routing', stage: 'post_ocr', rules: [] }] } },
+    });
+
+    expect(screen.getByRole('button', { name: /^1 · Confidence alerts, → default/ })).toBeTruthy();
+    expect(screen.queryByText(/Not built in/)).toBeNull();
+  });
+});
+
+describe('the look of a hook', () => {
+  // The diagram's styles: a hook must not look like a step that is off, which is dashed.
+  const css = readFileSync(join(__dirname, '../WorkflowDiagram.css'), 'utf-8');
+  const rule = (selector: string): string => {
+    const start = css.indexOf(`${selector} {`);
+    return start < 0 ? '' : css.slice(start, css.indexOf('}', start));
+  };
+
+  it('is solid, while a step that is off is dashed', () => {
+    expect(rule('.workflow-shape-hook')).not.toBe('');
+    expect(rule('.workflow-shape-hook')).not.toMatch(/stroke-dasharray/);
+    expect(css).toMatch(/\.workflow-shape\.workflow-disabled,[^{]*\{[^}]*stroke-dasharray/);
+  });
+
+  it('has a stroke of its own colour, apart from the grey of what is off', () => {
+    expect(rule('.workflow-shape-hook')).toMatch(/stroke: #0972d3/);
   });
 });

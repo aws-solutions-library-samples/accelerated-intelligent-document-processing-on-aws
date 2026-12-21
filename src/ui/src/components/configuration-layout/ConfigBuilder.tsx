@@ -1450,6 +1450,7 @@ const ConfigBuilder = ({
           content: (
             <RoutingTableHookRow
               table={table}
+              hasLambdaHooks={values.length > 0}
               onOpen={() => openRoutingTable(table.id)}
               onRemove={routingEditable ? () => onRoutingChange?.(unplaceTable(hookRouting, entry.index)) : undefined}
             />
@@ -2265,7 +2266,7 @@ const ConfigBuilder = ({
                   label: <FormattedMessage {...messages.workflowTab} />,
                   content: (
                     <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
-                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} />
+                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} defaults={defaultConfig?.routing} />
                     </ExtBox>
                   ),
                 },
@@ -2345,6 +2346,9 @@ const ConfigBuilder = ({
                 {
                   id: 'routing',
                   label: <FormattedMessage {...messages.routingTab} />,
+                  // Kept mounted once shown, so an open routing rule dialog, a label being
+                  // edited and the last test on a document survive a change of tab.
+                  contentRenderStrategy: 'lazy' as const,
                   content: (
                     <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
                       <RoutingLayout
@@ -2387,6 +2391,7 @@ const ConfigBuilder = ({
           visible
           routing={readRouting(routing)}
           stage={addingTableStage}
+          blueprintMode={usesAwsBlueprints(formValues)}
           onDismiss={() => setAddingTableStage(null)}
           onAdd={(index, order) => {
             onRoutingChange?.(placeTable(readRouting(routing), index, addingTableStage, order));

@@ -231,7 +231,8 @@ def failure_is_transient(error: BaseException) -> bool:
     ⚠️ **One residual, shared with ``idp_common.extraction.failure``: a ladder that
     exhausts every attempt leaves the sections unmarked.** A Lambda cannot see which
     attempt it is on — Step Functions does not pass the retry count into the payload
-    unless the state is wired to send ``$$.State.RetryCount``, and no state here is —
+    unless the state is wired to send ``$$.State.RetryCount``, and none of these is
+    (``RoutingStep`` is the one state that sends it, for its engine retries) —
     so the final attempt runs exactly the code the first one did and suppresses the
     record for the same reason. The execution still fails, and the failure alarms and
     DLQ still count it; what is missing is the per-section diagnosis. Closing that

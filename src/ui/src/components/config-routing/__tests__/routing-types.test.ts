@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import catalog from '../routing-inputs.json';
 import { aggregateMessage, inputMessage } from '../RoutingConditionsEditor';
+import { OVERRIDE_KEYS } from '../routing-actions';
 import { classNames, fieldPathsByClass, fieldType, pathsFor, policyRuleIds, policyTypes } from '../routing-paths';
 import { STAGES } from '../routing-stages';
 import {
@@ -187,6 +188,83 @@ describe('a section with tables at hook points', () => {
     expect(changed.tables[0]).toBe(routing.tables[0]);
     expect(changed.tables[2]).toBe(routing.tables[2]);
     expect(changed.tables[1].rules).toEqual([]);
+  });
+});
+
+describe('numbers the configuration API returns as text', () => {
+  // getConfigVersion answers a stored number as its text: a table's order "20", the
+  // limit of placements "3" (logged from a live stack). Each is read as the number, so a
+  // save from the tab writes the number back instead of dropping it.
+  const AS_RETURNED = {
+    tables: [
+      {
+        id: 'routing-table-2',
+        stage: 'post_ocr',
+        order: '20',
+        rules: [
+          {
+            id: 'poor-scan',
+            conditions: [],
+            actions: [
+              {
+                type: 'run_from',
+                start_at: 'classification',
+                overrides: { 'extraction.temperature': '0.2', 'extraction.top_k': '5', 'extraction.model': 'us.amazon.nova-pro-v1:0' },
+              },
+            ],
+          },
+        ],
+        default_outcome: { actions: [{ type: 'run_from', start_at: 'classification', overrides: { 'summarization.max_tokens': '4096' } }] },
+      },
+      { id: 'review-routing', stage: 'after_policy_rule_validation', order: '-5' },
+    ],
+    max_consecutive_placements: '3',
+  };
+
+  it("reads a table's order written as text as the number", () => {
+    const routing = readRouting(AS_RETURNED);
+
+    expect(routing.tables[0].order).toBe(20);
+    expect(routing.tables[1].order).toBe(-5);
+  });
+
+  it('reads the limit of placements written as text as the number', () => {
+    expect(readRouting(AS_RETURNED).max_consecutive_placements).toBe(3);
+  });
+
+  it('reads an override value that is the text of a number as the number, and keeps a model id as text', () => {
+    const routing = readRouting(AS_RETURNED);
+
+    expect(routing.tables[0].rules[0].actions[0].overrides).toEqual({
+      'extraction.temperature': 0.2,
+      'extraction.top_k': 5,
+      'extraction.model': 'us.amazon.nova-pro-v1:0',
+    });
+    expect(routing.tables[0].default_outcome.actions[0].overrides).toEqual({ 'summarization.max_tokens': 4096 });
+  });
+
+  it('writes the numbers back as numbers', () => {
+    const written = JSON.parse(JSON.stringify(readRouting(AS_RETURNED)));
+
+    expect(written.tables[0].order).toBe(20);
+    expect(written.max_consecutive_placements).toBe(3);
+    expect(written.tables[0].rules[0].actions[0].overrides['extraction.temperature']).toBe(0.2);
+  });
+
+  it('reads the same section with numbers as it reads the one with their text', () => {
+    const asNumbers = JSON.parse(JSON.stringify(AS_RETURNED).replace(/"(-?\d+(?:\.\d+)?)"/g, '$1'));
+
+    expect(readRouting(asNumbers)).toEqual(readRouting(AS_RETURNED));
+  });
+
+  it('leaves out an order that is not a number, so the table runs at the default', () => {
+    expect(readRouting({ tables: [{ id: 't', stage: 'post_ocr', order: 'soon' }] }).tables[0]).not.toHaveProperty('order');
+    expect(readRouting({ tables: [{ id: 't', stage: 'post_ocr', order: '' }] }).tables[0]).not.toHaveProperty('order');
+  });
+
+  it('turns no text setting of an override into a number: the text settings are model ids', () => {
+    // The premise of reading a number's text as the number, for every override setting.
+    expect(OVERRIDE_KEYS.filter((entry) => entry.kind === 'text').every((entry) => entry.key.endsWith('.model'))).toBe(true);
   });
 });
 

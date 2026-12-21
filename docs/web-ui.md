@@ -699,11 +699,14 @@ settings on the page, unsaved changes included, and changes nothing.
   as the OCR backend or a model. Extraction and assessment sit in a box, since they run
   once per section. In Blueprint mode the blueprint service takes the place of OCR,
   classification and extraction.
-- Pipeline hooks appear where they run. The preprocessing hook comes first, a step's
-  post-step hooks come right after the step, and the postprocessing hook comes last.
+- Pipeline hooks appear where they run, in blue. The preprocessing hook comes first, a
+  step's post-step hooks come right after the step, and the postprocessing hook comes
+  last.
 - **Review Routing** is a decision. Under it are the hold conditions, the routing rules
   in the order they are tried, and the default outcome. A routing rule has an arrow to
-  its review queue, and a queue appears once.
+  its review queue, and a queue appears once. When no table of the profile runs at the
+  Review Routing step, the step runs the built-in routing rules, and they are drawn
+  there.
 - A routing table at a hook point is a decision among that step's hooks. A routing rule
   that runs the document again has an arrow back to the step it starts at. A routing
   rule that overrides settings names them, and has a dotted arrow to the later steps it
@@ -718,6 +721,8 @@ settings on the page, unsaved changes included, and changes nothing.
   Workflow tab.
 - A hook or routing table that the drawing leaves out is listed under it, with the
   reason.
+- A screen reader reads each step and routing rule, then the arrows between them as a
+  list of connections, with their labels.
 
 ## Prompt Preview
 

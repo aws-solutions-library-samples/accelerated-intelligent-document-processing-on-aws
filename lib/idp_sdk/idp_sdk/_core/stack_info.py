@@ -68,6 +68,9 @@ class StackInfo:
         resources["DocumentsTable"] = self._get_table_name("TrackingTable")
         # Review queue table (absent on stacks without review queues, e.g. headless)
         resources["HITLTable"] = outputs.get("HITLTableName", "")
+        # The DMN engine (absent on a stack with none: headless, or one deployed
+        # before the engine existed)
+        resources["DmnEngineFunction"] = outputs.get("DmnEngineFunctionArn", "")
 
         # Get settings parameter name
         resources["SettingsParameter"] = f"{self.stack_name}-Settings"

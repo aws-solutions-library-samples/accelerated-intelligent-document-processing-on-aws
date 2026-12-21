@@ -494,7 +494,11 @@ const RoutingOutcomeEditor = ({
 
   const profileOptions: SelectProps.Option[] = [
     { value: '', label: intl.formatMessage(messages.profileSame) },
-    ...profiles.filter((profile) => profile !== currentProfile).map((profile) => ({ value: profile, label: profile })),
+    // By name, as a list of 20 profiles is read; the profile list arrives in no order.
+    ...profiles
+      .filter((profile) => profile !== currentProfile)
+      .sort((a, b) => a.localeCompare(b, intl.locale))
+      .map((profile) => ({ value: profile, label: profile })),
     ...(value.profile && !profiles.includes(value.profile) ? [{ value: value.profile, label: value.profile }] : []),
   ];
 
