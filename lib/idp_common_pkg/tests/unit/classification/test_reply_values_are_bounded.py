@@ -114,6 +114,13 @@ class TestThePageLevelPathBoundsTheClass:
         messages = [r.getMessage() for r in caplog.records]
         assert any("Invalid class" in m for m in messages)
         assert any("model returned invalid class" in m for m in messages)
+        # The stored error and the log line share one outcome clause.
+        outcome = "after 2 attempt(s); assigned fallback 'unclassified'."
+        assert result.classification.metadata["validation_error"].endswith(outcome)
+        assert any(
+            "model returned invalid class" in m and m.endswith(outcome)
+            for m in messages
+        )
         _assert_bounded(caplog.text)
 
     def test_the_parse_line_names_keys_and_never_logs_a_reason(self, caplog):
