@@ -1050,9 +1050,15 @@ in this order:
       or CLI upload to a stack that has a review table. Without one, queue ids are
       checked for their form only;
    8. with a `profile_lookup` (`ProfileLookup`, returning a `ProfileInfo`), the
-      profile a `run_from` action names is one the saving caller can use, has the
-      same `use_aws_blueprints` as this profile when that can be read, and runs no
-      preprocessing hook. `ConfigurationManager.routing_profile_lookup(allowed)`
+      profile a `run_from` action names is one the saving caller can use, runs in
+      the same processing mode as this profile when that can be read, and runs no
+      preprocessing hook. Both modes are decided as a run decides them
+      (`run_plan.mode.runs_in_blueprint_mode`): `use_aws_blueprints` with a
+      blueprint project linked is Blueprint mode, and without a project it is
+      Pipeline mode. `ProfileInfo.project_linked` says whether a project is linked,
+      and this profile's own mode is read from it too, so the start step is
+      checked in the mode its documents run in.
+      `ConfigurationManager.routing_profile_lookup(allowed)`
       builds it from the profile head, inside the caller's configuration scope:
       `handle_update_custom_configuration` passes it, with the
       `routing_allowed_profiles` the configuration resolver gives (the caller's

@@ -233,11 +233,17 @@ class ProfileInfo(NamedTuple):
     """What validation needs to know about the profile a run_from action names."""
 
     name: str
-    #: ``use_aws_blueprints`` of the profile's configuration: True for Blueprint
-    #: mode, False for Pipeline mode, ``None`` when it could not be read.
+    #: The mode the profile's documents run in, decided as a run decides it
+    #: (``run_plan.mode.runs_in_blueprint_mode``): True for Blueprint mode, False
+    #: for Pipeline mode, ``None`` when it could not be read. A profile that
+    #: selects Blueprint mode with no blueprint project linked runs in Pipeline
+    #: mode.
     blueprint_mode: Optional[bool]
     #: The profile runs an enabled preprocessing hook, which a later start skips.
     has_preprocessing_hook: bool
+    #: A blueprint project is linked to the profile. With ``use_aws_blueprints``
+    #: in the configuration being saved, it decides that profile's own mode.
+    project_linked: bool = False
 
 
 #: Returns the profile with that name, or ``None`` when the saving caller cannot
@@ -601,6 +607,11 @@ def _check_run_from(
     processing mode; and, with ``profile_lookup``, that the saving caller can use
     the profile, that it has this profile's processing mode and that it runs no
     preprocessing hook, which a later start would skip.
+
+    Both modes are decided as a run decides them
+    (``run_plan.mode.runs_in_blueprint_mode``): a profile that selects Blueprint
+    mode runs in it only with a blueprint project linked. Without
+    ``profile_lookup`` this profile's mode is its ``use_aws_blueprints`` flag.
     """
     from idp_common.run_plan.steps import (
         BDA,
@@ -635,6 +646,11 @@ def _check_run_from(
             f"use one of {', '.join(RUN_FROM_STARTS)}"
         )
     blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    if blueprint_mode and profile_lookup is not None and profile:
+        # This configuration selects Blueprint mode; its documents run in it
+        # only with a project linked to the profile, as at run time.
+        own = profile_lookup(profile)
+        blueprint_mode = own is not None and own.project_linked
     try:
         resolved = resolve_start(action.start_at, BDA if blueprint_mode else PIPELINE)
     except RunPlanError:

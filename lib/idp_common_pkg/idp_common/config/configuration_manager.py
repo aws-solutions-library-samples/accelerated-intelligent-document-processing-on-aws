@@ -3194,11 +3194,14 @@ class ConfigurationManager:
         ``None`` otherwise, so a scoped caller learns nothing about a profile
         outside the scope. It reads the profile head, the configuration a new
         document is processed with; the routing step checks the revision the
-        run will be pinned to again when it runs. Nothing is read until the
-        lookup is called.
+        run will be pinned to again when it runs. The mode is the one the
+        profile's documents run in (``run_plan.mode.runs_in_blueprint_mode``):
+        Blueprint mode needs a blueprint project linked. Nothing is read until
+        the lookup is called.
         """
         from idp_common.config_scope import scope_allows
         from idp_common.run_plan.eligibility import preprocessing_hook_enabled
+        from idp_common.run_plan.mode import runs_in_blueprint_mode
 
         from .routing_validation import ProfileInfo
 
@@ -3208,10 +3211,12 @@ class ConfigurationManager:
             config = self._get_full_config_for_version(name)
             if config is None:
                 return None
+            project = self.get_bda_project_arn(name)
             return ProfileInfo(
                 name=name,
-                blueprint_mode=bool(getattr(config, "use_aws_blueprints", False)),
+                blueprint_mode=runs_in_blueprint_mode(config, project),
                 has_preprocessing_hook=preprocessing_hook_enabled(config),
+                project_linked=bool(project),
             )
 
         return lookup

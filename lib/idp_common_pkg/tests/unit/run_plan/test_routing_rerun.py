@@ -245,6 +245,13 @@ class TestTheCheck:
 
         assert "processes in Blueprint mode" in why
 
+    def test_a_blueprint_profile_with_no_project_runs_in_pipeline_mode(self):
+        """S2-F1: the run decides the mode as the save does (run_plan.mode)."""
+        manager = _Manager(bda={("careful", 2)}, published={"careful": 2})
+        manager.get_bda_project_arn = lambda version: None
+
+        assert rerun_check(_document(), manager)("extraction", "careful") == ""
+
     def test_a_start_that_is_the_beginning_in_the_documents_mode_is_refused(self):
         """In Blueprint mode extraction is the beginning, which a rerun keeps."""
         manager = _Manager(
