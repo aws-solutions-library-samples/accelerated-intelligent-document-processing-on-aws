@@ -1599,6 +1599,26 @@ class TestTheWriteBoundary:
                 delta, version=PROFILE, routing_queue_lookup=lambda queue_id: None
             )
 
+    @pytest.mark.parametrize("flag", [None, "saveAsVersion", "saveAsDefault"])
+    def test_the_engines_reach_the_validation(self, manager, flag):
+        """C17: a stack with no DMN engine refuses kie at a hook stage."""
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="default")
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=PROFILE)
+        hook_table = {
+            "id": "ocr-quality",
+            "stage": "post_ocr",
+            "engine": "kie",
+            "rules": [],
+        }
+        delta = {"routing": {"tables": [{"rules": []}, hook_table]}}
+        if flag:
+            delta[flag] = True
+
+        with pytest.raises(ConfigurationValidationError, match="'kie' is not deployed"):
+            manager.handle_update_custom_configuration(
+                delta, version=PROFILE, routing_engines=("builtin",)
+            )
+
     @pytest.mark.parametrize("flag", ["saveAsVersion", "saveAsDefault"])
     def test_save_as_version_and_save_as_default_are_validated(self, manager, flag):
         manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="default")

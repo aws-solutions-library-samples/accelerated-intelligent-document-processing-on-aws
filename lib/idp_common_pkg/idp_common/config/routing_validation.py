@@ -1125,6 +1125,7 @@ def validate_routing(
     profile: Optional[str] = None,
     profile_lookup: Optional[ProfileLookup] = None,
     model_choices: Optional[ModelChoices] = None,
+    engines: Optional[Sequence[str]] = None,
 ) -> None:
     """Refuse a configuration whose ``routing`` section could not be evaluated.
 
@@ -1155,6 +1156,13 @@ def validate_routing(
         model_choices: Returns the models the stack offers for an override's
             model setting. Without one, a model id is checked for its form, and
             refused when it reached end of life.
+        engines: The engines the stack can run, when the saving caller knows
+            (a headless stack deploys no DMN engine, so only ``builtin``). A table
+            at a hook stage that names another one is refused: it fails closed,
+            so every document would stop there. Without it, an engine is checked
+            for being registered only. At the Review Routing step a table whose
+            engine is not deployed sends documents to the Default queue, and a
+            headless stack does not route there at all, so it is not refused.
 
     Raises:
         ConfigurationValidationError: naming the table, the rule, and the input
@@ -1193,6 +1201,17 @@ def validate_routing(
     blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
     for table in routing.tables:
         _check_table_settings(table, blueprint_mode, ENGINES)
+        if (
+            engines is not None
+            and table.stage in HOOK_STAGES
+            and table.engine not in engines
+        ):
+            _refuse(
+                table.id,
+                f"the engine '{table.engine}' is not deployed on this stack, and a "
+                f"table at {table.stage} stops every document it cannot evaluate; "
+                f"the engines here are {', '.join(sorted(engines))}",
+            )
     review_tables = [
         table.id
         for table in routing.tables

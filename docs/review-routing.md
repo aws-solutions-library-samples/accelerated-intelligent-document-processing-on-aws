@@ -1047,7 +1047,9 @@ A routing table's `engine` says what evaluates it.
 To use the DMN engine, set `engine: kie` on the table in the profile's YAML. The
 Routing Rules tab keeps the value when you edit the table. The engine is part of
 the stack whether or not `EnableWorkflows` is on, so no stack setting is needed. A
-headless stack has no review queues and no engine.
+headless stack has no review queues and no engine. There, `idp-cli config-upload`
+and the SDK refuse a table at a hook point that names `kie`, because a table there
+stops a document it can't evaluate, and it would stop every document.
 
 The two engines route a document alike. The DMN engine reads a value as `builtin`
 does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
