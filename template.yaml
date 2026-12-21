@@ -16971,6 +16971,11 @@ Resources:
         DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
         LambdaArchitecture: !Ref LambdaArchitecture
         EnableXRayTracing: !Ref EnableXRayTracing
+        # With DeployInVPC on, the engine's CodeBuild build and its function run in
+        # the VPC, as the pattern stack's image build and functions do.
+        VpcId: !If [DeployInVPC, !Ref VpcId, ""]
+        PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
   # --- Nested stack for workflows (EnableWorkflows=true only) ---
   # Its decision steps call the DMN engine above. See docs/workflows-design.md.

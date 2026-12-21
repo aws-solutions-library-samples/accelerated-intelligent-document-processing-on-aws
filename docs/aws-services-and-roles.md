@@ -554,8 +554,8 @@ The solution creates various IAM roles to run different components of the system
   * `logs:*`
 
 * **DMN engine roles** (the DMN engine stack, created on every stack except a headless one; see [workflows-design.md](./workflows-design.md#infrastructure)):
-  * **DMN Engine Function Role**: its own log group and X-Ray write only. The engine reads no file and calls no service.
-  * **Engine Build Role**, the engine's CodeBuild project: `s3:GetObject`, `GetObjectVersion` on the engine's source zip in the artifacts bucket and `s3:GetBucketLocation` on that bucket; `s3:PutObject` on `dmn-engine/*` in the engine artifact bucket; the customer-managed key, and the artifacts bucket's key when it has one; its own log group.
+  * **DMN Engine Function Role**: its own log group and X-Ray write and, with `DeployInVPC` on, `ec2:CreateNetworkInterface`, `DescribeNetworkInterfaces` and `DeleteNetworkInterface` for the function's network interfaces in the VPC. The engine reads no file and calls no service.
+  * **Engine Build Role**, the engine's CodeBuild project: `s3:GetObject`, `GetObjectVersion` on the engine's source zip in the artifacts bucket and `s3:GetBucketLocation` on that bucket; `s3:PutObject` on `dmn-engine/*` in the engine artifact bucket; the customer-managed key, and the artifacts bucket's key when it has one; its own log group; with `DeployInVPC` on, the EC2 network-interface and describe actions CodeBuild needs to run the build in the VPC, as the pattern stack's image build has.
   * **Engine Build Function Role**, the custom resource that starts the build: `codebuild:StartBuild`, `BatchGetBuilds` on the engine's project only; `s3:GetObject`, `DeleteObject` on `dmn-engine/*` and `s3:ListBucket` on the engine artifact bucket; `kms:Decrypt`, `DescribeKey` on the customer-managed key; the EventBridge rule and Lambda permission actions its polling needs; its own log group, with `logs:CreateLogGroup` denied on it.
 
 * **Workflow runtime roles** (optional workflows, `EnableWorkflows: true`; see [workflows-design.md](./workflows-design.md#infrastructure)):
