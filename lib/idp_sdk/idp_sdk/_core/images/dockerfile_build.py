@@ -105,7 +105,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Mapping
 
-from . import roots
+from .roots import EXTENSION_PREFIX, Roots
+from .roots import resolve as resolve_rooted
 from .settings import ImageRef, apply_mirrors, normalize_reference, split_digest
 from .tools import BuildError, Runner, fresh_dir, key_lock, publish_dir, tree_hash
 
@@ -235,8 +236,8 @@ def _ignored_by_git(root: Path, relative: str) -> bool:
 
 def _roots(
     source_dir: Path, platform_dir: Path | None, extension_dir: Path | None
-) -> roots.Roots:
-    return roots.Roots(
+) -> Roots:
+    return Roots(
         Path(source_dir),
         None if platform_dir is None else Path(platform_dir),
         None if extension_dir is None else Path(extension_dir),
@@ -385,7 +386,7 @@ def read_descriptor(
         if isinstance(value, str) and value.startswith("${"):
             # ${IDP_EXTENSION_ROOT}/, or refused naming both prefixes.
             try:
-                target, _root = roots.resolve(
+                target, _root = resolve_rooted(
                     value,
                     _roots(source_dir, platform_dir, extension_dir),
                     where,
@@ -605,10 +606,10 @@ def _read_add_files(
             )
             found.append((str(to), "checkout", target, str(platform_dir)))
         elif set(entry) == {"to", "context"} and str(entry["context"]).startswith(
-            roots.EXTENSION_PREFIX
+            EXTENSION_PREFIX
         ):
             # One file of the extension's repository; staged as a checkout file is.
-            file, root = roots.resolve(
+            file, root = resolve_rooted(
                 str(entry["context"]),
                 _roots(Path("."), platform_dir, extension_dir),
                 where,

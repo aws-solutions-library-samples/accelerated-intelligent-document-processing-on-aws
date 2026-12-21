@@ -35,8 +35,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import roots
 from .requirements import FirstParty, RequirementSet
+from .roots import Roots
+from .roots import resolve as resolve_rooted
 from .settings import MirrorSettings
 from .tools import (
     BuildError,
@@ -739,19 +740,19 @@ def stage_code(
 
 
 def added_files(
-    entries: tuple[tuple[str, str], ...], tree: roots.Roots, where: str
+    entries: tuple[tuple[str, str], ...], tree: Roots, where: str
 ) -> list[tuple[str, Path]]:
     """``[(path in the image, file on this host)]`` for ``Metadata.IdpImage.addFiles``.
 
     A ``context`` naming a file adds that file at ``to``; one naming a directory
     adds what git tracks there (or would track) under ``to``. Each is resolved in
-    its root (:func:`roots.resolve`) and must stay inside it; a link inside a
+    its root (:func:`resolve_rooted`) and must stay inside it; a link inside a
     directory that leads out of it is refused. Two entries may not put a file at
     the same place.
     """
     found: dict[str, Path] = {}
     for to, context in entries:
-        target, _root = roots.resolve(context, tree, where, f"addFiles {to}")
+        target, _root = resolve_rooted(context, tree, where, f"addFiles {to}")
         if target.is_dir():
             names = source_files(target)
             if not names:
@@ -777,7 +778,7 @@ def added_files(
 
 
 def stage_added_files(
-    entries: tuple[tuple[str, str], ...], tree: roots.Roots, cache: Path, where: str
+    entries: tuple[tuple[str, str], ...], tree: Roots, cache: Path, where: str
 ) -> tuple[Path, str]:
     """The added files as a tree under their image paths, in the cache; ``(dir, hash)``.
 

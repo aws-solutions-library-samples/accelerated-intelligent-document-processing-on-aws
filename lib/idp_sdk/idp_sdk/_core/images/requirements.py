@@ -31,7 +31,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from . import roots
+from .roots import EXTENSION_PREFIX, Roots
+from .roots import resolve as resolve_rooted
 from .tools import BuildError
 
 REQUIREMENTS_FILE = "requirements.txt"
@@ -98,7 +99,7 @@ def _project_package(
     where: str,
     line: str,
     function_dir: Path,
-    tree: roots.Roots,
+    tree: Roots,
     checkout_packages: dict[str, str],
 ) -> FirstParty:
     """A package of an out-of-tree extension's own repository, named by its path.
@@ -115,9 +116,9 @@ def _project_package(
         raise RequirementsError(f"{where}: cannot read {line!r}")
     spelled, raw_extras = match.group("path"), match.group("extras")
     project = tree.source.resolve()
-    if spelled.startswith(roots.EXTENSION_PREFIX):
+    if spelled.startswith(EXTENSION_PREFIX):
         try:
-            directory, _root = roots.resolve(
+            directory, _root = resolve_rooted(
                 spelled, tree, where, "the package", "directory"
             )
         except BuildError as error:
@@ -131,7 +132,7 @@ def _project_package(
                 "outside the accelerator checkout, so it is not a path the build "
                 "reads; name a package of the checkout as "
                 f"{PLATFORM_CHECKOUT_PLACEHOLDER}/lib/<package>[extras] and one of "
-                f"the extension's repository as {roots.EXTENSION_PREFIX}<path>[extras]"
+                f"the extension's repository as {EXTENSION_PREFIX}<path>[extras]"
             )
         if not directory.is_dir():
             raise RequirementsError(
@@ -199,14 +200,12 @@ def read_requirements(
                 "settings, and includes are not followed)"
             )
         placeholder = _PLACEHOLDER_LINE.match(line)
-        if out_of_tree and (
-            line.startswith(roots.EXTENSION_PREFIX) or line.startswith(".")
-        ):
+        if out_of_tree and (line.startswith(EXTENSION_PREFIX) or line.startswith(".")):
             package = _project_package(
                 f"{where}:{number}",
                 line,
                 path.parent,
-                roots.Roots(
+                Roots(
                     Path(source_dir),
                     Path(platform_dir),  # type: ignore[arg-type]
                     None if extension_dir is None else Path(extension_dir),
@@ -226,7 +225,7 @@ def read_requirements(
                 f"{where}:{number}: {line!r} is not a first-party path the build "
                 f"reads; the variable forms are "
                 f"{PLATFORM_CHECKOUT_PLACEHOLDER}/lib/<package>[extras] and, outside "
-                f"the checkout, {roots.EXTENSION_PREFIX}<path>[extras]"
+                f"the checkout, {EXTENSION_PREFIX}<path>[extras]"
             )
         if placeholder or line.startswith((".", "/")) or line.startswith("file:"):
             if placeholder:

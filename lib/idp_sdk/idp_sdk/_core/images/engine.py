@@ -53,8 +53,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping, Sequence
 
-from . import dockerfile_build, java_build, python_build, recipes, remote, roots
+from . import dockerfile_build, java_build, python_build, recipes, remote
 from .requirements import RequirementSet, first_party_packages, read_requirements
+from .roots import Roots
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
 from .tools import BuildError, Runner, fresh_dir, key_of, remove_tree
@@ -349,9 +350,9 @@ def resolve_source(source: str, platform_dir: Path | None) -> str:
     return str(resolved)
 
 
-def image_roots(options: BuildOptions, source_dir: Path) -> roots.Roots:
+def image_roots(options: BuildOptions, source_dir: Path) -> Roots:
     """The roots a path of this build may name (``roots.py``)."""
-    return roots.Roots(
+    return Roots(
         source=source_dir,
         platform=None
         if options.platform_dir is None

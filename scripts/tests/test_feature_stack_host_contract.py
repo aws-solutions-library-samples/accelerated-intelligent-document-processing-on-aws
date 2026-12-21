@@ -313,6 +313,7 @@ def called_host_functions(template: str, resources: Dict[str, Any]) -> Set[str]:
     code = image_inventory.function_code_dir(
         label, resources["UiDeployerFunction"], root
     )
+    assert code is not None, f"{template}: UiDeployerFunction names no code directory"
     called: Set[str] = set()
     for module in sorted(code.rglob("*.py")):
         if {"tests", "test"} & set(module.relative_to(code).parts):
