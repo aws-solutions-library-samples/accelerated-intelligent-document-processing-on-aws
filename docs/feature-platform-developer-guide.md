@@ -1656,9 +1656,9 @@ A function whose package type changes from a released version, a zip function th
 becomes a container image, is replaced by the update, and CloudFormation cannot replace
 a resource with a fixed name: an update that keeps the function's `FunctionName` fails
 with "CloudFormation cannot update a stack when a custom-named resource requires
-replacing" and rolls back. Give such a function a new name, a `-g2` suffix
-(`${MainStackName}-my-ext-refresher-g2`), as the host's own replaced functions have new
-names (see [What changes name or value](migration-v0618-to-v070.md#what-changes-name-or-value)).
+replacing" and rolls back. Give such a function a new name, for example with an `-img`
+suffix (`${MainStackName}-my-ext-refresher-img`), as the host gave its own functions that
+became images (see [What changes name or value](migration-v0618-to-v070.md#what-changes-name-or-value)).
 Anything that stores the old name or ARN must follow it. The same applies to a function
 moved to a new logical id under its released `FunctionName`, because the new function
 is created before the old one is deleted. The host contract test refuses both: in
