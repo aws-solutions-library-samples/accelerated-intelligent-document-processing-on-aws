@@ -49,7 +49,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -195,10 +195,11 @@ def _sub_text(node: Any) -> Optional[str]:
 
 
 def references(value: Any) -> Dict[str, Set[str]]:
-    """``name -> {"ref", "attr"}``: the parameters and resources a property value
-    refers to, and whether it takes the name's ``Ref`` or reads one of its attributes
-    (``GetAtt``, ``${Name.Attribute}``). Pseudo-parameters are left out, and so is
-    the condition an ``Fn::If`` names; both of its branches are read."""
+    """``name -> kinds``: what a property value refers to, and how. ``ref`` is a
+    parameter's or resource's ``Ref``, ``attr`` an attribute of a resource
+    (``GetAtt``, ``${Name.Attribute}``), ``condition`` the condition an ``Fn::If``
+    (or ``Condition``) chooses by, and ``mapping`` a map ``Fn::FindInMap`` reads.
+    Pseudo-parameters are left out; both branches of an ``Fn::If`` are read."""
     out: Dict[str, Set[str]] = {}
 
     def add(name: Any, kind: str) -> None:
@@ -235,10 +236,22 @@ def references(value: Any) -> Dict[str, Set[str]]:
                 for item in variables.values():
                     merge(references(item))
         elif function == "If" and isinstance(argument, list):
+            if argument:
+                add(argument[0], "condition")
+            for item in argument[1:]:
+                merge(references(item))
+        elif function == "Condition":
+            add(argument, "condition")
+        elif function == "FindInMap" and isinstance(argument, list):
+            if argument:
+                add(argument[0], "mapping")
             for item in argument[1:]:
                 merge(references(item))
         else:
             merge(references(argument))
+        return out
+    if isinstance(value, dict) and len(value) == 1 and "Condition" in value:
+        add(value["Condition"], "condition")
         return out
     if isinstance(value, dict):
         for item in value.values():
@@ -333,49 +346,89 @@ def _strongest(causes: Iterable[Cause]) -> Optional[Cause]:
     return best
 
 
+@dataclass
+class _Context:
+    """What one stack's change set says, for working out what a value refers to."""
+
+    by_id: Dict[str, Dict[str, Any]]
+    incoming: Dict[str, Cause]
+    #: The Conditions of the template the change set would deploy.
+    conditions: Dict[str, Any] = field(default_factory=dict)
+    #: The Mappings whose content differs between the running and the new template.
+    changed_mappings: Set[str] = field(default_factory=set)
+
+
 def _cause(
-    name: str,
-    kinds: Set[str],
-    by_id: Dict[str, Dict[str, Any]],
-    incoming: Dict[str, Cause],
+    name: str, kinds: Set[str], context: _Context, seen: Set[str]
 ) -> Optional[Cause]:
-    """How a value referring to ``name`` (``kinds``: ``ref`` and/or ``attr``) is
-    affected by the change set's entries for its stack, or None when it is not.
+    """How a value referring to ``name`` (``kinds``, see :func:`references`) is
+    affected by the update, or None when it is not.
 
     A ``Ref`` of a resource modified in place keeps its physical id, so it is no
     change; an attribute of one may change; a removed, added or replaced resource
-    gives a new value."""
-    if name in incoming:
-        return incoming[name]
-    change = by_id.get(name)
-    if not change:
-        return None
-    action = change.get("Action")
-    replacement = change.get("Replacement")
-    if action == "Remove":
-        return WILL_CHANGE, f"{name}, which it refers to, is removed"
-    if action == "Add":
-        return WILL_CHANGE, f"{name}, which it refers to, is created by the update"
-    if replacement == "True":
-        return WILL_CHANGE, f"{name}, which it refers to, is replaced"
-    if replacement == "Conditional" or action == "Dynamic":
-        return MAY_CHANGE, f"{name}, which it refers to, may be replaced"
-    if action == "Modify" and "attr" in kinds:
-        return MAY_CHANGE, f"{name}, an attribute of which it reads, is modified"
-    return None
+    gives a new value. A condition may choose another branch when anything it is
+    built from changes, and a mapping read may return another value when its content
+    changes."""
+    causes: List[Cause] = []
+    if "condition" in kinds and name not in seen:
+        inner = _value_cause(context.conditions.get(name), context, seen | {name})
+        if inner is not None:
+            causes.append(
+                (
+                    MAY_CHANGE,
+                    f"the condition {name}, which chooses it, reads {inner[1]}",
+                )
+            )
+    if "mapping" in kinds and name in context.changed_mappings:
+        causes.append((MAY_CHANGE, f"the mapping {name}, which it reads, changes"))
+    if kinds & {"ref", "attr"}:
+        if name in context.incoming:
+            causes.append(context.incoming[name])
+        change = context.by_id.get(name)
+        if change:
+            action = change.get("Action")
+            replacement = change.get("Replacement")
+            if action == "Remove":
+                causes.append((WILL_CHANGE, f"{name}, which it refers to, is removed"))
+            elif action == "Add":
+                causes.append(
+                    (
+                        WILL_CHANGE,
+                        f"{name}, which it refers to, is created by the update",
+                    )
+                )
+            elif replacement == "True":
+                causes.append((WILL_CHANGE, f"{name}, which it refers to, is replaced"))
+            elif replacement == "Conditional" or action == "Dynamic":
+                causes.append(
+                    (MAY_CHANGE, f"{name}, which it refers to, may be replaced")
+                )
+            elif action == "Modify" and "attr" in kinds:
+                causes.append(
+                    (MAY_CHANGE, f"{name}, an attribute of which it reads, is modified")
+                )
+    return _strongest(causes)
 
 
 def _value_cause(
-    value: Any, by_id: Dict[str, Dict[str, Any]], incoming: Dict[str, Cause]
+    value: Any, context: _Context, seen: Optional[Set[str]] = None
 ) -> Optional[Cause]:
     return _strongest(
         c
         for c in (
-            _cause(name, kinds, by_id, incoming)
+            _cause(name, kinds, context, seen or set())
             for name, kinds in sorted(references(value).items())
         )
         if c is not None
     )
+
+
+def _changed_mappings(old: Dict[str, Any], new: Dict[str, Any]) -> Set[str]:
+    old_maps = (old or {}).get("Mappings") or {}
+    new_maps = (new or {}).get("Mappings") or {}
+    return {
+        n for n in set(old_maps) | set(new_maps) if old_maps.get(n) != new_maps.get(n)
+    }
 
 
 def changes_from_change_set(
@@ -390,31 +443,35 @@ def changes_from_change_set(
     every nested change set below it.
 
     The answer is worked out from what each host-value parameter's value refers to,
-    in the template the change set would deploy (``GetTemplate(ChangeSetName=...)``),
-    and from the change set's entries for those things, because the entry of the
-    parameter itself is not reliable: measured on a host update that changed one
-    nested-stack parameter, every host-value parameter of that nested stack carried a
-    ``Static`` ``ParameterReference`` detail on its ``Value``, and most an
-    ``Action`` of ``Dynamic``, whether its value changed or not, while the parent's
-    entry for the nested stack named the cause (``CausingEntity``) but not which
-    parameter it fed. So a value:
+    in the template the change set would deploy (``GetTemplate(ChangeSetName=...)``)
+    compared with the template the stack runs now, and from the change set's entries
+    for those things, because the entry of the parameter itself is not reliable:
+    measured on a host update that changed one nested-stack parameter, every
+    host-value parameter of that nested stack carried a ``Static``
+    ``ParameterReference`` detail on its ``Value``, and most an ``Action`` of
+    ``Dynamic``, whether its value changed or not; the ``DirectModification``
+    detail's evaluation differed between change sets of the same update; and the
+    parent's entry for the nested stack named the cause (``CausingEntity``) but not
+    which parameter it fed. So a value:
 
-    * is ``removed`` when its parameter is removed;
-    * ``will change`` when its literal changes (a ``Static`` ``DirectModification``
-      of ``Value``, whose new value is then known), when a resource it refers to is
-      removed, added or replaced, or when a stack parameter it refers to does;
-    * ``may change`` when such a resource may be replaced, or is modified in place
-      while the value reads one of its attributes.
+    * is ``removed`` when its parameter is removed, or is in the running template
+      and not in the new one;
+    * ``will change`` when its literal changes (the new value is then known), when a
+      resource it refers to is removed, added or replaced, or when a stack parameter
+      it refers to is given a new value;
+    * ``may change`` when its expression changes, when such a resource may be
+      replaced or is modified in place while the value reads one of its attributes,
+      when a condition that chooses it reads something that changes, or when a
+      mapping it reads changes.
 
-    A nested stack's parameters are worked out the same way, from the values the
-    parent passes them (``incoming``: parameter -> cause); the root's from
-    ``incoming`` as the caller gives it (the stack parameters the update changes). A
-    stack the change set does not modify changes nothing. A nested change set or
-    template that cannot be read is recorded in ``gaps`` and makes the answer
-    uncertain.
+    A nested stack's parameters are worked out the same way from the values the
+    parent passes them (``incoming``: parameter -> cause), and one whose expression
+    in the parent changes may change; the root's come from ``incoming`` as the caller
+    gives it (the stack parameters the update changes). A stack the change set does
+    not modify changes nothing. A template or nested change set that cannot be read
+    is recorded in ``gaps`` and makes the answer uncertain.
     """
     prediction = _prediction if _prediction is not None else Prediction()
-    incoming = incoming or {}
     described = _describe_change_set(cfn, change_set_id, stack_id)
     document: Optional[Dict[str, Any]]
     try:
@@ -430,17 +487,8 @@ def changes_from_change_set(
             "nested stack, may change without being named here"
         )
         prediction.uncertain_names = None
-    by_id = {
-        str(c.get("ResourceChange", {}).get("LogicalResourceId")): c.get(
-            "ResourceChange"
-        )
-        or {}
-        for c in described.get("Changes") or []
-    }
-    resources = (document or {}).get("Resources") or {}
-    # The template the stack runs now, to tell a changed Value expression from an
-    # unchanged one: CloudFormation's own detail for it is not stable (the same
-    # update measured as Dynamic in two change sets and Static in a third).
+    # The template the stack runs now, to tell a changed expression from an
+    # unchanged one: CloudFormation's own detail for it is not stable.
     current: Optional[Dict[str, Any]] = None
     if document is not None:
         try:
@@ -456,9 +504,38 @@ def changes_from_change_set(
                 "may change without being named here"
             )
             prediction.uncertain_names = None
+    context = _Context(
+        by_id={
+            str(c.get("ResourceChange", {}).get("LogicalResourceId")): c.get(
+                "ResourceChange"
+            )
+            or {}
+            for c in described.get("Changes") or []
+        },
+        incoming=dict(incoming or {}),
+        conditions=dict((document or {}).get("Conditions") or {}),
+        changed_mappings=_changed_mappings(current or {}, document or {})
+        if current is not None
+        else set(),
+    )
+    by_id = context.by_id
+    resources = (document or {}).get("Resources") or {}
     current_resources = (current or {}).get("Resources") or {}
 
-    for logical_id, parameter in host_parameters(document or {}).items():
+    new_parameters = host_parameters(document or {})
+    if current is not None and document is not None:
+        for logical_id, parameter in host_parameters(current).items():
+            if logical_id not in new_parameters:
+                _merge(
+                    prediction.changes,
+                    ValueChange(
+                        parameter.name,
+                        REMOVED,
+                        f"{logical_id} is not in the template the update deploys",
+                    ),
+                )
+
+    for logical_id, parameter in new_parameters.items():
         own = by_id.get(logical_id) or {}
         if own.get("Action") == "Remove":
             _merge(
@@ -492,7 +569,7 @@ def changes_from_change_set(
                         parameter.literal,
                     ),
                 )
-        cause = _value_cause(value, by_id, incoming)
+        cause = _value_cause(value, context)
         if cause is not None:
             _merge(prediction.changes, ValueChange(parameter.name, *cause))
 
@@ -522,13 +599,30 @@ def changes_from_change_set(
             given = ((resources.get(logical_id) or {}).get("Properties") or {}).get(
                 "Parameters"
             ) or {}
-            for name, value in given.items() if isinstance(given, dict) else []:
-                cause = _value_cause(value, by_id, incoming)
+            was = (
+                (current_resources.get(logical_id) or {}).get("Properties") or {}
+            ).get("Parameters") or {}
+            if not isinstance(given, dict):
+                given = {}
+            if not isinstance(was, dict):
+                was = {}
+            for name in sorted(set(given) | set(was)):
+                causes: List[Cause] = []
+                cause = _value_cause(given.get(name), context)
                 if cause is not None:
-                    passed[str(name)] = (
-                        cause[0],
-                        f"the parent passes {name} from {cause[1]}",
+                    causes.append(
+                        (cause[0], f"the parent passes {name} from {cause[1]}")
                     )
+                if current is not None and given.get(name) != was.get(name):
+                    causes.append(
+                        (
+                            MAY_CHANGE,
+                            f"the parent passes {name} a different expression",
+                        )
+                    )
+                strongest = _strongest(causes)
+                if strongest is not None:
+                    passed[str(name)] = strongest
         try:
             changes_from_change_set(
                 cfn, nested_set, nested_stack, host, passed, _prediction=prediction
@@ -903,7 +997,9 @@ class HostValuePlan:
             for a in self.blocked
         ]
 
-    def lines(self) -> List[str]:
+    def lines(self, allow_stale: bool = False) -> List[str]:
+        """The printable report. With ``allow_stale`` an extension that cannot be
+        applied again is a ``Left stale:`` line rather than a refusal."""
         out: List[str] = []
         if not self.ran:
             out.extend(f"Note: {n}" for n in self.notes)
@@ -928,7 +1024,10 @@ class HostValuePlan:
             if affected.note:
                 out.append(f"Note: {affected.note}")
         out.extend(f"Note: {n}" for n in self.notes)
-        out.extend(f"Refused: {r}" for r in self.refusals)
+        out.extend(f"Refused: {r}" for r in self.hard_refusals)
+        blocked = self.refusals[len(self.hard_refusals) :]
+        prefix = "Left stale: " if allow_stale else "Refused: "
+        out.extend(f"{prefix}{r}" for r in blocked)
         return out
 
 
@@ -1059,25 +1158,61 @@ def _list_imports(cfn: Any, export: str) -> List[str]:
 # --------------------------------------------------------------------------- #
 
 
+#: The staging bucket, or a function that returns it (called only when a template is
+#: too large to pass inline, so a run that stages nothing needs no bucket).
+BucketArg = Union[None, str, Callable[[], str]]
+
+
+class StagingError(RuntimeError):
+    """A template too large to pass inline could not be staged in S3."""
+
+
+def _s3_url(s3: Any, region: str, bucket: str, key: str) -> str:
+    """The HTTPS URL CloudFormation reads the staged object from, from the S3
+    client's own endpoint so that it is right in every partition."""
+    endpoint = str(getattr(getattr(s3, "meta", None), "endpoint_url", "") or "")
+    if not endpoint.startswith("https://"):
+        endpoint = f"https://s3.{region}.amazonaws.com"
+    return f"{endpoint.rstrip('/')}/{bucket}/{key}"
+
+
 def stage_template(
     s3: Any, bucket: str, region: str, extension: Extension, body: str
 ) -> Tuple[str, str]:
     """Put the template in S3; return its key and the HTTPS URL CloudFormation reads."""
     stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime())
-    key = f"idp-cli/host-value-reapply/{extension.stack_name}/{stamp}-{int(time.time() * 1000) % 1000:03d}.template"
+    key = (
+        f"idp-cli/host-value-reapply/{extension.stack_name}/{stamp}-"
+        f"{int(time.time() * 1000) % 1000:03d}.template"
+    )
     s3.put_object(
         Bucket=bucket, Key=key, Body=body.encode("utf-8"), ServerSideEncryption="AES256"
     )
-    return key, f"https://s3.{region}.amazonaws.com/{bucket}/{key}"
+    return key, _s3_url(s3, region, bucket, key)
 
 
 def _template_argument(
-    s3: Any, bucket: Optional[str], region: str, extension: Extension, body: str
-) -> Tuple[Dict[str, str], Optional[str]]:
-    if len(body.encode("utf-8")) <= INLINE_TEMPLATE_LIMIT or not bucket:
+    s3: Any, bucket: BucketArg, region: str, extension: Extension, body: str
+) -> Tuple[Dict[str, str], Optional[Tuple[str, str]]]:
+    """``({"TemplateBody": ...} or {"TemplateURL": ...}, (bucket, key) staged)``."""
+    if len(body.encode("utf-8")) <= INLINE_TEMPLATE_LIMIT:
         return {"TemplateBody": body}, None
-    key, url = stage_template(s3, bucket, region, extension, body)
-    return {"TemplateURL": url}, key
+    try:
+        name = bucket() if callable(bucket) else bucket
+        if not name:
+            raise StagingError("no staging bucket was given")
+        key, url = stage_template(s3, name, region, extension, body)
+    except StagingError:
+        raise
+    except Exception as error:  # noqa: BLE001 - any failure to stage is reported as one
+        raise StagingError(
+            f"its template ({len(body.encode('utf-8'))} bytes) is over CloudFormation's "
+            f"{INLINE_TEMPLATE_LIMIT}-byte inline limit and could not be staged in S3 "
+            f"({_error_text(error)}); the idp-cli configuration bucket needs "
+            "s3:PutObject, and s3:ListAllMyBuckets to be found (or s3:CreateBucket "
+            "to be created)"
+        ) from error
+    return {"TemplateURL": url}, (name, key)
 
 
 class SourceNotDeclared(ValueError):
@@ -1141,7 +1276,7 @@ class ReapplyResult:
 def rehearse(
     cfn: Any,
     s3: Any,
-    bucket: Optional[str],
+    bucket: "BucketArg",
     region: str,
     extension: Extension,
     pins: Optional[Dict[str, int]] = None,
@@ -1155,9 +1290,9 @@ def rehearse(
     body = extension.template_body or ""
     if pins:
         body, _ = pin_versions(body, pins)
-    key = None
+    staged: Optional[Tuple[str, str]] = None
     try:
-        template, key = _template_argument(s3, bucket, region, extension, body)
+        template, staged = _template_argument(s3, bucket, region, extension, body)
         response = cfn.create_change_set(
             StackName=extension.stack_id,
             ChangeSetName=f"idp-reapply-rehearsal-{int(time.time())}",
@@ -1167,11 +1302,12 @@ def rehearse(
             Description="idp-cli pre-flight: rehearsal of the host-value re-apply",
             **template,
         )
+    except StagingError as error:
+        return str(error)
     except (ClientError, BotoCoreError) as error:
         return f"the rehearsal of its update was refused ({_error_text(error)})"
     finally:
-        if key and bucket:
-            _delete_object(s3, bucket, key)
+        _delete_staged(s3, staged)
     change_set_id = response["Id"]
     try:
         deadline = time.monotonic() + 300
@@ -1194,9 +1330,11 @@ def rehearse(
         delete_change_set(cfn, change_set_id, extension.stack_id)
 
 
-def _delete_object(s3: Any, bucket: str, key: str) -> None:
+def _delete_staged(s3: Any, staged: Optional[Tuple[str, str]]) -> None:
+    if not staged:
+        return
     try:
-        s3.delete_object(Bucket=bucket, Key=key)
+        s3.delete_object(Bucket=staged[0], Key=staged[1])
     except (ClientError, BotoCoreError):
         pass  # a staged copy of a template holds nothing secret and changes nothing
 
@@ -1204,7 +1342,7 @@ def _delete_object(s3: Any, bucket: str, key: str) -> None:
 def reapply(
     cfn: Any,
     s3: Any,
-    bucket: Optional[str],
+    bucket: "BucketArg",
     region: str,
     extension: Extension,
     names: Optional[List[str]] = None,
@@ -1217,7 +1355,11 @@ def reapply(
     :func:`pin_versions`), and every parameter at its previous value (``source`` sets
     ``HostValueSource`` instead), and wait for it. Without the pins CloudFormation
     would not resolve a ``!Sub`` reference again. The template is read again here,
-    so a change made since the pre-flight is kept, never reverted."""
+    so a change made since the pre-flight is kept, never reverted.
+
+    A name in ``names`` the host no longer publishes (it is not in ``pins``) fails
+    the re-apply without submitting anything: the extension reads a value that is
+    gone, and an update could only report that nothing changed."""
     result = ReapplyResult(
         extension.feature_id, extension.stack_name, "failed", names=list(names or [])
     )
@@ -1231,14 +1373,22 @@ def reapply(
             )
             return result
         return reapplier(extension, names=names, source=source)
-    key = None
+    if pins is not None:
+        gone = sorted(n for n in names or [] if n not in pins)
+        if gone:
+            result.detail = (
+                f"the host no longer publishes {', '.join(gone)}, which the extension "
+                "reads; update the extension to a release that does not read it"
+            )
+            return result
+    staged: Optional[Tuple[str, str]] = None
     try:
         body = template_body(cfn, extension.stack_id)
         if pins:
             body, pinned = pin_versions(body, pins)
             if pinned:
                 result.pinned = pinned
-        template, key = _template_argument(s3, bucket, region, extension, body)
+        template, staged = _template_argument(s3, bucket, region, extension, body)
         cfn.update_stack(
             StackName=extension.stack_id,
             Parameters=_parameters_for(cfn, extension, source, template),
@@ -1248,8 +1398,10 @@ def reapply(
     except SourceNotDeclared as error:
         result.outcome = "refused"
         result.detail = str(error)
-        if key and bucket:
-            _delete_object(s3, bucket, key)
+        _delete_staged(s3, staged)
+        return result
+    except StagingError as error:
+        result.detail = str(error)
         return result
     except ClientError as error:
         if "No updates are to be performed" in str(error):
@@ -1257,19 +1409,16 @@ def reapply(
             result.detail = "CloudFormation found nothing to update"
         else:
             result.detail = _error_text(error)
-        if key and bucket:
-            _delete_object(s3, bucket, key)
+        _delete_staged(s3, staged)
         return result
     except BotoCoreError as error:
         result.detail = str(error)
-        if key and bucket:
-            _delete_object(s3, bucket, key)
+        _delete_staged(s3, staged)
         return result
     try:
         status, reason = _wait(cfn, extension.stack_id, wait_seconds)
     finally:
-        if key and bucket:
-            _delete_object(s3, bucket, key)
+        _delete_staged(s3, staged)
     if status == "UPDATE_COMPLETE":
         result.outcome = "updated"
         result.detail = "UPDATE_COMPLETE"
@@ -1427,7 +1576,9 @@ def stale_extensions(
                 if pinned[name] != current_versions.get(name):
                     stale.append(name)
                 continue
-            if extension.last_applied is None:
+            # A last update that rolled back moved the moment the history is read at
+            # without changing the value the stack holds.
+            if extension.last_applied is None or "ROLLBACK" in extension.status:
                 unknown.append(name)
                 continue
             known, value = value_at(

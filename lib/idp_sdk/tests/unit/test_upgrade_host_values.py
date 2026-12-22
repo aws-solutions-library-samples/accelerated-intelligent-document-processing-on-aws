@@ -88,7 +88,9 @@ def test_reapply_after_an_update_follows_the_values_not_the_prediction(
     )
     results = client.upgrade.reapply_extensions(stack_name="H", plan=plan)
     assert [c["feature"] for c in calls] == ["reads-changed", "missed"]
-    assert calls[0]["names"] == ["UserPoolClientId"] and calls[0]["bucket"] == "bucket"
+    assert (
+        calls[0]["names"] == ["UserPoolClientId"] and calls[0]["bucket"]() == "bucket"
+    )
     assert calls[0]["pins"] == {"UserPoolClientId": 2}
     assert all(r.ok for r in results)
 
@@ -240,3 +242,45 @@ def test_the_terraform_form_reads_the_plan(client, monkeypatch):
     assert [a.extension.feature_id for a in plan.affected] == ["a"]
     assert plan.prediction.changes["UserPoolId"].new_value == "p2"
     assert plan.ok()
+
+
+def test_a_pre_flight_that_stops_after_the_snapshot_keeps_it(client, monkeypatch):
+    """The snapshot is what the re-apply after the update compares against, so a
+    later failure (here the extension scan) must not throw it away."""
+    monkeypatch.setattr(drift, "snapshot", lambda ssm, host: {"UserPoolClientId": "c"})
+    monkeypatch.setattr(
+        drift, "registrations", lambda ssm, ddb, host: [{"featureId": "a"}]
+    )
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("ListBuckets denied")
+
+    monkeypatch.setattr(client.upgrade, "_predict_from_change_set", broken)
+    plan = client.upgrade.host_values(stack_name="H", template_url="https://x/t")
+    assert plan.before == {"UserPoolClientId": "c"}
+    assert plan.prediction.changes["UserPoolClientId"].certainty == drift.MAY_CHANGE
+    assert any("could not finish" in g for g in plan.prediction.gaps)
+
+
+def test_an_extension_that_records_no_host_values_is_not_reapplied(client, monkeypatch):
+    reads_nothing = _ext("none", names=())
+    unknown = _ext("unknown")
+    unknown.host_values = None
+    monkeypatch.setattr(
+        client.upgrade, "_extensions", lambda *a: [reads_nothing, unknown]
+    )
+    monkeypatch.setattr(
+        drift, "snapshot", lambda ssm, host: {"UserPoolClientId": "new"}
+    )
+    seen = []
+    monkeypatch.setattr(
+        drift,
+        "reapply",
+        lambda cfn, s3, bucket, region, extension, names, source=None, pins=None: (
+            seen.append(extension.feature_id)
+            or drift.ReapplyResult(extension.feature_id, "s", "updated")
+        ),
+    )
+    plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "old"})
+    client.upgrade.reapply_extensions(stack_name="H", plan=plan)
+    assert seen == ["unknown"]

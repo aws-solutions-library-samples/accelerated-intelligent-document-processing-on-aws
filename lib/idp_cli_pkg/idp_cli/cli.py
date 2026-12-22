@@ -584,12 +584,11 @@ def _deploy_terraform(
             allow_stale_extensions=allow_stale_extensions,
         )
         console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
-        from .upgrade import print_reapply_results
+        from .upgrade import print_lines, print_reapply_results
 
         if result.host_value_lines:
             console.print("[bold]Host values for extensions[/bold]")
-            for line in result.host_value_lines:
-                console.print(escape(line))
+            print_lines(result.host_value_lines, console.print)
         if result.extension_reapply is not None:
             console.print(
                 "[bold]Re-applying extensions whose host values changed[/bold]"
@@ -598,6 +597,9 @@ def _deploy_terraform(
                 result.extension_reapply, stack_name, console.print
             ):
                 sys.exit(1)
+        if result.extension_reapply_error:
+            console.print(f"[red]✗ {escape(result.extension_reapply_error)}[/red]")
+            sys.exit(1)
         outputs = result.outputs
         if outputs:
             console.print("[bold]Important Outputs:[/bold]")

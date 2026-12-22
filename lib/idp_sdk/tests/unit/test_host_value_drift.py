@@ -313,7 +313,9 @@ def test_host_parameters_reads_short_form_yaml():
         ({"!GetAtt": "B.Arn"}, {"B"}),
         ({"Fn::Sub": "x-${C}-${D.Out}-${AWS::StackName}"}, {"C", "D"}),
         ({"Fn::Sub": ["${E}-${F}", {"E": {"Ref": "G"}}]}, {"F", "G"}),
-        ({"Fn::If": ["Cond", {"Ref": "H"}, {"Ref": "I"}]}, {"H", "I"}),
+        ({"Fn::If": ["Cond", {"Ref": "H"}, {"Ref": "I"}]}, {"Cond", "H", "I"}),
+        ({"Fn::FindInMap": ["Map", {"Ref": "K"}, "v"]}, {"Map", "K"}),
+        ({"Condition": "Other"}, {"Other"}),
         ("literal", set()),
     ],
 )
@@ -1144,3 +1146,160 @@ def test_a_pinned_reference_is_stale_exactly_when_its_version_is_not_the_current
     assert drift.stale_extensions(ssm, HOST, [ext]) == []
     assert drift.pinned_versions("x/UserPoolId:3}} y/UserPoolId:2}}") == {}
     assert drift.pinned_versions(body) == {"UserPoolClientId": 1, "UserPoolId": 1}
+
+
+# --------------------------------------------------------------------------- #
+# Cases the first review found reported as certain no-change
+# --------------------------------------------------------------------------- #
+
+
+def test_a_parameter_the_new_template_drops_is_reported_removed():
+    new_fp = json.loads(json.dumps(FP_TEMPLATE))
+    del new_fp["Resources"]["HostValueUserPoolIdParameter"]
+    cfn = _cfn_with(_root_change_set([]), [], fp_template=new_fp)
+    prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
+    assert prediction.changes["UserPoolId"].certainty == drift.REMOVED
+
+
+def test_a_condition_reading_a_changed_parameter_makes_the_value_it_chooses_may_change():
+    new_fp = json.loads(json.dumps(FP_TEMPLATE))
+    new_fp["Conditions"] = {"UseA": {"Fn::Equals": [{"Ref": "Mode"}, "a"]}}
+    new_fp["Resources"]["HostValueUserPoolIdParameter"]["Properties"]["Value"] = {
+        "Fn::If": ["UseA", {"Ref": "PoolA"}, {"Ref": "PoolB"}]
+    }
+    running = json.loads(json.dumps(new_fp))
+    root = json.loads(json.dumps(ROOT_TEMPLATE))
+    root["Resources"]["FeaturePlatformStack"]["Properties"]["Parameters"]["Mode"] = {
+        "Ref": "RootMode"
+    }
+    cfn = _cfn_with(_root_change_set([]), [], fp_template=new_fp)
+    cfn.templates[FP_ID] = running
+    cfn.templates[ROOT_CS] = json.dumps(root)
+    cfn.templates[ROOT_ID] = json.dumps(root)
+    prediction = drift.changes_from_change_set(
+        cfn,
+        ROOT_CS,
+        ROOT_ID,
+        HOST,
+        incoming={
+            "RootMode": (drift.WILL_CHANGE, "the stack parameter RootMode changes")
+        },
+    )
+    change = prediction.changes["UserPoolId"]
+    assert change.certainty == drift.MAY_CHANGE and "condition UseA" in change.reason
+
+
+def test_a_changed_mapping_makes_a_value_that_reads_it_may_change():
+    new_fp = json.loads(json.dumps(FP_TEMPLATE))
+    new_fp["Mappings"] = {"Pools": {"x": {"id": "new"}}}
+    new_fp["Resources"]["HostValueUserPoolIdParameter"]["Properties"]["Value"] = {
+        "Fn::FindInMap": ["Pools", "x", "id"]
+    }
+    running = json.loads(json.dumps(new_fp))
+    running["Mappings"] = {"Pools": {"x": {"id": "old"}}}
+    cfn = _cfn_with(_root_change_set([]), [], fp_template=new_fp)
+    cfn.templates[FP_ID] = running
+    change = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST).changes[
+        "UserPoolId"
+    ]
+    assert change.certainty == drift.MAY_CHANGE and "mapping Pools" in change.reason
+
+
+def test_a_nested_parameter_the_parent_rewires_to_an_unchanged_resource_may_change():
+    new_root = json.loads(json.dumps(ROOT_TEMPLATE))
+    new_root["Resources"]["OtherPool"] = {"Type": "AWS::Cognito::UserPool"}
+    new_root["Resources"]["FeaturePlatformStack"]["Properties"]["Parameters"][
+        "UserPoolId"
+    ] = {"Ref": "OtherPool"}
+    cfn = _cfn_with(_root_change_set([]), [])
+    cfn.templates[ROOT_CS] = json.dumps(new_root)
+    change = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST).changes[
+        "UserPoolId"
+    ]
+    assert (
+        change.certainty == drift.MAY_CHANGE and "different expression" in change.reason
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Reporting at the edges
+# --------------------------------------------------------------------------- #
+
+
+def test_a_value_the_host_no_longer_publishes_fails_the_reapply_without_an_update():
+    cfn = _reapply_cfn("{}")
+    result = drift.reapply(
+        cfn,
+        FakeS3(),
+        "bucket",
+        "us-west-2",
+        _extension(),
+        ["UserPoolId", "WebUIBucketName"],
+        pins={"WebUIBucketName": 1},
+    )
+    assert result.outcome == "failed" and not result.ok
+    assert "no longer publishes UserPoolId" in result.detail
+    assert cfn.updates == []
+
+
+def test_a_staging_failure_is_reported_by_the_rehearsal_and_the_reapply():
+    def no_bucket():
+        raise _client_error("AccessDenied", "s3:ListAllMyBuckets denied")
+
+    cfn = _reapply_cfn("# " + "x" * 60000)
+    ext = _extension()
+    ext.template_body = "# " + "x" * 60000
+    problem = drift.rehearse(cfn, FakeS3(), no_bucket, "us-west-2", ext)
+    assert (
+        problem and "could not be staged" in problem and "ListAllMyBuckets" in problem
+    )
+    result = drift.reapply(cfn, FakeS3(), no_bucket, "us-west-2", _extension())
+    assert result.outcome == "failed" and "could not be staged" in result.detail
+
+
+def test_a_small_template_needs_no_staging_bucket(monkeypatch):
+    monkeypatch.setattr(drift.time, "sleep", lambda _s: None)
+    asked = []
+
+    def bucket():
+        asked.append(1)
+        return "b"
+
+    drift.reapply(_reapply_cfn("{}"), FakeS3(), bucket, "us-west-2", _extension())
+    assert asked == []
+
+
+def test_the_staged_url_uses_the_s3_clients_endpoint():
+    s3 = FakeS3()
+    s3.meta = type(
+        "M", (), {"endpoint_url": "https://s3.cn-north-1.amazonaws.com.cn"}
+    )()  # type: ignore[attr-defined]
+    _, url = drift.stage_template(s3, "b", "cn-north-1", _extension(), "{}")
+    assert url.startswith("https://s3.cn-north-1.amazonaws.com.cn/b/idp-cli/")
+
+
+def test_an_unpinned_stack_whose_last_update_rolled_back_is_unknown_not_current():
+    """A rolled-back re-apply moves LastUpdatedTime without changing the value held,
+    so the history comparison would call it current."""
+    applied = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    name = f"/idp/{HOST}/UserPoolClientId"
+    ssm = FakeSsm(
+        {"UserPoolClientId": "new"},
+        {name: [{"Value": "new", "LastModifiedDate": applied - timedelta(minutes=20)}]},
+    )
+    ext = _extension(status="UPDATE_ROLLBACK_COMPLETE", last_applied=applied)
+    ((_, stale, unknown),) = drift.stale_extensions(ssm, HOST, [ext])
+    assert stale == [] and unknown == ["UserPoolClientId"]
+
+
+def test_the_override_prints_left_stale_rather_than_refused():
+    plan = drift.assess(
+        FakeCfn(),
+        HOST,
+        _prediction(UserPoolClientId=drift.WILL_CHANGE),
+        [_extension(status="UPDATE_IN_PROGRESS")],
+    )
+    assert any(line.startswith("Refused: ") for line in plan.lines())
+    lines = plan.lines(allow_stale=True)
+    assert not any(line.startswith("Refused: ") for line in lines)
+    assert any(line.startswith("Left stale: ") for line in lines)

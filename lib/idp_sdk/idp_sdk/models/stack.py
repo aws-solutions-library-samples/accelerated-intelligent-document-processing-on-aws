@@ -39,6 +39,13 @@ class StackDeploymentResult(BaseModel):
             "re-apply did not run"
         ),
     )
+    extension_reapply_error: Optional[str] = Field(
+        default=None,
+        description=(
+            "Why the re-apply of the extensions could not run after the update "
+            "(deploy_terraform only); the update itself succeeded"
+        ),
+    )
 
 
 class StackDeletionResult(BaseModel):

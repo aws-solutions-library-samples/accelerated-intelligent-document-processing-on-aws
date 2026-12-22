@@ -88,6 +88,9 @@ participants:
   custom-resource-contract:
     name: Custom-resource handler contract (idp_common.cfn)
     docs: lib/idp_common_pkg/idp_common/cfn/README.md
+  host-upgrade:
+    name: Host update pre-flight and extension re-apply (idp_sdk host_value_drift)
+    docs: docs/feature-platform-developer-guide.md
 
 contracts:
   registry-lookup: >-
@@ -872,3 +875,41 @@ edges:
       - lib/idp_common_pkg/tests/unit/cfn/test_custom_resource.py
       - scripts/tests/test_feature_ui_deployer_contract.py
       - scripts/tests/test_custom_resource_contract.py
+
+  host-upgrade-reapplies-extensions:
+    between: [host-upgrade, feature-sdk, custom-resource-contract]
+    summary: >-
+      Before a host update idp-cli names the installed extensions that read a host
+      value the update changes, and after it applies each one again with the
+      template its stack runs now. It reads what each extension's registration
+      recorded (hostValues, stackRegion, artifact.deployer), which the extension's
+      RegisterFeature custom resource sends through idp_common.cfn.registration and
+      the host's register_feature function stores; the web UI's update link reads
+      hostValues through listInstalledFeatures. The re-apply pins every host-value
+      reference to its parameter's current version by rewriting the exact spelling
+      the host-value contract requires, so a reference written any other way is
+      neither found nor resolved again.
+    contract:
+      - kind: shared-record
+        detail: the hostValues, stackRegion and artifact fields of an InstalledFeatures
+          row, written at registration and read by the pre-flight, the re-apply and
+          listInstalledFeatures
+      - kind: naming-convention
+        detail: "{{resolve:ssm:/idp/${MainStackName}/<Name>}}, which host_values
+          validates and pin_versions rewrites to ...<Name>:<version>}}"
+    sides:
+      host-upgrade:
+        - lib/idp_sdk/idp_sdk/_core/host_value_drift.py
+        - lib/idp_sdk/idp_sdk/operations/upgrade.py
+        - feature-platform/main-stack-extensions/lambdas/list_installed_features/index.py
+      feature-sdk:
+        - lib/idp_feature_sdk/idp_feature_sdk/host_values.py
+      custom-resource-contract:
+        - lib/idp_common_pkg/idp_common/cfn/registration.py
+        - feature-platform/main-stack-extensions/lambdas/register_feature/index.py
+    docs:
+      - docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value
+    tests:
+      - lib/idp_sdk/tests/unit/test_host_value_drift.py
+      - lib/idp_sdk/tests/unit/test_upgrade_host_values.py
+      - lib/idp_feature_sdk/tests/test_host_values.py

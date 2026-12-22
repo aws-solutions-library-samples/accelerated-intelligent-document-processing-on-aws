@@ -56,6 +56,54 @@ def _client():
     return client
 
 
+class TestDeployTerraformHostValues:
+    def _run(self, runner, result):
+        client = _client()
+        client.stack.deploy_terraform.return_value = result
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            return runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                ],
+            )
+
+    def test_a_reapply_that_could_not_run_exits_one(self, runner):
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                extension_reapply_error="the re-apply could not run (denied)",
+            ),
+        )
+        assert out.exit_code == 1, out.output
+        assert "the re-apply could not run (denied)" in out.output
+
+    def test_left_stale_lines_print_as_warnings_not_refusals(self, runner):
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                host_value_lines=["Left stale: x reads UserPoolId"],
+                extension_reapply=[],
+            ),
+        )
+        assert out.exit_code == 0, out.output
+        assert "⚠ Left stale: x reads UserPoolId" in out.output
+        assert "✗" not in out.output
+
+
 class TestDeployTerraform:
     def test_default_module_is_the_regions_latest_pointer(self, runner):
         client = _client()

@@ -29,11 +29,16 @@ def _client(stack_name: str, region: Optional[str]):
 
 
 def print_plan(plan: Any, emit: Callable[[str], None]) -> None:
-    for line in plan.lines():
+    print_lines(plan.lines(), emit)
+
+
+def print_lines(lines: List[str], emit: Callable[[str], None]) -> None:
+    for line in lines:
         if line.startswith("Refused: "):
             emit(f"[red]✗ {escape(line[len('Refused: ') :])}[/red]")
-        elif line.startswith("Note: "):
-            emit(f"[yellow]⚠ {escape(line[len('Note: ') :])}[/yellow]")
+        elif line.startswith(("Note: ", "Left stale: ", "Still stale: ")):
+            text = line.split(": ", 1)[1] if line.startswith("Note: ") else line
+            emit(f"[yellow]⚠ {escape(text)}[/yellow]")
         else:
             emit(escape(line))
 
@@ -69,9 +74,11 @@ def preflight(
     return plan
 
 
-def print_host_value_plan(plan: Any, emit: Callable[[str], None]) -> None:
+def print_host_value_plan(
+    plan: Any, emit: Callable[[str], None], allow_stale: bool = False
+) -> None:
     emit("[bold]Host values for extensions[/bold]")
-    print_plan(plan, emit)
+    print_lines(plan.lines(allow_stale=allow_stale), emit)
 
 
 def host_value_preflight(
@@ -118,7 +125,7 @@ def host_value_preflight(
                     f"reapply-extensions --stack-name {stack_name}` once the update "
                     "completes"
                 )
-    print_host_value_plan(plan, emit)
+    print_host_value_plan(plan, emit, allow_stale=allow_stale)
     if plan.hard_refusals:
         return plan, False
     if plan.blocked:
@@ -171,10 +178,11 @@ def print_reapply_results(
         emit(f"[{colour}]{mark} {escape(result.text())}[/{colour}]")
     failed = [r for r in results if not r.ok]
     if failed:
+        named = " ".join(f"--extension {r.feature_id}" for r in failed)
         emit(
             f"[red]✗ {len(failed)} extension(s) still hold the old values. Fix the "
             "cause above, then run `idp-cli upgrade reapply-extensions --stack-name "
-            f"{escape(stack_name)}`.[/red]"
+            f"{escape(stack_name)} {escape(named)}`.[/red]"
         )
     return not failed
 

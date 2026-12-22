@@ -638,19 +638,19 @@ class StackOperation:
         if stack is not None:
             outputs = deployer._get_stack_outputs(stack)
         reapplied = None
+        reapply_error: Optional[str] = None
         lines: List[str] = []
         if host_value_plan is not None:
-            lines = host_value_plan.lines()
+            lines = host_value_plan.lines(allow_stale=allow_stale_extensions)
             if host_value_plan.before is not None:
                 try:
                     reapplied = self._client.upgrade.reapply_extensions(
                         stack_name=name, plan=host_value_plan
                     )
                 except Exception as error:  # noqa: BLE001 - the apply succeeded
-                    lines.append(
-                        f"Refused: the re-apply of the extensions could not run "
-                        f"({error}); run `idp-cli upgrade reapply-extensions "
-                        f"--stack-name {name}`"
+                    reapply_error = (
+                        f"the re-apply of the extensions could not run ({error}); run "
+                        f"`idp-cli upgrade reapply-extensions --stack-name {name}`"
                     )
             lines.extend(f"Still stale: {s}" for s in host_value_plan.stale_lines())
         return StackDeploymentResult(
@@ -662,6 +662,7 @@ class StackOperation:
             outputs=outputs,
             host_value_lines=lines,
             extension_reapply=reapplied,
+            extension_reapply_error=reapply_error,
         )
 
     def _terraform_host_value_check(
@@ -682,7 +683,7 @@ class StackOperation:
                 name,
             )
             return None
-        for line in plan.lines():
+        for line in plan.lines(allow_stale=allow_stale):
             logger.info("%s", line)
         if plan.hard_refusals or (plan.blocked and not allow_stale):
             raise IDPStackError(

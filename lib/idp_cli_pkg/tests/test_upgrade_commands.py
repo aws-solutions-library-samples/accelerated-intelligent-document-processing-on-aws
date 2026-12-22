@@ -319,6 +319,8 @@ def test_a_failed_reapply_makes_the_deploy_exit_one():
         patcher.stop()
     assert result.exit_code == 1, result.output
     assert "still hold the old values" in result.output
+    flat = " ".join(result.output.split())
+    assert "reapply-extensions --stack-name S --extension sample" in flat
 
 
 def test_deploy_without_wait_cannot_reapply_so_it_refuses():

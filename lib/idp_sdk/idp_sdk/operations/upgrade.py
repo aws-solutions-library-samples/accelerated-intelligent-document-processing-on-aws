@@ -14,6 +14,7 @@ Existing Stack).
 
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
@@ -106,6 +107,20 @@ class UpgradeOperation:
         region = self._client._region or boto3.session.Session().region_name
         return get_or_create_config_bucket(region)
 
+    def _lazy_bucket(self):
+        """The staging bucket, looked up (or created) the first time a template
+        needs staging, and once only: a run that stages nothing needs no S3 access."""
+        lock = threading.Lock()
+        found: List[str] = []
+
+        def bucket() -> str:
+            with lock:
+                if not found:
+                    found.append(self._staging_bucket())
+                return found[0]
+
+        return bucket
+
     def host_values(
         self,
         stack_name: Optional[str] = None,
@@ -119,20 +134,73 @@ class UpgradeOperation:
 
         Creates a change set of the update (``IncludeNestedStacks``) with the given
         ``parameters`` and every other parameter at its previous value, reads it, and
-        deletes it; nothing else is changed. With ``rehearse``, each affected
-        extension's re-apply is rehearsed with a change set of its own. Returns a
+        deletes it. With ``rehearse``, each affected extension's re-apply is rehearsed
+        with a change set of its own, which stages the extension's template in the
+        ``idp-cli`` configuration bucket (creating the bucket if there is none) and
+        deletes the staged copy again; no stack is changed. Returns a
         :class:`~idp_sdk._core.host_value_drift.HostValuePlan` whose ``before`` holds
         the values published now, for :meth:`reapply_extensions` after the update.
+        A step that fails once ``before`` is taken leaves it in place and is reported
+        in the plan, so the re-apply after the update still runs.
         """
-        from idp_sdk._core import host_value_drift as drift
-        from idp_sdk._core import upgrade
-        from idp_sdk._core.stack import StackDeployer
-
         name = self._client._require_stack(stack_name)
         cfn, ssm, ddb, s3 = self._host_value_clients()
         plan, go_on = self._start(name, ssm, ddb)
         if not go_on:
             return plan
+        try:
+            return self._predict_from_change_set(
+                plan,
+                name,
+                cfn,
+                ssm,
+                ddb,
+                s3,
+                template_path,
+                template_url,
+                parameters,
+                rehearse,
+            )
+        except Exception as error:  # noqa: BLE001 - reported; the snapshot is kept
+            return self._unfinished(plan, error)
+
+    def _unfinished(self, plan, error: Exception):
+        """A pre-flight that stopped after taking the snapshot: every value may
+        change, nothing could be assessed, and the re-apply still compares values."""
+        from idp_sdk._core import host_value_drift as drift
+
+        plan.prediction.gaps.append(
+            f"the pre-flight could not finish ({error}); which extensions this update "
+            "affects is not known before it, and the re-apply after it compares the "
+            "values before and after"
+        )
+        plan.prediction.uncertain_names = None
+        for value in plan.before or {}:
+            plan.prediction.changes.setdefault(
+                value,
+                drift.ValueChange(
+                    value, drift.MAY_CHANGE, "the pre-flight could not finish"
+                ),
+            )
+        return plan
+
+    def _predict_from_change_set(
+        self,
+        plan,
+        name,
+        cfn,
+        ssm,
+        ddb,
+        s3,
+        template_path,
+        template_url,
+        parameters,
+        rehearse,
+    ):
+        from idp_sdk._core import host_value_drift as drift
+        from idp_sdk._core import upgrade
+        from idp_sdk._core.stack import StackDeployer
+
         # The template and parameters the update will submit.
         deployer = StackDeployer(region=self._client._region)
         if template_url:
@@ -198,7 +266,7 @@ class UpgradeOperation:
                 if not a.problem and not a.extension.terraform
             ]
             if ready:
-                bucket = self._staging_bucket()
+                bucket = self._lazy_bucket()
                 region = self._client._region or cfn.meta.region_name
                 pins = drift.versions(ssm, plan.host)
                 with ThreadPoolExecutor(min(4, len(ready))) as pool:
@@ -267,8 +335,11 @@ class UpgradeOperation:
         plan, go_on = self._start(name, ssm, ddb)
         if not go_on:
             return plan
-        plan.prediction = drift.changes_from_terraform_plan(plan_json, name)
-        return self._assess(plan, cfn, ssm, ddb, s3, rehearse)
+        try:
+            plan.prediction = drift.changes_from_terraform_plan(plan_json, name)
+            return self._assess(plan, cfn, ssm, ddb, s3, rehearse)
+        except Exception as error:  # noqa: BLE001 - reported; the snapshot is kept
+            return self._unfinished(plan, error)
 
     def reapply_extensions(
         self,
@@ -308,7 +379,8 @@ class UpgradeOperation:
             for extension in extensions:
                 if extension.source != drift.SOURCE_SSM and not extension.terraform:
                     continue
-                read = sorted(set(extension.host_values or changed) & changed)
+                known = extension.host_values
+                read = sorted(set(changed if known is None else known) & changed)
                 if read:
                     chosen.append((extension, read))
         elif stale:
@@ -317,7 +389,7 @@ class UpgradeOperation:
                 for e, s, u in drift.stale_extensions(ssm, name, extensions)
             ]
         results = []
-        bucket = self._staging_bucket() if chosen else None
+        bucket = self._lazy_bucket()
         region = self._client._region or cfn.meta.region_name
         pins = drift.versions(ssm, name) if chosen else {}
         for extension, names in chosen:
