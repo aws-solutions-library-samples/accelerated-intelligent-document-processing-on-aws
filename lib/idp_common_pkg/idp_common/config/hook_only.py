@@ -967,20 +967,23 @@ def refuse_if_active_profile_is_hook_only(
         raise refused
 
 
-def job_profile_hook_only_state(version: Optional[str]) -> str:
+def job_profile_hook_only_state(
+    version: Optional[str], region: Optional[str] = None
+) -> str:
     """The hook-only state of the profile a pipeline job runs under.
 
     The active profile's state (:func:`active_profile_hook_only_state`) when the
     job names no profile, else that profile's (:func:`profile_hook_only_state`).
     With no configuration table there is no profile to read, as on the other
-    routes, so the answer is :data:`HOOK_ONLY_OFF`.
+    routes, so the answer is :data:`HOOK_ONLY_OFF`. ``region`` is the table's
+    region; None (inside a Lambda) is the function's own ``AWS_REGION``.
     """
     if not version:
-        return active_profile_hook_only_state()
+        return active_profile_hook_only_state(region=region)
     from .configuration_manager import ConfigurationManager
 
     try:
-        manager = ConfigurationManager()
+        manager = ConfigurationManager(region=region)
     except ValueError:  # no configuration table name: no profile to read
         return HOOK_ONLY_OFF
     return profile_hook_only_state(manager, version)
@@ -995,7 +998,7 @@ JOB_PROFILE_REFUSAL_MESSAGE = (
 
 
 def refuse_if_job_profile_is_hook_only(
-    feature_key: str, version: Optional[str]
+    feature_key: str, version: Optional[str], region: Optional[str] = None
 ) -> None:
     """Refuse one step of a refused feature's pipeline job whose profile is hook-only.
 
@@ -1011,7 +1014,7 @@ def refuse_if_job_profile_is_hook_only(
     """
     if feature_key not in REFUSED_FEATURES:
         raise KeyError(feature_key)
-    state = job_profile_hook_only_state(version)
+    state = job_profile_hook_only_state(version, region)
     if state != HOOK_ONLY_OFF:
         logger.info(
             "event=hook_only_feature_refused feature=%s state=%s target=job_profile",

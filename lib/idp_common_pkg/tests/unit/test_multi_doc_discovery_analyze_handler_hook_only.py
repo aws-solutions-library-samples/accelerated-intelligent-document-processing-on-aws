@@ -272,7 +272,7 @@ def test_a_job_with_no_profile_checks_the_active_one(step, real_state):
     ) as active:
         with pytest.raises(HookOnlyFeatureRefused):
             module._get_multi_doc_config(None)
-    active.assert_called_once_with()
+    active.assert_called_once_with(region=None)
 
 
 # ---------------------------------------------------------------------------
