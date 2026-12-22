@@ -393,11 +393,17 @@ moment without changing the value the stack holds, which this cannot see. For an
 extension that has never been re-applied, name it explicitly: `idp-cli upgrade
 reapply-extensions --stack-name <host> --extension <feature id>`.
 
-**An extension installed with Terraform** is not re-applied by this release of
-`idp-cli`: the pre-flight refuses it and prints the command to run (`terraform
-apply` in the extension's root configuration, which reads the host values again at
-every plan). `idp_sdk._core.host_value_drift.register_reapplier("terraform", ...)`
-is where a Terraform re-apply is registered.
+**An extension installed with Terraform** (`idp-feature-cli deploy --terraform`,
+recognised by its registration's `artifact.deployer`) reads its host values through
+`aws_ssm_parameter` data sources, which Terraform reads again at every plan. Its
+root configuration is on the machine that installed it, so `idp-cli` does not
+re-apply it: the pre-flight refuses it and prints the command to run, `terraform
+-chdir=./idp-feature-terraform/<host>-feature-<id> apply` (or in the `--terraform-dir`
+it was installed with), which re-applies the module it runs now. Do not re-run
+`idp-feature-cli deploy --terraform` for that, which installs the release its
+template URL names. `idp-cli upgrade check` without a template does not check a
+Terraform-installed extension. `idp_sdk._core.host_value_drift.register_reapplier
+("terraform", ...)` is where a Terraform re-apply can be registered.
 
 Do not uninstall and reinstall an extension to pick up a new value: that deletes the
 data the extension's stack holds, such as the PII anonymizer's token vault.
@@ -1791,8 +1797,10 @@ module is the template with these differences:
   export branch of each pair, with every condition built on `HostValuesFromSsm`,
   is folded away, so the module names no export. Terraform reads a data source
   on every plan, so a re-apply picks up a host value that has changed since, with
-  no other step; a CloudFormation stack picks it up only on an update that
-  submits the template again (see above).
+  no other step; a CloudFormation stack picks it up only on an update that changes
+  the text carrying the reference, which the `idp-cli` re-apply does by pinning it
+  to the parameter's version (see
+  [When a host update changes a host value](#when-a-host-update-changes-a-host-value)).
 - The custom resources, the image bootstrap and `RegisterFeature` among them, run
   through the custom-resource bridge, as the host module's do. So the extension
   registers with the host inside the apply, through the same handler and the same

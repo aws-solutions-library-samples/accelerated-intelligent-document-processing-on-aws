@@ -1148,7 +1148,7 @@ def test_a_value_with_no_history_before_the_last_apply_is_unknown():
     assert stale == [] and unknown == ["UserPoolId"]
 
 
-def test_a_pinned_reference_is_stale_exactly_when_its_version_is_not_the_current_one():
+def test_a_pinned_reference_is_stale_when_its_version_holds_an_old_value():
     """The history comparison is fooled by an update that resolved nothing again
     (measured: resubmitting a !Sub reference unchanged); a pinned version is not."""
     applied = datetime(2026, 12, 1, tzinfo=timezone.utc)

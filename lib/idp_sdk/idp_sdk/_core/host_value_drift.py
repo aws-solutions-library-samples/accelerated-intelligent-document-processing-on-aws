@@ -36,12 +36,15 @@ After an update made somewhere this code did not run (the CloudFormation console
 :func:`stale_extensions` reads each parameter's history and reports every extension
 whose stack was last updated while a value it reads held something else.
 
-A Terraform-deployed extension is recognised by its registration's stack id, which
-ends ``/terraform`` under the Terraform bridge, or by ``artifact.deployer ==
-"terraform"``, a field nothing in this release writes yet (it is where a Terraform
-install path can record it). Nothing in this release
-re-applies one: it is refused, with the command to run, unless a function has been
-registered with :func:`register_reapplier`.
+A Terraform-deployed extension (``idp-feature-cli deploy --terraform``) is recognised
+by its registration's ``artifact.deployer``, which every registration records
+(``idp_common.cfn.registration.artifact``), or by its stack id, which ends
+``/terraform`` under the Terraform bridge. It reads its host values through
+``aws_ssm_parameter`` data sources, which Terraform reads again at every plan, so
+``terraform apply`` in its own root configuration re-applies it with the module it
+runs now. That configuration is on the machine that installed it, so this module
+does not run it: the extension is refused, with that command, unless a function has
+been registered with :func:`register_reapplier`.
 """
 
 from __future__ import annotations
@@ -955,9 +958,16 @@ def register_reapplier(deployer: str, function: Callable[..., "ReapplyResult"]) 
 
 
 def terraform_command(extension: Extension) -> str:
+    """The command that applies a Terraform-deployed extension again with the module
+    it runs now: ``terraform apply`` in its root configuration, which
+    ``idp-feature-cli deploy --terraform`` writes to
+    ``./idp-feature-terraform/<stack name>`` unless given ``--terraform-dir``.
+    Re-running ``idp-feature-cli deploy --terraform`` would install the release its
+    template URL names, which may be newer."""
     return (
-        f"terraform -chdir=<the root configuration of {extension.stack_name}> apply "
-        "(Terraform reads the host values again at every plan)"
+        f"terraform -chdir=./idp-feature-terraform/{extension.stack_name} apply, from "
+        "the directory it was installed from (or in the --terraform-dir it was "
+        "installed with); Terraform reads the host values again at every plan"
     )
 
 
@@ -1264,7 +1274,11 @@ class ReapplyResult:
     feature_id: str
     stack_name: str
     #: ``updated``, ``unchanged`` (CloudFormation had nothing to update), ``failed``,
-    #: ``refused`` (not attempted), ``skipped`` (no value it reads changed).
+    #: ``refused`` (not attempted), or ``skipped``: not attempted because the
+    #: pre-flight found it cannot be applied again and the update went ahead
+    #: anyway, so it is left holding the old value. ``ok`` is True for ``skipped``
+    #: (nothing failed), so a caller that must know which extensions stay stale
+    #: reads ``outcome``.
     outcome: str
     detail: str = ""
     names: List[str] = field(default_factory=list)
@@ -1576,15 +1590,28 @@ def stale_extensions(
     Parameter Store that holds a value other than the one the host publishes now.
 
     A reference the running template pins to a version (every re-apply pins them,
-    :func:`pin_versions`) is stale exactly when that version is not the parameter's
-    current one. For one that is not pinned, the value the parameter held when the
-    stack was last updated is read from its history and compared; that is unknown
-    when the history holds no version from before that moment (SSM keeps the last
-    100), and it is wrong after an update that did not resolve the reference again
-    (one that reused the stored template, or resubmitted it unchanged), which moves
-    that moment without changing the value the stack holds."""
+    :func:`pin_versions`) is stale when the value that version holds differs from
+    the current value, and unknown when the history no longer holds that version; a
+    newer version can hold the same value (a rolled-back update, or an edit to the
+    description, adds one). For one that is not pinned, the value the parameter held
+    when the stack was last updated is read from its history and compared; that is
+    unknown when the history holds no version from before that moment (SSM keeps the
+    last 100) or the last update rolled back, and it is wrong after an update that
+    did not resolve the reference again (one that reused the stored template, or
+    resubmitted it unchanged), which moves that moment without changing the value
+    the stack holds. A Terraform-deployed extension is not checked: it reads its
+    values again at every ``terraform apply``. Each parameter's history is read at
+    most once per call."""
     current = snapshot(ssm, host)
     current_versions = versions(ssm, host)
+    held_at: Dict[Tuple[str, int], Optional[str]] = {}
+
+    def value_of(name: str, version: int) -> Optional[str]:
+        key = (name, version)
+        if key not in held_at:
+            held_at[key] = value_of_version(ssm, parameter_name(host, name), version)
+        return held_at[key]
+
     out = []
     for extension in extensions:
         if extension.source != SOURCE_SSM or not extension.host_values:
@@ -1599,9 +1626,7 @@ def stale_extensions(
                 if pinned[name] != current_versions.get(name):
                     # A new version need not hold a new value (a rolled-back
                     # update, or a change to the description, adds one).
-                    held = value_of_version(
-                        ssm, parameter_name(host, name), pinned[name]
-                    )
+                    held = value_of(name, pinned[name])
                     if held is None:
                         unknown.append(name)
                     elif held != current[name]:

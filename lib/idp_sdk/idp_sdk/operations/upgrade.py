@@ -267,6 +267,7 @@ class UpgradeOperation:
             if ready:
                 bucket = self._lazy_bucket()
                 pins = drift.versions(ssm, plan.host)
+                staging_region = self._client._region or cfn.meta.region_name
                 with ThreadPoolExecutor(min(4, len(ready))) as pool:
                     problems = list(
                         pool.map(
@@ -274,7 +275,7 @@ class UpgradeOperation:
                                 self._cfn_for(a.extension.region),
                                 s3,
                                 bucket,
-                                a.extension.region,
+                                staging_region,
                                 a.extension,
                                 pins,
                             ),
@@ -402,6 +403,8 @@ class UpgradeOperation:
         results = []
         bucket = self._lazy_bucket()
         pins = drift.versions(ssm, name) if chosen else {}
+        # The staging bucket is in the host's Region, whatever the extension's.
+        staging_region = self._client._region or cfn.meta.region_name
         for extension, names in chosen:
             if extension.feature_id in left_stale and not extension_ids:
                 results.append(
@@ -409,8 +412,10 @@ class UpgradeOperation:
                         extension.feature_id,
                         extension.stack_name,
                         "skipped",
-                        "left stale by --allow-stale-extensions: "
-                        + str(left_stale[extension.feature_id]),
+                        "left with its current values: the pre-flight found it "
+                        "cannot be applied again ("
+                        + str(left_stale[extension.feature_id])
+                        + ") and the update went ahead (--allow-stale-extensions)",
                         names=names,
                     )
                 )
@@ -420,7 +425,7 @@ class UpgradeOperation:
                     self._cfn_for(extension.region),
                     s3,
                     bucket,
-                    extension.region,
+                    staging_region,
                     extension,
                     names,
                     source=host_value_source,

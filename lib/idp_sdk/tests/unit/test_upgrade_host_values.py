@@ -345,3 +345,59 @@ def test_the_terraform_reapply_reports_an_error_when_it_cannot_run(client, monke
     lines, results, error = client.stack._terraform_reapply(plan, "H", False)
     assert results is None and error and "could not run (denied)" in error
     assert client.stack._terraform_reapply(None, "H", False) == ([], None, None)
+
+
+def test_an_extension_in_another_region_is_rehearsed_and_reapplied_there(monkeypatch):
+    """The CloudFormation client follows the extension's stackRegion; the staged
+    template's URL names the host's Region, where the staging bucket is."""
+    from idp_sdk.operations import upgrade as upgrade_module
+
+    c = IDPClient(stack_name="H", region="us-west-2")
+    host_cfn = SimpleNamespace(
+        region="us-west-2", meta=SimpleNamespace(region_name="us-west-2")
+    )
+    monkeypatch.setattr(
+        c.upgrade, "_host_value_clients", lambda: (host_cfn, "ssm", "ddb", "s3")
+    )
+    monkeypatch.setattr(c.upgrade, "_staging_bucket", lambda: "bucket")
+    monkeypatch.setattr(drift, "versions", lambda ssm, host: {"UserPoolClientId": 2})
+    asked = []
+
+    def fake_client(service, region_name=None, config=None):
+        asked.append((service, region_name))
+        return SimpleNamespace(region=region_name)
+
+    monkeypatch.setattr(upgrade_module.boto3, "client", fake_client)
+    far = _ext("far")
+    far.region = "eu-west-1"
+    monkeypatch.setattr(c.upgrade, "_extensions", lambda *a: [far])
+    monkeypatch.setattr(
+        drift, "snapshot", lambda ssm, host: {"UserPoolClientId": "new"}
+    )
+    used = []
+    monkeypatch.setattr(
+        drift,
+        "reapply",
+        lambda cfn, s3, bucket, region, extension, names, source=None, pins=None: (
+            used.append(("reapply", cfn.region, region))
+            or drift.ReapplyResult(extension.feature_id, "s", "updated")
+        ),
+    )
+    monkeypatch.setattr(
+        drift,
+        "rehearse",
+        lambda cfn, s3, bucket, region, extension, pins=None: used.append(
+            ("rehearse", cfn.region, region)
+        ),
+    )
+    plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "old"})
+    c.upgrade.reapply_extensions(stack_name="H", plan=plan)
+    affected = drift.HostValuePlan(host="H")
+    affected.affected = [drift.Affected(far, ["UserPoolClientId"], None)]
+    monkeypatch.setattr(drift, "assess", lambda cfn, host, prediction, exts: affected)
+    c.upgrade._assess(drift.HostValuePlan(host="H"), host_cfn, "ssm", "ddb", "s3", True)
+    assert ("cloudformation", "eu-west-1") in asked
+    assert used == [
+        ("reapply", "eu-west-1", "us-west-2"),
+        ("rehearse", "eu-west-1", "us-west-2"),
+    ]

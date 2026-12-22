@@ -882,8 +882,8 @@ edges:
       Before a host update idp-cli names the installed extensions that read a host
       value the update changes, and after it applies each one again with the
       template its stack runs now. It reads what each extension's registration
-      recorded (hostValues and stackRegion, and artifact.deployer, which nothing
-      writes yet), which the extension's
+      recorded (hostValues, stackRegion and artifact.deployer), which the
+      extension's
       RegisterFeature custom resource sends through idp_common.cfn.registration and
       the host's register_feature function stores; the web UI's update link reads
       hostValues through listInstalledFeatures. The re-apply pins every host-value
