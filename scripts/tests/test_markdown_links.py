@@ -49,7 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REACH_PROBES = (
     "CHANGELOG.md",
     "README.md",
-    "CLAUDE.md",
+    "AGENTS.md",
     ".claude/skills/documentation/SKILL.md",
     "docs/testing.md",
     "lib/idp_common_pkg/idp_common/reporting/README.md",
@@ -997,7 +997,7 @@ def test_the_gate_is_a_prerequisite_of_the_local_lint_targets(target: str) -> No
     from both prerequisite lists is invisible to
     ``scripts/tests/test_ci_gate_parity.py``: its universe shrinks with the change.
     The failure direction is mild — a developer stops seeing it before pushing —
-    but ``CLAUDE.md`` states it runs there, so something has to hold it."""
+    but ``AGENTS.md`` states it runs there, so something has to hold it."""
     makefile = (REPO_ROOT / "Makefile").read_text()
     line = re.search(rf"^{target}:[^\n]*", makefile, re.M)
     assert line, f"no `{target}:` target in the Makefile"

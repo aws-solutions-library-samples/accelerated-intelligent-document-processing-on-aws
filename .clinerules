@@ -1,8 +1,8 @@
 # Cline rules for this repository
 
 The project's conventions, build and test commands, gates and architecture are
-documented in `CLAUDE.md` at the repository root, and the short normative rules in
-`.claude/rules/`. Read `CLAUDE.md` before starting a task; this file adds only the
+documented in `AGENTS.md` at the repository root, and the short normative rules in
+`.claude/rules/`. Read `AGENTS.md` before starting a task; this file adds only the
 Cline-specific workflow.
 
 ## Core Workflows
@@ -124,7 +124,7 @@ If any issues are found during QA, I MUST fix them before completing the task. I
 
 Detailed coding patterns, conventions, checklists and procedures for each area of
 this project are skills in `.claude/skills/<name>/SKILL.md`, which Cline reads as
-project skills directly. The skill table in `CLAUDE.md` says when to use each one,
+project skills directly. The skill table in `AGENTS.md` says when to use each one,
 and the "Skill format" section of `.claude/skills/documentation/SKILL.md` describes
 the layout. List `.claude/skills/` for the current set rather than relying on a copy
 here.

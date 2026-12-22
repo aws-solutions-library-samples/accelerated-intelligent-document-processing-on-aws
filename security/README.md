@@ -80,7 +80,7 @@ looks:
   of the live tests.
 - **No check blocks a merge on GitHub**, because neither `develop` nor `main` has
   branch protection. A red security gate is visible, not enforced. See "Visible is
-  not blocking" in [`CLAUDE.md`](../CLAUDE.md) and `make check-branch-protection`.
+  not blocking" in [`AGENTS.md`](../AGENTS.md) and `make check-branch-protection`.
 
 | Test | Every PR / MR | Scheduled | Release validation | Otherwise |
 |------|---------------|-----------|--------------------|-----------|

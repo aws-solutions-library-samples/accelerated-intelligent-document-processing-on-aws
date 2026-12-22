@@ -1366,7 +1366,7 @@ class Settings:
 
 
 def first_party_pythonpath() -> str:
-    """Every ``lib/*`` package root of this checkout, absolute (CLAUDE.md: a run
+    """Every ``lib/*`` package root of this checkout, absolute (AGENTS.md: a run
     measures the checkout it was started from only when the pin names them all)."""
     roots = sorted(str(p.parent) for p in (REPO_ROOT / "lib").glob("*/pyproject.toml"))
     return os.pathsep.join(roots)

@@ -885,7 +885,7 @@ class TestMinItemsIsVisibilityNotAHardConstraint:
 
     # The false claims, as regexes over the flattened text, banned outright rather
     # than matched in context: "not a hard constraint" is a retraction, and per
-    # CLAUDE.md the text should state what the setting DOES instead.
+    # AGENTS.md the text should state what the setting DOES instead.
     #
     # Slashes carry `\s*` because flattening collapses a line break to a space but
     # does not close up "downstream / HITL" — the spaced form is the wording in both

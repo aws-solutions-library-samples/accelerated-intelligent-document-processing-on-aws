@@ -174,7 +174,7 @@ class TestTheSkill:
         assert not missing, missing
 
     def test_is_registered_in_claude_md(self):
-        claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        claude_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         assert ".claude/skills/product-demo/SKILL.md" in claude_md
 
     def test_scripts_readme_documents_demo_mode(self):

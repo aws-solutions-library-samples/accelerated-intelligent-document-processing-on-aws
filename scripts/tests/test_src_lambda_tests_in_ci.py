@@ -351,7 +351,7 @@ def _uncovered(root: Path, covered: set[str], quarantined: set[str]) -> list[str
     CI run) would leave this suite green while the repository's entire gate layer ran
     on no pull request. That is one
     justification attached to a set where the justification is a property of a single
-    member, which is the defect class ``CLAUDE.md`` records as recurring here.
+    member, which is the defect class ``AGENTS.md`` records as recurring here.
     ``test_a_quarantined_parent_does_not_exempt_its_children`` pins it.
     """
     return sorted(

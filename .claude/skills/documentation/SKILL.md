@@ -113,7 +113,7 @@ upgrade-visible behaviour change, and `CHANGELOG.md` entries generally — plus
 caveats about a **measurement instrument** and corrections to an **external**
 artifact (an AWS doc, a GitHub issue) the reader will also read. The test is whose
 history it is: the product's, or this file's. See the fuller rule with examples in
-`CLAUDE.md` ("Documentation states what is true now").
+`AGENTS.md` ("Documentation states what is true now").
 
 ## Cross-Referencing
 Link between docs using relative paths:
@@ -213,7 +213,7 @@ disable-model-invocation: true  # optional, see below
 The `description` is what an assistant reads to decide whether to load the skill,
 so it says when to use it, in the words a user would type. Keep it short: every
 description is loaded into every session. The longer "When to Use" text belongs in
-the `CLAUDE.md` skill table and in the skill body.
+the `AGENTS.md` skill table and in the skill body.
 
 Set `disable-model-invocation: true` on a skill that a program or another skill
 reads by path and that an assistant should not load on its own: the unattended CI
@@ -221,7 +221,7 @@ contracts (`pr-review-ci`, `ux-test-ci`, `ux-test-stories-ci`) and
 `work-the-backlog-hazards`. Claude Code then loads it only when a user names it.
 
 When **adding** a skill: create `.claude/skills/<name>/SKILL.md` with that front
-matter, give it a row in the `CLAUDE.md` skill table, and link to sibling skills as
+matter, give it a row in the `AGENTS.md` skill table, and link to sibling skills as
 `../<other>/SKILL.md`. `scripts/tests/test_skill_format.py` fails on a flat
 `.md` file under `.claude/skills/`, a missing or mismatched `name`, a missing or
 over-long `description`, or an `.agents/skills` that no longer points here.

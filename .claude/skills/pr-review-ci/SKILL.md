@@ -132,9 +132,9 @@ information that is not in the worktree or the four input files, say in the find
 what you could not check.
 
 Reads outside the worktree are refused, and the worktree's own agent configuration
-(`.claude/` apart from the pinned skills, `CLAUDE.local.md`, `AGENTS.md`,
+(`.claude/` apart from the pinned skills, `CLAUDE.md`, `CLAUDE.local.md`,
 `.mcp.json`) has been removed from it, so changes to those files are read in the
-diff. No project instructions load by themselves; read `CLAUDE.md` for the
+diff. No project instructions load by themselves; read `AGENTS.md` for the
 conventions that bear on the diff.
 
 ### 7. Some text withholds the whole review

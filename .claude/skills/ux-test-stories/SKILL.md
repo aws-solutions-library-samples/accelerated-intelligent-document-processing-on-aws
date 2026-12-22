@@ -335,7 +335,7 @@ cd <a fresh directory> && claude --bare --strict-mcp-config \
 ```
 
 The session starts in a fresh, empty directory outside the checkout, so neither this
-repository's `CLAUDE.md` nor the auto-memory Claude Code keeps for it reaches the
+repository's `AGENTS.md` nor the auto-memory Claude Code keeps for it reaches the
 first-time user, and `--bare` keeps out every `CLAUDE.md`, hook and plugin of your
 own as well. The brief and the task arrive in `pair-prompt.md`, because a session
 with no built-in tools has no Read or Skill tool to open this file with. `--bare`

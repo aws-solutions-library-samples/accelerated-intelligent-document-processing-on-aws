@@ -450,7 +450,7 @@ def test_tracked_discovery_does_not_list_a_tree_copy(
     it is the assertion that fails on the state this was written for.
 
     It writes a real ``.py`` into the checkout for the duration, which is the
-    concurrent-interference shape CLAUDE.md warns about for ``make srt-scan``
+    concurrent-interference shape AGENTS.md warns about for ``make srt-scan``
     overlapping the offline suite. Checked rather than assumed: the probe is
     gitignored, so ``ruff`` skips it natively, and ``basedpyright``'s ``include``
     never reaches this directory — so neither whole-tree gate can see it. It is

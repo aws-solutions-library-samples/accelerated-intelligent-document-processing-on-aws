@@ -102,7 +102,7 @@ exemptions are handled, and how CI parity is kept.
   `scripts/tests/test_ci_gate_parity.py`, `scripts/tests/test_documented_counts.py`
 
 ## Sources
-- [CLAUDE.md](../../CLAUDE.md): lint coverage, cfn-lint and the link checker, the
+- [AGENTS.md](../../AGENTS.md): lint coverage, cfn-lint and the link checker, the
   gate exemption registry, and CI parity
 - [.claude/skills/code-review/SKILL.md](../skills/code-review/SKILL.md): pre-submit checks
 - [.claude/skills/srt-security-scan/SKILL.md](../skills/srt-security-scan/SKILL.md): SRT

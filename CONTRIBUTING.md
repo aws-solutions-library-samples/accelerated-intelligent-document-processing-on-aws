@@ -356,6 +356,17 @@ it for other assistants, so there is exactly one copy of each skill. Add a new s
 as a new directory there; do not create a copy anywhere else. The front-matter rules
 are in the "Skill format" section of `.claude/skills/documentation/SKILL.md`.
 
+The project instructions for coding agents are in `AGENTS.md` at the repository
+root, which Claude Code and other coding agents read. Claude Code reads it from
+version 2.1.277 on, and only when no `CLAUDE.md` or `CLAUDE.local.md` is in the
+working directory or a directory above it. So:
+
+- Do not commit a `CLAUDE.md` anywhere. `scripts/tests/test_agent_instructions_file.py`
+  fails on one.
+- A personal `CLAUDE.local.md` in your checkout is gitignored, but it stops Claude
+  Code from reading `AGENTS.md` for you. To keep one, set Claude Code's **Project
+  instructions** setting to `claude-md-and-agents-md`, which loads both.
+
 ### Documentation lives in two tiers
 
 Both tiers are real documentation and they cover different things:

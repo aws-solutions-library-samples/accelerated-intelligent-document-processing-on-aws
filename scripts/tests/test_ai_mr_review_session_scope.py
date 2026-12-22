@@ -344,8 +344,8 @@ def test_the_worktree_s_agent_configuration_does_not_load(
     Only locations that reach the model with no flags at all are planted, so
     each one can fail. ``AGENTS.md``, ``.claude/agents`` and
     ``.claude/output-styles`` did not reach it unflagged on 2.1.281 (agents need
-    the Task tool, which is denied), so they are covered by the removal step and
-    ``test_every_documented_location_is_pinned_or_removed`` instead."""
+    the Task tool, which is denied), so they are covered by the pin and removal
+    steps and ``test_every_documented_location_is_pinned_or_removed`` instead."""
     _, worktree, home = _layout(tmp_path)
     subprocess.run(["git", "init", "-q", str(worktree)], check=True)  # noqa: S603, S607
     planted = {

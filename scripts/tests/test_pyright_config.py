@@ -890,7 +890,7 @@ def test_no_exclude_entry_shadows_an_include_entry() -> None:
 #
 # `reportMissingImports` stays at "none", and that is a measured decision rather
 # than an inherited one. Raised to "warning" with `extraPaths` in place, **none of
-# its findings is first-party** (CLAUDE.md gives the command that counts them; the
+# its findings is first-party** (AGENTS.md gives the command that counts them; the
 # count moves with the tree, so it is not quoted here): most are sibling-module
 # imports inside script and Lambda trees that are not packages (`from index import
 # ...`, `processors.pdf_image_processor`), which resolve at runtime because the

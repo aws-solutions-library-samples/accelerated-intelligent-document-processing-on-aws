@@ -365,7 +365,7 @@ scripts/check_first_party_deps.py` says whether the environment itself points he
 
 Turning a gate off for anything means registering it in
 `scripts/tests/gate_exemptions.json`; `test_gate_exemption_registry.py` fails on an
-unregistered exemption list and names it. The full rules are in CLAUDE.md
+unregistered exemption list and names it. The full rules are in AGENTS.md
 ("Every gate exemption is registered"), but the four that decide most reviews:
 
 1. **One entry per file, ideally per line.** A reason bound to a directory answers for

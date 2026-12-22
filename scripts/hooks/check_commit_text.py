@@ -30,7 +30,7 @@ remedy after the fact is a GitHub Support request.
 
 Scope is deliberately narrow — addresses, hostnames and identifiers, which are
 mechanical. The judgment that goes with it, such as writing a message at summary
-altitude rather than as an inventory of strings, lives in ``CLAUDE.md`` and
+altitude rather than as an inventory of strings, lives in ``AGENTS.md`` and
 ``.claude/skills/code-review/SKILL.md``.
 
 Exit codes: 0 to allow, 2 to block with the reason on stderr. Anything
@@ -170,7 +170,7 @@ REMEDY = (
     "way to follow it anyway. If the string is legitimately public, add it to the "
     "allowlist in scripts/hooks/check_commit_text.py with a comment saying why.\n"
     "See the 'Commit messages and PR descriptions are published text' section of "
-    "CLAUDE.md."
+    "AGENTS.md."
 )
 
 

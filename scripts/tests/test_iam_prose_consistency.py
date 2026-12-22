@@ -142,13 +142,13 @@ def claim_actions() -> set:
 # not to find. What replaces it is `test_no_tracked_document_states_the_grant`, which
 # reads the whole tree.
 DOCUMENTS_ALLOWED_A_HISTORICAL_CLAIM = (
-    # An audit artefact for a versioned security deliverable: CLAUDE.md names its
+    # An audit artefact for a versioned security deliverable: AGENTS.md names its
     # `## Version History` table as one of two deliberate ledgers in this repository.
     # Its rows describe the control as it stood at each revision, so a row enumerating a
     # grant that has since been removed is the row doing its job.
     "security/threat-modeling/README.md",
     # Append-only release history. A merged entry describes the release it documents and
-    # is not rewritten when the behaviour changes later (CLAUDE.md: product-behaviour
+    # is not rewritten when the behaviour changes later (AGENTS.md: product-behaviour
     # history in CHANGELOG.md is legitimate). The grant was narrowed after those entries
     # shipped, so the correct fix was an EXCLUDED_HISTORICAL_LEDGER_SECTIONS entry per
     # affected release section rather than an edit to the entries — which is what the

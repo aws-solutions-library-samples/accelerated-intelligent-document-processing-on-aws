@@ -1403,7 +1403,7 @@ stacktest-list: ## List the available deploy-variant stack-tests
 # dynamic tests against the DEPLOYED stack — creates temporary Cognito users (one
 # per group + a config-version-scoped Author), exercises every API op across all
 # roles + unauthenticated + token negatives, and tears the test users down after.
-# Requires AWS creds (see CLAUDE.md — use AWS_PROFILE=default).
+# Requires AWS creds (see AGENTS.md — use AWS_PROFILE=default).
 api-test: api-test-static ## Full RBAC test: static scan + live API tests (requires STACK_NAME)
 ifndef STACK_NAME
 	$(error STACK_NAME is not set. Usage: make api-test STACK_NAME=<stack-name> [REGION=...])

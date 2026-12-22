@@ -124,7 +124,7 @@ jobs:
       # Parity with GitLab's static_checks. `api-test-static` and
       # `validate_service_role_permissions.py` ran only on GitLab, so a change
       # merged via a GitHub PR skipped them entirely — the same class of gap the
-      # SRT/dep-audit note in CLAUDE.md describes. Both are pure static checks:
+      # SRT/dep-audit note in AGENTS.md describes. Both are pure static checks:
       # no AWS credentials, no network.
       #
       # The first-party check below is NOT in that category: `make

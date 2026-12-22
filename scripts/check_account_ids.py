@@ -18,7 +18,7 @@ An account id is not a credential and knowing one grants nothing by itself. What
 does is name a target: it is the input to ``arn:aws:iam::<id>:role/...`` guesses, to
 cross-account trust probing, and to enumerating public artifacts named
 ``<something>-<id>``. In a public repository that is a small, permanent increase in
-attack surface for no reader benefit, and the reasoning ``CLAUDE.md`` already records
+attack surface for no reader benefit, and the reasoning ``AGENTS.md`` already records
 for commit messages applies with more force to a tracked file, which everyone who
 clones reads.
 
@@ -633,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
             "reason it is not private.\n"
             "  If it is private but load-bearing: add a <path>:<line-pattern> entry to "
             "ACCOUNT_ID_EXEMPT_LINES with the reason and the site count.\n"
-            "See issue #1067, and the exemption rules in CLAUDE.md.",
+            "See issue #1067, and the exemption rules in AGENTS.md.",
             file=sys.stderr,
         )
 

@@ -424,7 +424,7 @@ cp scripts/srt/issues.json .srt/issues.json   # restore suppressions before re-s
 ```
 
 Uses the `default` AWS profile (needs Bedrock access) — see the AWS-access note
-in CLAUDE.md. To list current HIGH-open findings without re-scanning:
+in AGENTS.md. To list current HIGH-open findings without re-scanning:
 
 ```bash
 python3 -c "import json;[print(i['source'],i.get('check_id'),i['path'],i.get('line'),i.get('resourceName')) \

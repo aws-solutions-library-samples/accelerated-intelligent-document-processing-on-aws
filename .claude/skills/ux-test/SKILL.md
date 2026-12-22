@@ -90,7 +90,7 @@ AWS_PROFILE=default ./scripts/ux_test_session.py url <STACK_NAME> --region <regi
 ```
 
 `AWS_PROFILE=default` because the ambient sandbox credentials point at a
-*different* account (see CLAUDE.md). A stack is invisible from the wrong region;
+*different* account (see AGENTS.md). A stack is invisible from the wrong region;
 if the name is not found the script lists the IDP stacks it can see.
 
 Then have the user open that URL in the debug Chrome and sign in as themselves.

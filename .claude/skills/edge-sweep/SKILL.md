@@ -66,9 +66,9 @@ edge's sides yourself, in this order:
    area (Lambda and library code, the web UI, infrastructure, API authorization,
    the SDK and CLI, agents, configuration and models, the Feature Platform, and
    more), with the paths each applies to. Each rule file is a few dozen lines, and
-   each names the skill or `CLAUDE.md` section it summarizes. Read the files whose
+   each names the skill or `AGENTS.md` section it summarizes. Read the files whose
    paths cover the edge's sides, and follow their links for detail.
-2. **Read `CLAUDE.md` in ranges, never whole.** It is far longer than one `Read`
+2. **Read `AGENTS.md` in ranges, never whole.** It is far longer than one `Read`
    returns, and a `Read` with no range gives the first part only, with nothing to
    say where it stopped. `Grep` it for the headings and terms the edge's sides use,
    then `Read` the sections they fall in with an `offset` and a `limit`.

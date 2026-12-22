@@ -31,7 +31,7 @@ outputs the curator needs (incl. the ZAP scan stdout), and writes the snapshot.
 Then **review the redactions** (step 3) and, if the user asked, commit
 `security/test-results/<version>/`.
 
-- Use `AWS_PROFILE=default` for the live tests (see CLAUDE.md). If the user
+- Use `AWS_PROFILE=default` for the live tests (see AGENTS.md). If the user
   didn't name a stack, ask which one, or run offline-only.
 - Env knobs: `VERSION=` (default repo `VERSION`), `DATE=` (default today),
   `SKIP_SRT=1` (skip the slow SRT scan, curate from existing `.srt/issues.json`).
@@ -82,7 +82,7 @@ construction** — but still eyeball the output before committing.
    | RBAC dynamic | `make api-test STACK_NAME=<stack>` | newest `scratch/api-test-results/<stack>-<ts>/` (`report.json` → op × role matrix) |
    | ZAP DAST | `make stacktest-zap STACK_NAME=<stack> 2>&1 \| tee scratch/zap-reports/zap-scan-stdout.txt` | newest `scratch/zap-reports/` |
 
-   Use `AWS_PROFILE=default` for the live ones (see CLAUDE.md). A test you skip
+   Use `AWS_PROFILE=default` for the live ones (see AGENTS.md). A test you skip
    gets a visible **"not run" stub**, not a silent omission — so a partial
    snapshot is fine and honest.
 

@@ -70,8 +70,8 @@ typed once the session has started its server: at 2.1.281 a message given as the
 TUI's argument is answered before the server's tools are offered.
 
 The session starts in a fresh, empty directory outside the checkout. Claude Code
-reads ``CLAUDE.md`` from its working directory and every parent and keys its
-auto-memory by that directory, so neither this repository's ``CLAUDE.md`` nor the
+reads ``AGENTS.md`` from its working directory and every parent and keys its
+auto-memory by that directory, so neither this repository's ``AGENTS.md`` nor the
 memory it keeps for this project reaches the first-time user. It also starts
 with ``--bare``, which skips every ``CLAUDE.md``, auto-memory, hook and plugin,
 the user-level ones included, and ``--strict-mcp-config`` and ``--tools=``, so the
@@ -2545,7 +2545,7 @@ def pair_command(
 def pair_directory(scratch: Callable[[], Path] | None = None) -> Path:
     """A fresh empty directory outside the checkout for the pair session to start in.
 
-    Claude Code reads ``CLAUDE.md`` from its working directory and every parent,
+    Claude Code reads ``AGENTS.md`` from its working directory and every parent,
     and keys its auto-memory by that directory, so a session started inside the
     checkout would know this repository's own notes about the product.
     """
@@ -2554,7 +2554,7 @@ def pair_directory(scratch: Callable[[], Path] | None = None) -> Path:
     if resolved == REPO_ROOT or REPO_ROOT in resolved.parents:
         raise DockerRunError(
             f"{resolved} is inside the checkout, where the session would read its "
-            "CLAUDE.md; set TMPDIR to a directory outside it"
+            "AGENTS.md; set TMPDIR to a directory outside it"
         )
     return resolved
 
@@ -2640,7 +2640,7 @@ def _pair_lines(
     elif keychain:
         lines.append(
             f"The session starts in {cwd}, outside the checkout, so this repository's "
-            "CLAUDE.md and auto-memory do not reach it; without --bare your user-level "
+            "AGENTS.md and auto-memory do not reach it; without --bare your user-level "
             "CLAUDE.md, hooks and plugins do."
         )
     else:

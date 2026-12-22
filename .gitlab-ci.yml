@@ -490,7 +490,7 @@ package_tests:
     # `test_pyright_config.py` RUNS basedpyright — a live 0.5s probe confirming
     # that pyrightconfig.json's five `extraPaths` really resolve the first-party
     # packages, rather than trusting that the config looks right. That is the whole
-    # point of the check (see the typecheck notes in CLAUDE.md), so the answer is to
+    # point of the check (see the typecheck notes in AGENTS.md), so the answer is to
     # give this job the tool, not to let the probe skip when it is absent.
     # basedpyright ships as an npm package, hence Node. Node is also needed on its
     # own account: `test_ux_recorder.py` runs the recorder's cursor-overlay
@@ -2264,7 +2264,7 @@ ai_mr_review:
 # own MR is merged.
 #
 # GitLab only. On GitHub a check blocks a merge only when branch protection or a
-# ruleset requires it, and neither develop nor main has one (CLAUDE.md, "Visible
+# ruleset requires it, and neither develop nor main has one (AGENTS.md, "Visible
 # is not blocking"), so a GitHub copy could only report.
 #
 # If the reviewer is down (a Bedrock outage, an expired token): retry this job

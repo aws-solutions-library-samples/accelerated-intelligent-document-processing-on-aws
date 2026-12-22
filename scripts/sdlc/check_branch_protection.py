@@ -11,7 +11,7 @@ typecheck``, ``make cfn-lint``, ``make dep-audit``, the SRT security scan,
 check red, and a direct push to ``develop`` runs no GitHub workflow at all,
 because the workflows are ``pull_request``-only.
 
-``CLAUDE.md`` and ``scripts/sdlc/docs/CI_TEST_COVERAGE.md`` both warned about
+``AGENTS.md`` and ``scripts/sdlc/docs/CI_TEST_COVERAGE.md`` both warned about
 this in prose ("being visible is not being blocking"). A warning in a document
 is not a measurement. This script is the measurement.
 

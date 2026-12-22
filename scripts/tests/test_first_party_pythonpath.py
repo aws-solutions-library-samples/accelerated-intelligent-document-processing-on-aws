@@ -724,7 +724,7 @@ def test_the_escape_works_from_the_environment_too_not_only_the_command_line() -
     for anyone who exports the variable, and the command-line form cannot see
     it: measured, `?=` → `:=` leaves all other tests in this module green.
 
-    Neither CLAUDE.md nor `hermetic_aws.mk` restricts the escape to one form, so
+    Neither AGENTS.md nor `hermetic_aws.mk` restricts the escape to one form, so
     both are covered here.
     """
     with _probe_makefile("__probe__:\n\t@printf '%s' '$(PYTEST_HERMETIC)'") as probe:

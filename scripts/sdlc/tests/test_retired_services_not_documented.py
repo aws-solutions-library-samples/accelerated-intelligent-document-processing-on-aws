@@ -127,7 +127,7 @@ def test_the_scanned_surface_is_not_trivial(registry: dict) -> None:
         f"scripts/sdlc/retired_services.json has probably stopped matching"
     )
     for required in (
-        "CLAUDE.md",
+        "AGENTS.md",
         "docs/architecture.md",
         "docs/rbac.md",
         "docs/migration-appsync-to-rest.md",

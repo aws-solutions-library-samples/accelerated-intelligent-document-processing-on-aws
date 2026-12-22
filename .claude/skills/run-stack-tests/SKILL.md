@@ -54,7 +54,7 @@ hand; see
    `TEMPLATE_URL=<idp-main.yaml from publish.py>`. Deploys its own stack,
    validates, and tears it down. Slower (~30 min deploy).
 
-Always use `AWS_PROFILE=default` (or `idp-ci`) — see CLAUDE.md.
+Always use `AWS_PROFILE=default` (or `idp-ci`) — see AGENTS.md.
 
 **Region:** the validators read `AWS_DEFAULT_REGION` (default `us-east-1`), NOT
 the active profile's configured region. If your stack is elsewhere, pass

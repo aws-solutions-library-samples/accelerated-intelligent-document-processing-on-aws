@@ -235,7 +235,7 @@ long-lived credentials on the host the loop runs on**, which is outside this
 repository's reach and so is a residual rather than a task.
 
 **It cannot enforce anything server-side.** Nothing in this repository can stop a
-merge; see "Visible is not blocking" in `CLAUDE.md`. The loop merges on its own
+merge; see "Visible is not blocking" in `AGENTS.md`. The loop merges on its own
 measurement, so its discipline *is* the gate.
 
 

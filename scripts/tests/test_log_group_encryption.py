@@ -1248,7 +1248,7 @@ def test_cloudwatch_logs_key_grant_covers_every_log_group_name_shape() -> None:
     all five, so the resource portion after `log-group:` has to be exactly `*`; a
     narrower pattern produces log groups CloudWatch cannot write to, which is a
     deploy-time or runtime failure rather than a lint error. (84 also cross-checks
-    against the "~84 groups that declare no `LogGroupName`" figure in CLAUDE.md's
+    against the "~84 groups that declare no `LogGroupName`" figure in AGENTS.md's
     log-group naming table, arrived at independently.)
     """
     doc = _load("template.yaml")

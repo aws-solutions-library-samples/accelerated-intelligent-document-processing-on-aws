@@ -392,7 +392,7 @@ def test_the_skill_documents_teardown_and_the_no_false_pass_rule():
 @pytest.mark.unit
 def test_the_skill_is_registered_in_claude_md():
     """An unregistered skill is one nobody finds."""
-    claude_md = (Path(__file__).resolve().parents[4] / "CLAUDE.md").read_text(
+    claude_md = (Path(__file__).resolve().parents[4] / "AGENTS.md").read_text(
         encoding="utf-8"
     )
     assert ".claude/skills/ux-test/SKILL.md" in claude_md

@@ -33,7 +33,7 @@ CHANGELOG, and the assistant skill files.
   sibling they need on the same command.
 - Index each new page in `docs/README.md` and keep images in `images/`.
 - When you add a skill, create `.claude/skills/<name>/SKILL.md` with `name` and
-  `description` front matter, and give it a row in the `CLAUDE.md` skill table.
+  `description` front matter, and give it a row in the `AGENTS.md` skill table.
 
 ## Must not
 - Write commentary about the document's own history ("this page previously
@@ -58,7 +58,7 @@ CHANGELOG, and the assistant skill files.
   the skill symlink map
 - [.claude/skills/prepare-changelog/SKILL.md](../skills/prepare-changelog/SKILL.md): how to
   shape the `[Unreleased]` section
-- [CLAUDE.md](../../CLAUDE.md): "Documentation states what is true now" and how
+- [AGENTS.md](../../AGENTS.md): "Documentation states what is true now" and how
   the link gate works
 - [docs/dependency-confusion.md](../../docs/dependency-confusion.md): rules for
   install commands in docs

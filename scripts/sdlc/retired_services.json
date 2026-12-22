@@ -220,7 +220,7 @@
       "issue": "https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/939"
     },
     {
-      "path": "CLAUDE.md",
+      "path": "AGENTS.md",
       "linePattern": "historically named `nested/appsync`",
       "bucket": "c",
       "justification": "Explains that the nested/api-resolvers directory and its APIRESOLVERSTACK logical id were formerly nested/appsync and APPSYNCSTACK. A maintainer who greps the git history or an older deployed stack needs this."
@@ -229,7 +229,7 @@
       "path": "docs/architecture.md",
       "linePattern": "historically named `nested/appsync/`",
       "bucket": "c",
-      "justification": "Same vestigial-rename note as CLAUDE.md, for the published architecture document."
+      "justification": "Same vestigial-rename note as AGENTS.md, for the published architecture document."
     },
     {
       "path": "lib/idp_common_pkg/idp_common/docs_service_README.md",

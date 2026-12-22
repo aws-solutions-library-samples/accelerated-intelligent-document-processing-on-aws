@@ -412,7 +412,7 @@ stack is at `v<VERSION>`. Record the count and every failure. Two things to get 
 
 - **Pin `PYTHONPATH` to this checkout** (`make` does it via `PYTHONHERMETIC`; a bare
   `pytest` does not) or the run measures whichever tree `site-packages` points at. See
-  the note under *A run measures the checkout you started it from* in `CLAUDE.md`.
+  the note under *A run measures the checkout you started it from* in `AGENTS.md`.
 - A test that **skips for a missing resource is not a pass.** Count skips separately
   and say what was skipped; an integration suite that silently degrades to zero
   executed assertions is the failure mode this tier exists to avoid.

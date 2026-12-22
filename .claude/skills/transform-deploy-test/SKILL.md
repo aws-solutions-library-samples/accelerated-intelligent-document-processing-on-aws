@@ -49,7 +49,7 @@ no deploy, no teardown), `KEEP=1` (leave the stack up), `SKIP_DOC_TEST=1`
 (structural only), `JSON_OUT=path`. The script also takes
 `--with-knowledge-base` — see the cost section below for why it is off by default.
 
-Always `AWS_PROFILE=default` — see CLAUDE.md. **Confirm the account first:**
+Always `AWS_PROFILE=default` — see AGENTS.md. **Confirm the account first:**
 `AWS_PROFILE=default aws sts get-caller-identity`.
 
 ## What it runs

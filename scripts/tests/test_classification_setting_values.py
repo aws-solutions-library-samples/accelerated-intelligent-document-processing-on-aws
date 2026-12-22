@@ -20,7 +20,7 @@ plausible one every time these settings are swept — a key rename is mechanical
 the values are not.
 
 ⚠️ **Nothing else in the tree can see it.** `**/*.ipynb` is a scope exclusion for
-both ruff and basedpyright (`CLAUDE.md`), and no suite loads a notebook's config
+both ruff and basedpyright (`AGENTS.md`), and no suite loads a notebook's config
 dict — so for notebooks this is the only gate, which is why the subject is derived
 from `git ls-files` rather than from a path list.
 
@@ -97,7 +97,7 @@ def _is_flat_classification_config(path: Path) -> bool:
 # some other namespace looks like it would need excusing, and it does not: `\b`
 # cannot match between `_` and `strategy`, because `_` is a word character. One
 # was written here anyway and would have shielded nothing while being an
-# unregistered exemption surface — which `CLAUDE.md` treats as a defect in its
+# unregistered exemption surface — which `AGENTS.md` treats as a defect in its
 # own right, since a reason nobody can test is a reason nobody can audit. If a
 # real collision ever appears, bound the fix to the line rather than the word, and
 # register it in `scripts/tests/gate_exemptions.json`.

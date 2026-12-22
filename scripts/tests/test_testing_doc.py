@@ -25,7 +25,7 @@ tree rather than against a copy of the facts:
 * no document that points a reader at the page describes it as mapping every test
   *method*, because nothing here checks that and the page is not built for it.
 
-**Granularity, and why it is not per test method.** ``CLAUDE.md`` and the page itself
+**Granularity, and why it is not per test method.** ``AGENTS.md`` and the page itself
 used to claim that *every test method* was mapped, and this file never checked
 anything of the sort (issue #986). Measured at the time that claim was corrected, it
 was off by three orders of magnitude: 527 Python test modules and 88 Vitest spec

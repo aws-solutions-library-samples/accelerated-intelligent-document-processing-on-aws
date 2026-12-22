@@ -297,7 +297,7 @@ def test_the_deny_list_is_count_pinned(mod) -> None:
     That entry claimed ``universe-closure`` and nothing implemented it — the only
     assertion over the list was a five-name presence check, and the marker test
     passed only because the same evidence file closes over ``ALLOWED_TOOLS``.
-    CLAUDE.md names that exact defect: a ratchet nothing implements reads as
+    AGENTS.md names that exact defect: a ratchet nothing implements reads as
     protection that is not there.
 
     A deny list has no universe to close over, so the honest ratchet is the audited
@@ -325,7 +325,7 @@ def test_the_instruction_file_set_is_derived_not_authored(mod, tmp_path) -> None
     ``pr-review.md`` tells the reviewer to "reuse project coding-standards knowledge
     from the other skill files in this directory", so every sibling under
     ``.claude/skills/`` is an instruction file too — there are 29 — and nested
-    ``CLAUDE.md`` files are loaded for the directory they sit in.
+    ``AGENTS.md`` files are loaded for the directory they sit in.
 
     So ``instruction_files`` derives the set from the union of both trees, and
     :data:`REQUIRED_INSTRUCTION_FILES` is only the floor it must always contain.
@@ -378,8 +378,8 @@ def test_the_instruction_file_set_is_derived_not_authored(mod, tmp_path) -> None
     worktree = tmp_path / "head"
     (worktree / ".claude" / "skills").mkdir(parents=True)
     (worktree / "patterns" / "unified").mkdir(parents=True)
-    (worktree / "CLAUDE.md").write_text("head\n")
-    (worktree / "patterns" / "unified" / "CLAUDE.md").write_text("head-only nested\n")
+    (worktree / "AGENTS.md").write_text("head\n")
+    (worktree / "patterns" / "unified" / "AGENTS.md").write_text("head-only nested\n")
     (worktree / ".claude" / "skills" / "brand-new").mkdir()
     (worktree / ".claude" / "skills" / "brand-new" / "SKILL.md").write_text(
         "head-only skill\n"
@@ -394,7 +394,7 @@ def test_the_instruction_file_set_is_derived_not_authored(mod, tmp_path) -> None
 
     for expected in (
         ".claude/skills/backend-lambda/SKILL.md",  # a sibling the criteria send it to
-        "patterns/unified/CLAUDE.md",  # nested, head-only
+        "patterns/unified/AGENTS.md",  # nested, head-only
         ".claude/skills/brand-new/SKILL.md",  # a skill the MR adds
     ):
         assert expected in found, (
@@ -420,8 +420,8 @@ def test_the_required_instruction_floor_is_count_pinned(mod) -> None:
         f"entries, not the {audited} audited when its registry entry was written: "
         f"{mod.REQUIRED_INSTRUCTION_FILES}."
     )
-    assert "CLAUDE.md" in mod.REQUIRED_INSTRUCTION_FILES, (
-        "CLAUDE.md is loaded as project instructions, so it must be in the floor"
+    assert "AGENTS.md" in mod.REQUIRED_INSTRUCTION_FILES, (
+        "AGENTS.md holds the project instructions, so it must be in the floor"
     )
 
 
@@ -520,6 +520,7 @@ DOCUMENTED_PROJECT_LOCATIONS = (
     ("sub/CLAUDE.local.md", "memory.md (subdirectory, on demand)"),
     ("AGENTS.md", "memory.md (read when no CLAUDE.md)"),
     ("sub/AGENTS.md", "memory.md (subdirectory, on demand)"),
+    (".claude/AGENTS.md", "memory.md (read with AGENTS.md)"),
     (".claude/rules/r.md", "memory.md (rules)"),
     (".claude/rules/nested/r.md", "memory.md (rules, recursive)"),
     (".claude/settings.json", "settings.md, permissions.md (also hooks)"),
@@ -568,6 +569,54 @@ def test_every_documented_location_is_pinned_or_removed(
 
 
 @pytest.mark.unit
+def test_a_claude_md_the_mr_adds_is_removed_not_pinned(mod, tmp_path) -> None:
+    """The test above accepts pinned or removed; for ``CLAUDE.md`` only removed is safe.
+
+    The project instructions live in ``AGENTS.md`` and the target branch carries no
+    ``CLAUDE.md``, so pinning one would find no copy to pin to and leave the MR's
+    own text in force -- and Claude Code reads only ``CLAUDE.md`` when both exist.
+    """
+    worktree = tmp_path / "head"
+    for relative in ("CLAUDE.md", "sub/CLAUDE.md"):
+        planted = worktree / relative
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text("HEAD-SUPPLIED\n")
+
+    removed = mod.neutralise_agent_config(worktree)
+
+    assert not (worktree / "CLAUDE.md").exists()
+    assert not (worktree / "sub" / "CLAUDE.md").exists()
+    assert {"CLAUDE.md", "sub/CLAUDE.md"} <= set(removed), (
+        f"each removal must be reported for the job log, got {removed}"
+    )
+
+
+@pytest.mark.unit
+def test_the_review_reads_the_target_branch_agents_md(
+    mod, tmp_path, monkeypatch
+) -> None:
+    """The pin step replaces the head's ``AGENTS.md`` with the target branch's copy
+    and reports the MR's edit, and the removal step leaves the pinned copy in place
+    for the model to read."""
+    worktree = tmp_path / "head"
+    worktree.mkdir()
+    (worktree / "AGENTS.md").write_text("HEAD-SUPPLIED\n")
+
+    def fake_run(command, **_kwargs):
+        if "ls-tree" in command:
+            return subprocess.CompletedProcess(command, 0, "AGENTS.md\n", "")
+        return subprocess.CompletedProcess(command, 0, "TARGET COPY\n", "")
+
+    monkeypatch.setattr(mod, "_run", fake_run)
+    modified, unpinnable = mod.pin_instructions_to_target_branch(worktree, "develop")
+    mod.neutralise_agent_config(worktree, frozenset({"AGENTS.md"}))
+
+    assert "AGENTS.md" in modified
+    assert unpinnable == []
+    assert (worktree / "AGENTS.md").read_text() == "TARGET COPY\n"
+
+
+@pytest.mark.unit
 def test_the_documented_location_table_is_not_empty() -> None:
     """An empty table parametrises to zero cases, which pytest reports as a skip."""
     assert len(DOCUMENTED_PROJECT_LOCATIONS) >= 15
@@ -613,24 +662,24 @@ def test_a_symlinked_config_directory_loses_the_link_not_its_target(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("linked", ["CLAUDE.md", ".claude/skills"])
+@pytest.mark.parametrize("linked", ["AGENTS.md", ".claude/skills"])
 def test_a_pinned_file_is_not_written_through_a_symlink(
     mod, tmp_path, monkeypatch, linked: str
 ) -> None:
-    """The head can make ``CLAUDE.md``, or a directory above a pinned skill, a
+    """The head can make ``AGENTS.md``, or a directory above a pinned skill, a
     symlink to a path outside the worktree; the pin step must write the
     worktree's own file, not follow the link."""
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "CLAUDE.md").write_text("untouched")
+    (outside / "AGENTS.md").write_text("untouched")
     (outside / "pr-review").mkdir()
     (outside / "pr-review" / "SKILL.md").write_text("untouched")
     worktree = tmp_path / "head"
     (worktree / ".claude").mkdir(parents=True)
-    target = outside / "CLAUDE.md" if linked == "CLAUDE.md" else outside
+    target = outside / "AGENTS.md" if linked == "AGENTS.md" else outside
     (worktree / linked).symlink_to(target, target_is_directory=target.is_dir())
     pinned = (
-        "CLAUDE.md" if linked == "CLAUDE.md" else ".claude/skills/pr-review/SKILL.md"
+        "AGENTS.md" if linked == "AGENTS.md" else ".claude/skills/pr-review/SKILL.md"
     )
     monkeypatch.setattr(mod, "instruction_files", lambda *_: [pinned])
     monkeypatch.setattr(
@@ -641,7 +690,7 @@ def test_a_pinned_file_is_not_written_through_a_symlink(
 
     mod.pin_instructions_to_target_branch(worktree, "develop")
 
-    assert (outside / "CLAUDE.md").read_text() == "untouched"
+    assert (outside / "AGENTS.md").read_text() == "untouched"
     assert (outside / "pr-review" / "SKILL.md").read_text() == "untouched"
     assert (worktree / pinned).read_text() == "pinned"
     assert not (worktree / pinned).is_symlink()
@@ -1844,7 +1893,7 @@ def test_a_modified_skill_is_reported_in_the_prompt(mod) -> None:
         merge_request, "m", "d", False, [".claude/skills/pr-review-ci/SKILL.md"], []
     )
     unpinned = mod.build_prompt(
-        merge_request, "m", "d", False, [], ["CLAUDE.md (added by this MR)"]
+        merge_request, "m", "d", False, [], ["AGENTS.md (added by this MR)"]
     )
     assert "modifies the pinned instruction file" in flagged
     assert ".claude/skills/pr-review-ci/SKILL.md" in flagged
@@ -1853,7 +1902,7 @@ def test_a_modified_skill_is_reported_in_the_prompt(mod) -> None:
     # The weaker case must be louder, not quieter: the model is reading criteria
     # the MR supplied, and the review has to say so.
     assert "could NOT be pinned" in unpinned
-    assert "CLAUDE.md (added by this MR)" in unpinned
+    assert "AGENTS.md (added by this MR)" in unpinned
     assert "could NOT be pinned" not in plain
 
 
@@ -1956,11 +2005,11 @@ def test_the_prompt_names_both_skill_files(mod) -> None:
 
 
 @pytest.mark.unit
-def test_the_skill_is_in_the_claude_md_table() -> None:
+def test_the_skill_is_in_the_agents_md_table() -> None:
     """A skill nobody is pointed at is one nobody reads."""
-    claude_md = (REPO_ROOT / "CLAUDE.md").read_text()
-    assert ".claude/skills/pr-review-ci/SKILL.md" in claude_md, (
-        "add a row for pr-review-ci.md to the skill table in CLAUDE.md"
+    agents_md = (REPO_ROOT / "AGENTS.md").read_text()
+    assert ".claude/skills/pr-review-ci/SKILL.md" in agents_md, (
+        "add a row for pr-review-ci.md to the skill table in AGENTS.md"
     )
 
 

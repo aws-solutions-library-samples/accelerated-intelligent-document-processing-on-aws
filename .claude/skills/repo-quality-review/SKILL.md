@@ -135,7 +135,7 @@ ASSESSED with the reason**, never dropped.
 | 4 | **Observability** | Alarm inventory and action wiring (measurement D) — an alarm whose topic has no subscriber is decoration. Lambda-to-LogGroup ratio per template (measurement D2) and whether the gaps are the deliberate custom-resource-only ones `scripts/tests/test_lambda_log_groups.py` enforces. Metric namespace consistency (`scripts/tests/test_metric_namespace_alignment.py`). X-Ray annotation correctness (Class 2 worked example). Whether a failure that matters is *visible*: dead-letter queues with no alarm, `logger.error` on a fail-open path with no metric |
 | 5 | **Code quality** | Lint and typecheck coverage (measurement B) — the *coverage* number matters more than the finding count, because an excluded path reports zero. `ruff.toml` skips a named per-file list rather than any directory, and `pyrightconfig.json` `include` covers every tree holding tracked Python, so the coverage question is now "has the debt list grown?" rather than "which trees are dark?" — `python3 scripts/check_lint_debt.py --summary` answers it. Largest files (`find . -name '*.py' | xargs wc -l | sort -rn | head`) — a 6,000-line module that no gate covers is the worst combination. Duplication: identical helper defined in N Lambdas |
 | 6 | **CI/CD & automation** | Gate inventory (measurement G): which `make` targets exist, which run on GitHub, which on GitLab, which are advisory (`allow_failure`, `continue-on-error`), and — the one people skip — which are actually **required** on `develop` (measurement G2). `scripts/tests/test_ci_gate_parity.py` enforces GitHub/GitLab symmetry; it cannot enforce branch protection, so check that separately. Workflow triggers: GitHub is `pull_request`-only, so a direct push to `develop` runs nothing there |
-| 7 | **Documentation** | Doc-to-template drift, both directions (measurement F): a service shipped and documented nowhere, and a service documented that no template declares. `docs/aws-services-and-roles.md` is the one that must match IAM reality. Both doc tiers per `.claude/skills/documentation/SKILL.md` — `docs/*.md` and `lib/idp_common_pkg/**/README.md`. Frontmatter/licence header conformance. `CHANGELOG.md` `[Unreleased]` shape. Skill-file inventory vs the `CLAUDE.md` table (measurement F2) |
+| 7 | **Documentation** | Doc-to-template drift, both directions (measurement F): a service shipped and documented nowhere, and a service documented that no template declares. `docs/aws-services-and-roles.md` is the one that must match IAM reality. Both doc tiers per `.claude/skills/documentation/SKILL.md` — `docs/*.md` and `lib/idp_common_pkg/**/README.md`. Frontmatter/licence header conformance. `CHANGELOG.md` `[Unreleased]` shape. Skill-file inventory vs the `AGENTS.md` table (measurement F2) |
 | 8 | **Frontend / UI** | `src/ui/src` test-file-to-source ratio (measurement H). Cloudscape-only component use; no stray `console.log`; `DOMPurify` on every `dangerouslySetInnerHTML`. Generated GraphQL types in sync (`src/ui/src/graphql/generated/`). Accessibility on new surfaces. Bundle/dependency posture: `src/ui/.npmrc` supply-chain keys and whether the pinned npm honours them (Class 1 worked example) |
 | 9 | **Empirical rigor & innovation** | `benchmarks/` — whether claims in `docs/benchmarking/` and `benchmarks/paper/` are backed by a re-runnable matrix with exact ground truth, and whether the metric definitions can hide a regression (recall that counts rows rather than cells scores a fully-null column as perfect). `docs/release-validation/` records: does each tier state measured vs inferred? Cost/accuracy claims: is there a baseline and an A/B, or a single run? |
 | 10 | **Engineering-practice signals** | Ownership and bus factor (measurement I) — commit share by author, and whether any subsystem has exactly one author. Issue hygiene (measurement I2): open count, unlabelled count, age distribution, whether issues this review would file already exist. Contribution surface: `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/`, presence of a PR template and `CODEOWNERS`, and whether a first-time contributor can run the gates locally from the README alone |
@@ -587,7 +587,7 @@ declaring a resource of that type. So `grep -rl` answers a different question fr
 anything, or parse for `Type: AWS::AppSync::`. No template declares an
 AppSync resource, and when this review was first run **28 files under `docs/`**
 described AppSync as the UI-to-backend API while `CLAUDE.md` listed it under "Key AWS
-Services Used". That is now closed: issue #929 fixed the prose, `CLAUDE.md` keeps only
+Services Used". That is now closed: issue #929 fixed the prose, `AGENTS.md` keeps only
 a parenthetical saying the nested stack was *historically* named `APPSYNCSTACK`, and
 the 13 remaining `docs/` mentions are each either explicitly historical or a retained
 GraphQL-schema identifier, triaged one at a time in
@@ -598,14 +598,14 @@ Substitute the current name for a removed service each run — the search only w
 you know what was removed, so read `CHANGELOG.md`'s `### Changed`/`### Removed`
 entries since the last review to get the candidate list.
 
-**F2 — skill-file inventory vs the `CLAUDE.md` table** (this repo documents its own
+**F2 — skill-file inventory vs the `AGENTS.md` table** (this repo documents its own
 skills, so the table is a control that can drift):
 
 ```bash
 ls -d .claude/skills/*/ | xargs -n1 basename | sort > /tmp/skills.txt
-grep -oE '\.claude/skills/[a-z0-9-]+/SKILL\.md' CLAUDE.md | cut -d/ -f3 | sort -u > /tmp/tabled.txt
-comm -23 /tmp/skills.txt /tmp/tabled.txt      # skills with no CLAUDE.md row
-comm -13 /tmp/skills.txt /tmp/tabled.txt      # CLAUDE.md rows naming no skill
+grep -oE '\.claude/skills/[a-z0-9-]+/SKILL\.md' AGENTS.md | cut -d/ -f3 | sort -u > /tmp/tabled.txt
+comm -23 /tmp/skills.txt /tmp/tabled.txt      # skills with no AGENTS.md row
+comm -13 /tmp/skills.txt /tmp/tabled.txt      # AGENTS.md rows naming no skill
 find .claude/skills -maxdepth 1 -type f       # any output = a flat file no assistant registers
 readlink .agents/skills                        # must print ../.claude/skills
 ```

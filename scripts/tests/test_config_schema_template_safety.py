@@ -17,7 +17,7 @@ values: ["", null]}]` â€” a perfectly ordinary way to spell "empty or absent" â€
 passed `cfn-lint`, passed every unit test, and failed the nested pattern stack's
 CREATE with that message. The only gate that caught it was a real deploy, which
 is the slowest and most expensive signal in the repository and is no longer a
-merge gate (see CLAUDE.md on `integration_tests`).
+merge gate (see AGENTS.md on `integration_tests`).
 
 So the check lives here instead, where it costs nothing: walk the schema and
 refuse a `null` anywhere in it. The remedy at the call site is to express the

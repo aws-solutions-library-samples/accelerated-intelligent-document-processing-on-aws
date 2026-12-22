@@ -110,6 +110,11 @@ memory-bank/
 # .claude/settings.local.json, which is ignored (globally, and below).
 .claude/settings.local.json
 
+# Personal Claude Code instructions. The project instructions are AGENTS.md, and
+# Claude Code stops reading AGENTS.md wherever a CLAUDE.local.md exists, so one of
+# these must never be committed (see CONTRIBUTING.md).
+CLAUDE.local.md
+
 # Private feature trees — proprietary subscription features and the legacy
 # products/ tree live in the separate idp-extensions repo, not the open-source
 # repo. The public Feature Platform (host plumbing + feature-template + SDK)

@@ -209,7 +209,7 @@ def derive_missing_import_findings() -> int:
     """Not derived here: counting them is a whole-tree basedpyright run.
 
     The count is what ``reportMissingImports`` reports when raised to "warning",
-    and CLAUDE.md gives the command that measures it. That run takes about a
+    and AGENTS.md gives the command that measures it. That run takes about a
     minute and a half, which is not a cost a unit test should pay to compare
     against a figure the tree has decided not to quote. The entry using this is a
     reintroduction guard, so the comparison test reaches it only once a statement
@@ -218,7 +218,7 @@ def derive_missing_import_findings() -> int:
     """
     raise AssertionError(
         "the reportMissingImports finding count is measured by a whole-tree "
-        "basedpyright run (see CLAUDE.md), not derived offline; name that command "
+        "basedpyright run (see AGENTS.md), not derived offline; name that command "
         "instead of quoting a figure"
     )
 
@@ -283,7 +283,7 @@ DOCUMENTED_COUNTS = (
             "of the {n} gates asserted by ``SHARED_GATES``",
         ),
         documents=(
-            "CLAUDE.md",
+            "AGENTS.md",
             "docs/testing.md",
             "scripts/sdlc/docs/CI_TEST_COVERAGE.md",
             "scripts/sdlc/check_branch_protection.py",
@@ -305,7 +305,7 @@ DOCUMENTED_COUNTS = (
             "{n} of the many gates asserted by ``SHARED_GATES`` live in",
         ),
         documents=(
-            "CLAUDE.md",
+            "AGENTS.md",
             "docs/testing.md",
             "scripts/sdlc/docs/CI_TEST_COVERAGE.md",
             "scripts/sdlc/check_branch_protection.py",
@@ -327,7 +327,7 @@ DOCUMENTED_COUNTS = (
         # per-document check instead of going quiet.
         patterns=(rf"\b{_NUMBER}\s+requireable contexts\b",),
         probes=("so those gates produce {n}\nrequireable contexts",),
-        documents=("CLAUDE.md", "scripts/sdlc/docs/CI_TEST_COVERAGE.md"),
+        documents=("AGENTS.md", "scripts/sdlc/docs/CI_TEST_COVERAGE.md"),
         why="GitHub jobs holding at least one shared gate, across the two unfiltered gate workflows",
     ),
     DocumentedCount(
@@ -434,7 +434,7 @@ DOCUMENTED_COUNTS = (
         documents=(),
         why=(
             "a whole-tree basedpyright run with the rule raised, whose command "
-            "CLAUDE.md gives; the correct number of statements is zero"
+            "AGENTS.md gives; the correct number of statements is zero"
         ),
     ),
 )

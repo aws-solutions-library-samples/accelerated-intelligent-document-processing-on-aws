@@ -170,7 +170,7 @@ def test_hook_blocks_with_exit_code_two_and_explains() -> None:
     result = _run(_bash("git commit -m 'ask someone@amazon.com about it'"))
     assert result.returncode == 2, result.stderr
     assert "someone@amazon.com" in result.stderr
-    assert "CLAUDE.md" in result.stderr
+    assert "AGENTS.md" in result.stderr
 
 
 @pytest.mark.unit

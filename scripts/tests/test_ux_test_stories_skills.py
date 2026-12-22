@@ -341,7 +341,7 @@ def test_every_make_target_and_script_the_skills_cite_exists() -> None:
 
 @pytest.mark.unit
 def test_both_skills_are_registered_in_claude_md() -> None:
-    claude_md = _text(REPO_ROOT / "CLAUDE.md")
+    claude_md = _text(REPO_ROOT / "AGENTS.md")
     for path in (OPERATOR_SKILL, CI_CONTRACT):
         relative = path.relative_to(REPO_ROOT).as_posix()
         assert relative in claude_md, relative
