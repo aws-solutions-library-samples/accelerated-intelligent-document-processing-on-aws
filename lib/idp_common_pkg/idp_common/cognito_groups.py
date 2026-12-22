@@ -100,6 +100,29 @@ def groups_from_claim(value: Any) -> List[str]:
     return [name for name in names if name]
 
 
+def is_unreadable_claim(value: Any) -> bool:
+    """Whether ``value`` states something but :func:`groups_from_claim` reads nothing.
+
+    True for a value of an unexpected type and for a non-empty string that is not
+    well formed (``"[Admin"``, ``"[A][B]"``); false for every value that names
+    groups and for the empty forms (``None``, ``""``, ``[]``, ``"[]"``, ``"[ ]"``).
+    A caller that compares an asserted claim with a verified one uses it to refuse
+    the claim rather than read it as asserting no groups.
+    """
+    if groups_from_claim(value):
+        return False
+    if value is None or isinstance(value, (list, tuple)):
+        return False
+    if not isinstance(value, str):
+        return True
+    text = value.strip(_ASCII_WHITESPACE)
+    return text != "" and not (
+        text.startswith("[")
+        and text.endswith("]")
+        and not text[1:-1].strip(_ASCII_WHITESPACE)
+    )
+
+
 def _bracketed_groups(text: str) -> List[str]:
     """The groups in an HTTP API bracketed string, or ``[]`` if it is malformed."""
     inner = text[1:-1]

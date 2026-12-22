@@ -13,7 +13,7 @@ yields a group the claim does not literally name.
 import pytest
 
 from idp_common import api_adapter, document_scope
-from idp_common.cognito_groups import groups_from_claim
+from idp_common.cognito_groups import groups_from_claim, is_unreadable_claim
 
 pytestmark = pytest.mark.unit
 
@@ -126,6 +126,23 @@ def test_an_http_api_admin_is_unscoped(raw):
 )
 def test_no_malformed_or_lookalike_claim_is_unscoped(raw):
     assert not document_scope.is_unscoped_caller({"cognito:groups": raw})
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [42, {"Admin": True}, {"Admin"}, b"Admin", "[Admin", "Admin]", "[A][B]", "[[A]]"],
+)
+def test_a_claim_that_states_something_unreadable_is_flagged(raw):
+    assert groups_from_claim(raw) == []
+    assert is_unreadable_claim(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, "", "  ", [], (), "[]", "[ ]", " [ ] ", "Admin", "[Admin]", ["Admin"]],
+)
+def test_an_empty_or_readable_claim_is_not_flagged(raw):
+    assert not is_unreadable_claim(raw)
 
 
 def test_an_absent_claim_has_no_groups():

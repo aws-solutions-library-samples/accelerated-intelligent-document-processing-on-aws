@@ -172,6 +172,40 @@ def test_an_assertion_that_contradicts_the_verified_claims_is_refused(adapter):
         adapter.normalize_event(event)
 
 
+@pytest.mark.parametrize(
+    "asserted",
+    [42, {"Admin": True}, "[Admin", "Admin]", "[Viewer][Admin]", b"Admin"],
+    ids=["int", "dict", "unclosed", "unopened", "two-brackets", "bytes"],
+)
+def test_an_asserted_group_claim_that_cannot_be_read_is_refused(adapter, asserted):
+    """Read as "no groups", such a claim would pass the contradiction check."""
+    event = _gateway_shaped(["Viewer"])
+    event["arguments"] = {}
+    event["identity"] = {"claims": {"cognito:groups": asserted}}
+    with pytest.raises(PermissionError):
+        adapter.normalize_event(event)
+
+
+@pytest.mark.parametrize("asserted", [None, "", [], "[]", "[ ]", ["Viewer"]])
+def test_an_asserted_empty_or_matching_group_claim_is_not_refused(adapter, asserted):
+    event = _gateway_shaped(["Viewer"])
+    event["arguments"] = {}
+    event["identity"] = {"claims": {"cognito:groups": asserted}}
+    out = adapter.normalize_event(event)
+    assert out["identity"]["claims"]["cognito:groups"] == ["Viewer"]
+
+
+def test_an_asserted_claim_identical_to_an_unreadable_verified_one_is_not_refused(
+    adapter,
+):
+    """Restating the token's own claim contradicts nothing, however it reads."""
+    event = _gateway_shaped(["[Viewer"])
+    event["arguments"] = {}
+    event["identity"] = {"claims": {"cognito:groups": "[Viewer"}}
+    out = adapter.normalize_event(event)
+    assert out["identity"]["claims"]["cognito:groups"] == []
+
+
 def test_the_verified_claims_are_what_the_group_check_ends_up_reading(adapter):
     """The positive half: a real caller's groups still arrive as a list."""
     out = adapter.normalize_event(_gateway_shaped(["Admin", "Author"]))
