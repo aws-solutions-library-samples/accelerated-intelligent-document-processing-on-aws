@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +32,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import feature_upgrade_neutraliser as fun  # noqa: E402
 import image_inventory  # noqa: E402
 import sam_cycles  # noqa: E402
+
+pytestmark = pytest.mark.unit
 
 SAMPLE = REPO / "feature-platform" / "sample-feature"
 
@@ -119,13 +122,26 @@ def _neutraliser_waits_for(path: Path) -> set[str]:
     return set([depends] if isinstance(depends, str) else depends)
 
 
-@pytest.mark.parametrize(
-    "template",
-    sorted(
-        str(p.relative_to(REPO)) for p in REPO.glob("feature-platform/*/template.yaml")
-    ),
+#: Every tracked template one directory under feature-platform/: the extensions, and
+#: the host's main-stack-extensions and seller-entitlement-service stacks, which the
+#: host contract test does not read.
+FEATURE_PLATFORM_TEMPLATES = sorted(
+    subprocess.run(
+        ["git", "ls-files", "feature-platform/*/template.yaml"],
+        cwd=REPO,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
 )
-def test_no_extension_template_has_a_cycle_once_expanded(template):
+
+
+def test_the_template_universe_is_not_empty():
+    assert "feature-platform/sample-feature/template.yaml" in FEATURE_PLATFORM_TEMPLATES
+
+
+@pytest.mark.parametrize("template", FEATURE_PLATFORM_TEMPLATES)
+def test_no_feature_platform_template_has_a_cycle_once_expanded(template):
     assert sam_cycles.template_cycles(REPO / template) == []
 
 
@@ -147,9 +163,6 @@ def test_the_cycle_check_sees_the_cycle_a_sam_blind_ordering_writes(tmp_path):
     assert fun.main(["--write", "--template", str(path)]) == 0
     text = path.read_text(encoding="utf-8")
     sam_blind = text.replace(
-        "    Type: Custom::IdpUpgradeNeutraliser\n",
-        "    Type: Custom::IdpUpgradeNeutraliser\n",
-    ).replace(
         "    DependsOn:\n      - ", "    DependsOn:\n      - FeatureApi\n      - ", 1
     )
     path.write_text(sam_blind, encoding="utf-8")
