@@ -883,7 +883,7 @@ deployed stack:
   stack's tree, identified by CloudFormation's own `aws:cloudformation:stack-id` and
   `aws:cloudformation:logical-id` tags, whose logical id is one of the old
   custom-resource functions of a supported release; it never changes their code and
-  compares `CodeSha256` afterwards. It also deletes the two CodeBuild log groups an
+  compares `CodeSha256` afterwards. It also deletes the CodeBuild log groups an
   older release's builds left outside the stack, by name. `idp-cli upgrade check`
   runs the same pre-flight before the update and `idp-cli upgrade restore-shims`
   removes a shim a failed rollback left behind (SDK.T12). `idp_common.cfn.custom_resource`

@@ -120,7 +120,7 @@ releases:
         kind: action
         applies_if: "a client calls getTestRun directly and reads config"
         affects: [capability:test-studio, extension:downstream-integration]
-      - text: Give a LambdaHook that will receive documents s3:GetObject on the working and discovery buckets' temp/lambdahook/ prefix and kms:Decrypt on the stack's key.
+      - text: Give a LambdaHook that will receive documents s3:GetObject on the working and discovery buckets' temp/lambdahook/ prefix and kms:Decrypt on the stack's key; idp-cli discover and the SDK now stage files in the stack's discovery bucket with the caller's own credentials.
         kind: action
         applies_if: "a LambdaHook model receives documents"
         affects: [extension:lambda-hook-model]
@@ -128,6 +128,14 @@ releases:
         kind: action
         applies_if: "a pipeline hook built with idp_common before v0.6.5 returns compressed references"
         affects: [extension:pipeline-hook-post-extraction]
+      - text: In a fork whose templates hold non-ASCII text (an em dash, an accented letter), replace those characters with ASCII before publishing; the publisher now refuses such a template, naming the line and value.
+        kind: action
+        applies_if: "a fork whose templates contain non-ASCII text"
+        affects: [deployment:cli-deploy]
+      - text: A profile saved after the upgrade records only use_aws_blueprints, which an earlier release does not read, so rolling the stack back runs such a profile in Pipeline mode until it is saved again; a pipeline hook that reads the workflow document's use_bda field keeps working in this release and should move to use_aws_blueprints.
+        kind: expect
+        applies_if: "Blueprint mode profiles, or pipeline hooks that read use_bda"
+        affects: [capability:bda-mode, extension:pipeline-hook-post-extraction]
     affects: [deployment:cloudformation, deployment:cli-deploy, deployment:terraform, deployment:vpc-secured, deployment:headless, deployment:govcloud, extension:feature-platform-extension, extension:lambda-hook-model, capability:bda-mode, capability:ocr-backends, capability:bedrock-model-choice, capability:idp-cli]
     evidence: [CHANGELOG.md, docs/migration-v0618-to-v070.md]
 

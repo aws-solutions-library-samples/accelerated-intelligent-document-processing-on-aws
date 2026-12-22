@@ -276,7 +276,9 @@ test presents a single-scope or second-client token). **Two are `Mitigated`** (C
 by the chat streaming endpoint verifying the caller's ID token. **Two are `Partially
 Mitigated` with a named residual** (SDK.T05, whose IAM writes are confined to the
 stack-name prefix under a required permissions boundary while its service wildcards
-stay broad; UI.T06, no document-ownership axis). **One is `Mitigated`** (HOOK.T07),
+stay broad; UI.T06, no document-ownership axis). **Three are new in v0.7.0 and
+`Partially Mitigated`**, listed because each names who holds an authority the
+deployment depends on (SDK.T11, FEAT.T07, FEAT.T08). **One is `Mitigated`** (HOOK.T07),
 kept here as the record of what its fix covered rather than as an outstanding item.
 A fix still in flight is **not** a control: where a change is open against a gap the
 issue is named, but the status stays *Open* until that change merges.
@@ -289,6 +291,9 @@ issue is named, but the status stays *Open* until that change merges.
 | JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | Jobs API | Partially Mitigated: the stack test asserts the unauthenticated refusal; the scope and cross-client cases are untested |
 | SDK.T05 | Deployment Service Role Is Broad by Design | SDK/CLI | #927 closed; residual is the broad service wildcards |
 | UI.T06 | Object reads carry no document **ownership** axis (the profile axis is enforced) | Web UI | #1033 — partial, now Partially Mitigated |
+| SDK.T11 | A Writer of the Artifacts Bucket or an Image Repository Changes the Code a Stack Runs | SDK/CLI | Partially Mitigated: digest pins prove a stack deploys what its template names, not who wrote it; restrict who can write the bucket and any external repository |
+| FEAT.T07 | The Extension Terraform Runner Is a Standing High-Privilege Principal That Applies Published Modules | Feature Platform | Partially Mitigated (opt-in): set a host permissions boundary when the runner is on |
+| FEAT.T08 | Host Values in Parameter Store Can Change Under an Installed Extension | Feature Platform | Partially Mitigated: restrict `ssm:PutParameter` on the host's parameters |
 
 ## 4. Top Priority Threats
 
