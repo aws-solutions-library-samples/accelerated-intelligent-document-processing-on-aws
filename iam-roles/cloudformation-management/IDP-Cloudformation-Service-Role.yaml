@@ -717,9 +717,11 @@ Resources:
             reason: "Explicit role name required for consistent cross-stack references in delegated deployment model"
     Properties:
       ManagedPolicyName: !Sub '${AWS::StackName}-PassRolePolicy'
-      Description: >-
-        Policy for whoever deploys with the IDP CloudFormation service role: pass
-        it to CloudFormation, and read the host values an extension install reads
+      # The Description is left as it was first written: changing it replaces the
+      # policy, and with a fixed ManagedPolicyName a replacement cannot be
+      # created, so every existing stack's update would fail. A new statement in
+      # PolicyDocument is an in-place update (a new policy version).
+      Description: Policy to allow passing the IDP CloudFormation service role to CloudFormation
       PolicyDocument:
         Version: '2012-10-17'
         Statement:

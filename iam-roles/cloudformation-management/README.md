@@ -346,7 +346,7 @@ afterwards rather than assuming.
     Type: AWS::IAM::ManagedPolicy
     Properties:
       ManagedPolicyName: IDP-PassRolePolicy
-      Description: Pass the IDP CloudFormation service role, and read host values
+      Description: Policy to allow passing the IDP CloudFormation service role
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -472,7 +472,9 @@ afterwards rather than assuming.
   `idp-feature-cli deploy --role-arn <this role>` reads the host's
   `/idp/<host>/ContractVersion` as the user, not as this role, and refuses to
   install an extension when it cannot. This role resolves the extension's host
-  values itself, with the `ssm:*` it holds. See
+  values itself, with the `ssm:*` it holds. A stack of this template deployed
+  before the statement existed gets it by an update with the current template,
+  which changes the existing policy in place. See
   [Permissions to install an extension](../../docs/feature-platform-developer-guide.md#permissions-to-install-an-extension)
 - **The IDP stack you deploy with this role must**: (a) have a name starting with
   `ManagedStackNamePrefix`, and (b) set its own `PermissionsBoundaryArn` parameter

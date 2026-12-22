@@ -534,7 +534,7 @@ def _denied_identity(exc: Exception, sts: Any) -> Tuple[str, str]:
             arn = str(caller.get("Arn") or "")
             if arn and caller.get("Account"):
                 return arn, str(caller["Account"])
-        except Exception:  # nosec B110 - the message falls back to the error text
+        except Exception:  # the message falls back to the error text
             arn = ""
     if not arn:
         message = str(getattr(exc, "response", {}).get("Error", {}).get("Message", ""))

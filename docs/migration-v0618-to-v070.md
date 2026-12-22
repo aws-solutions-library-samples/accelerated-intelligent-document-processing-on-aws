@@ -549,7 +549,9 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   installs anything. Without the grant the command stops, naming the permission and
   the identity, and installs nothing; an install that worked with v0.6.18's
   `idp-feature-cli` can stop here. The `PassRolePolicy` of the example CloudFormation
-  service role's stack grants it for the stacks that role may deploy. **Action:**
+  service role's stack grants it for the stacks that role may deploy; a stack of that
+  template deployed earlier gets it by a stack update with this release's template,
+  which adds the statement to the existing policy. **Action:**
   add the grant to each identity that runs `idp-feature-cli deploy`, including CI
   roles.
 - **The principal CloudFormation creates the extension as needs `ssm:GetParameters`**
