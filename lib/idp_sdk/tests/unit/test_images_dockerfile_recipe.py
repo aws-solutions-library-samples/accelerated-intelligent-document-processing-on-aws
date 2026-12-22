@@ -640,7 +640,7 @@ def test_an_out_of_tree_descriptor_reads_each_path_from_the_repository_it_names(
         ),
         (
             {"contexts": {"pkg": "${OTHER}/lib/pkg"}},
-            "the one variable a path may start with",
+            "the variables a path may start with",
         ),
         ({"contexts": {"pkg": "lib/pkg"}}, "not a directory of the extension project"),
         (
@@ -822,3 +822,55 @@ def test_an_in_tree_named_context_linked_out_of_the_checkout_is_refused(
     _descriptor(checkout / "features/f/runtime", contexts={"pkg": "lib/linked"})
     with pytest.raises(BuildError, match="leads outside the checkout"):
         dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def test_an_image_json_names_the_extension_root_for_trees_and_one_file(
+    checkout, tmp_path
+):
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    repo = project.parent
+    (repo / "shared").mkdir()
+    (repo / "shared" / "s.py").write_text("S = 1\n")
+    (repo / "trust.json").write_text("{}\n")
+    _descriptor(
+        project / "agent",
+        contexts={"shared": "${IDP_EXTENSION_ROOT}/shared"},
+        addFiles=[
+            {"to": "/opt/trust.json", "context": "${IDP_EXTENSION_ROOT}/trust.json"}
+        ],
+    )
+    descriptor = dockerfile_build.read_descriptor(project, "agent", checkout, repo)
+    assert dict(descriptor.contexts)["shared"] == str(repo.resolve() / "shared")
+    ((to, kind, value, root),) = descriptor.add_files
+    assert (to, kind, value, root) == (
+        "/opt/trust.json",
+        "checkout",
+        str(repo.resolve() / "trust.json"),
+        str(repo.resolve()),
+    )
+    staged, _ = dockerfile_build.stage_added_files(
+        descriptor, project / "agent", tmp_path / "c"
+    )
+    assert (staged / "opt" / "trust.json").read_text() == "{}\n"
+    with pytest.raises(BuildError, match="only an extension project outside"):
+        dockerfile_build.read_descriptor(project, "agent", checkout, None)
+
+
+def test_a_checkout_file_git_cannot_answer_for_is_refused(
+    checkout, tmp_path, monkeypatch
+):
+    """The checkout's added files follow the one ignore policy: inside a work tree,
+    an error from git check-ignore counts as ignored, so the check never fails open."""
+    from types import SimpleNamespace
+
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    real_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if argv[:2] == ["git", "check-ignore"]:
+            return SimpleNamespace(returncode=128, stdout="")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(BuildError, match="git ignores"):
+        dockerfile_build.read_descriptor(project, "agent", checkout)

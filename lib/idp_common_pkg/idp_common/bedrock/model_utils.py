@@ -729,6 +729,10 @@ _STANDARD_VISUAL_TOKEN_CAP = 1568
 # 4,772 real input tokens on us.anthropic.claude-sonnet-5-5 (us-east-1,
 # 2026-10-14), against 4,768 for Sonnet 5 on the same image — the same
 # high-resolution tier, so no new alternative is needed here.
+# Sonnet 5.6 and Opus 5.6 are covered by the same two alternatives, also checked
+# rather than relied on: the same 2550x3301 page costs 4,774 real input tokens on
+# both us.anthropic.claude-sonnet-5-6 and us.anthropic.claude-opus-5-6 (us-east-1,
+# 2026-12-21), against a 13-token text-only baseline - the high-resolution tier.
 # Deliberately a separate statement of the model set from
 # client._CLAUDE_4_7_BASE_NAMES, not a derivation of it: "rejects sampling
 # parameters" and "tokenizes images on the high-resolution tier" are different

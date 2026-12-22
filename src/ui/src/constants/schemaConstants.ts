@@ -249,6 +249,9 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   // No ':1m' twin: 1M is Sonnet 5.5's default window and
   // 'us.anthropic.claude-sonnet-5-5:1m' is not an id Bedrock accepts.
   { label: 'us.anthropic.claude-sonnet-5-5', value: 'us.anthropic.claude-sonnet-5-5' },
+  // Sonnet 5.6 and Opus 5.6: us. and global. only. Neither has an eu. profile or a
+  // ':1m' twin (1M is the default window), so EU deployments use the global. entries.
+  { label: 'us.anthropic.claude-sonnet-5-6', value: 'us.anthropic.claude-sonnet-5-6' },
   { label: 'us.anthropic.claude-opus-4-5-20251101-v1:0', value: 'us.anthropic.claude-opus-4-5-20251101-v1:0' },
   { label: 'us.anthropic.claude-opus-4-6-v1', value: 'us.anthropic.claude-opus-4-6-v1' },
   { label: 'us.anthropic.claude-opus-4-6-v1:1m', value: 'us.anthropic.claude-opus-4-6-v1:1m' },
@@ -260,6 +263,7 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   { label: 'us.anthropic.claude-opus-5:1m', value: 'us.anthropic.claude-opus-5:1m' },
   { label: 'us.anthropic.claude-opus-5-5', value: 'us.anthropic.claude-opus-5-5' },
   { label: 'us.anthropic.claude-opus-5-5:1m', value: 'us.anthropic.claude-opus-5-5:1m' },
+  { label: 'us.anthropic.claude-opus-5-6', value: 'us.anthropic.claude-opus-5-6' },
   // xAI Grok (Converse). Cross-region inference profiles only — there is no
   // in-region or eu. form, so EU deployments use the global. entry below.
   { label: 'us.xai.grok-4.6', value: 'us.xai.grok-4.6' },
@@ -312,6 +316,7 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   { label: 'global.anthropic.claude-sonnet-5', value: 'global.anthropic.claude-sonnet-5' },
   { label: 'global.anthropic.claude-sonnet-5:1m', value: 'global.anthropic.claude-sonnet-5:1m' },
   { label: 'global.anthropic.claude-sonnet-5-5', value: 'global.anthropic.claude-sonnet-5-5' },
+  { label: 'global.anthropic.claude-sonnet-5-6', value: 'global.anthropic.claude-sonnet-5-6' },
   {
     label: 'global.anthropic.claude-opus-4-5-20251101-v1:0',
     value: 'global.anthropic.claude-opus-4-5-20251101-v1:0',
@@ -326,6 +331,7 @@ export const EXTRACTION_MODEL_OVERRIDE_OPTIONS = [
   { label: 'global.anthropic.claude-opus-5:1m', value: 'global.anthropic.claude-opus-5:1m' },
   { label: 'global.anthropic.claude-opus-5-5', value: 'global.anthropic.claude-opus-5-5' },
   { label: 'global.anthropic.claude-opus-5-5:1m', value: 'global.anthropic.claude-opus-5-5:1m' },
+  { label: 'global.anthropic.claude-opus-5-6', value: 'global.anthropic.claude-opus-5-6' },
   { label: 'global.xai.grok-4.6', value: 'global.xai.grok-4.6' },
   { label: 'global.openai.gpt-6-astra', value: 'global.openai.gpt-6-astra' },
 ];

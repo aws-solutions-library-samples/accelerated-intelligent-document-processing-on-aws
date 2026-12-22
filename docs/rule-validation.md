@@ -843,7 +843,7 @@ The verdict pass makes one model call per policy rule the symbolic engine did no
 decide, for every document, including a document with one section.
 
 **Cost Optimization Tips**:
-1. Use prompt caching on busy stacks: a cached prefix that is read again within five minutes is billed at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but one that is never read again is billed at about 25% more than uncached, and a prefix below the model's minimum is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
+1. Use prompt caching on busy stacks: a cached prefix that is read again within five minutes is billed at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but one that is never read again is billed at about 25% more than uncached, and a prefix below the model's minimum is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
 2. Choose appropriate model (Haiku for simple rules, Sonnet for complex)
 3. Minimize rule redundancy
 4. Optimize chunk sizes to reduce API calls

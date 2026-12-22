@@ -59,6 +59,7 @@ def test_a_reinstall_registers_the_host_values_and_the_artifact(monkeypatch):
         "bucket": "artifacts",
         "prefix": "idp-cli/extensions/docs-by-status",
         "version": "0.2.6",
+        "deployer": "cloudformation",
         "parameters": {"values": {"A": "b"}, "noEcho": []},
     }
 

@@ -761,6 +761,7 @@
         "idp_sdk/_core/document_processor.py": 100.0,
         "idp_sdk/_core/evaluation_processor.py": 100.0,
         "idp_sdk/_core/extension_images.py": 88.34,
+        "idp_sdk/_core/extension_terraform.py": 97.5,
         "idp_sdk/_core/fit_check/__init__.py": 100.0,
         "idp_sdk/_core/fit_check/collect.py": 96.97,
         "idp_sdk/_core/fit_check/detectors.py": 94.17,
@@ -783,6 +784,7 @@
         "idp_sdk/_core/images/recipes.py": 97.73,
         "idp_sdk/_core/images/remote.py": 100.0,
         "idp_sdk/_core/images/requirements.py": 96.55,
+        "idp_sdk/_core/images/roots.py": 90.77,
         "idp_sdk/_core/images/settings.py": 88.33,
         "idp_sdk/_core/images/store.py": 92.41,
         "idp_sdk/_core/images/tools.py": 91.4,
@@ -923,7 +925,8 @@
         "idp_feature_sdk/publisher.py": 94.79,
         "idp_feature_sdk/s3_owner.py": 95.74,
         "idp_feature_sdk/scaffold.py": 100.0,
-        "idp_feature_sdk/seller_service.py": 100.0
+        "idp_feature_sdk/seller_service.py": 100.0,
+        "idp_feature_sdk/terraform.py": 100.0
       }
     },
     "seller_entitlement": {

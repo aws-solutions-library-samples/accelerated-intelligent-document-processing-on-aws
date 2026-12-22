@@ -731,10 +731,16 @@ def test_an_unlisted_stage_property_fails(vendored):
 
 
 # -------------------------------------------------------------------- registry
-def test_every_apigateway_type_is_mapped_and_declares_adoption():
+def test_every_apigateway_type_is_mapped_and_declares_adoption(vendored):
     from idp_tf import aws_mappers_apigw
 
-    assert set(aws_mappers_apigw.MAPPERS) == {
+    # The HTTP API (v2) types never went through awscc (they are not in the
+    # vendored schema), so no deployment holds one to adopt.
+    v2 = {t for t in aws_mappers_apigw.MAPPERS if t.startswith("AWS::ApiGatewayV2::")}
+    assert v2 == {"AWS::ApiGatewayV2::Api", "AWS::ApiGatewayV2::Stage"}
+    schema = vendored
+    assert not any(schema.has(t) for t in v2)
+    assert set(aws_mappers_apigw.MAPPERS) - v2 == {
         API + t
         for t in (
             "Account",
@@ -747,7 +753,9 @@ def test_every_apigateway_type_is_mapped_and_declares_adoption():
             "Stage",
         )
     }
-    for mapper in aws_mappers_apigw.MAPPERS.values():
+    for cfn_type, mapper in aws_mappers_apigw.MAPPERS.items():
+        if cfn_type in v2:
+            continue
         assert callable(getattr(mapper, "adoptions", None)) or getattr(
             mapper, "import_id", None
         )

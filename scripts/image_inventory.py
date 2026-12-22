@@ -113,6 +113,8 @@ class FunctionRecord:
     recipe: str | None = None
     command: tuple[str, ...] | None = None
     condition: str | None = None
+    #: ``Metadata.IdpImage.addFiles``: ``((to, context), ...)``, in order.
+    add_files: tuple[tuple[str, str], ...] = ()
 
     @property
     def member(self) -> str:
@@ -130,6 +132,7 @@ class ImageRecord:
     source: str | None
     recipe: str | None
     users: tuple[str, ...] = field(default=())  # "<template>#<logical id>", sorted
+    add_files: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -452,6 +455,57 @@ def function_code_dir(
     return (root / template).parent.joinpath(code_uri.strip()).resolve()
 
 
+def where_of(template: str, logical_id: str) -> str:
+    return f"{template}#{logical_id}"
+
+
+def read_add_files(
+    where: str, resource: Mapping[str, Any]
+) -> tuple[tuple[str, str], ...]:
+    """``Metadata.IdpImage.addFiles`` of a python-recipe image, validated in shape.
+
+    Each entry is ``{to: /absolute/path, context: <path>}``: a file or a directory
+    (its tracked files) put into the image at ``to``, after its code. ``context``
+    is resolved by the build (``idp_sdk/_core/images/roots.py``): relative to the
+    source root, or spelled ``${IDP_PLATFORM_CHECKOUT}/`` or
+    ``${IDP_EXTENSION_ROOT}/`` by an extension project outside the checkout.
+    """
+    metadata = (resource.get("Metadata") or {}).get("IdpImage")
+    entries = metadata.get("addFiles") if isinstance(metadata, dict) else None
+    if entries is None:
+        return ()
+    if not isinstance(entries, list):
+        raise InventoryError(f"{where}: Metadata.IdpImage.addFiles is not a list")
+    if metadata.get("recipe") not in ("python", "python-lwa"):
+        raise InventoryError(
+            f"{where}: Metadata.IdpImage.addFiles is for the python recipes; a "
+            "dockerfile image lists its added files in its image.json"
+        )
+    found: list[tuple[str, str]] = []
+    for entry in entries:
+        to = entry.get("to") if isinstance(entry, dict) else None
+        context = entry.get("context") if isinstance(entry, dict) else None
+        if not (
+            isinstance(entry, dict)
+            and set(entry) == {"to", "context"}
+            and isinstance(to, str)
+            and to.startswith("/")
+            and not to.endswith("/")
+            and ".." not in to.split("/")
+            and isinstance(context, str)
+            and context.strip()
+        ):
+            raise InventoryError(
+                f"{where}: each Metadata.IdpImage.addFiles entry is "
+                "{to: <absolute path without ..>, context: <path>}, and one is "
+                f"{entry!r}"
+            )
+        if to in {t for t, _ in found}:
+            raise InventoryError(f"{where}: addFiles puts two entries at {to}")
+        found.append((to, context.strip()))
+    return tuple(found)
+
+
 def _command(resource: dict) -> tuple[str, ...] | None:
     image_config = (resource.get("Properties") or {}).get("ImageConfig") or {}
     command = image_config.get("Command") if isinstance(image_config, dict) else None
@@ -499,6 +553,7 @@ def functions_in(template: str, document: Mapping[str, Any]) -> list[FunctionRec
                 image_form=form,
                 source=source,
                 recipe=recipe,
+                add_files=read_add_files(where_of(template, logical_id), resource),
                 image_repository=repository,
                 command=_command(resource),
                 condition=condition if isinstance(condition, str) else None,
@@ -551,6 +606,7 @@ def containers_in(template: str, document: Mapping[str, Any]) -> list[FunctionRe
                 image_form=form,
                 source=source,
                 recipe=recipe,
+                add_files=read_add_files(where_of(template, logical_id), resource),
                 image_repository=repository,
                 condition=condition if isinstance(condition, str) else None,
             )
@@ -615,7 +671,7 @@ def group_images(
         grouped.setdefault((scope, record.image_key), []).append(record)
     images: list[ImageRecord] = []
     for (scope, key), users in sorted(grouped.items()):
-        shapes = {(u.image_form, u.source, u.recipe) for u in users}
+        shapes = {(u.image_form, u.source, u.recipe, u.add_files) for u in users}
         if len(shapes) != 1:
             raise InventoryError(
                 f"image {key!r} in scope {scope!r} is pulled by functions that "
@@ -626,7 +682,7 @@ def group_images(
                     for u in sorted(users, key=lambda u: u.member)
                 )
             )
-        ((form, source, recipe),) = shapes
+        ((form, source, recipe, add_files),) = shapes
         images.append(
             ImageRecord(
                 scope=scope,
@@ -635,6 +691,7 @@ def group_images(
                 source=source,
                 recipe=recipe,
                 users=tuple(sorted(u.member for u in users)),
+                add_files=add_files,
             )
         )
     return images

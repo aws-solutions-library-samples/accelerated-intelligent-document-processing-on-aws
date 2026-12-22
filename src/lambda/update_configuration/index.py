@@ -241,12 +241,28 @@ MODEL_MAPPINGS = {
     # row to add. It would fix a narrow case — an EU stack whose STORED config
     # names the us. ID keeps an ID that is not callable there, because
     # filter_models_by_region only hides it from the picklists while swap_model_ids
-    # is what rewrites a stored value — but get_model_mapping() also walks this
-    # dict BACKWARDS for target_region_type == "us". So the row would rewrite a US
-    # deployment's stored global. ID to the us. one, silently moving a user off the
-    # profile they chose onto a costlier one with fewer Regions. That regression is
-    # worse than the gap it closes. Fixing this properly needs a
-    # direction-aware mapping, not another row here.
+    # is what rewrites a stored value. get_model_mapping() does walk this dict
+    # backwards for target_region_type == "us", but swap_model_ids only calls it for
+    # a stored value that starts with "eu.", so such a row would never be applied
+    # to a US stack. The reason not to add it is data residency: it would silently
+    # move an EU stack's stored us. choice onto a global. profile, which routes
+    # requests to any commercial Region, where every other row here lands on an
+    # eu. profile.
+    #
+    # Claude Sonnet 5.6 and Claude Opus 5.6 are not mapped either. Neither has an
+    # eu. profile (`eu.anthropic.claude-sonnet-5-6` and
+    # `eu.anthropic.claude-opus-5-6` are rejected as invalid identifiers from
+    # eu-central-1, and list-inference-profiles in eu-central-1, eu-west-1,
+    # eu-west-2, eu-west-3 and eu-north-1 returns only their global. profiles,
+    # 2026-12-21), so an EU stack is offered the global. ids and not the us. ones.
+    # The reason for having no row is data residency, not the reverse walk:
+    # swap_model_ids reverses only values that start with "eu.", so a
+    # us.->global. row would never be applied to a US stack. What such a row WOULD
+    # do is silently move an EU stack's stored us. id onto a global. profile, which
+    # routes requests to any commercial Region. Every other EU row lands on an
+    # eu. profile, and leaving the stored id for the user to change keeps that
+    # choice with them. Configuration validation reports a us. id as not callable
+    # when a configuration naming it is submitted to an EU stack.
 }
 
 # Canada (ca-*) swaps for the shipped defaults that are not callable from
@@ -291,6 +307,19 @@ CA_MODEL_MAPPINGS = {
 # it is reachable from Canada all three ways and needs no entry and no
 # CA_MODEL_MAPPINGS swap. This paragraph exists because the verification date above
 # predates the model, which makes the set's silence about it unreadable otherwise.
+#
+# Claude Sonnet 5.6 and Claude Opus 5.6 are absent for the same reason, checked on
+# 2026-12-21: `list-inference-profiles --region ca-central-1 --type-equals
+# SYSTEM_DEFINED` returned `us.` and `global.` profiles for both as ACTIVE, and
+# GetInferenceProfile on the us. profiles names ca-central-1 among the destination
+# Regions. Neither has a `ca.` profile, so there is no Canada twin to swap to. A live
+# Converse call to us.anthropic.claude-sonnet-5-6 from ca-central-1 succeeded; the
+# same call to Opus 5.6 was refused in the test account. That account's Bedrock
+# data-retention mode was `inherit` in ca-central-1 and `provider_data_share` in the
+# US Regions where the same Opus 5.6 call succeeded, and the Opus 5.6 model card
+# requires a data-retention mode to be set, so the refusal is read as that
+# requirement rather than as unavailability - an inference, not a measured cause.
+# See docs/canada-region-model-support.md.
 CA_UNAVAILABLE_MODELS = {
     "us.amazon.nova-lite-v1:0",
     "us.amazon.nova-pro-v1:0",

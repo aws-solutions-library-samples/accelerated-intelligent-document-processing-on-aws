@@ -586,17 +586,20 @@ documents.
 - `us.anthropic.claude-sonnet-5`
 - `us.anthropic.claude-sonnet-5-5` - 1M default context window. **Not available for Multi-Document Discovery
   cluster analysis** — see the note below
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (and their
+  `global.` forms) - 1M default context window, no `eu.` profile. **Not available
+  for Multi-Document Discovery cluster analysis** — see the note below
 
-> **⚠️ Two Claude models are not available for Multi-Document Discovery cluster
-> analysis**, although both work for every other Discovery mode: **Claude Opus
-> 5.5** and **Claude Sonnet 5.5**. Cluster analysis
+> **⚠️ Four Claude models are not available for Multi-Document Discovery cluster
+> analysis**, although all four work for every other Discovery mode: **Claude Opus
+> 5.5**, **Claude Sonnet 5.5**, **Claude Opus 5.6** and **Claude Sonnet 5.6**. Cluster analysis
 > (`discovery.multi_document.analysis_model_id`) is the one path that asks the agent
 > framework for structured output, and the framework retries with a **forced** tool
 > call when the model answers in prose instead of calling the tool — which is a
-> normal outcome, not an error. Both models reject a forced `toolChoice` with a 400,
+> normal outcome, not an error. All four reject a forced `toolChoice` with a 400,
 > so they would appear to work and then lose one cluster's analysis whenever the
 > retry happened to be needed. They are therefore absent from that one picklist, and
-> `idp-cli config-validate` rejects a hand-edited config that names either, since a
+> `idp-cli config-validate` rejects a hand-edited config that names any of them, since a
 > config can name a model the picklist does not list. Claude **Sonnet 5**, **Opus 5**
 > and **Haiku 5.5** all accept forcing and are offered — the restriction is per model
 > id, not per family.

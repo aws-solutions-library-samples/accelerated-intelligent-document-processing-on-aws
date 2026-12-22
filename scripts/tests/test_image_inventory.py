@@ -1020,3 +1020,60 @@ def test_a_checkout_source_that_is_missing_or_leaves_the_checkout_is_refused(
         image_inventory.build_inventory(
             project, ["template.yaml"], root_templates=(), platform_root=checkout
         )
+
+
+# --------------------------------------------------------------------------- #
+# Metadata.IdpImage.addFiles (python recipes)
+# --------------------------------------------------------------------------- #
+
+_ADDED = "addFiles: [{to: /opt/trust/t.json, context: trust/t.json}]"
+
+
+def _with_added(text: str, added: str, which: int = 2) -> str:
+    return text.replace(
+        "IdpImage: {source: src/lambda/a, recipe: python}",
+        f"IdpImage: {{source: src/lambda/a, recipe: python, {added}}}",
+        which,
+    )
+
+
+def test_added_files_are_read_in_order_and_kept_with_the_image(tmp_path: Path) -> None:
+    _write(tmp_path, "template.yaml", _with_added(_SYNTHETIC, _ADDED))
+    inventory = image_inventory.build_inventory(tmp_path, ["template.yaml"])
+    (image,) = [i for i in inventory.images if i.key == "a" and i.form == "digest"]
+    assert image.add_files == (("/opt/trust/t.json", "trust/t.json"),)
+
+
+def test_users_of_one_image_must_agree_on_its_added_files(tmp_path: Path) -> None:
+    _write(tmp_path, "template.yaml", _with_added(_SYNTHETIC, _ADDED, which=1))
+    with pytest.raises(image_inventory.InventoryError, match="disagree"):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
+
+
+@pytest.mark.parametrize(
+    "added, message",
+    [
+        ("addFiles: {to: /x, context: y}", "is not a list"),
+        ("addFiles: [{to: relative, context: y}]", "absolute path"),
+        ("addFiles: [{to: /a/../b, context: y}]", "absolute path"),
+        ("addFiles: [{to: /x, context: y, extra: 1}]", "absolute path"),
+        ("addFiles: [{to: /x, context: a}, {to: /x, context: b}]", "two entries at /x"),
+    ],
+)
+def test_a_malformed_added_files_list_is_refused(
+    tmp_path: Path, added: str, message: str
+) -> None:
+    _write(tmp_path, "template.yaml", _with_added(_SYNTHETIC, added))
+    with pytest.raises(image_inventory.InventoryError, match=message):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
+
+
+def test_a_dockerfile_image_lists_its_added_files_in_its_image_json(
+    tmp_path: Path,
+) -> None:
+    text = _with_added(_SYNTHETIC, _ADDED).replace(
+        "recipe: python, addFiles", "recipe: dockerfile, addFiles"
+    )
+    _write(tmp_path, "template.yaml", text)
+    with pytest.raises(image_inventory.InventoryError, match="image.json"):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])

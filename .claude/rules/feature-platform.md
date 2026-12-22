@@ -11,7 +11,10 @@ General template rules are in [infrastructure.md](infrastructure.md).
 
 ## Must
 - Ship each feature as its own CloudFormation stack, deployed next to the host
-  stack.
+  stack, that also translates to a Terraform module (`idp-feature-cli publish
+  --terraform`), so it installs on a Terraform host with
+  `idp-feature-cli deploy --terraform`. Use only resource types the translator
+  maps, and no dynamic reference but a whole-value `{{resolve:ssm:<name>}}`.
 - Use `idp-feature-cli` for the lifecycle (`init`, `validate`, `build`, `publish`,
   `deploy`). Validate `feature.yaml` against
   `lib/idp_feature_sdk/idp_feature_sdk/schemas/feature-manifest.schema.json`.
@@ -45,7 +48,7 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Make every feature release install, update and uninstall against the previous
   host release as well as the current one.
 - Publish with `idp-feature-cli publish`, which builds the feature's images and
-  stamps their digests into the template.
+  stamps their digests into the template; add `--terraform` to publish its module.
 - Tag every hook Lambda `idp:feature-id=<featureId>`. In the hook:
   - Load, mutate and return the document with `idp_common.hooks`.
   - Make mutations idempotent.
@@ -81,10 +84,14 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - `scripts/tests/test_lambda_log_groups.py` and `make cfn-lint`
 - `scripts/tests/test_feature_stack_host_contract.py` and
   `scripts/tests/test_image_inventory.py`
+- `terraform/translator/tests/test_extension.py` and `make terraform-check`, which
+  translate every feature with `--extension` and validate and mock-plan it
 
 ## Sources
 - [docs/feature-platform-developer-guide.md](../../docs/feature-platform-developer-guide.md):
   scaffolding, the host contract, entitlement, hooks, the catalog and publishing
+- [docs/feature-platform-developer-guide.md#terraform-hosts---terraform](../../docs/feature-platform-developer-guide.md#terraform-hosts---terraform):
+  publishing and installing a feature as a Terraform module, and what translates
 - [docs/feature-platform.md](../../docs/feature-platform.md): architecture,
   deployment modes, pipeline hook semantics and config presets
 - [docs/architecture.md](../../docs/architecture.md): how hooks, features and
