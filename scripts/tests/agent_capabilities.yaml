@@ -907,9 +907,9 @@ entries:
       stored without those checks reaches the hook branch. The analysis agent
       itself has no hook path: a hook-only job profile
       (model_routing.require_lambda_hook) is refused when the job starts and again
-      in the embedding step and before each cluster's agent is built
-      (hook_only.refuse_if_job_profile_is_hook_only, called from embed_handler.py
-      and analyze_handler.py, _get_multi_doc_config).
+      in the embedding step, before each cluster's agent is built and before the
+      save step's reflection call (hook_only.refuse_if_job_profile_is_hook_only,
+      called from embed_handler.py, analyze_handler.py and save_handler.py).
     roles: [MultiDocDiscoveryAnalyzeFunction]
     reads: [discovery_samples]
     inputs: [document_content, configuration]

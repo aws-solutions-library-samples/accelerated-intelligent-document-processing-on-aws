@@ -3103,8 +3103,12 @@ class ConfigurationManager:
         The cluster analysis agent has no hook path, so that value is sent to
         Bedrock as a model id and every analysis fails (#2778). Scoped to
         ``delta``, what this write submitted, like ``_reject_inert_gating_hooks``:
-        a save that does not set the value is not refused over one already
+        an edit that does not submit the value is not refused over one already
         stored, which ``startMultiDocDiscovery`` refuses when a job is started.
+        A write that sends the whole configuration (Save as, which the UI also
+        uses to copy a profile, and Save as default) submits the stored value,
+        so copying such a profile or saving it as default is refused until the
+        value is changed. That is deliberate: it stops the value spreading.
         Like the other write-boundary rules this is not an ``IDPConfig``
         validator, so a stored profile always loads.
 

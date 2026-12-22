@@ -113,7 +113,7 @@ number will move to the tables above when that issue is done.
 
 | Setting or feature | Why it does not reach the hook | Issue |
 |--------------------|--------------------------------|-------|
-| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent that calls Bedrock directly. The picklist does not offer `LambdaHook`, and the value is refused where it can be set or used: `idp-cli config-validate` and `config-upload`, a profile save that sets it, and starting a multi-document discovery job whose profile has it | — |
+| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent that calls Bedrock directly. The picklist does not offer `LambdaHook`, and the value is refused where it can be set or used: `idp-cli config-validate` and `config-upload`, a profile save that submits it (including copying a profile that has it, or saving one as default), and starting a multi-document discovery job whose profile has it | — |
 | `extraction.agentic.review_agent_model` | Deprecated and ignored: no review agent is run, so it names no model call | — |
 | `discovery.rules.agentic.review_agent_model` | Deprecated and ignored: no review agent is run | — |
 | `agents.chat_companion.model_id` | The agent companion chat's agents are Strands agents that call Bedrock directly; only agentic extraction and agentic policy discovery use the hook's Strands provider so far | — |
@@ -239,9 +239,10 @@ As a last line of defence, building any Strands agent on Bedrock is refused whil
 the active profile is hook-only, whichever route asked for it. An agent built for a
 particular profile is also refused when that profile is hook-only, active or not:
 agentic extraction and agentic policy discovery with a model other than
-`LambdaHook`, and the embedding step and each cluster analysis of a
-multi-document discovery job, so a profile made hook-only while a job runs stops
-that job at its next step that calls a model.
+`LambdaHook`, and each step of a multi-document discovery job that calls a
+model (the embedding step, each cluster analysis and the save step's reflection
+report), so a profile made hook-only while a job runs stops that job at the next
+of those steps.
 `scripts/tests/test_strands_agents_hook_only.py` scans the source for every
 Strands agent and model it can find and fails on one whose model is not built in
 one of these refusing places or on the hook; its docstring lists the shapes the
@@ -315,7 +316,7 @@ fails when this section and that module disagree.
   `errorType: "HookOnlyPolicyUnconfirmed"`, the streaming chat route with 503 and
   `Retry-After`, a chat turn on the REST route with the message as its reply,
   Agent Analysis jobs retry it before failing the job, workflow agent steps retry
-  it before the case refers, the embedding step and each cluster analysis of a
+  it before the case refers, the embedding, cluster analysis and save steps of a
   multi-document discovery job retry it three times before failing the job, and the MCP
   gateway's search tool replies with the message. The cost falls on deployments
   with no hook-only profile too: one of these features can be refused when the

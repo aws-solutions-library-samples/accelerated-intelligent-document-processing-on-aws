@@ -9,7 +9,8 @@ target profile before the job starts, and the shared agent factory refuses while
 the *active* profile is hook-only. The two steps that call a model, embedding
 (#2777) and cluster analysis (#2739), read the job's own profile through the
 shared check, so a profile made hook-only while the job runs, and not active, is
-refused there before any model client is built.
+refused there. The save step checks too, before its reflection call, so a
+profile made hook-only after the last cluster analysis is refused there.
 
 Every test here runs against both steps (the ``step`` fixture), so a step that
 loses its check fails the same assertions the other passes.
@@ -43,19 +44,21 @@ def _find_repo_root() -> Path:
     raise RuntimeError("repo root not found")
 
 
-#: For each step: its handler file, the client a refusal must stop it building,
-#: and its task in the state machine.
+#: The steps whose ``_get_multi_doc_config`` carries the check, by handler file.
 STEPS = {
-    "analyze": ("analyze_handler.py", "DiscoveryAgent"),
-    "embed": ("embed_handler.py", "EmbeddingService"),
+    "analyze": "analyze_handler.py",
+    "embed": "embed_handler.py",
 }
+#: Every step whose task must retry an unconfirmed policy.
+RETRYING_STEPS = ["analyze", "embed", "save"]
 
 
 def _load(name: str, monkeypatch):
     status = types.ModuleType("appsync_status")
     status.update_status = MagicMock()
     monkeypatch.setitem(sys.modules, "appsync_status", status)
-    path = _find_repo_root() / "src/lambda/multi_doc_discovery" / STEPS[name][0]
+    files = {**STEPS, "save": "save_handler.py"}
+    path = _find_repo_root() / "src/lambda/multi_doc_discovery" / files[name]
     spec = importlib.util.spec_from_file_location(f"mdd_{name}_handler", path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -65,8 +68,8 @@ def _load(name: str, monkeypatch):
 
 @pytest.fixture(params=sorted(STEPS))
 def step(request, monkeypatch):
-    """``(module, name of the model client it builds)`` for each step."""
-    return _load(request.param, monkeypatch), STEPS[request.param][1]
+    """The handler module of each step that loads the profile."""
+    return _load(request.param, monkeypatch)
 
 
 def _profile(require: object) -> dict:
@@ -78,12 +81,11 @@ def _profile(require: object) -> dict:
 
 @pytest.mark.parametrize("require", [True, "true"])
 def test_a_hook_only_profile_is_refused_before_the_agent_is_built(step, require):
-    module, client = step
+    module = step
     reader = MagicMock()
     reader.return_value.get_merged_configuration.return_value = _profile(require)
     with (
         patch.object(module, "ConfigurationReader", reader),
-        patch.object(module, client) as built,
     ):
         with pytest.raises(HookOnlyFeatureRefused) as excinfo:
             module._get_multi_doc_config("hooked")
@@ -91,7 +93,6 @@ def test_a_hook_only_profile_is_refused_before_the_agent_is_built(step, require)
     reader.return_value.get_merged_configuration.assert_called_once_with(
         version="hooked"
     )
-    built.assert_not_called()
 
 
 @pytest.fixture
@@ -130,7 +131,7 @@ def test_an_unreadable_profile_with_no_known_state_is_refused_retryably(
 ):
     """The fail-safe rule (#2765): with no state known for the profile, the
     step does not run and the error is the retryable one."""
-    module, client = step
+    module = step
     manager = _unreadable_manager("mdd-unknown-table")
     reader = MagicMock()
     with (
@@ -139,12 +140,10 @@ def test_an_unreadable_profile_with_no_known_state_is_refused_retryably(
             return_value=manager,
         ),
         patch.object(module, "ConfigurationReader", reader),
-        patch.object(module, client) as built,
     ):
         with pytest.raises(HookOnlyPolicyUnconfirmed):
             module._get_multi_doc_config("unreadable")
     reader.assert_not_called()
-    built.assert_not_called()
 
 
 def test_an_unreadable_profile_known_not_hook_only_runs_on_defaults(
@@ -152,7 +151,7 @@ def test_an_unreadable_profile_known_not_hook_only_runs_on_defaults(
 ):
     """With the last known state "not hook-only", a failed read of the profile and
     of the configuration continues on the defaults, as on every other route."""
-    module, _ = step
+    module = step
     table = "mdd-known-off-table"
     monkeypatch.setitem(hook_only._profile_states, (table, "known"), HOOK_ONLY_OFF)
     reader = MagicMock()
@@ -171,7 +170,7 @@ def test_an_unreadable_profile_known_not_hook_only_runs_on_defaults(
 def test_an_unreadable_profile_known_hook_only_is_refused(
     step, monkeypatch, real_state
 ):
-    module, _ = step
+    module = step
     table = "mdd-known-on-table"
     monkeypatch.setitem(hook_only._profile_states, (table, "known"), HOOK_ONLY_ON)
     with patch(
@@ -188,10 +187,12 @@ def _task(asl: dict, name: str) -> dict:
         return asl["States"]["AnalyzeClusters"]["Iterator"]["States"][
             "AnalyzeSingleCluster"
         ]
+    if name == "save":
+        return asl["States"]["SaveResults"]
     return asl["States"]["GenerateEmbeddings"]
 
 
-@pytest.mark.parametrize("name", sorted(STEPS))
+@pytest.mark.parametrize("name", RETRYING_STEPS)
 def test_the_state_machine_retries_an_unconfirmed_policy_before_failing(name):
     """HookOnlyPolicyUnconfirmed is retryable, so each step's task retries it
     rather than sending the job straight to its failed state."""
@@ -211,7 +212,7 @@ def test_the_state_machine_retries_an_unconfirmed_policy_before_failing(name):
 
 
 def test_a_profile_that_is_not_hook_only_is_analysed_as_before(step):
-    module, _ = step
+    module = step
     reader = MagicMock()
     reader.return_value.get_merged_configuration.return_value = _profile(False)
     with patch.object(module, "ConfigurationReader", reader):
@@ -230,7 +231,7 @@ def test_a_profile_that_is_not_hook_only_is_analysed_as_before(step):
 def test_every_state_other_than_off_refuses_with_its_own_message(step, state, flag):
     """No active-profile record and a missing default profile refuse too, as on
     the other routes, and each says why rather than "the profile is hook-only"."""
-    module, _ = step
+    module = step
     reader = MagicMock()
     with (
         patch.object(hook_only, "job_profile_hook_only_state", return_value=state),
@@ -249,7 +250,7 @@ def test_every_state_other_than_off_refuses_with_its_own_message(step, state, fl
 def test_an_unconfirmed_active_profile_is_raised_from_the_handler(step):
     """The active profile's refusal is raised here, outside analyze_cluster's
     ``except Exception``, so the state machine's retrier sees it."""
-    module, _ = step
+    module = step
     reader = MagicMock()
     with (
         patch.object(
@@ -265,7 +266,7 @@ def test_an_unconfirmed_active_profile_is_raised_from_the_handler(step):
 
 
 def test_a_job_with_no_profile_checks_the_active_one(step, real_state):
-    module, _ = step
+    module = step
     with patch.object(
         hook_only, "active_profile_hook_only_state", return_value=HOOK_ONLY_ON
     ) as active:
@@ -341,3 +342,69 @@ def test_the_embed_handler_embeds_for_a_profile_that_is_not_hook_only(monkeypatc
     status.assert_called_once()
     s3.return_value.put_object.assert_called_once()
     assert out["numValid"] == 2 and out["embeddingDim"] == 3
+
+
+# ---------------------------------------------------------------------------
+# The save step's reflection call
+# ---------------------------------------------------------------------------
+
+
+def _save_event() -> dict:
+    return {
+        "jobId": "job-1",
+        "bucket": "docs",
+        "configVersion": "job-profile",
+        "analyzeResults": [
+            {
+                "clusterId": 0,
+                "classification": "Invoice",
+                "jsonSchema": {"type": "object"},
+                "documentCount": 2,
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        HookOnlyFeatureRefused("multi_document_discovery"),
+        HookOnlyPolicyUnconfirmed("multi_document_discovery"),
+    ],
+    ids=["hook_only", "unconfirmed"],
+)
+def test_the_save_step_refuses_before_reflecting_or_saving(monkeypatch, refusal):
+    """A profile made hook-only after the last cluster analysis: the reflection
+    call, which goes to Bedrock unless the profile names the hook, is not made,
+    and nothing is written to the profile."""
+    module = _load("save", monkeypatch)
+    with (
+        patch.object(
+            hook_only, "refuse_if_job_profile_is_hook_only", side_effect=refusal
+        ) as check,
+        patch.object(module, "BedrockClient") as client,
+        patch.object(module, "DiscoveryAgent") as agent,
+        patch.object(module.boto3, "client") as s3,
+    ):
+        with pytest.raises(type(refusal)):
+            module.handler(_save_event(), None)
+    check.assert_called_once_with("multi_document_discovery", "job-profile")
+    client.assert_not_called()
+    agent.assert_not_called()
+    s3.assert_not_called()
+
+
+def test_the_save_step_reflects_for_a_profile_that_is_not_hook_only(monkeypatch):
+    module = _load("save", monkeypatch)
+    agent = MagicMock()
+    agent.reflect.return_value = "report"
+    event = _save_event()
+    event.pop("configVersion")
+    with (
+        patch.object(module, "BedrockClient"),
+        patch.object(module, "DiscoveryAgent", return_value=agent),
+        patch.object(module.boto3, "client"),
+    ):
+        out = module.handler(event, None)
+    agent.reflect.assert_called_once()
+    assert out["reflectionReport"] == "report"

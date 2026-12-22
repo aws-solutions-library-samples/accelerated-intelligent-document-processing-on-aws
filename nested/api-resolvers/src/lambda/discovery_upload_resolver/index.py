@@ -882,8 +882,10 @@ def _refuse_multi_doc_analysis_hook(version):
     Bedrock as a model id and every cluster analysis would fail (#2778). A save
     that sets it is refused too; this covers a profile stored before that check,
     or written by a path that skips it. When the profile cannot be read the job
-    starts as before: this is not a policy control, and the pipeline reads the
-    profile again in each step.
+    starts as before, because this is not a policy control; no later step
+    checks the value, so such a job fails at its cluster analysis as it did
+    before this check. The read is a merged read, which may save the profile's
+    resolution against ``default`` back, as the pipeline's own read would.
     """
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.config.lambda_hook_coverage import multi_doc_analysis_hook_refusal
