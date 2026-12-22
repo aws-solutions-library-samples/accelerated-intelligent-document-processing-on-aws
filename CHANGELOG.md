@@ -504,7 +504,7 @@ Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow d
 
 ## [0.6.15]
 
-⚠️ **Upgrade note (added later): the pattern stack's image repository.** 0.6.15 changes the lifecycle rule of the pattern stack's ECR repository, so an update from 0.6.14 or earlier modifies that repository, which declares no repository policy in any 0.6 release. If the pattern functions then fail with `Lambda does not have permission to access the provided code artifact`, or the rollback fails that way, restore the Lambda pull statement on the repository as described in [Troubleshooting](docs/troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update). 0.7.0 removes this repository.
+⚠️ **Upgrade note (added later): the pattern stack's image repository.** 0.6.15 changes the lifecycle rule of the pattern stack's ECR repository, so an update from 0.6.14 or earlier modifies that repository, which declares no repository policy in any 0.6 release. If the pattern functions fail after this or any other 0.6 update with `Lambda does not have permission to access the provided code artifact`, or the rollback fails that way, restore the Lambda pull statement on the repository as described in [Troubleshooting](docs/troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update). 0.7.0 removes this repository.
 
 ### Added
 

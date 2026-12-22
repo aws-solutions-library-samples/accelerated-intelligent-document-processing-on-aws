@@ -725,9 +725,9 @@ To recover and upgrade:
 
    A stack on v0.6.13 or earlier should list neither `TypeDateIndexV2` nor
    `AttributeLookupIndex`. If the table has an index its release does not declare, the
-   next update fails when CloudFormation tries to create that index; the v0.6.14
-   release notes in `CHANGELOG.md` describe deleting `TypeDateIndexV2` by hand in that
-   case.
+   next update fails when CloudFormation tries to create that index; the
+   [v0.6.14 release notes](../CHANGELOG.md#0614)
+   describe deleting `TypeDateIndexV2` by hand in that case.
 3. Update the stack to v0.6.16 with its published template,
    `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
    (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`). That
@@ -746,18 +746,23 @@ In every v0.6 release the pattern stack (the `PATTERNSTACK` nested stack) create
 own ECR repository, the `ECRRepository` resource, and its processing functions (OCR,
 classification, extraction, assessment, summarization and the others) are container
 images pulled from it. That resource declares no repository policy
-(`RepositoryPolicyText`), so a statement that lets the Lambda service pull from it is
-not part of the template and CloudFormation does not maintain one. v0.6.15 changed the
-repository's lifecycle rule from keeping 15 images to keeping 30, so an update that
-crosses from v0.6.14 or earlier to v0.6.15 or later modifies this repository.
+(`RepositoryPolicyText`), so no template grants the Lambda service permission to pull
+from it, and any repository-policy statement that does is one CloudFormation does not
+maintain. (The functions' execution roles do carry ECR pull actions, through the
+pattern stack's `LambdaECRAccessPolicy`; this entry is about the repository policy.)
 
-Updates of that kind have been reported to leave the pattern functions failing with
-`Lambda does not have permission to access the provided code artifact`, and the
-rollback failing the same way, which leaves the stack in `UPDATE_ROLLBACK_FAILED`. The
-templates do not show why the repository stops granting the pull; what they do show is
-that nothing in them grants it. The recovery is to give the repository the statement
-that the multi-document discovery stack's repository and the v0.7.0 root stack's
-`ImageRepository` declare in their templates.
+The error can appear on any update of a v0.6 stack, because every v0.6 update changes
+the image the pattern functions point at, and it has been reported with
+`Lambda does not have permission to access the provided code artifact` and, for the
+same kind of repository, with `The function does not have permission to access the
+specified image`. The rollback can fail the same way, which leaves the stack in
+`UPDATE_ROLLBACK_FAILED`. One known occasion is an update that crosses from v0.6.14 or
+earlier to v0.6.15 or later: v0.6.15 changed the repository's lifecycle rule from
+keeping 15 images to keeping 30, so that update also modifies the repository itself.
+The templates do not show why the repository stops granting the pull. The recovery is
+to give the repository the statement the v0.7.0 root stack's `ImageRepository`
+declares in its template (and the multi-document discovery stack's repository from
+v0.6.10).
 
 1. Find the pattern stack's repository, and read its current policy:
 
@@ -768,12 +773,19 @@ that the multi-document discovery stack's repository and the v0.7.0 root stack's
    aws cloudformation describe-stack-resource --stack-name <PatternStackId> \
      --logical-resource-id ECRRepository \
      --query StackResourceDetail.PhysicalResourceId --output text
-   aws ecr get-repository-policy --repository-name <RepositoryName>
+   aws ecr get-repository-policy --repository-name <RepositoryName> \
+     --query policyText --output text
    ```
 
-   The first command prints the nested stack's id, the second the repository's name.
-   `get-repository-policy` fails with `RepositoryPolicyNotFoundException` when the
-   repository has no policy.
+   The first command prints the nested stack's id, the second the repository's name,
+   and the third the repository policy as JSON. `get-repository-policy` fails with
+   `RepositoryPolicyNotFoundException` when the repository has no policy. If the policy
+   it prints already allows the `lambda.amazonaws.com` service `ecr:BatchGetImage` and
+   `ecr:GetDownloadUrlForLayer` for your account's functions, the repository policy is
+   not the cause and adding the statement changes nothing. Check instead that the images
+   the functions name are still in the repository (`aws ecr describe-images --repository-name
+   <RepositoryName>`), and see the `DockerBuildRun` entry under
+   [Container-Based Lambda Deployment Issues](#container-based-lambda-deployment-issues).
 2. Write the pull policy to a file, `pull-policy.json`, with your partition (`aws`, or
    `aws-us-gov` in GovCloud), Region and account id in the ARN:
 
@@ -804,7 +816,8 @@ that the multi-document discovery stack's repository and the v0.7.0 root stack's
    It lets the Lambda service read images from the repository only on behalf of Lambda
    functions in your account and Region. `set-repository-policy` replaces the whole
    policy, so if step 1 printed a policy, add this statement to that policy's
-   `Statement` list instead of replacing it. Then apply it:
+   `Statement` list instead of replacing it, and do not add it twice if a statement
+   for the Lambda service is already there. Then apply it:
 
    ```bash
    aws ecr set-repository-policy --repository-name <RepositoryName> \
@@ -839,8 +852,10 @@ that the multi-document discovery stack's repository and the v0.7.0 root stack's
    and then retry the update. A rollback of the retry pulls from this repository too,
    so check the policy before every update while the stack is on v0.6.
 
-v0.7.0 removes this repository. Every function then pulls from the root stack's
-`ImageRepository`, whose template declares the statement above, so this failure cannot
-recur after the stack is on v0.7.0. Updating to v0.7.0 is the recommended way out; from
+v0.7.0 removes this repository. On a stack that uses its own image repository, every
+function then pulls from the root stack's `ImageRepository`, whose template declares
+the statement above, so CloudFormation keeps the grant in place. A stack deployed with
+`ExternalImageRepositoryUri` pulls from a repository you manage, which must grant the
+same statement itself. Updating to v0.7.0 is the recommended way out; from
 v0.6.13 or earlier it takes two updates, described in
 [From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates).

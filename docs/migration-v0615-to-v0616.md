@@ -76,8 +76,8 @@ aws dynamodb describe-table --table-name <TrackingTableName> \
 
 An update from v0.6.14 or earlier to v0.6.16 also modifies the pattern stack's
 image repository, because v0.6.15 changed its lifecycle rule. If the pattern functions
-then fail with `Lambda does not have permission to access the provided code artifact`,
-or the rollback fails that way, see
+fail after this or any other v0.6 update with `Lambda does not have permission to
+access the provided code artifact`, or the rollback fails that way, see
 [Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
 
 ## What stays the same
