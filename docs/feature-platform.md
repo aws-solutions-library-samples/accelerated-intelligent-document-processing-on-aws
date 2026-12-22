@@ -932,8 +932,8 @@ A key the template does not declare is refused with the list of keys it takes.
 On an update, every parameter not given keeps its current value, so re-running the
 command without `--parameters`, or with only the one value that changes, leaves the
 others as they are. `deploy-pack` takes `--parameters` for its wrapper the same way,
-and with `--terraform` both keep the values in the extension's root configuration.
-The rules, including the one case where an update takes a new default, are in
+and with `--terraform` `deploy` keeps the values in the extension's root configuration.
+The rules, including how `deploy-pack` moves a republished wrapper's defaults, are in
 [Template parameters](feature-platform-developer-guide.md#template-parameters---parameters).
 
 ### Extensions on a Terraform host

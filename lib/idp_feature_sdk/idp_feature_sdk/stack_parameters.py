@@ -12,28 +12,31 @@ the values once parsed, so the commands only print what they are told:
   declare is refused before anything is submitted, with the keys it does take.
   ``idp-cli deploy`` submits such a key and CloudFormation refuses the whole stack
   operation; refusing first gives the same outcome with the list of valid keys,
-  and the same check covers a Terraform module. A key the installer sets itself
-  (``MainStackName``, ``FeatureBucket``, ``HostValueSource``, a pack's
-  ``AdminEmail`` and ``HostStackName``) is refused as well, naming the option that
-  sets it.
+  and the same check covers a Terraform module. ``deploy`` also refuses the keys
+  it sets itself (``MainStackName``, ``FeatureBucket``, ``HostValueSource``),
+  naming the option that sets each. A pack's ``AdminEmail`` and ``HostStackName``
+  are not refused: as in ``idp-cli deploy``, a ``--parameters`` value wins over
+  the command's own.
 * **An update keeps what it is not told.** On an existing stack, every parameter
-  the template declares that is not given is submitted with ``UsePreviousValue``,
-  the rule ``idp-cli deploy`` applies to the host stack and the console applies to
-  an update. Without it CloudFormation gives each omitted parameter its template
-  default, which is how an update reset an integration's endpoint parameters to
-  empty. A parameter new in the template, with no previous value, takes its
-  default, and so does one whose value is still the old template's default when
-  the new template changes that default (see :func:`stack_parameters`). With the
-  template unchanged this is exactly the rule ``idp-cli upgrade
-  reapply-extensions`` applies (``idp_sdk``'s ``host_value_drift``), and a test
-  compares the two.
+  the template declares that is not given is submitted with ``UsePreviousValue``:
+  the rule ``idp-cli deploy`` applies to the main stack, the console applies to an
+  update, and ``idp-cli upgrade reapply-extensions`` applies to an extension
+  (``idp_sdk``'s ``host_value_drift``; a test compares the two). Without it
+  CloudFormation gives each omitted parameter its template default, which is how
+  an update reset an integration's endpoint parameters to empty. A parameter new
+  in the template, with no previous value, takes its default. ``deploy-pack``
+  alone also lets a value still at the old template's default follow a changed
+  default (``previous_defaults`` in :func:`stack_parameters`), because a pack
+  wrapper's publish-baked bucket, prefix and ``FeatureVersion`` are defaults that
+  must move to the release being deployed.
 * **A NoEcho value is never printed.** :func:`describe` writes ``(NoEcho, set)``
   for one, whatever the source of its value.
 
 Nothing here calls AWS: the template's parameters come from the local template or
 from ``ValidateTemplate``, the stack's current parameters from the
-``DescribeStacks`` entry the caller already holds, and the defaults of the
-template the stack runs from ``GetTemplateSummary`` (``pack.create_or_update_stack``).
+``DescribeStacks`` entry the caller already holds, and, for ``deploy-pack``, the
+defaults of the template the stack runs from ``GetTemplateSummary``
+(``pack.create_or_update_stack``).
 """
 
 from __future__ import annotations
@@ -177,22 +180,21 @@ def stack_parameters(
     ``current`` is the stack's parameters (key -> value, as ``DescribeStacks``
     reports them), ``None`` for a create. ``declared`` is the new template's
     parameters (``None`` when unknown), and ``previous_defaults`` the defaults of
-    the template the stack runs now (``None`` when they could not be read).
+    the template the stack runs now, passed only by ``deploy-pack``.
 
     On a create: each given value, and every other parameter at its default.
 
     On an update: each given value, and every other parameter the stack has at
-    its previous value (``UsePreviousValue``), with two exceptions:
+    its previous value (``UsePreviousValue``), except a parameter the new template
+    does not declare, which is left out as CloudFormation would refuse it.
 
-    * a parameter the new template does not declare is left out, as
-      CloudFormation would refuse it;
-    * a parameter whose value is still the default of the template the stack
-      runs, where the new template has a *different* default, is left out so that
-      it takes the new one. That value was never set by anyone: it is the old
-      release's default, and keeping it would pin, for example, a pack wrapper's
-      publish-baked ``FeatureVersion`` or an extension's pinned model revision to
-      the release being replaced. A NoEcho parameter is always kept, as
-      ``DescribeStacks`` does not return its value to compare.
+    With ``previous_defaults``, also a parameter whose value is still the default
+    of the template the stack runs, where the new template has a *different*
+    default, is left out so that it takes the new one. That is what moves a pack
+    wrapper's publish-baked bucket, prefix and ``FeatureVersion`` to the release
+    being deployed. It cannot tell such a value from one an operator set to the
+    same text, which is why ``deploy`` does not pass it. A NoEcho parameter is
+    always kept, as ``DescribeStacks`` does not return its value to compare.
 
     A parameter new in the template, which the stack does not have, takes its
     default. Every given key is submitted: the caller decides what to give (the

@@ -285,7 +285,10 @@ permissions an install needs are under
 
 `idp-feature-cli deploy-pack`, the CloudFormation form, makes no read of its own:
 it creates the pack's wrapper stack, and any extension stack inside it is
-resolved by the principal CloudFormation creates the wrapper as.
+resolved by the principal CloudFormation creates the wrapper as. To update an
+existing wrapper stack, the identity running it also needs
+`cloudformation:GetTemplateSummary` on that stack, to read the defaults of the
+wrapper it runs (see [Template parameters](#template-parameters---parameters)).
 `deploy-pack --terraform` installs the extension through the same path as
 `deploy --terraform`, so it makes the read as the running identity and refuses
 when the read is denied. A host's **Install** and **Update** links open the
@@ -1965,17 +1968,23 @@ idp-feature-cli deploy --template-url <url> --host-stack-name IDP-FeaturePlatfor
   `--admin-email`.
 - **An update keeps every parameter it is not given.** When the stack exists, each
   parameter the stack has that the command does not set is submitted with
-  `UsePreviousValue`, which is what `idp-cli deploy` does for the host stack and
+  `UsePreviousValue`, which is what `idp-cli deploy` does for the main stack and
   what the console's update does. This includes `--log-level`,
   `--feature-display-name` and `--permissions-boundary-arn` when they are left off.
-  One exception: a parameter whose value is still the default of the template the
-  stack runs, where the new template has a different default, takes the new
-  default. That is how a pack wrapper's publish-baked bucket, prefix and
-  `FeatureVersion`, or an extension's pinned model revision, move to the release
-  being installed; a value anyone set differs from the old default and is kept.
-  The old defaults are read with `cloudformation:GetTemplateSummary`; if that is
-  refused, every parameter is kept and the command says so. A parameter the new
-  template adds takes its default, and one it removes is left out.
+  A parameter the new template adds takes its default, and one it removes is left
+  out. One consequence to know: when a new release of an extension changes a
+  parameter's default (a pinned model revision, for example), an update keeps the
+  value the stack has, as `idp-cli deploy` does for the main stack. Pass the
+  parameter with `--parameters` to take the new value.
+- **`deploy-pack` differs in two ways.** A wrapper parameter whose value is still
+  the default of the wrapper the stack runs, where the new wrapper has a different
+  default, takes the new default. That is how the publish-baked bucket, prefix and
+  `FeatureVersion` move to a republished pack. The rule cannot tell such a value
+  from one set to the same text, so a value equal to the old default follows the
+  new one. The old defaults are read with `cloudformation:GetTemplateSummary`, and
+  the update is refused, naming that permission, if they cannot be read, rather than
+  quietly not upgrading. And `HostStackName`, derived from `--stack-name` on a
+  create, keeps the stack's value on an update unless `--parameters` sets it.
 - **A NoEcho value is never printed.** The parameter list the command logs shows
   `(NoEcho, set)` for it and `(previous value kept)` for a kept one.
 

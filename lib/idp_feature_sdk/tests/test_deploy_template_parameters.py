@@ -33,7 +33,6 @@ from rich.console import Console
 
 from idp_feature_sdk import stack_parameters as sp
 from idp_feature_sdk.cli import main
-from idp_feature_sdk.pack import create_or_update_stack
 
 pytestmark = pytest.mark.unit
 
@@ -351,21 +350,143 @@ def test_a_parameter_the_new_template_drops_is_not_submitted():
     assert params == [{"ParameterKey": "A", "UsePreviousValue": True}]
 
 
-def test_a_refused_template_summary_keeps_every_value():
-    class _Denied(_Cfn):
-        def get_template_summary(self, StackName):  # noqa: N803
-            raise RuntimeError("AccessDenied")
+def test_deploy_keeps_a_value_at_an_old_default_as_idp_cli_does(aws):
+    """`deploy` uses plain `UsePreviousValue`, exactly as `idp-cli deploy` does
+    for the main stack: a value equal to the old default is kept even when the
+    new template changes that default, because it may have been set on purpose.
+    It does not read the running template's defaults at all."""
+    _installed(aws, LogLevel="INFO")
+    aws.running_defaults = {**aws.running_defaults, "LogLevel": "DEBUG"}
 
-    cfn = _Denied({_STACK: {"FeatureVersion": "1.0.0"}})
-    console = Console(record=True, width=300)
-    create_or_update_stack(
-        cfn=cfn,
-        stack_name=_STACK,
-        template_url=_URL,
-        parameters=[],
+    def _refuse(StackName):  # noqa: N803
+        raise AssertionError("deploy must not read the running template's defaults")
+
+    aws.get_template_summary = _refuse
+    result = _deploy()
+    assert result.exit_code == 0, result.output
+    assert _sent(aws.updated[0])["LogLevel"] == "<previous>"
+
+
+def _pack_cfn(current, running_defaults, declared):
+    cfn = _Cfn({"claims": current}, defaults=running_defaults)
+    cfn.validate_template = lambda TemplateURL: {  # noqa: N803
+        "Parameters": [
+            {"ParameterKey": k, **({"DefaultValue": d} if d is not None else {})}
+            for k, d in declared.items()
+        ]
+    }
+    cfn.describe_stacks = _named(cfn, "claims")
+    return cfn
+
+
+def _named(cfn, name):
+    def describe_stacks(StackName):  # noqa: N803
+        if name not in cfn.stacks:
+            raise RuntimeError(f"ValidationError: Stack with id {name} does not exist")
+        return {
+            "Stacks": [
+                {
+                    "StackName": name,
+                    "StackId": _ARN,
+                    "StackStatus": "UPDATE_COMPLETE",
+                    "Parameters": [
+                        {"ParameterKey": k, "ParameterValue": v}
+                        for k, v in cfn.stacks[name].items()
+                    ],
+                }
+            ]
+        }
+
+    return describe_stacks
+
+
+def _deploy_pack(monkeypatch, cfn, **kwargs):
+    from idp_feature_sdk.pack import deploy_pack
+
+    monkeypatch.setattr(boto3, "client", lambda service, **kw: cfn)
+    return deploy_pack(
+        wrapper_url="https://b.s3.us-east-1.amazonaws.com/extensions/p/deploy.yaml",
+        stack_name="claims",
+        admin_email="a@example.com",
+        region="us-east-1",
         wait=False,
-        console=console,
-        declared_parameters=_specs(FeatureVersion="2.0.0"),
+        console=Console(record=True, width=300),
+        **kwargs,
     )
-    assert _sent(cfn.updated[0]) == {"FeatureVersion": "<previous>"}
-    assert "Could not read the defaults" in console.export_text()
+
+
+_PACK_DECLARED = {
+    "AdminEmail": None,
+    "HostStackName": None,
+    "FeatureVersion": "2.0.0",
+    "LogLevel": "INFO",
+}
+
+
+def test_deploy_pack_moves_a_publish_baked_default_to_the_new_release(monkeypatch):
+    """The wrapper's FeatureVersion is a default publish-pack bakes; an update
+    against a republished wrapper must take the new one, while a value someone
+    set (LogLevel) is kept."""
+    cfn = _pack_cfn(
+        current={
+            "AdminEmail": "a@example.com",
+            "HostStackName": "claims-IDPAccelerator",
+            "FeatureVersion": "1.0.0",
+            "LogLevel": "DEBUG",
+        },
+        running_defaults={**_PACK_DECLARED, "FeatureVersion": "1.0.0"},
+        declared=_PACK_DECLARED,
+    )
+    _deploy_pack(monkeypatch, cfn)
+    sent = _sent(cfn.updated[0])
+    assert "FeatureVersion" not in sent  # takes the new default, 2.0.0
+    assert sent["LogLevel"] == "<previous>"
+
+
+def test_deploy_pack_keeps_a_host_name_given_at_create(monkeypatch):
+    """HostStackName is derived from --stack-name on a create only. An update
+    keeps the name the stack has, which may be one --parameters gave."""
+    cfn = _pack_cfn(
+        current={"AdminEmail": "a@example.com", "HostStackName": "myidp"},
+        running_defaults=_PACK_DECLARED,
+        declared=_PACK_DECLARED,
+    )
+    _deploy_pack(monkeypatch, cfn)
+    assert _sent(cfn.updated[0])["HostStackName"] == "<previous>"
+
+
+def test_deploy_pack_derives_the_host_name_on_a_create(monkeypatch):
+    cfn = _pack_cfn(
+        current={}, running_defaults=_PACK_DECLARED, declared=_PACK_DECLARED
+    )
+    del cfn.stacks["claims"]
+    _deploy_pack(monkeypatch, cfn)
+    assert _sent(cfn.created[0])["HostStackName"] == "claims-IDPAccelerator"
+
+
+def test_deploy_pack_can_still_set_the_host_name_on_an_update(monkeypatch):
+    cfn = _pack_cfn(
+        current={"AdminEmail": "a@example.com", "HostStackName": "myidp"},
+        running_defaults=_PACK_DECLARED,
+        declared=_PACK_DECLARED,
+    )
+    _deploy_pack(monkeypatch, cfn, extra_parameters={"HostStackName": "other"})
+    assert _sent(cfn.updated[0])["HostStackName"] == "other"
+
+
+def test_deploy_pack_refuses_when_the_running_defaults_cannot_be_read(monkeypatch):
+    """Keeping every value instead would leave the publish-baked FeatureVersion
+    at the release being replaced: an update that quietly does not upgrade."""
+    cfn = _pack_cfn(
+        current={"AdminEmail": "a@example.com", "FeatureVersion": "1.0.0"},
+        running_defaults=_PACK_DECLARED,
+        declared=_PACK_DECLARED,
+    )
+
+    def _denied(StackName):  # noqa: N803
+        raise RuntimeError("AccessDenied")
+
+    cfn.get_template_summary = _denied
+    with pytest.raises(RuntimeError, match="GetTemplateSummary"):
+        _deploy_pack(monkeypatch, cfn)
+    assert cfn.updated == []

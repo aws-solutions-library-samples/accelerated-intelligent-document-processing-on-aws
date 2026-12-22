@@ -473,6 +473,11 @@ class _WrapperCfn:
         self.validated = TemplateURL
         return {"Parameters": [{"ParameterKey": k} for k in self._declared]}
 
+    def get_template_summary(self, StackName: str):  # noqa: N803
+        # The running wrapper declares the same parameters (deploy_pack reads its
+        # defaults to move publish-baked ones on an update).
+        return {"Parameters": [{"ParameterKey": k} for k in self._declared]}
+
     def describe_stacks(self, StackName: str):  # noqa: N803
         if not self._exists:
             raise RuntimeError(f"Stack with id {StackName} does not exist")

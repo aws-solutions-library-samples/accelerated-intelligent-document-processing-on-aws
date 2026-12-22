@@ -32,7 +32,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import boto3
 from rich.console import Console
@@ -461,7 +461,8 @@ def deploy_pack(
     except sp.ParameterError as exc:
         raise RuntimeError(f"{exc} (wrapper {wrapper_url})") from None
     # HostStackName is required (no default) on our wrapper. Default to a
-    # safe ≤25-char prefix derived from the wrapper stack name.
+    # safe ≤25-char prefix derived from the wrapper stack name, on a create only:
+    # an update keeps the name the stack has, which may be one --parameters gave.
     own = {
         "AdminEmail": admin_email,
         "HostStackName": f"{stack_name}-IDPAccelerator"[:25],
@@ -483,6 +484,12 @@ def deploy_pack(
         wait=wait,
         console=cons,
         declared_parameters=declared,
+        keep_on_update=[]
+        if "HostStackName" in (extra_parameters or {})
+        else ["HostStackName"],
+        # The wrapper's publish-baked defaults (bucket, prefix, FeatureVersion)
+        # must move to the release being deployed.
+        follow_changed_defaults=True,
     )
 
 
@@ -558,17 +565,18 @@ def _running_template_defaults(
     cfn: Any, stack_id: str, cons: Console
 ) -> Optional[Dict[str, Optional[str]]]:
     """The parameter defaults of the template ``stack_id`` runs now, from
-    ``GetTemplateSummary``; ``None`` (every current parameter is then kept) when
-    it cannot be read."""
+    ``GetTemplateSummary``. Refused when they cannot be read: keeping every value
+    instead would leave a publish-baked default (a pack's ``FeatureVersion``) at
+    the release being replaced, so the update would quietly not upgrade."""
     try:
         summary = cfn.get_template_summary(StackName=stack_id)
     except Exception as exc:  # noqa: BLE001 - botocore ClientError, reported
-        cons.log(
-            "[yellow]Could not read the defaults of the template the stack runs "
-            f"({type(exc).__name__}); every parameter not given keeps its "
-            "previous value[/yellow]"
-        )
-        return None
+        raise RuntimeError(
+            "Could not read the parameter defaults of the template the stack runs "
+            f"({exc}). The update needs cloudformation:GetTemplateSummary on the "
+            "stack to tell a publish-baked default from a value someone set; "
+            "nothing was changed."
+        ) from None
     return {k: v.default for k, v in sp.validated_parameters(summary).items()}
 
 
@@ -583,18 +591,24 @@ def create_or_update_stack(
     capabilities: Optional[List[str]] = None,
     role_arn: Optional[str] = None,
     declared_parameters: Optional[Mapping[str, sp.ParameterSpec]] = None,
+    keep_on_update: Iterable[str] = (),
+    follow_changed_defaults: bool = False,
 ) -> str:
     """Create the stack if absent, else update it. Returns the stack ARN.
 
     ``parameters`` are the values to submit. On an update every other parameter
-    the stack has keeps its previous value (``UsePreviousValue``), so an update
-    changes only what it is given; the exceptions, a parameter the new template
-    drops and one still at an old default the new template changes, are in
-    ``stack_parameters.stack_parameters``. ``declared_parameters`` are the new
-    template's parameters; without them every current parameter is kept. The
-    defaults of the template the stack runs are read with ``GetTemplateSummary``,
-    and if that is refused every current parameter is kept. The parameters are
-    logged, a NoEcho value as ``(NoEcho, set)``.
+    the stack has keeps its previous value (``UsePreviousValue``), as
+    ``idp-cli deploy`` does for the main stack, so an update changes only what it
+    is given; a parameter the new template (``declared_parameters``) no longer
+    declares is left out. ``keep_on_update`` names given keys that an update does
+    not submit when the stack already has them, so they keep their value too.
+
+    ``follow_changed_defaults`` (``deploy-pack``) adds one exception: a parameter
+    whose value is still the default of the template the stack runs, where the new
+    template's default differs, takes the new default
+    (``stack_parameters.stack_parameters``). The running template's defaults are
+    read with ``GetTemplateSummary``, and the update is refused if they cannot be.
+    The parameters are logged, a NoEcho value as ``(NoEcho, set)``.
 
     ``role_arn`` is a CloudFormation service role for the stack operation
     (``RoleARN``), as ``idp-cli deploy --role-arn`` passes for the host stack.
@@ -625,9 +639,15 @@ def create_or_update_stack(
         if "ParameterValue" in p
     }
     current = sp.current_parameters(existing)
+    if current is not None:
+        given = {
+            k: v for k, v in given.items() if not (k in keep_on_update and k in current)
+        }
     previous_defaults = (
         _running_template_defaults(cfn, existing["StackId"], cons)
-        if existing is not None and declared_parameters is not None
+        if follow_changed_defaults
+        and existing is not None
+        and declared_parameters is not None
         else None
     )
     parameters = sp.stack_parameters(

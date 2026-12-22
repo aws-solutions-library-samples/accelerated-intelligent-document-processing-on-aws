@@ -131,10 +131,13 @@ What is done with the values is `idp_feature_sdk.stack_parameters`: each key is
 checked against the template (`check_requested`, which lists the valid keys in its
 refusal), a `--parameters` value wins over the command's own option for the same
 key, and on an update `stack_parameters` submits `UsePreviousValue` for every
-current parameter not given, except one still at the running template's default
-where the new template changes that default. `pack.create_or_update_stack` reads
-those running defaults with `cloudformation:GetTemplateSummary` and keeps every
-value if that is refused. With `--terraform` the values go to
+current parameter not given, as `idp-cli deploy` does. `deploy-pack` alone passes
+`follow_changed_defaults` to `pack.create_or_update_stack`, so that a wrapper value
+still at the running wrapper's default follows a changed default (the
+publish-baked bucket, prefix and `FeatureVersion`); it reads those defaults with
+`cloudformation:GetTemplateSummary` and refuses the update if it cannot, and it
+passes `keep_on_update=["HostStackName"]` so an update keeps the host name the
+stack has. With `--terraform` the values go to
 `IDPClient.terraform.deploy_extension(extra_parameters=...)`, and the root
 configuration keeps them in `idp-cli-parameters.json` for the next deploy. See
 [Template parameters](../../docs/feature-platform-developer-guide.md#template-parameters---parameters).

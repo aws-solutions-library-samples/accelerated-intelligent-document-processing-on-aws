@@ -578,18 +578,9 @@ class ExtensionDeployment:
             )
         )
         tf.write_private(self.directory / "terraform.tfvars", tf.render_tfvars(values))
-        # By CloudFormation name, which is stable where a variable name may not
-        # be; private, like tfvars, because the values include sensitive ones.
-        by_variable = {spec["variable"]: name for name, spec in known.items()}
-        tf.write_private(
-            self.directory / tf.PARAMETERS_FILE,
-            json.dumps(
-                {by_variable[k]: v for k, v in values.items() if k in by_variable},
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n",
-        )
+        # The host's record, written the same way (by CloudFormation name, which
+        # is stable where a variable name may not be; private, like tfvars).
+        tf._write_parameters_file(self.directory, manifest, values)
         backend = self.state.backend_tf()
         backend_path = self.directory / "backend.tf"
         if backend:
