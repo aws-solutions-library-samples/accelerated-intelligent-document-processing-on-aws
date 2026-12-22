@@ -1819,11 +1819,15 @@ endif
 # DEPLOY_ROLE_ARN (default: the role of your own session, which must trust itself)
 # with a session policy that denies cloudformation:*, after a probe proves the
 # deny bites; then re-plans under the same deny (must be empty), checks no label
-# stack exists, processes samples/lending_package.pdf, and fails if CloudTrail
-# recorded any CloudFormation or Cloud Control call by the deploy session or the
-# deployment's roles. A role-chained session lasts one hour, so the apply must
-# finish inside it. Needs cloudtrail:LookupEvents. Budget about an hour and three
-# quarters. STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
+# stack exists, processes samples/lending_package.pdf, installs, re-plans,
+# updates and uninstalls the sample extension with idp-feature-cli deploy
+# --terraform under the same deny, installs and uninstalls it with the extension
+# Terraform runner through the web UI's API, and fails if CloudTrail recorded any
+# CloudFormation or Cloud Control call by those sessions, the runner's roles or
+# the deployment's roles. A role-chained session lasts one hour, so the apply must
+# finish inside it. Needs cloudtrail:LookupEvents, a deploy role that may create
+# ECS clusters and task definitions, and a default VPC. Budget about two hours.
+# STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
 # Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
 # continues a stopped or failed run from WORK_DIR. See docs/testing.md and
 # docs/terraform.md ("What still uses CloudFormation").
@@ -1841,7 +1845,7 @@ _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
 
-stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
 ifndef MODULE_URL
 	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
 endif

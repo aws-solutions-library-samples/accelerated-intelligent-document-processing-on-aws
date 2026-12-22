@@ -334,7 +334,11 @@ def test_the_driver_runs_on_this_builds_module_with_the_deny_on_the_tfdeployrole
     )
     assert _arg(cmd, "--expected-account") == "123456789012"
     assert _arg(cmd, "--admin-email") == cbd.SUPPRESS_INVITE_ADMIN_EMAIL
-    assert seen["iam"] == ("idp-1111-235959", {"terraform_deployer_arn": "arn:cb"})
+    # The run's TFDeployRole carries the grants a runner host needs.
+    assert seen["iam"] == (
+        "idp-1111-235959",
+        {"terraform_deployer_arn": "arn:cb", "extension_runner": True},
+    )
     assert seen["cleanup"] == ["idp-1111-235959"]
     deadline = int(_arg(cmd, "--deadline-seconds"))
     assert (
@@ -395,3 +399,102 @@ def test_the_ci_role_can_look_up_cloudtrail_events():
     assert granted, "no role in codepipeline-s3.yml is granted cloudtrail:LookupEvents"
     # Read only: nothing else from CloudTrail rides along.
     assert all(s["Action"] == ["cloudtrail:LookupEvents"] for s in granted)
+
+
+# -- the TFDeployRole of a runner host ---------------------------------------------
+
+SERVICE_ROLE_TEMPLATE = (
+    REPO_ROOT
+    / "iam-roles"
+    / "cloudformation-management"
+    / "IDP-Cloudformation-Service-Role.yaml"
+)
+RUNNER_HOST_TEMPLATE = (
+    REPO_ROOT / "feature-platform" / "main-stack-extensions" / "template.yaml"
+)
+
+
+def _deploy_role_statements(**kw):
+    doc = cbd.terraform_deploy_role_template(SERVICE_ROLE_TEMPLATE.read_text(), **kw)
+    role = doc["Resources"]["TerraformDeployRole"]["Properties"]
+    return [
+        s for policy in role["Policies"] for s in policy["PolicyDocument"]["Statement"]
+    ]
+
+
+def _sids(statements):
+    return {s.get("Sid") for s in statements}
+
+
+def test_only_the_runner_hosts_deploy_role_may_create_the_runners_ecs_resources():
+    runner_sids = {s["Sid"] for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS}
+    assert not runner_sids & _sids(_deploy_role_statements())
+    assert runner_sids <= _sids(_deploy_role_statements(extension_runner=True))
+    # The service role customers deploy CloudFormation stacks with is unchanged:
+    # it grants nothing in ECS, because no CloudFormation stack creates the runner.
+    assert "ecs:" not in SERVICE_ROLE_TEMPLATE.read_text()
+
+
+def test_the_runner_grant_passes_roles_to_ecs_tasks_only_and_starts_nothing():
+    (passing,) = [
+        s
+        for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS
+        if "iam:PassRole" in s["Action"]
+    ]
+    assert passing["Action"] == ["iam:PassRole"]
+    assert passing["Condition"] == {
+        "StringEquals": {
+            "iam:PassedToService": {"Fn::Sub": "ecs-tasks.${AWS::URLSuffix}"}
+        }
+    }
+    assert [r["Fn::Sub"] for r in passing["Resource"]] == [
+        "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ManagedStackNamePrefix}*"
+    ]
+    actions = {
+        a
+        for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS
+        for a in s["Action"]
+        if a.startswith("ecs:")
+    }
+    # The deploying identity creates the cluster and the task definition; only
+    # the host's own function starts a task.
+    assert not {"ecs:RunTask", "ecs:StartTask", "ecs:*"} & actions
+
+
+def test_every_ecs_resource_of_the_runner_host_is_granted():
+    """A new ECS resource type in the runner's template fails here rather than in
+    the weekly run, an hour into a deploy."""
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    doc = yaml.load(RUNNER_HOST_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    ecs = {
+        logical: body
+        for logical, body in doc["Resources"].items()
+        if str(body.get("Type", "")).startswith("AWS::ECS::")
+    }
+    assert ecs, "the runner host declares no ECS resource"
+    assert all(
+        body.get("Condition") == "IsExtensionTerraformRunner" for body in ecs.values()
+    )
+    needed = {
+        "AWS::ECS::Cluster": {
+            "ecs:CreateCluster",
+            "ecs:DescribeClusters",
+            "ecs:DeleteCluster",
+        },
+        "AWS::ECS::TaskDefinition": {
+            "ecs:RegisterTaskDefinition",
+            "ecs:DescribeTaskDefinition",
+            "ecs:DeregisterTaskDefinition",
+        },
+    }
+    types = {body["Type"] for body in ecs.values()}
+    assert types <= set(needed), f"no grant is defined for {types - set(needed)}"
+    granted = {
+        a for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS for a in s["Action"]
+    }
+    for kind in types:
+        assert needed[kind] <= granted, kind

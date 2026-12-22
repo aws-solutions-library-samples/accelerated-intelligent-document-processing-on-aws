@@ -1384,6 +1384,7 @@ def create_iam_resources(
     shared_boundary=False,
     terraform_deployer_arn=None,
     terraform_migration=False,
+    extension_runner=False,
 ):
     """Create the permissions boundary, then the CFN service role that requires it.
 
@@ -1413,6 +1414,10 @@ def create_iam_resources(
     sibling role trusting that principal, and the role returned is that sibling,
     which Terraform's providers assume. The customer template is read, never
     changed.
+
+    extension_runner (with terraform_deployer_arn): the Terraform deploy role also
+    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, for a host deployed with
+    EnableExtensionTerraformRunner=true.
 
     Returns (role_arn, boundary_arn), or (None, None) on failure.
     """
@@ -1459,7 +1464,9 @@ def create_iam_resources(
         if terraform_deployer_arn:
             template_body = json.dumps(
                 terraform_deploy_role_template(
-                    template_body, terraform_migration=terraform_migration
+                    template_body,
+                    terraform_migration=terraform_migration,
+                    extension_runner=extension_runner,
                 )
             )
             parameters.append(
@@ -5793,8 +5800,59 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 )
 
 
+#: What a Terraform host with EnableExtensionTerraformRunner=true needs beyond
+#: the service role, which grants nothing in ECS: the runner's resources exist only
+#: on a Terraform host, so no stack deployed through the service role creates them
+#: (scripts/sdlc/tests/test_service_role_can_deploy_nested_stacks.py reads them as
+#: never created). The weekly no-CloudFormation run deploys such a host
+#: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
+#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call, on "*" because
+#: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition take
+#: no resource ARN; and iam:PassRole of the run's own roles to ecs-tasks only, which
+#: registering a task definition with a task and an execution role requires.
+TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS = (
+    {
+        "Sid": "TerraformExtensionRunnerClusterAndTaskDefinition",
+        "Effect": "Allow",
+        "Action": [
+            "ecs:CreateCluster",
+            "ecs:DeleteCluster",
+            "ecs:DescribeClusters",
+            "ecs:UpdateCluster",
+            "ecs:UpdateClusterSettings",
+            "ecs:PutClusterCapacityProviders",
+            "ecs:RegisterTaskDefinition",
+            "ecs:DeregisterTaskDefinition",
+            "ecs:DescribeTaskDefinition",
+            "ecs:TagResource",
+            "ecs:UntagResource",
+            "ecs:ListTagsForResource",
+        ],
+        "Resource": "*",
+    },
+    {
+        "Sid": "TerraformExtensionRunnerPassRoleToEcsTasks",
+        "Effect": "Allow",
+        "Action": ["iam:PassRole"],
+        "Resource": [
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:"
+                "role/${ManagedStackNamePrefix}*"
+            },
+        ],
+        "Condition": {
+            "StringEquals": {
+                "iam:PassedToService": {"Fn::Sub": "ecs-tasks.${AWS::URLSuffix}"}
+            }
+        },
+    },
+)
+
+
 def terraform_deploy_role_template(
-    service_role_template_text: str, terraform_migration: bool = False
+    service_role_template_text: str,
+    terraform_migration: bool = False,
+    extension_runner: bool = False,
 ) -> dict:
     """The CI pre-stack for a Terraform run: the customer service-role template
     plus a sibling role Terraform assumes.
@@ -5879,6 +5937,11 @@ def terraform_deploy_role_template(
                     *(
                         copy.deepcopy(list(TERRAFORM_MIGRATION_ROLE_ADDITIONS))
                         if terraform_migration
+                        else []
+                    ),
+                    *(
+                        copy.deepcopy(list(TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS))
+                        if extension_runner
                         else []
                     ),
                     deny_self,
@@ -15772,10 +15835,14 @@ TERRAFORM_UPGRADE_ANALYSIS_DESCRIPTION = (
 # published: `idp-cli deploy --terraform --terraform-no-label` with credentials
 # that deny every `cloudformation:` action (an sts:AssumeRole of this run's
 # TFDeployRole with a session policy denying `cloudformation:*`), an empty re-plan
-# under the same deny, no label stack, a processed document, and no CloudFormation
-# or Cloud Control call in CloudTrail by the deploy session or the deployment's
-# roles; then it tears the deployment down. The TFDeployRole comes from the same
-# `-iam` pre-stack a Terraform nightly uses; the driver's own reads, upload and
+# under the same deny, no label stack, a processed document, the sample
+# extension installed, re-planned, updated and uninstalled with `idp-feature-cli
+# deploy --terraform` and installed and uninstalled by the extension Terraform
+# runner through the web UI's API, and no CloudFormation or Cloud Control call in
+# CloudTrail by those sessions, the runner's roles or the deployment's roles; then
+# it tears the deployment down. The TFDeployRole comes from the same `-iam`
+# pre-stack a Terraform nightly uses, with the ECS grants a runner host needs
+# (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS); the driver's own reads, upload and
 # CloudTrail lookup run as the build, and its destroy's providers assume the
 # TFDeployRole without the deny.
 # ---------------------------------------------------------------------------
@@ -15784,15 +15851,18 @@ TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
 #: Heads the summary and marks the failure email on a no-CloudFormation run, so
 #: its result is never read as a nightly's.
 TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
-#: The CodeBuild project timeout the run needs. The driver budgets about an hour
-#: and three quarters end to end (its own docstring: the apply, one document, up
+#: The CodeBuild project timeout the run needs. The driver budgets about two
+#: hours end to end (its own docstring: the apply, one document, the extension's
+#: install, re-plan, update and uninstall, the runner's install and uninstall, up
 #: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
 #: pre-stack come in front of it. A shorter build is refused before publish
 #: (terraform_no_cloudformation_timeout_shortfall).
-TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 150
-#: What the driver's failure teardown needs: one deployment's destroy (about
-#: twenty minutes) and the sweep, and the `-iam` cleanup after it.
-TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 35 * 60
+TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 180
+#: What the driver's failure teardown needs: the extension's (a runner uninstall
+#: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
+#: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
+#: runs of the same module size) and the sweep, and the `-iam` cleanup after it.
+TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 60 * 60
 
 
 def terraform_no_cloudformation_mode(
@@ -15929,8 +15999,11 @@ def run_terraform_no_cloudformation(
     iam_created = False
     try:
         print("🚫 Terraform no-CloudFormation run: this build's module")
+        # The driver deploys the host with the extension Terraform runner on.
         role_arn, boundary_arn = create_iam_resources(
-            stack_name, terraform_deployer_arn=_caller_principal_arn()
+            stack_name,
+            terraform_deployer_arn=_caller_principal_arn(),
+            extension_runner=True,
         )
         iam_created = True
         if not role_arn or not boundary_arn or not _wait_until_assumable(role_arn):
@@ -15995,9 +16068,12 @@ TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
     "under test with `idp-cli deploy --terraform --terraform-no-label`, using "
     "credentials whose session policy denies every cloudformation: action, then "
     "checks an empty re-plan under the same deny, that no label stack exists, that "
-    "a document is processed, and that CloudTrail recorded no CloudFormation or "
-    "Cloud Control call by the deploy session or the deployment's roles, and "
-    "destroys the deployment."
+    "a document is processed, installs, re-plans, updates and uninstalls the sample "
+    "extension with `idp-feature-cli deploy --terraform` under the same deny, "
+    "installs and uninstalls it with the extension Terraform runner (an ECS "
+    "Fargate task started through the web UI's API), checks that CloudTrail "
+    "recorded no CloudFormation or Cloud Control call by any of those sessions, "
+    "the runner's roles or the deployment's roles, and destroys the deployment."
 )
 
 

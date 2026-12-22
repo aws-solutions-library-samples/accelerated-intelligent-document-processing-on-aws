@@ -606,17 +606,24 @@ The driver (`scripts/sdlc/terraform_no_cloudformation_test.py`) assumes
 then allow it to assume itself) with a session policy that denies `cloudformation:*`,
 proves the role alone may call CloudFormation and the deny refuses `ListStacks` and the
 Cloud Control `ListResources` while ordinary reads still work, and runs `idp-cli deploy
---terraform --terraform-no-label` under it. It covers the deploy, the re-plan and one
-document's processing, not the web UI, the agents or the other features.
-A role-chained session lasts one hour, so the apply has to finish in that hour. It needs
-`cloudtrail:LookupEvents` for the caller and creates no IAM role.
+--terraform --terraform-no-label` under it, with the feature platform and the extension
+Terraform runner on. Under the same deny it then installs the sample extension
+(`docs-by-status`) with `idp-feature-cli deploy --terraform`, re-plans, updates (its
+`LogLevel`) and uninstalls it, and installs and uninstalls it again through the runner,
+started from the web UI's API as an Admin the driver creates. It covers the deploy, the
+re-plan, one document's processing and that extension's lifecycle, not the agents or
+the other features. A role-chained session lasts one hour, so the apply has to finish in
+that hour. It needs `cloudtrail:LookupEvents` for the caller, a deploy role that can
+create the runner's ECS cluster and task definition and the extension's resources, and
+a default VPC in the Region for the runner's task; it creates no IAM role of its own.
 
 **Pass:** exit 0 and `result.json` status `PASS`: the deploy applied, the re-plan under
 the deny is empty, no CloudFormation stack is named after the deployment,
-`lending_package.pdf` reached a SUCCEEDED execution, and CloudTrail holds no
-CloudFormation or Cloud Control event by the deploy session or by a role named after the
-deployment, refused or not. Record the `CloudTrail:` line from `summary.txt`: the
-offending count and the deploy session's refused calls. On GitLab it also
+`lending_package.pdf` reached a SUCCEEDED execution, every extension phase passed (both
+runner runs SUCCEEDED), and CloudTrail holds no CloudFormation or Cloud Control event by
+any denied session or by a role named after the deployment, refused or not, with the
+runner's roles shown to be covered. Record the `CloudTrail:`, `Extension:`, `Runner`
+and `Runner roles in CloudTrail:` lines from `summary.txt`. On GitLab it also
 runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
 see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
