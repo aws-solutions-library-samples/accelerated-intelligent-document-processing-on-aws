@@ -1847,6 +1847,43 @@ ifndef MODULE_URL
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/terraform_no_cloudformation_test.py $(_TFNOCFN_ARGS)
 
+# The CloudFormation in-place upgrade with an extension installed: deploys the
+# newest published release's version-pinned idp-main_<version>.yaml (or
+# FROM_VERSION's), installs that release's published docs-by-status extension,
+# processes one document, creates an Admin and saves a profile, then checks that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension and rolls back, updates the
+# extension and then the main stack to TO_TEMPLATE_URL (the idp-main.yaml
+# `idp-cli publish` prints; the extension template beside it is used), runs the
+# integration suite's Step 3, and verifies the extension, the seed, the upgrade
+# shim and both neutralisers before deleting both stacks. ROLE_ARN and
+# PERMISSIONS_BOUNDARY_ARN are a CloudFormation service role and the boundary it
+# requires, for every stack. Budget about two and three quarter hours. Tears down
+# on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1 continues a stopped
+# or failed run from WORK_DIR. See docs/testing.md and
+# .claude/skills/release-validation/SKILL.md (tier N).
+#   make stacktest-cfn-upgrade STACK_NAME=cfnup1 \
+#       TO_TEMPLATE_URL=https://s3.<region>.amazonaws.com/<bucket>/<prefix>/idp-main.yaml
+_CFNUP_ARGS = --stack-name $(STACK_NAME) --to-template-url $(TO_TEMPLATE_URL) \
+	$(if $(FROM_VERSION),--from-version $(FROM_VERSION),) \
+	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	$(if $(REGION),--region $(REGION),) \
+	$(if $(WORK_DIR),--work-dir $(WORK_DIR),) \
+	$(if $(ROLE_ARN),--role-arn $(ROLE_ARN),) \
+	$(if $(PERMISSIONS_BOUNDARY_ARN),--permissions-boundary-arn $(PERMISSIONS_BOUNDARY_ARN),) \
+	$(if $(EXPECTED_ACCOUNT),--expected-account $(EXPECTED_ACCOUNT),) \
+	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
+	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
+
+stacktest-cfn-upgrade: ## Upgrade a live CloudFormation stack of the newest release, with an extension installed, to a build in the documented order, verify nothing was lost, tear it down (STACK_NAME= TO_TEMPLATE_URL= [FROM_VERSION=] [ROLE_ARN=])
+ifndef TO_TEMPLATE_URL
+	$(error TO_TEMPLATE_URL is not set: the idp-main.yaml to upgrade TO, which `idp-cli publish` prints. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/cfn_upgrade_test.py $(_CFNUP_ARGS)
+
 ##@ UI Development
 
 # ⚠️ EVERY TARGET IN THIS SECTION SHARES ONE src/ui/node_modules, AND EVERY ONE WHOSE
