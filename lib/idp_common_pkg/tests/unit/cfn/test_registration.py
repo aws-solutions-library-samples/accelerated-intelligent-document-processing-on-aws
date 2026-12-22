@@ -176,6 +176,7 @@ def _long_stack(count, length):
 
 def test_parameters_within_the_bound_are_recorded_whole():
     record = registration.stack_parameters(STACK, _long_stack(10, 4096))
+    assert record is not None
     assert "omitted" not in record
     assert len(record["values"]) == 11
 
@@ -185,6 +186,7 @@ def test_parameters_past_the_bound_are_omitted_by_key_never_shortened():
     The record stays within the bound, keeps every value it records exactly as the
     stack holds it, and names each value it left out."""
     record = registration.stack_parameters(STACK, _long_stack(199, 4096))
+    assert record is not None
     values, omitted = record["values"], record["omitted"]
     total = sum(len(k) + len(v) for k, v in values.items())
 
@@ -215,5 +217,6 @@ def test_the_longest_values_are_omitted_first():
         ]
     )
     record = registration.stack_parameters(STACK, cfn)
+    assert record is not None
     assert all(k.startswith("L") for k in record["omitted"])
     assert all(f"S{i}" in record["values"] for i in range(20))
