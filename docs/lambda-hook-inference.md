@@ -68,7 +68,7 @@ These hookable calls are not selected by a configuration setting of their own:
 | Feature | How the hook is chosen |
 |---------|------------------------|
 | idp-cli bootstrap and SDK config.bootstrap (catalog matching and schema authoring) | `--model-lambda-hook-arn` on the CLI, `model_lambda_hook_arn` in the SDK |
-| Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook` (YAML or JSON only) |
+| Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook`. That value is refused today, because the cluster analysis agent has no hook path (see the next table), so a stack job never reaches this hook yet |
 
 A class schema can name a model for that class alone, in place of a setting (the
 evaluation keys sit on one property: `model` on an LLM-judged one, `model_id` on a
@@ -113,7 +113,7 @@ number will move to the tables above when that issue is done.
 
 | Setting or feature | Why it does not reach the hook | Issue |
 |--------------------|--------------------------------|-------|
-| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent that calls Bedrock directly; only the reflection report (above) honours the hook. The picklist does not offer `LambdaHook` for that reason | — |
+| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent that calls Bedrock directly. The picklist does not offer `LambdaHook`, and the value is refused where it can be set or used: `idp-cli config-validate` and `config-upload`, a profile save that submits it (including copying a profile that has it, or saving one as default), and starting a multi-document discovery job whose profile has it | — |
 | `extraction.agentic.review_agent_model` | Deprecated and ignored: no review agent is run, so it names no model call | — |
 | `discovery.rules.agentic.review_agent_model` | Deprecated and ignored: no review agent is run | — |
 | `agents.chat_companion.model_id` | The agent companion chat's agents are Strands agents that call Bedrock directly; only agentic extraction and agentic policy discovery use the hook's Strands provider so far | — |
@@ -239,7 +239,10 @@ As a last line of defence, building any Strands agent on Bedrock is refused whil
 the active profile is hook-only, whichever route asked for it. An agent built for a
 particular profile is also refused when that profile is hook-only, active or not:
 agentic extraction and agentic policy discovery with a model other than
-`LambdaHook`, and each cluster analysis of a multi-document discovery job.
+`LambdaHook`, and each step of a multi-document discovery job that calls a
+model (the embedding step, each cluster analysis and the save step's reflection
+report), so a profile made hook-only while a job runs stops that job at the next
+of those steps.
 `scripts/tests/test_strands_agents_hook_only.py` scans the source for every
 Strands agent and model it can find and fails on one whose model is not built in
 one of these refusing places or on the hook; its docstring lists the shapes the
@@ -313,8 +316,8 @@ fails when this section and that module disagree.
   `errorType: "HookOnlyPolicyUnconfirmed"`, the streaming chat route with 503 and
   `Retry-After`, a chat turn on the REST route with the message as its reply,
   Agent Analysis jobs retry it before failing the job, workflow agent steps retry
-  it before the case refers, each cluster analysis of a multi-document
-  discovery job retries it three times before failing the job, and the MCP
+  it before the case refers, the embedding, cluster analysis and save steps of a
+  multi-document discovery job retry it three times before failing the job, and the MCP
   gateway's search tool replies with the message. The cost falls on deployments
   with no hook-only profile too: one of these features can be refused when the
   read fails before any state is known for the profile, typically on a function's
@@ -630,7 +633,9 @@ discovery:
 
 `discovery.multi_document.model_lambda_hook_arn` is also the hook of the
 reflection report when `analysis_model_id` is `LambdaHook`, which receives a
-version 1 Converse request; a function serving both branches on `operation`. The
+version 1 Converse request; a function serving both branches on `operation`.
+`analysis_model_id: LambdaHook` is refused until the cluster analysis agent takes
+a hook, so only the embeddings reach it today. The
 multi-document embed function stages images in the discovery bucket under
 `temp/lambdahook/`, so the hook needs `s3:GetObject` there as well.
 
