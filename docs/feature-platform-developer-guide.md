@@ -375,7 +375,8 @@ Store first, which replaces nothing while the values are equal:
 
 **After an update `idp-cli` did not make** (the CloudFormation console, which the
 web UI's **Update** link opens), nothing is predicted or re-applied. The link warns
-an Admin which extensions read host values and is shown only after they acknowledge
+an Admin which extensions read host values (or that they could not be read) and is
+shown only after they acknowledge
 that those may keep old values. Afterwards, `idp-cli upgrade check --stack-name
 <host>` (with no template) reports each extension holding a value other than the one
 the host publishes now, and `idp-cli upgrade reapply-extensions --stack-name <host>`

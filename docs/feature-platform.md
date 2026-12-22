@@ -1021,7 +1021,7 @@ keeps the old value until its stack is applied again. Update the host with
 - After an update made in the CloudFormation console (the web UI's **Update**
   link), run `idp-cli upgrade reapply-extensions --stack-name <host>`. It finds every
   extension holding a value other than the one the host publishes now and applies
-  it again. The web UI's link lists the extensions that read Parameter Store and is
+  it again. The web UI's link lists the extensions that read host values and is
   shown only after an Admin acknowledges that they may keep old values.
 
 Never uninstall and reinstall an extension to pick up a new value: that deletes the
