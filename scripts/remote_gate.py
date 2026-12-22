@@ -19,9 +19,10 @@ What a run does:
    --exclude-standard``), as a deterministic tarball: sorted, fixed owner, fixed
    modes, one mtime, gzip header without a timestamp. Paths under ``.git``,
    ``.venv``, ``.aws-sam`` or any ``node_modules`` are never packaged, even when git
-   would list one (an untracked ``.venv`` symlink is the case that happens). Tracked
-   files missing from the tree are recorded and removed on the remote side, so
-   ``git status`` there reads as it does here.
+   would list one (an untracked ``.venv`` symlink is the case that happens). Every
+   path HEAD or the index holds that is not uploaded (deleted, ``git rm``-ed, the old
+   name of a ``git mv``) is recorded and removed on the remote side, so the remote
+   working tree holds exactly the uploaded files.
 2. **Packages the history the remote cannot fetch**: a git bundle of the commits
    reachable from HEAD and not from ``upstream_ref`` (``github/develop`` by
    default). The remote clones the public repository and fetches the bundle, so a
@@ -32,12 +33,14 @@ What a run does:
 4. **Streams the build log** to stdout until the build ends, then **downloads the
    result files** (every ``test-reports/`` directory, coverage XML, the SRT
    summaries) into ``test-reports/remote/<run id>/`` of this checkout.
-5. **Exits with the gate's exit code**, read from the run's ``exit_code`` file. A
-   remote setup failure exits 125, a client timeout 124, an interrupt 130, and a
-   configuration or account problem 2, so none of them reads as a gate verdict.
+5. **Exits with the gate's exit code**, read from the run's ``exit_code`` file,
+   which the build writes only after the command returns. With no such file there
+   is no verdict, and the client says so and exits 2 (configuration or account),
+   123 (lost contact with AWS), 124 (timed out), 125 (the command did not run to
+   completion) or 130 (stopped or interrupted).
 
 Nothing is shared between runs: each has its own run id, keys, build and output
-directory, so any number of sessions can run at once, from any worktree.
+directory, so several sessions can run at once, from any worktree.
 
 Credentials come from the ``default`` profile (``--profile``), and the client
 removes ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` and ``AWS_SESSION_TOKEN``
@@ -96,9 +99,18 @@ AMBIENT_CREDENTIALS = (
 )
 
 EXIT_CONFIG = 2
+EXIT_CLIENT_LOST = 123
 EXIT_TIMEOUT = 124
 EXIT_REMOTE_SETUP = 125
 EXIT_INTERRUPTED = 130
+
+#: The client's exit code for a build that ended without recording the command's
+#: exit code, by the build's final status. Anything else without one is 125.
+NO_VERDICT_EXIT = {"TIMED_OUT": EXIT_TIMEOUT, "STOPPED": EXIT_INTERRUPTED}
+
+#: The artifact name the build's results are uploaded under. The upload path and
+#: the download prefix are both derived from it, in :func:`results_prefix`.
+ARTIFACT_NAME = "results"
 
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "FAULT", "TIMED_OUT", "STOPPED"}
 
@@ -145,17 +157,23 @@ class TreeListing:
 
 
 def list_tree(repo: Path) -> TreeListing:
-    """``git ls-files`` that are present, plus untracked files git does not ignore."""
+    """``git ls-files`` that are present, plus untracked files git does not ignore.
+
+    ``deleted`` is every path HEAD or the index holds that is not uploaded: a file
+    removed from the working tree, a file removed with ``git rm``, and the old name
+    of a ``git mv``. The remote side checks HEAD out and then removes these, so its
+    tree holds exactly the uploaded files. Reading only the index here would miss
+    the staged cases, because ``git ls-files`` no longer lists them while HEAD does.
+    """
     tracked = set(_git_z(repo, "ls-files"))
     untracked = set(_git_z(repo, "ls-files", "--others", "--exclude-standard"))
+    in_head = set(_git_z(repo, "ls-tree", "-r", "--name-only", "HEAD"))
     listing = TreeListing()
     for rel in sorted(tracked | untracked):
         if _never_packaged(rel):
             continue
         path = repo / rel
         if not os.path.lexists(path):
-            if rel in tracked:
-                listing.deleted.append(rel)
             continue
         if path.is_dir() and not path.is_symlink():
             # A gitlink (submodule) or a nested repository: nothing to copy.
@@ -163,6 +181,12 @@ def list_tree(repo: Path) -> TreeListing:
         listing.files.append(rel)
         if rel in untracked:
             listing.untracked.append(rel)
+    uploaded = set(listing.files)
+    for rel in sorted((in_head | tracked) - uploaded):
+        path = repo / rel
+        if _never_packaged(rel) or (path.is_dir() and not path.is_symlink()):
+            continue
+        listing.deleted.append(rel)
     return listing
 
 
@@ -433,11 +457,33 @@ def stream_logs(
         sleep(poll_seconds)
 
 
+def artifacts_override(bucket: str, run_id: str) -> dict[str, str]:
+    """Where the build uploads its results: ``runs/<run id>/<ARTIFACT_NAME>/``."""
+    return {
+        "type": "S3",
+        "location": bucket,
+        "path": f"runs/{run_id}",
+        "name": ARTIFACT_NAME,
+        "packaging": "NONE",
+        "namespaceType": "NONE",
+    }
+
+
+def results_prefix(run_id: str) -> str:
+    """The S3 prefix :func:`artifacts_override` makes CodeBuild write to."""
+    override = artifacts_override("", run_id)
+    return f"{override['path']}/{override['name']}/"
+
+
 def download_results(
     clients: Clients, config: Config, run_id: str, dest: Path
 ) -> dict[str, bytes]:
-    """Every result object of the run, written under ``dest``; small ones returned."""
-    prefix = f"runs/{run_id}/results/"
+    """Every result object of the run, written under ``dest``; small ones returned.
+
+    A key that would land outside ``dest`` (an absolute or ``..`` path) is not
+    written.
+    """
+    prefix = results_prefix(run_id)
     small: dict[str, bytes] = {}
     paginator = clients.s3.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=config.bucket, Prefix=prefix):
@@ -459,12 +505,25 @@ def download_results(
 
 
 def exit_code_of(small: dict[str, bytes], build: dict[str, Any]) -> int:
-    """The gate's exit code, from the run's ``exit_code`` file when it exists."""
+    """The gate's exit code, from the run's ``exit_code`` file.
+
+    With no file there is no verdict, whatever the build's status says: a build
+    that timed out is 124, one that was stopped is 130, and anything else (it
+    failed before the command ran, or the upload did not happen) is 125. A
+    ``SUCCEEDED`` build with no file is also 125, because only the file says the
+    command ran.
+    """
     raw = small.get("exit_code", b"").strip()
     if raw.isdigit():
         return int(raw)
-    # No file: the build died before the script recorded one.
-    return 0 if build.get("buildStatus") == "SUCCEEDED" else EXIT_REMOTE_SETUP
+    return NO_VERDICT_EXIT.get(build.get("buildStatus", ""), EXIT_REMOTE_SETUP)
+
+
+def _stop(clients: Clients, build_id: str, err: Callable[[str], None]) -> None:
+    try:
+        clients.codebuild.stop_build(id=build_id)
+    except Exception as error:  # noqa: BLE001 - best effort; the caller reports
+        err(f"remote-gate: could not stop {build_id}: {error}; stop it by hand")
 
 
 def run(
@@ -498,14 +557,7 @@ def run(
         "projectName": config.project,
         "sourceTypeOverride": "S3",
         "sourceLocationOverride": f"{config.bucket}/{key}",
-        "artifactsOverride": {
-            "type": "S3",
-            "location": config.bucket,
-            "path": f"runs/{run_id}",
-            "name": "results",
-            "packaging": "NONE",
-            "namespaceType": "NONE",
-        },
+        "artifactsOverride": artifacts_override(config.bucket, run_id),
         "timeoutInMinutesOverride": timeout_minutes,
     }
     if compute_type:
@@ -515,20 +567,25 @@ def run(
     started = clock()
     # The build's own timeout ends it; this margin covers queueing and the log tail.
     deadline = started + timeout_minutes * 60 + 15 * 60
+    dest = repo / "test-reports" / "remote" / run_id
     try:
         build = stream_logs(
             clients, config, build_id, deadline, out, sleep=sleep, clock=clock
         )
+        small = download_results(clients, config, run_id, dest)
     except TimeoutError:
         err(f"remote-gate: no result after {timeout_minutes} min; stopping {build_id}")
-        clients.codebuild.stop_build(id=build_id)
+        _stop(clients, build_id, err)
         return EXIT_TIMEOUT
     except KeyboardInterrupt:
         err(f"remote-gate: interrupted; stopping {build_id}")
-        clients.codebuild.stop_build(id=build_id)
+        _stop(clients, build_id, err)
         return EXIT_INTERRUPTED
-    dest = repo / "test-reports" / "remote" / run_id
-    small = download_results(clients, config, run_id, dest)
+    except Exception as error:  # noqa: BLE001 - any AWS failure here is not a verdict
+        # botocore's own retries (standard mode, see _run) have already been spent.
+        err(f"remote-gate: lost contact with {build_id}: {error}; stopping it")
+        _stop(clients, build_id, err)
+        return EXIT_CLIENT_LOST
     code = exit_code_of(small, build)
     elapsed = clock() - started
     err(
@@ -536,9 +593,10 @@ def run(
         f"{build.get('environment', {}).get('computeType', '?')}, "
         f"{elapsed / 60:.1f} min from start; results in {dest}"
     )
-    if code == EXIT_REMOTE_SETUP:
+    if "exit_code" not in small:
         err(
-            "remote-gate: the remote environment could not be built; this is not a gate verdict"
+            f"remote-gate: the build recorded no exit code (exit {code}); "
+            "this is not a gate verdict"
         )
     return code
 
@@ -597,21 +655,29 @@ def _run(args: argparse.Namespace) -> int:
     config = Config.load(args.config)
     if args.upstream_ref:
         config = Config(**{**config.__dict__, "upstream_ref": args.upstream_ref})
+    from botocore.config import Config as BotoConfig  # noqa: PLC0415
+
     session = _session(config.profile, config.region)
+    # Standard retry mode retries throttling and transient errors with backoff, so
+    # a run of an hour does not end on one dropped poll.
+    boto = BotoConfig(retries={"mode": "standard", "max_attempts": 10})
     clients = Clients(
-        s3=session.client("s3"),
-        codebuild=session.client("codebuild"),
-        logs=session.client("logs"),
-        sts=session.client("sts"),
+        s3=session.client("s3", config=boto),
+        codebuild=session.client("codebuild", config=boto),
+        logs=session.client("logs", config=boto),
+        sts=session.client("sts", config=boto),
     )
     rest = list(args.command)
     if rest and rest[0] == "--":
         rest = rest[1:]
+    # `make remote-gate` passes TARGET through the environment, because a make
+    # recipe cannot quote a value that itself holds quotes.
+    target = args.target or os.environ.get("REMOTE_GATE_TARGET") or None
     return run(
         clients,
         config,
         repo_root(args.repo),
-        command_for(args.target, rest),
+        command_for(target, rest),
         _parse_env(args.env),
         args.timeout_minutes,
         args.compute_type,

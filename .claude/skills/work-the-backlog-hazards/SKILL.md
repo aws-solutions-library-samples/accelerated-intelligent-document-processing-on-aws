@@ -125,8 +125,9 @@ Reference for `work-the-backlog.md`. Split out of it because the coordinator rea
   CIs use, streams the log, and exits with the gate's exit code, so it works from a
   fixer worktree with no setup beyond the one-time `configure`. Runs share nothing, so
   every fixer can use it at once. Two things to carry into a report: the result is the
-  remote instance of the gate, not CI's, so name it as such; and an exit of 125 means
-  the remote environment failed to build, which is not a verdict about the fix. See
+  remote instance of the gate, not CI's, so name it as such; and when the client prints
+  "this is not a gate verdict" (exit 123, 124, 125 or 130) the remote run did not
+  finish the command, which says nothing about the fix. See
   `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
 
 ---

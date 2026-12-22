@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tarfile
@@ -231,6 +232,43 @@ def test_command_for() -> None:
         remote_gate.command_for("lint", ["python3"])
 
 
+def test_staged_deletions_and_renames_are_recorded(repo: Path) -> None:
+    _git(repo, "rm", "-q", "sub/doomed.txt")
+    _git(repo, "mv", "tracked.py", "renamed.py")
+
+    listing = remote_gate.list_tree(repo)
+
+    assert listing.deleted == ["sub/doomed.txt", "tracked.py"]
+    assert "renamed.py" in listing.files
+    assert "tracked.py" not in listing.files
+
+
+def test_tarball_modes_are_normalised_from_the_executable_bit(repo: Path) -> None:
+    (repo / "group_writable.txt").write_text("x\n")
+    (repo / "group_writable.txt").chmod(0o664)
+    (repo / "private.txt").write_text("x\n")
+    (repo / "private.txt").chmod(0o600)
+    (repo / "group_exec.sh").write_text("x\n")
+    (repo / "group_exec.sh").chmod(0o775)
+    listing = remote_gate.list_tree(repo)
+
+    members = _members(remote_gate.build_tarball(repo, listing.files, mtime=42))
+
+    assert members["group_writable.txt"].mode == 0o644
+    assert members["private.txt"].mode == 0o644
+    assert members["group_exec.sh"].mode == 0o755
+
+
+def test_gzip_header_carries_no_timestamp(repo: Path) -> None:
+    listing = remote_gate.list_tree(repo)
+
+    tarball = remote_gate.build_tarball(repo, listing.files, mtime=42)
+
+    # RFC 1952: bytes 4-7 are MTIME. Two builds in the same second would match
+    # even with a clock-derived value, so the bytes are checked directly.
+    assert tarball[4:8] == b"\0\0\0\0"
+
+
 # ------------------------------------------------------- run and exit codes
 
 
@@ -238,41 +276,22 @@ class _NotFound(Exception):
     pass
 
 
-class FakeS3:
-    """Answers for whatever run id the client chose: ``results`` is keyed by the
-    path below ``runs/<run id>/results/``."""
-
-    def __init__(self, results: dict[str, bytes]) -> None:
-        self.results = results
-        self.put: dict[str, bytes] = {}
-
-    def put_object(self, Bucket: str, Key: str, Body: bytes) -> None:  # noqa: N803
-        self.put[Key] = Body
-
-    def get_paginator(self, _name: str) -> Any:
-        s3 = self
-
-        class _Paginator:
-            def paginate(self, Bucket: str, Prefix: str) -> list[dict[str, Any]]:  # noqa: N803
-                return [{"Contents": [{"Key": Prefix + rel} for rel in s3.results]}]
-
-        return _Paginator()
-
-    def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:  # noqa: N803
-        return {"Body": io.BytesIO(self.results[Key.split("/results/", 1)[1]])}
-
-
 class FakeCodeBuild:
-    def __init__(self, statuses: list[str]) -> None:
+    def __init__(self, statuses: list[str], fail_on_poll: int | None = None) -> None:
         self.statuses = statuses
         self.started: dict[str, Any] = {}
         self.stopped: list[str] = []
+        self.polls = 0
+        self.fail_on_poll = fail_on_poll
 
     def start_build(self, **kwargs: Any) -> dict[str, Any]:
         self.started = kwargs
         return {"build": {"id": "idp-remote-gate-runner:1"}}
 
     def batch_get_builds(self, ids: list[str]) -> dict[str, Any]:
+        self.polls += 1
+        if self.fail_on_poll == self.polls:
+            raise RuntimeError("ThrottlingException: Rate exceeded")
         status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
         return {
             "builds": [
@@ -289,21 +308,65 @@ class FakeCodeBuild:
         self.stopped.append(id)
 
 
+class FakeS3:
+    """Holds a run's result files where CodeBuild would put them.
+
+    CodeBuild writes S3 artifacts with packaging NONE and namespace NONE under
+    ``<path>/<name>/``. The fake reads that layout from the ``artifactsOverride``
+    the client actually passed, independently of the client's own download
+    prefix, so a client that downloads from anywhere else finds nothing. Other
+    runs' results sit in the same bucket, as they do in the real one.
+    """
+
+    def __init__(self, codebuild: FakeCodeBuild, results: dict[str, bytes]) -> None:
+        self.codebuild = codebuild
+        self.results = results
+        self.put: dict[str, bytes] = {}
+
+    def _objects(self) -> dict[str, bytes]:
+        objects = {"runs/another-run/results/exit_code": b"0"}
+        override = self.codebuild.started.get("artifactsOverride")
+        if override and (override["packaging"], override["namespaceType"]) == (
+            "NONE",
+            "NONE",
+        ):
+            base = f"{override['path']}/{override['name']}/"
+            objects.update({base + rel: body for rel, body in self.results.items()})
+        return objects
+
+    def put_object(self, Bucket: str, Key: str, Body: bytes) -> None:  # noqa: N803
+        self.put[Key] = Body
+
+    def get_paginator(self, _name: str) -> Any:
+        s3 = self
+
+        class _Paginator:
+            def paginate(self, Bucket: str, Prefix: str) -> list[dict[str, Any]]:  # noqa: N803
+                keys = [k for k in s3._objects() if k.startswith(Prefix)]
+                return [{"Contents": [{"Key": k} for k in keys]}]
+
+        return _Paginator()
+
+    def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:  # noqa: N803
+        return {"Body": io.BytesIO(self._objects()[Key])}
+
+
 class FakeLogs:
+    """Serves ``pages`` one per call, then empty pages."""
+
     class exceptions:  # noqa: N801 - mirrors the boto3 client attribute
         ResourceNotFoundException = _NotFound
 
-    def __init__(self, lines: list[str]) -> None:
-        self.lines = lines
-        self.served = False
+    def __init__(self, pages: list[list[str]]) -> None:
+        self.pages = list(pages)
+        self.calls = 0
 
     def get_log_events(self, **kwargs: Any) -> dict[str, Any]:
-        if self.served:
-            return {"events": [], "nextForwardToken": kwargs.get("nextToken")}
-        self.served = True
+        self.calls += 1
+        lines = self.pages.pop(0) if self.pages else []
         return {
-            "events": [{"message": m} for m in self.lines],
-            "nextForwardToken": "t1",
+            "events": [{"message": m} for m in lines],
+            "nextForwardToken": f"t{self.calls}" if lines else kwargs.get("nextToken"),
         }
 
 
@@ -325,12 +388,19 @@ CONFIG = remote_gate.Config(
 
 
 def _clients(
-    results: dict[str, bytes], statuses: list[str], account: str = "111122223333"
+    results: dict[str, bytes],
+    statuses: list[str],
+    account: str = "111122223333",
+    log_pages: list[list[str]] | None = None,
+    fail_on_poll: int | None = None,
 ) -> Any:
+    codebuild = FakeCodeBuild(statuses, fail_on_poll=fail_on_poll)
     return remote_gate.Clients(
-        s3=FakeS3(results),
-        codebuild=FakeCodeBuild(statuses),
-        logs=FakeLogs(["line one\n", "line two\n"]),
+        s3=FakeS3(codebuild, results),
+        codebuild=codebuild,
+        logs=FakeLogs(
+            log_pages if log_pages is not None else [["line one\n", "line two\n"]]
+        ),
         sts=FakeSts(account),
     )
 
@@ -355,7 +425,7 @@ def _run(repo: Path, clients: Any, **kwargs: Any) -> tuple[int, list[str], list[
     return code, out, err
 
 
-@pytest.mark.parametrize("remote_rc", [0, 1, 2, 3])
+@pytest.mark.parametrize("remote_rc", [0, 1, 2, 3, 125])
 def test_exit_code_is_the_remote_gates(repo: Path, remote_rc: int) -> None:
     clients = _clients(
         {
@@ -365,15 +435,26 @@ def test_exit_code_is_the_remote_gates(repo: Path, remote_rc: int) -> None:
         ["IN_PROGRESS", "SUCCEEDED" if remote_rc == 0 else "FAILED"],
     )
 
-    code, out, _ = _run(repo, clients)
+    code, out, err = _run(repo, clients)
 
     assert code == remote_rc
     assert out == ["line one\n", "line two\n"]
+    # A command that itself exits 125 is a verdict, not a setup failure.
+    assert not any("not a gate verdict" in line for line in err)
     run_dirs = list((repo / "test-reports" / "remote").iterdir())
     assert len(run_dirs) == 1
     assert (
         run_dirs[0] / "files" / "test-reports" / "junit.xml"
     ).read_bytes() == b"<x/>"
+
+
+def test_another_runs_result_is_never_read(repo: Path) -> None:
+    # The bucket holds another run's exit_code of 0; this run recorded none.
+    clients = _clients({}, ["FAILED"])
+
+    code, _, _ = _run(repo, clients)
+
+    assert code == remote_gate.EXIT_REMOTE_SETUP
 
 
 def test_upload_and_build_use_one_run_id(repo: Path) -> None:
@@ -397,15 +478,70 @@ def test_two_runs_share_no_keys(repo: Path) -> None:
     _run(repo, first)
     _run(repo, second)
     assert set(first.s3.put).isdisjoint(second.s3.put)
+    first_path = first.codebuild.started["artifactsOverride"]["path"]
+    assert first_path != second.codebuild.started["artifactsOverride"]["path"]
 
 
-def test_a_missing_exit_code_is_a_setup_failure_not_a_pass(repo: Path) -> None:
-    clients = _clients({}, ["FAILED"])
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("FAILED", remote_gate.EXIT_REMOTE_SETUP),
+        ("FAULT", remote_gate.EXIT_REMOTE_SETUP),
+        # Only the exit_code file says the command ran.
+        ("SUCCEEDED", remote_gate.EXIT_REMOTE_SETUP),
+        ("TIMED_OUT", remote_gate.EXIT_TIMEOUT),
+        ("STOPPED", remote_gate.EXIT_INTERRUPTED),
+    ],
+)
+def test_no_exit_code_is_never_a_verdict(
+    repo: Path, status: str, expected: int
+) -> None:
+    clients = _clients({"failed_in": b"setup"}, ["IN_PROGRESS", status])
 
     code, _, err = _run(repo, clients)
 
-    assert code == remote_gate.EXIT_REMOTE_SETUP
+    assert code == expected
     assert any("not a gate verdict" in line for line in err)
+
+
+def test_log_lines_that_arrive_after_the_build_ends_are_printed(repo: Path) -> None:
+    # The build reports SUCCEEDED on the first poll, and CloudWatch delivers the
+    # last line one empty read later.
+    clients = _clients(
+        {"exit_code": b"0"},
+        ["SUCCEEDED"],
+        log_pages=[["first\n"], [], [], ["late\n"]],
+    )
+
+    _, out, _ = _run(repo, clients)
+
+    assert out == ["first\n", "late\n"]
+
+
+def test_an_aws_error_mid_run_stops_the_build_and_is_not_a_verdict(repo: Path) -> None:
+    clients = _clients({"exit_code": b"0"}, ["IN_PROGRESS"], fail_on_poll=2)
+
+    code, _, err = _run(repo, clients)
+
+    assert code == remote_gate.EXIT_CLIENT_LOST
+    assert clients.codebuild.stopped == ["idp-remote-gate-runner:1"]
+    assert any("lost contact" in line for line in err)
+
+
+def test_a_result_key_outside_the_run_directory_is_not_written(
+    repo: Path, tmp_path: Path
+) -> None:
+    clients = _clients(
+        {"exit_code": b"0", "../../../escaped.txt": b"x", "files/ok.txt": b"y"},
+        ["SUCCEEDED"],
+    )
+
+    _run(repo, clients)
+
+    run_dir = next((repo / "test-reports" / "remote").iterdir())
+    assert (run_dir / "files" / "ok.txt").read_bytes() == b"y"
+    written = [p for p in tmp_path.rglob("escaped.txt")]
+    assert written == []
 
 
 def test_a_wrong_account_is_refused_before_anything_is_uploaded(repo: Path) -> None:
@@ -431,3 +567,54 @@ def test_a_timeout_stops_the_build(repo: Path) -> None:
 def test_main_maps_a_configuration_problem_to_exit_2(tmp_path: Path) -> None:
     code = remote_gate.main(["--config", str(tmp_path / "absent.json"), "run"])
     assert code == remote_gate.EXIT_CONFIG
+
+
+def test_session_drops_ambient_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    import boto3
+
+    seen: dict[str, Any] = {}
+
+    def fake_session(**kwargs: Any) -> str:
+        seen["kwargs"] = kwargs
+        seen["env"] = {k: os.environ.get(k) for k in remote_gate.AMBIENT_CREDENTIALS}
+        return "session"
+
+    for name in remote_gate.AMBIENT_CREDENTIALS:
+        monkeypatch.setenv(name, "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setattr(boto3, "Session", fake_session)
+
+    assert remote_gate._session("default", "us-west-2") == "session"
+    assert seen["kwargs"] == {"profile_name": "default", "region_name": "us-west-2"}
+    assert set(seen["env"].values()) == {None}
+
+
+def test_make_remote_gate_passes_a_quoted_target_intact(tmp_path: Path) -> None:
+    # `python3` on PATH is a stand-in that records what the recipe ran.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    record = tmp_path / "record.json"
+    stand_in = bin_dir / "python3"
+    stand_in.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'target': os.environ.get('REMOTE_GATE_TARGET')}}, open({str(record)!r}, 'w'))\n"
+    )
+    stand_in.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    target = "coverage-all-cicd COVERAGE_ARGS='--only scripts'"
+
+    subprocess.run(
+        ["make", "-s", "-C", str(REPO_ROOT), "remote-gate", f"TARGET={target}"],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+
+    recorded = json.loads(record.read_text())
+    assert recorded["argv"] == ["scripts/remote_gate.py", "run"]
+    assert recorded["target"] == target
+    assert remote_gate.command_for(recorded["target"], []) == [
+        "make",
+        "coverage-all-cicd",
+        "COVERAGE_ARGS=--only scripts",
+    ]

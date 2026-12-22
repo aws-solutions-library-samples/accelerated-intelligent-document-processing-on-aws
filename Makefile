@@ -2210,9 +2210,12 @@ REMOTE_GATE_ARGS ?=
 premerge-remote: ## Run `make premerge` on the remote gate runner instead of this host
 	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target premerge
 
+# TARGET reaches the client through the environment rather than the command line,
+# so a value holding quotes (COVERAGE_ARGS='--only scripts') arrives intact.
+remote-gate: export REMOTE_GATE_TARGET = $(TARGET)
 remote-gate: ## Run one make target remotely: make remote-gate TARGET="test-packages-cicd"
-	@test -n "$(TARGET)" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
-	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target '$(TARGET)'
+	@test -n "$$REMOTE_GATE_TARGET" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS)
 
 commit: lint test ## Lint, test, auto-generate commit message, commit, and push
 	@echo "Generating commit message via Bedrock..."

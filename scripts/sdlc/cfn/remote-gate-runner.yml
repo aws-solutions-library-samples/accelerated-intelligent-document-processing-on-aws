@@ -162,12 +162,18 @@ Resources:
             Condition:
               StringEquals:
                 "aws:SourceAccount": !Ref AWS::AccountId
+              ArnLike:
+                # The project's name is fixed below, so its ARN is known here
+                # without a reference cycle through the project.
+                "aws:SourceArn": !Sub "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/idp-remote-gate-runner"
       Policies:
         - PolicyName: idp-remote-gate-build
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # The build's own log stream, in this stack's log group only.
+              # The build's own log stream, in this stack's log group only. The
+              # log group's Arn attribute already ends in `:*`, which covers its
+              # streams; the second entry is the stream ARN spelled out.
               - Sid: WriteBuildLogs
                 Effect: Allow
                 Action:
@@ -175,7 +181,7 @@ Resources:
                   - logs:PutLogEvents
                 Resource:
                   - !GetAtt BuildLogGroup.Arn
-                  - !Sub "${BuildLogGroup.Arn}:log-stream:*"
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BuildLogGroup}:log-stream:*"
               # CodeBuild downloads the source zip the client uploaded.
               - Sid: ReadSources
                 Effect: Allow
@@ -211,7 +217,9 @@ Resources:
       ServiceRole: !GetAtt BuildRole.Arn
       TimeoutInMinutes: !Ref DefaultTimeoutMinutes
       QueuedTimeoutInMinutes: 30
-      # One build per client invocation; builds share nothing, so any number may run.
+      # One build per client invocation, and builds share nothing. Past this many
+      # at once a build queues, and after QueuedTimeoutInMinutes it fails, which
+      # the client reports as 125 (no verdict).
       ConcurrentBuildLimit: 20
       Environment:
         Type: LINUX_CONTAINER

@@ -18,8 +18,9 @@
 #   1. the toolchain both CIs install: make, git, curl and jq (dep_audit.py) from the distribution; uv;
 #      a uv-managed CPython 3.12 for the image build's bytecode; Node 26 and
 #      basedpyright; a Docker daemon with the buildx plugin and the idp-publish
-#      builder (images-smoke, and dmn-engine-test's container form). Every binary
-#      downloaded here is checked against a SHA-256 pinned below.
+#      builder (images-smoke, and dmn-engine-test's container form). The Node and
+#      Docker archives are checked against a SHA-256 pinned below; uv is pinned by
+#      version only and basedpyright not at all, as in both CIs.
 #   2. the checkout: a blobless clone of the upstream, the caller's commits from the
 #      bundle, HEAD checked out on the caller's branch name, then the uploaded tree
 #      laid over it and the files the caller deleted removed, so `git status` here
@@ -34,7 +35,9 @@
 #      summaries) copied to /idp-remote-gate/results, which CodeBuild uploads.
 #
 # The exit status is the command's, or 125 when the environment could not be
-# built, so a setup failure is never read as a gate failure.
+# built. Only the command's own status is written to results/exit_code; a setup
+# failure writes results/failed_in instead and no exit_code, so the client can
+# tell it apart from a command that itself exited 125.
 set -u
 
 SRC_DIR="$1"
@@ -67,7 +70,6 @@ end_phase() {
 setup_failed() {
 	echo "##### remote-gate: SETUP FAILED in phase '$phase_name': $1" >&2
 	end_phase
-	echo 125 >"$RESULTS/exit_code"
 	echo "setup" >"$RESULTS/failed_in"
 	exit 125
 }
@@ -194,6 +196,9 @@ end_phase
 # ---------------------------------------------------------------- run
 begin_phase run
 mapfile -d '' -t argv < <(python3 -c 'import json, sys; sys.stdout.write("\0".join(json.load(open(sys.argv[1]))["argv"]))' "$SRC_DIR/meta.json")
+# `exec` with no arguments exits 0, which would report a pass for a command that
+# never ran, so an empty or unreadable argv is a setup failure.
+[ "${#argv[@]}" -gt 0 ] || setup_failed "meta.json holds no command to run"
 echo "\$ ${argv[*]}"
 (
 	for name in $(compgen -e); do
