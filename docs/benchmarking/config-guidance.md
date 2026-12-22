@@ -1069,7 +1069,10 @@ Bedrock-LLM OCR on the 100-row `longdesc_100`, split the document into two secti
 returned 64 of 100 rows because **Bedrock's content filter withheld the extraction reply for
 the other section** (`extraction_failed`, severity `error`, status `COMPLETED`). Every other
 Opus 5.5 run is complete. Opus 5.5 did this for **$87.51 against $107.68 — 19% less** — and
-both are flat-rate, so that one is a true ratio. It is also the faster of the two, 234 s
+both are flat-rate, so that one is a true ratio. Both were priced at the `global.` band, which
+their `us.` rows carried at the time; Opus 5.5's `us.` row has carried the 1.1× regional band
+since [#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812),
+so a new run of it is priced 10% higher per token. It is also the faster of the two, 234 s
 against 269 s per document (median 126 s against 136 s). The v0.6.14 edition measured the
 pair at 17% less, so the ratio has held across three releases while both arms got cheaper.
 

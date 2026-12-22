@@ -42,20 +42,20 @@ _KEY = re.compile(r"^bedrock/(?:[a-z-]+\.)?anthropic\.claude-opus-5-5(?::.*)?$")
 
 UNITS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
 
-#: Offer 20261221193148, per 1M tokens, keyed by usage-type suffix. The band name
-#: is the usage type with the Region code and ``-Units`` removed.
+#: Offer 20261221193148, per 1M tokens: for each band and unit, the usage type
+#: (without its Region code and ``-Units``) and its rate.
 OFFER_PER_MTOK = {
     "regional": {
-        "input_tokens_standard": 4.40,
-        "output_tokens_standard": 22.00,
-        "cache_read_tokens_standard": 0.22,
-        "cache_write_tokens_standard": 5.50,
+        "inputTokens": ("input_tokens_standard", 4.40),
+        "outputTokens": ("output_tokens_standard", 22.00),
+        "cacheReadInputTokens": ("cache_read_tokens_standard", 0.22),
+        "cacheWriteInputTokens": ("cache_write_tokens_standard", 5.50),
     },
     "global": {
-        "input_tokens_global_standard": 4.00,
-        "output_tokens_global_standard": 20.00,
-        "cache_read_tokens_global_standard": 0.20,
-        "cache_write_tokens_global_standard": 5.00,
+        "inputTokens": ("input_tokens_global_standard", 4.00),
+        "outputTokens": ("output_tokens_global_standard", 20.00),
+        "cacheReadInputTokens": ("cache_read_tokens_global_standard", 0.20),
+        "cacheWriteInputTokens": ("cache_write_tokens_global_standard", 5.00),
     },
 }
 
@@ -89,7 +89,8 @@ def test_each_row_carries_the_offer_rates(key):
     band = ROWS[key]
     row = _rows()[key]
     assert set(row) == set(UNITS), f"{key} must price exactly {UNITS}"
-    for unit, (usage_type, per_mtok) in zip(UNITS, OFFER_PER_MTOK[band].items()):
+    for unit in UNITS:
+        usage_type, per_mtok = OFFER_PER_MTOK[band][unit]
         assert row[unit] == pytest.approx(per_mtok / 1_000_000, rel=1e-9), (
             f"{key} {unit}: {row[unit] * 1_000_000}/MTok != {per_mtok}/MTok "
             f"({usage_type}, offer 20261221193148)"

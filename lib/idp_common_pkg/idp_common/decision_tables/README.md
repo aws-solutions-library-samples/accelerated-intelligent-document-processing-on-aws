@@ -127,7 +127,7 @@ So `> 1000` does not match a missing value, and neither does `not(> 1000)`.
   `idp_common.field_paths.exact_numeric_reading`. An `int`, a `float`, a
   `Decimal` and a numeric string are numbers. A boolean is never a number. A
   string such as `1,000` is not a number. A `float` is read as its shortest
-  decimal form, `Decimal(repr(value))`, so `0.8` is the decimal 0.8 and `> 0.8`
+  decimal form, `Decimal(float.__repr__(value))`, so `0.8` is the decimal 0.8 and `> 0.8`
   does not match it. A computed float keeps the digits it prints as: `0.1 + 0.2`
   is 0.30000000000000004, which is above `0.3`. The Z3 rule validator, which
   shares `exact_numeric_reading`, still reads a float as its exact binary value.

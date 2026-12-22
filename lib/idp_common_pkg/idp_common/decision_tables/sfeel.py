@@ -25,7 +25,8 @@ Evaluation is three-valued: a test is ``True``, ``False`` or ``None`` (unknown).
   unknown, else ``False``. ``not(...)`` of ``None`` is ``None``.
 - A number is compared exactly (``idp_common.field_paths.exact_numeric_reading``):
   an int, a float, a ``Decimal`` or a numeric string is a number, a boolean never.
-  A float is read as its shortest decimal form (``Decimal(repr(value))``), so
+  A float is read as its shortest decimal form
+  (``Decimal(float.__repr__(value))``), so
   ``0.1`` equals the literal ``0.1``.
 - A date endpoint compares with a ``date``, with an ISO ``YYYY-MM-DD`` string and
   with the date part of an ISO date-time string or a ``datetime``.

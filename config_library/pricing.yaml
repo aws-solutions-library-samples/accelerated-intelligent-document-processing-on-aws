@@ -1740,8 +1740,8 @@ pricing:
       - name: cacheWriteInputTokens
         price: "5.0E-6"
 
-  # ":1m" long-context variant — same rates as the base entry above. The 1M
-  # context window carries no price premium; see the header note.
+  # ":1m" long-context variant — same rates as the base entry above. The offer
+  # has no long-context usage type for this model; see the header note.
   - name: bedrock/global.anthropic.claude-opus-5-5:1m
     units:
       - name: inputTokens
