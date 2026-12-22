@@ -363,7 +363,7 @@ class TestActionRules:
         assert message == (
             "Routing table 'review-routing', rule 'r1', action 1: the action type "
             "'lambda' is not supported; the action types are 'review_queue', "
-            "'run_from'"
+            "'run_from', 'override'"
         )
 
     def test_the_unsupported_action_is_named_by_its_position(self):
@@ -534,8 +534,8 @@ class TestRunFromRules:
 
         assert message == (
             "Routing table 'review-routing', rule 'r1': start_at, profile and "
-            "overrides belong to a run_from action; a review_queue action takes a "
-            "queue only"
+            "overrides belong to a run_from or override action; a review_queue "
+            "action takes a queue only"
         )
 
     def test_an_outcome_cannot_both_hold_and_run_again(self):

@@ -5,9 +5,10 @@
 
 A section holds up to 20 tables with unique ids, and at most one enabled table at
 the Review Routing step. A table at a hook stage reads the inputs its stage has,
-runs the document again or does nothing, and is at a stage the profile's
+runs the document again, overrides later steps or does nothing, and is at a stage the profile's
 processing mode reaches. ``test_routing_validation.py`` covers what a table at the
-Review Routing step is held to.
+Review Routing step is held to, and ``test_routing_override_action.py`` the
+``override`` action.
 """
 
 import copy
@@ -346,18 +347,20 @@ class TestActionsAtAHookStage:
         assert message == (
             "Routing table 'ocr-quality', rule 'low', action 1: a review_queue action "
             "holds the document for review, which only a table at the Review Routing "
-            "step (after_policy_rule_validation) does; at post_ocr use run_from, or "
-            "no action"
+            "step (after_policy_rule_validation) does; at post_ocr use run_from, "
+            "override, or no action"
         )
 
     @pytest.mark.parametrize("stage", STAGES)
-    def test_an_override_action_is_not_supported_yet(self, stage):
+    def test_an_override_action_is_taken_at_a_hook_stage_only(self, stage):
+        """``test_routing_override_action.py`` holds the override's own checks."""
         actions = [{"type": "override", "overrides": {"summarization.enabled": False}}]
         table = _hook_table(stage=stage, actions=actions)
         if stage not in HOOK_STAGES:
             table["id"] = "review-routing"
-
-        assert "the override action is not supported yet" in _refused(_config(table))
+            assert "put the table at post_rule_validation" in _refused(_config(table))
+        else:
+            validate_routing(_config(table))
 
     def test_a_table_that_does_nothing_is_accepted(self):
         validate_routing(_config(_hook_table(actions=[])))

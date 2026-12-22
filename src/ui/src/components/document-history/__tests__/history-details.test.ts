@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { DocumentHistoryEntry } from '../history-api';
 
-import { historyDetailLines } from '../history-details';
+import { historyDetailLines, historyRunOrCycle } from '../history-details';
 
 const intl = createIntl({ locale: 'en', messages: {} });
 
@@ -99,5 +99,78 @@ describe('historyDetailLines for a routing rule that runs the document again', (
 
     expect(lines).toContain("Not started: Revision r2 of 'plain-text' has a preprocessing hook.");
     expect(lines).not.toContain('REVISION_HAS_PREPROCESSING_HOOK');
+  });
+});
+
+describe('the two routing rule entries that change settings', () => {
+  // A run_from with overrides ends the run; an override changes the rest of it. Both
+  // name the settings the same way, and only the run-again entry has its run lines.
+  const rerun = entry('rerun_by_routing', {
+    start_at: 'extraction',
+    overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6' },
+    routed_by: { rule_id: 'alerts', rule_label: 'Confidence alerts' },
+  });
+  const overridden = entry('overridden_by_routing', {
+    stage: 'post_classification',
+    table_id: 'escalate',
+    rule_id: 'long',
+    rule_label: 'Long documents',
+    override_keys: ['extraction.model'],
+    routed_by: { overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6' } },
+  });
+
+  it('give the same settings line', () => {
+    expect(historyDetailLines(intl, rerun)).toContain('Settings changed: extraction.model');
+    expect(historyDetailLines(intl, overridden)).toContain('Settings changed: extraction.model');
+  });
+
+  it('keep the run-again lines on the run-again entry only', () => {
+    expect(historyDetailLines(intl, rerun)).toContain('Start step: Extraction');
+    expect(historyDetailLines(intl, overridden).join('\n')).not.toMatch(/Start step|Profile:|Not started/);
+  });
+
+  it('list each setting once', () => {
+    const lines = historyDetailLines(intl, overridden).filter((line) => line.startsWith('Settings changed'));
+
+    expect(lines).toEqual(['Settings changed: extraction.model']);
+  });
+});
+
+describe('a Settings changed by a routing rule entry', () => {
+  const overridden = entry('overridden_by_routing', {
+    stage: 'post_classification',
+    table_id: 'escalate',
+    rule_id: 'long',
+    rule_label: 'Long documents',
+    override_keys: ['extraction.model', 'summarization.enabled'],
+    routed_by: { overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6', 'summarization.enabled': false } },
+  });
+
+  it('names the routing rule and the settings it changed', () => {
+    const lines = historyDetailLines(intl, overridden);
+
+    expect(lines).toContain('Routing rule: Long documents');
+    expect(lines).toContain('Settings changed: extraction.model and summarization.enabled');
+  });
+
+  it('shows no value it set', () => {
+    expect(historyDetailLines(intl, overridden).join('\n')).not.toContain('claude-sonnet');
+  });
+});
+
+describe('the run an entry belongs to', () => {
+  const withRun = (event: string, runId: string | null): DocumentHistoryEntry =>
+    ({ ...entry(event, {}), source: 'run', runId, cycleId: null }) as DocumentHistoryEntry;
+
+  it('is none for a Settings changed by a routing rule entry, whose run has no id yet', () => {
+    expect(historyRunOrCycle(withRun('overridden_by_routing', null))).toBeUndefined();
+  });
+
+  it('is none for a run that ended without an id, as the same column reads it', () => {
+    expect(historyRunOrCycle(withRun('run_finished', null))).toBeUndefined();
+  });
+
+  it('is the run id when the entry has one', () => {
+    expect(historyRunOrCycle(withRun('run_finished', '20261221T194037Z-doc.pdf-1d4053bc'))).toBe('20261221T194037Z-doc.pdf-1d4053bc');
   });
 });

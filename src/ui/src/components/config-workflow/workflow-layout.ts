@@ -8,8 +8,9 @@
 // - a routing table's rows hang under its decision, in the order they are tried;
 // - the review queues stand in a column right of the rows that send to them, each once;
 // - the review of a held document runs along the bottom, with its edges back up;
-// - an edge that runs a document again leaves its row sideways, rises beside its table to
-//   a track of its own under the main line, where no box stands, and rises into its step.
+// - an edge that runs a document again, or that overrides the settings of a later step,
+//   leaves its row sideways, rises beside its table to a track of its own under the main
+//   line, where no box stands, and rises into its step.
 //
 // Boxes have fixed sizes, and a label that does not fit is cut short where it is drawn.
 // The hold conditions row is taller, so its text can wrap where French runs long. The
@@ -93,7 +94,7 @@ export const SIZES = {
 export const labelWidth = (text: string): number => text.length * 6.5 + 8;
 
 /** The edges that run from a table's row to a step of the main line, along a track under it. */
-const JUMP_KINDS: ReadonlySet<WorkflowEdge['kind']> = new Set(['rerun']);
+const JUMP_KINDS: ReadonlySet<WorkflowEdge['kind']> = new Set(['rerun', 'override']);
 
 /** A run-again edge's track under the main line, its lane beside its table, and where it enters its step. */
 interface Jump {
@@ -350,7 +351,8 @@ export const layoutWorkflow = (graph: WorkflowGraph, widthOf?: (edge: WorkflowEd
       return { id: edge.id, points };
     }
 
-    if (edge.kind === 'rerun') {
+    // A route for either kind when its row is not in a table drawn under the main line.
+    if (edge.kind === 'rerun' || edge.kind === 'override') {
       rerunLane += 1;
       const [targetX, targetY] = entryFromBelow(to, columnOf.has(edge.to), rerunLane * SIZES.lane);
       const leaving = targetX < from.x ? from.x : right(from);

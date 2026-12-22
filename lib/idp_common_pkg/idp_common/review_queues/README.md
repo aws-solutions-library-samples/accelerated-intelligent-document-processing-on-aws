@@ -42,7 +42,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `routing.py` | `review_mode` (the `hitl.enabled` and Default-queue gate), `default_queue` (the Default queue's definition; `strict=True` raises `TransientError` for a read that failed for a moment), `recognize_finalize` (is this the finalize run of a disposed item), `place_for_review` (writes the `HOLDING` item) and `route_for_review`, which composes the two for a run on a state machine definition with no routing step |
 | `routing_inputs.py` | `build_inputs`: the values a routing table reads from a document, the section results and the policy rule validation summary. `InputReader` holds one evaluation's reads, so the table's inputs, a reason's placeholders (`value`) and the failed policy rules (`failed_policy_rules`) read no object twice |
 | `routing_step.py` | `decide`: the routing decision after policy rule validation (`hold`, `continue` or `rejected`), with the reason the reviewer reads and the failed policy rules of a document it places. `evaluate_table` and `test_table`, which `testRoutingTable` uses, and `fallback_text`, the generated reason |
-| `routing_dmn.py` | A routing table as a decision table and as DMN XML: `to_decision_table`, `export_xml`, `import_xml`. The table's outputs are `outcome`, `queue` and `reason`, then `start_at`, `profile` and `overrides` when an outcome runs the document again |
+| `routing_dmn.py` | A routing table as a decision table and as DMN XML: `to_decision_table`, `export_xml`, `import_xml`. The table's outputs are `outcome`, `queue` and `reason`, then `start_at`, `profile` and `overrides` when an outcome runs the document again or overrides settings |
 | `apply_review.py` | `apply_review_changes`: the step of the run after a completed review that applies it. Writes the corrections, records the review on every section result, clears the alerts. For a section the run extracted again it sets the corrections on the new result (`merge_corrections`) and records it as not confirmed (`extracted_review_record`) |
 | `draft_diff.py` | `leaf_values` (every leaf of a section result by its field path) and `changed_fields` (the leaf paths under `inference_result` that differ between two results). Standard library only, so `apply_review` compares a draft with a result without loading the service |
 | `tracker.py` | WorkflowTracker integration: activation after phase 1 and completion after the finalize run |
@@ -368,10 +368,13 @@ naming the engine and the code only, so the state retries before the fallback. T
 table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as
-their defaults. A table with a `run_from` action has the outputs `start_at` and
-`profile` too, and a table whose `run_from` action has overrides a sixth,
-`overrides`: the overrides as a JSON object in a string (`overrides_text`), read
-back with `overrides_of`. DMN export writes all of them; DMN import accepts a file
+their defaults. A table with a `run_from` or an `override` action has the outputs
+`start_at` and `profile` too, and a table with an `override` action, or a `run_from`
+action that has overrides, a sixth, `overrides`: the overrides as a JSON object in a
+string (`overrides_text`), read back with `overrides_of`. An `override` outcome's
+`outcome` is `KIND_OVERRIDE`. At the Review Routing step a stored one is not
+followed: `decide` treats it as a table it cannot evaluate, and an unreviewed
+document goes to the Default queue (`evaluation_error`). DMN export writes all of them; DMN import accepts a file
 with `outcome` and `queue` alone, whose routing rules then have no reason.
 
 `routing_inputs.build_inputs(document, config, table, mode=..., reader=...)` computes
@@ -514,15 +517,28 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
    its own (`InputReader.stale_of`), so a later table does not log or count an
    earlier one's. The first whose outcome is `run_from` decides: `rerun_check` is
    asked, a live review of an earlier run is withdrawn (`superseded_rerun`), and
-   the answer carries the routed-by record with `stage` set. With none, the run
-   continues. The answer lists each table evaluated in `tables`
-   (`TableDecision`: table, decision, reason, rule); with several and no `rerun`
-   its own `table_id` and `rule_id` are empty, as no one table decided.
+   the answer carries the routed-by record with `stage` set. The run that follows
+   starts with that outcome's overrides alone. With none, the run continues. The
+   answer lists each table evaluated in `tables` (`TableDecision`: table, decision,
+   reason, rule); with several and no `rerun` its own `table_id` and `rule_id` are
+   empty, as no one table decided.
+5. An `override` outcome's settings are checked as a save checks them, from
+   `routing_validation.override_start(stage)`, and merged over the ones before it,
+   key by key (`run_overrides.merged`). Evaluation goes on to the next table. When
+   no table answers `run_from`, they are merged over the document's
+   `config_overrides`, the configuration with them applied is validated
+   (`run_overrides.apply_overrides`), and the document gets them. The answer is
+   `continue`, with `overrides` (what this call changed) and `override_records`, a
+   routed-by record per outcome. `override_history_entries(document, decision, *,
+   execution_arn)` turns the records into `overridden_by_routing` document history
+   entries. The handler saves the document and answers it with `override_keys`, so
+   the dispatcher and the state after the section map carry it to the next steps.
 
-It fails closed: an evaluation error, a stored `review_queue` outcome and a
-`rerun_check` refusal raise `RoutingTableError`, whose message names the table, the
+It fails closed: an evaluation error, a stored `review_queue` outcome, a
+`rerun_check` refusal and an `override` that does not apply raise
+`RoutingTableError`, whose message names the table, the
 stage and the kind of error, and no value the table read (it reaches the execution
-history). The last two raise its subclass `RoutingOutcomeRefused`, by whose name
+history). The last three raise its subclass `RoutingOutcomeRefused`, by whose name
 the pipeline hooks dispatcher reports a table that was evaluated and whose outcome
 the document cannot follow, rather than one that could not be evaluated. The
 routing handler then calls `record_table_failure`, which appends a document-level
@@ -538,8 +554,9 @@ state tries again. A `run_from`
 carries its overrides: `rerun_check` gets them, and the decision and the routed-by
 record keep them, as `decide` does. A check that raises for a transient cause is re-raised as it is, so the
 dispatcher tries again. Hook-stage decisions are logged as `event=routing_decision
-stage=… table=… decision=… reason=… rule=…` and counted in `RoutingDecisions` with
-the dimensions `Decision` and `Stage`, once per table evaluated. It does not read the Review Routing switch,
+stage=… table=… decision=… reason=… rule=…`, with `overrides=` and the keys when
+there are any, and counted in `RoutingDecisions` with the dimensions `Decision` and
+`Stage`, once per table evaluated. It does not read the Review Routing switch,
 the review store's queues or the Default queue: a table there holds no document.
 
 `hook_results.HookResults` is what `hook_result` reads: `from_event` takes the

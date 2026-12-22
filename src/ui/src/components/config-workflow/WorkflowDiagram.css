@@ -53,6 +53,12 @@
   fill: #414d5c;
 }
 
+/* A routing rule that changes the settings of a later step. */
+.workflow-edge-override {
+  stroke-dasharray: 1 3;
+  stroke-linecap: round;
+}
+
 .workflow-shape.workflow-disabled,
 .workflow-edge.workflow-disabled {
   stroke: #8d99a8;

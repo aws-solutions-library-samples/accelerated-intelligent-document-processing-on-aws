@@ -3383,6 +3383,10 @@
     "defaultMessage": "Legend",
     "description": "Accessible name of the legend under the diagram on the Workflow tab. Read by screen readers."
   },
+  "configuration.workflow.legendOverride": {
+    "defaultMessage": "Settings changed",
+    "description": "Legend of the diagram on the Workflow tab, shown when a routing rule overrides settings: the dotted arrow from the rule to a later step whose settings it changes."
+  },
   "configuration.workflow.legendQueue": {
     "defaultMessage": "Review queue",
     "description": "Legend of the diagram on the Workflow tab: the shape of a review queue."
@@ -3484,8 +3488,8 @@
     "description": "Right of a routing rule on the Workflow tab, for an action this screen has no name for. {type} is the action type as stored."
   },
   "configuration.workflow.toOverride": {
-    "defaultMessage": "→ Change later steps",
-    "description": "Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed."
+    "defaultMessage": "→ Override {settings}",
+    "description": "Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed. {settings} is the list of configuration keys it changes, such as extraction.model."
   },
   "configuration.workflow.toQueue": {
     "defaultMessage": "→ {queue}",
@@ -4133,7 +4137,7 @@
   },
   "documentHistory.detail.overrideKeys": {
     "defaultMessage": "Settings changed: {keys}",
-    "description": "Details of a Run again by a routing rule entry in a document's History: the settings the routing rule changed for the run, by name, such as extraction.model. {keys} is the list of names."
+    "description": "Details of a Run again by a routing rule or a Settings changed by a routing rule entry in a document's History: the configuration settings the routing rule changed, for the run it asked for or for the rest of this run, by name, such as extraction.model. {keys} is the list of names."
   },
   "documentHistory.detail.pages": {
     "defaultMessage": "Pages: {pages}",
@@ -4182,6 +4186,10 @@
   "documentHistory.event.leaseExpired": {
     "defaultMessage": "Claim expired",
     "description": "Event in a document's history: the reviewer's claim on its review item ran out of time, so the item went back to its queue."
+  },
+  "documentHistory.event.overriddenByRouting": {
+    "defaultMessage": "Settings changed by a routing rule",
+    "description": "Event in a document's history: a routing rule changed settings of the steps still to run in this run, such as the extraction model, without running anything again."
   },
   "documentHistory.event.pageClassReset": {
     "defaultMessage": "Page class reset",
@@ -15463,10 +15471,6 @@
     "defaultMessage": "A table that runs here cannot take this outcome. Choose another, or change when the table runs.",
     "description": "Error under the outcome choice when the chosen outcome is not one the table can take where it runs."
   },
-  "routing.outcome.kindNotSupported": {
-    "defaultMessage": "This outcome is not supported yet. Choose another.",
-    "description": "Error under the outcome choice when the chosen outcome is one the server does not carry out yet (Override settings): a save of the profile refuses it."
-  },
   "routing.outcome.noAction": {
     "defaultMessage": "No action",
     "description": "Outcome of a routing rule in a table that runs after OCR, classification or policy rule validation: nothing happens."
@@ -15474,10 +15478,6 @@
   "routing.outcome.noActionDescription": {
     "defaultMessage": "Processing continues.",
     "description": "Help under the No action outcome of a routing rule."
-  },
-  "routing.outcome.notSupported": {
-    "defaultMessage": "Not supported yet.",
-    "description": "Help under an outcome of a routing rule that is shown but cannot be chosen (Override settings), because the server does not carry it out yet."
   },
   "routing.outcome.override": {
     "defaultMessage": "Override settings",

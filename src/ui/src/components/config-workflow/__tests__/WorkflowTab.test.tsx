@@ -75,6 +75,21 @@ describe('the Workflow tab', () => {
     expect(screen.getByText('Summarization')).toBeTruthy();
   });
 
+  it('explains the dotted arrow of an override in the legend, only when one is drawn', () => {
+    renderTab();
+    expect(screen.queryByText('Settings changed')).toBeNull();
+
+    const escalate = {
+      id: 'escalate',
+      stage: 'post_classification',
+      rules: [{ id: 'long', conditions: [], actions: [{ type: 'override', overrides: { 'extraction.model': 'm' } }] }],
+    };
+    renderTab({ formValues: { ...FORM, routing: { tables: [escalate] } } });
+
+    expect(screen.getByText('Settings changed')).toBeTruthy();
+    expect(document.querySelectorAll('polyline.workflow-edge-override')).toHaveLength(1);
+  });
+
   it('lists a routing table at a stage it does not draw', () => {
     renderTab({ formValues: { ...FORM, routing: { tables: [{ id: 'later', stage: 'post_review', rules: [] }] } } });
 

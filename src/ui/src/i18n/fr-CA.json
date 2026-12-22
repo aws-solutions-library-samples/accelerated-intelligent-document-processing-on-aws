@@ -3383,6 +3383,10 @@
     "message": "Légende",
     "sourceHash": "7482e374b5bddc0a"
   },
+  "configuration.workflow.legendOverride": {
+    "message": "Paramètres modifiés",
+    "sourceHash": "4a2681d6ee74bb80"
+  },
   "configuration.workflow.legendQueue": {
     "message": "File d’attente de révision",
     "sourceHash": "3e1654beab977bad"
@@ -3484,8 +3488,8 @@
     "sourceHash": "1e5ad5370a3d8258"
   },
   "configuration.workflow.toOverride": {
-    "message": "→ Modifier les étapes suivantes",
-    "sourceHash": "deefe5e93cc501b0"
+    "message": "→ Remplacer {settings}",
+    "sourceHash": "32f17d2c7a43c911"
   },
   "configuration.workflow.toQueue": {
     "message": "→ {queue}",
@@ -4182,6 +4186,10 @@
   "documentHistory.event.leaseExpired": {
     "message": "Prise en charge expirée",
     "sourceHash": "7e64e0df41487b3d"
+  },
+  "documentHistory.event.overriddenByRouting": {
+    "message": "Paramètres modifiés par une règle d’acheminement",
+    "sourceHash": "62a63f665d8eafe5"
   },
   "documentHistory.event.pageClassReset": {
     "message": "Classe de page réinitialisée",
@@ -15463,10 +15471,6 @@
     "message": "Une table qui s’exécute ici ne peut pas prendre ce résultat. Choisissez-en un autre, ou changez le moment où la table s’exécute.",
     "sourceHash": "19ff43c81c223ccf"
   },
-  "routing.outcome.kindNotSupported": {
-    "message": "Ce résultat n’est pas encore pris en charge. Choisissez-en un autre.",
-    "sourceHash": "2f259360a91d0547"
-  },
   "routing.outcome.noAction": {
     "message": "Aucune action",
     "sourceHash": "d9c3df4862a6bba1"
@@ -15474,10 +15478,6 @@
   "routing.outcome.noActionDescription": {
     "message": "Le traitement se poursuit.",
     "sourceHash": "5c506eae0d5db7e5"
-  },
-  "routing.outcome.notSupported": {
-    "message": "Pas encore pris en charge.",
-    "sourceHash": "6f32a27baab376c0"
   },
   "routing.outcome.override": {
     "message": "Remplacer des paramètres",

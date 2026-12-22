@@ -4,10 +4,11 @@
 """The ``routing`` section of a configuration profile: review routing tables.
 
 A routing table is an ordered list of routing rules. Each rule has conditions over
-routing inputs, a list of actions (send the document to a review queue, or run it
-again from a step under another profile, with settings overridden, or both; an
-empty list means no review) and a reason the reviewer reads. The first rule that
-matches wins.
+routing inputs, a list of actions (send the document to a review queue; run it
+again from a step under another profile, with settings overridden, or both; or, at
+a hook point, change settings of the steps still to run in this run; an empty list
+means no review) and a reason the reviewer reads. The first rule that matches
+wins.
 
 A table's ``stage`` says where it is evaluated: at the Review Routing step, after
 policy rule validation (``after_policy_rule_validation``), or at a hook point
@@ -87,15 +88,14 @@ HOOK_POINT_OF_STAGE = {
 #: A table's place among the Lambda hooks of its point when it names none.
 DEFAULT_TABLE_ORDER = 100
 
-#: The action types: send the document to a review queue, or end the run and run
+#: The action types: send the document to a review queue; end the run and run
 #: the document again from a step, under another configuration profile, with
-#: settings overridden, or both.
+#: settings overridden, or both; or, at a hook stage, change settings of the
+#: steps still to run in this run (``override``).
 ACTION_REVIEW_QUEUE = "review_queue"
 ACTION_RUN_FROM = "run_from"
-ACTION_TYPES = (ACTION_REVIEW_QUEUE, ACTION_RUN_FROM)
-#: Changes settings of later steps in this run. Not supported yet: a save
-#: refuses it.
 ACTION_OVERRIDE = "override"
+ACTION_TYPES = (ACTION_REVIEW_QUEUE, ACTION_RUN_FROM, ACTION_OVERRIDE)
 
 #: The steps a ``run_from`` action can start the document again at, in pipeline
 #: order (``idp_common.run_plan.steps`` ids).
@@ -160,9 +160,10 @@ class RoutingAction(BaseModel):
     )
     overrides: Dict[str, Any] = Field(
         default_factory=dict,
-        description="For a run_from action: settings changed for the run that "
-        "follows, by dotted key, such as extraction.model "
-        "(idp_common.config.run_overrides)",
+        description="Settings changed by dotted key, such as extraction.model "
+        "(idp_common.config.run_overrides): for a run_from action, for the run "
+        "that follows; for an override action, for the steps still to run in "
+        "this run",
     )
 
     @model_serializer(mode="wrap")
@@ -259,6 +260,14 @@ def run_from_of(actions: Sequence[RoutingAction]) -> Optional[RoutingAction]:
     """The first run_from action, or ``None`` when there is none."""
     for action in actions or ():
         if action.type == ACTION_RUN_FROM:
+            return action
+    return None
+
+
+def override_of(actions: Sequence[RoutingAction]) -> Optional[RoutingAction]:
+    """The first override action, or ``None`` when there is none."""
+    for action in actions or ():
+        if action.type == ACTION_OVERRIDE:
             return action
     return None
 

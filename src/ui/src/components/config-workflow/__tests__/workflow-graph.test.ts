@@ -412,7 +412,7 @@ describe('routing tables at other stages', () => {
     const bigger = graph.edges.find((candidate) => candidate.from === 'rule:ocr-quality:1' && candidate.kind === 'rerun');
     expect(bigger?.to).toBe('policy_rule_validation');
     expect(say(bigger?.label)).toBe('Overrides: extraction.model');
-    expect(say(nodeOf(graph, 'rule:ocr-quality:2').outcome)).toBe('→ Change later steps');
+    expect(say(nodeOf(graph, 'rule:ocr-quality:2').outcome)).toBe('→ Override summarization.enabled');
     expect(say(nodeOf(graph, 'rule:ocr-quality:3').outcome)).toBe('→ skip_hook');
     expect(say(nodeOf(graph, 'default:ocr-quality').outcome)).toBe('→ Continue');
   });
@@ -601,5 +601,97 @@ describe('shortModelId', () => {
     ],
   ])('%s is %s', (id, expected) => {
     expect(shortModelId(id)).toBe(expected);
+  });
+});
+
+describe('a routing rule that overrides settings', () => {
+  const overriding = (tables: Rec[], extra: Rec = {}): Rec =>
+    profile({
+      routing: { tables: [...tables, (ROUTED.routing as { tables: Rec[] }).tables[0]] },
+      ...extra,
+    });
+  const escalate = (stage: string, overrides: Rec, more: Rec = {}): Rec => ({
+    id: 'escalate',
+    label: 'Escalate',
+    stage,
+    rules: [{ id: 'long', label: 'Long', conditions: [{ input: 'page_count', test: '> 20' }], actions: [{ type: 'override', overrides }] }],
+    default_outcome: { actions: [] },
+    ...more,
+  });
+
+  it('names the settings it changes and points at the steps that use them', () => {
+    const graph = buildWorkflowGraph(
+      overriding([
+        escalate('post_classification', { 'extraction.model': 'm', 'extraction.confidence.model': 'n', 'summarization.enabled': false }),
+      ]),
+      { showDisabled: true },
+    );
+
+    expect(say(nodeOf(graph, 'rule:escalate:0').outcome)).toBe(
+      '→ Override extraction.model, extraction.confidence.model, summarization.enabled',
+    );
+    expect(edgesOf(graph, 'override')).toEqual([
+      ['rule:escalate:0', 'extraction'],
+      ['rule:escalate:0', 'assessment'],
+      ['rule:escalate:0', 'summarization'],
+    ]);
+    expect(edge(graph, 'rule:escalate:0', 'extraction')?.label).toBeUndefined();
+  });
+
+  it('turns summarization off from policy rule validation', () => {
+    const graph = buildWorkflowGraph(overriding([escalate('post_rule_validation', { 'summarization.enabled': false })]), {
+      showDisabled: false,
+    });
+
+    expect(edgesOf(graph, 'override')).toEqual([['rule:escalate:0', 'summarization']]);
+  });
+
+  it('draws the default outcome the same way', () => {
+    const table = escalate(
+      'post_extraction',
+      {},
+      { rules: [], default_outcome: { actions: [{ type: 'override', overrides: { 'summarization.model': 'm' } }] } },
+    );
+    const graph = buildWorkflowGraph(overriding([table]), { showDisabled: false });
+
+    expect(edgesOf(graph, 'override')).toEqual([['default:escalate', 'summarization']]);
+  });
+
+  it('points at no step that has run, is not drawn, or has no setting it names', () => {
+    const graph = buildWorkflowGraph(
+      overriding([escalate('post_extraction', { 'extraction.model': 'm', 'ocr.backend': 'x' })], { summarization: { enabled: false } }),
+      { showDisabled: false },
+    );
+
+    expect(edgesOf(graph, 'override')).toEqual([]);
+  });
+
+  it('marks the edge off with the step it points at, when disabled items are shown', () => {
+    const graph = buildWorkflowGraph(
+      overriding([escalate('post_ocr', { 'summarization.model': 'm' })], { summarization: { enabled: false } }),
+      { showDisabled: true },
+    );
+
+    expect(edge(graph, 'rule:escalate:0', 'summarization')?.disabled).toBe(true);
+  });
+
+  it('draws none from the Review Routing step, which takes no override', () => {
+    const graph = buildWorkflowGraph(
+      profile({
+        hitl: { enabled: true },
+        routing: {
+          tables: [
+            {
+              id: 'review-routing',
+              rules: [{ id: 'cheaper', conditions: [], actions: [{ type: 'override', overrides: { 'summarization.enabled': false } }] }],
+            },
+          ],
+        },
+      }),
+      { showDisabled: false },
+    );
+
+    expect(nodeOf(graph, 'rule:review-routing:0').disabled).toBe(false);
+    expect(edgesOf(graph, 'override')).toEqual([]);
   });
 });

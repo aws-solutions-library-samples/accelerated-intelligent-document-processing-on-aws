@@ -18,14 +18,15 @@ kept, reviewed and edited in a DMN modeler.
   ``policy_rule_verdict("invoice_controls.total_matches_lines")``,
   ``failed_policy_rule_count("invoice_controls")``.
 - A rule's entry in a column it does not use is ``-``.
-- Three outputs: ``outcome`` (``"queue"``, ``"no_review"`` or ``"run_from"``),
-  ``queue`` (the queue id, or ``""``) and ``reason`` (the reason as written,
-  placeholders unfilled, or ``""``), whose defaults are the table's default
-  outcome. A rule's actions are written as the first two: the queue of its
-  ``review_queue`` action, ``"run_from"`` for a ``run_from`` action, or
-  ``"no_review"`` when it has none. A table with a ``run_from`` action has two more
-  outputs, ``start_at`` and ``profile``, which are ``""`` for any other outcome. A
-  table with a ``run_from`` action that has overrides has a sixth, ``overrides``:
+- Three outputs: ``outcome`` (``"queue"``, ``"no_review"``, ``"run_from"`` or
+  ``"override"``), ``queue`` (the queue id, or ``""``) and ``reason`` (the reason as
+  written, placeholders unfilled, or ``""``), whose defaults are the table's
+  default outcome. A rule's actions are written as the first two: the queue of its
+  ``review_queue`` action, ``"run_from"`` for a ``run_from`` action, ``"override"``
+  for an ``override`` action, or ``"no_review"`` when it has none. A table with a
+  ``run_from`` or an ``override`` action has two more outputs, ``start_at`` and
+  ``profile``, which are ``""`` for any other outcome. A table with an ``override``
+  action, or a ``run_from`` action that has overrides, has a sixth, ``overrides``:
   the overrides as a JSON object in a string, or ``""``. A file with ``outcome``
   and ``queue`` alone is read too, with empty reasons.
 - For ``any`` and ``all`` the column carries a quantifier, so the engine applies
@@ -53,6 +54,7 @@ import re
 from typing import Any, Dict, NoReturn, Optional, Sequence, Union
 
 from idp_common.config.routing_models import (
+    ACTION_OVERRIDE,
     ACTION_RUN_FROM,
     DEFAULT_TABLE_ID,
     DEFAULT_TABLE_ORDER,
@@ -64,6 +66,7 @@ from idp_common.config.routing_models import (
     RoutingDefaultOutcome,
     RoutingRule,
     RoutingTable,
+    override_of,
     queue_actions,
     review_queue_of,
     run_from_of,
@@ -99,11 +102,13 @@ OUTPUT_PROFILE = "profile"
 OUTPUT_OVERRIDES = "overrides"
 
 #: The values of the ``outcome`` output: the document goes to a review queue, it
-#: is not reviewed, or it runs again from a step under another profile.
+#: is not reviewed, it runs again from a step under another profile, or the steps
+#: still to run in this run take other settings.
 KIND_QUEUE = "queue"
 KIND_NO_REVIEW = "no_review"
 KIND_RUN_FROM = ACTION_RUN_FROM
-_KINDS = (KIND_QUEUE, KIND_NO_REVIEW, KIND_RUN_FROM)
+KIND_OVERRIDE = ACTION_OVERRIDE
+_KINDS = (KIND_QUEUE, KIND_NO_REVIEW, KIND_RUN_FROM, KIND_OVERRIDE)
 
 #: The output lists a routing table's decision table can have.
 _OUTPUTS_BASE = [OUTPUT_OUTCOME, OUTPUT_QUEUE]
@@ -300,35 +305,46 @@ def _outcome_entries(
     ``start_at`` and ``profile`` entries when the table has those outputs, and its
     ``overrides`` entry when the table has that one."""
     run_from = run_from_of(actions)
+    override = override_of(actions)
     queue = review_queue_of(actions)
     if queue:
         kind = KIND_QUEUE
+    elif run_from is not None:
+        kind = KIND_RUN_FROM
+    elif override is not None:
+        kind = KIND_OVERRIDE
     else:
-        kind = KIND_RUN_FROM if run_from is not None else KIND_NO_REVIEW
+        kind = KIND_NO_REVIEW
     entries = [format_literal(kind), format_literal(queue), format_literal(reason)]
     target = run_from if kind == KIND_RUN_FROM else None
+    changes = override if kind == KIND_OVERRIDE else target
     if run_from_outputs:
         entries.append(format_literal(target.start_at if target else ""))
         entries.append(format_literal(target.profile if target else ""))
     if overrides_output:
         entries.append(
-            format_literal(overrides_text(target.overrides if target else None))
+            format_literal(overrides_text(changes.overrides if changes else None))
         )
     return entries
 
 
 def _has_run_from(table: RoutingTable, rules: Sequence[RoutingRule]) -> bool:
-    """Whether an outcome written has a ``run_from`` action."""
-    return run_from_of(table.default_outcome.actions) is not None or any(
-        run_from_of(rule.actions) is not None for rule in rules
+    """Whether an outcome written has a ``run_from`` or an ``override`` action:
+    the table then has the ``start_at`` and ``profile`` outputs."""
+    outcomes = [table.default_outcome.actions, *(rule.actions for rule in rules)]
+    return any(
+        run_from_of(actions) is not None or override_of(actions) is not None
+        for actions in outcomes
     )
 
 
 def _has_overrides(table: RoutingTable, rules: Sequence[RoutingRule]) -> bool:
-    """Whether an outcome written has a ``run_from`` action with overrides."""
+    """Whether an outcome written has an ``override`` action, or a ``run_from``
+    action with overrides."""
     outcomes = [table.default_outcome.actions, *(rule.actions for rule in rules)]
     return any(
-        (action := run_from_of(actions)) is not None and bool(action.overrides)
+        override_of(actions) is not None
+        or ((action := run_from_of(actions)) is not None and bool(action.overrides))
         for actions in outcomes
     )
 
@@ -340,8 +356,8 @@ def to_decision_table(
 
     Disabled rules are left out, which is what evaluation wants. Export passes
     ``include_disabled`` and flags them in the file. The ``start_at`` and
-    ``profile`` outputs are there when an outcome written has a ``run_from``
-    action, and the ``overrides`` output when one of those has overrides.
+    ``profile`` outputs are there when an outcome written has a ``run_from`` or an
+    ``override`` action, and the ``overrides`` output when one has overrides.
     """
     rules = [rule for rule in table.rules if include_disabled or rule.enabled]
     run_from_outputs = _has_run_from(table, rules)
@@ -484,10 +500,12 @@ def from_decision_table(
             outputs other than ``outcome`` and ``queue``, alone, with
             ``reason``, with ``reason``, ``start_at`` and ``profile``, or with
             those and ``overrides``, an outcome other than ``"queue"``,
-            ``"no_review"`` and ``"run_from"``, a ``run_from`` outcome without
-            the ``start_at`` and ``profile`` outputs, an ``overrides`` entry that
-            is not a JSON object in a string or that belongs to another outcome,
-            a cell that is not a unary test, or more rules than a table may hold.
+            ``"no_review"``, ``"run_from"`` and ``"override"``, a ``run_from``
+            outcome without the ``start_at`` and ``profile`` outputs, an
+            ``override`` outcome without the ``overrides`` output or with a queue,
+            a start or a profile, an ``overrides`` entry that is not a JSON object
+            in a string or that belongs to another outcome, a cell that is not a
+            unary test, or more rules than a table may hold.
     """
     table_attributes = table_attributes or {}
     rule_attributes = rule_attributes or {}
@@ -545,7 +563,7 @@ def from_decision_table(
         if kind not in _KINDS:
             _refuse(
                 f"Rule '{rule_id}': the outcome output must be \"{KIND_QUEUE}\", "
-                f'"{KIND_NO_REVIEW}" or "{KIND_RUN_FROM}"',
+                f'"{KIND_NO_REVIEW}", "{KIND_RUN_FROM}" or "{KIND_OVERRIDE}"',
                 "outputEntry",
             )
         queue = _string_output(entries[1], OUTPUT_QUEUE, rule_id) if entries[1] else ""
@@ -591,11 +609,26 @@ def from_decision_table(
                 overrides=overrides,
             )
             return [action], reason
+        if kind == KIND_OVERRIDE:
+            if not has_overrides:
+                _refuse(
+                    f"Rule '{rule_id}': an \"{KIND_OVERRIDE}\" outcome needs the "
+                    f"'{OUTPUT_OVERRIDES}' output",
+                    "output",
+                )
+            if queue or start_at or profile:
+                _refuse(
+                    f"Rule '{rule_id}': an \"{KIND_OVERRIDE}\" outcome names no "
+                    f"queue, start step or profile",
+                    "outputEntry",
+                )
+            # Checked when the profile is saved, as a run_from outcome is.
+            return [RoutingAction(type=KIND_OVERRIDE, overrides=overrides)], reason
         if start_at or profile or overrides:
             _refuse(
                 f"Rule '{rule_id}': the '{OUTPUT_START_AT}', '{OUTPUT_PROFILE}' "
                 f"and '{OUTPUT_OVERRIDES}' outputs are for a \"{KIND_RUN_FROM}\" "
-                f"outcome only",
+                f'or an "{KIND_OVERRIDE}" outcome only',
                 "outputEntry",
             )
         if kind != KIND_QUEUE:

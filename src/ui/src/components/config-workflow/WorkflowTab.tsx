@@ -120,7 +120,7 @@ const WorkflowTab = ({ formValues, onOpen, defaults = null }: WorkflowTabProps):
       {graph ? (
         <SpaceBetween size="m">
           <WorkflowDiagram graph={graph} onOpen={onOpen} />
-          <WorkflowLegend showDisabled={showDisabled} />
+          <WorkflowLegend showDisabled={showDisabled} showOverride={graph.edges.some((edge) => edge.kind === 'override')} />
           {graph.notDrawn.length > 0 && (
             <Alert type="info" header={intl.formatMessage(messages.notDrawnHeader)}>
               <ul>

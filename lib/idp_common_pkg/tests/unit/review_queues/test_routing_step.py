@@ -1732,6 +1732,33 @@ class TestFallbacks:
             "missing_required_field_count",
         }
 
+    def test_a_stored_override_outcome_holds_the_document_in_default(self, store, s3):
+        """A save refuses an override at the Review Routing step; one a revision
+        holds anyway is not followed, and a person looks at the document."""
+        table = RoutingTable(
+            rules=[
+                RoutingRule(
+                    id="cheaper",
+                    actions=[
+                        RoutingAction(
+                            type="override", overrides={"summarization.enabled": False}
+                        )
+                    ],
+                )
+            ]
+        )
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        decision = _decide(document, store, s3, _config(table=table))
+
+        assert (decision.decision, decision.reason, decision.queue) == (
+            "hold",
+            "evaluation_error",
+            "default",
+        )
+        assert store.get_item(key).routed_by.fallback_reason == "evaluation_error"
+
     def test_a_storage_failure_is_raised_so_the_state_retries(self, s3):
         failing = MagicMock()
         failing.queue_defs = None

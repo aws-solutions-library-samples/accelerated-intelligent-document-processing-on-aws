@@ -24,6 +24,7 @@ const messages = defineMessages<{
   legendHook: NoMessageValues;
   legendDecision: NoMessageValues;
   legendQueue: NoMessageValues;
+  legendOverride: NoMessageValues;
   connectionsLabel: NoMessageValues;
   connection: { readonly from: string; readonly to: string };
   connectionLabelled: { readonly from: string; readonly to: string; readonly label: string };
@@ -68,6 +69,12 @@ const messages = defineMessages<{
     id: 'configuration.workflow.legendQueue',
     defaultMessage: 'Review queue',
     description: 'Legend of the diagram on the Workflow tab: the shape of a review queue.',
+  },
+  legendOverride: {
+    id: 'configuration.workflow.legendOverride',
+    defaultMessage: 'Settings changed',
+    description:
+      'Legend of the diagram on the Workflow tab, shown when a routing rule overrides settings: the dotted arrow from the rule to a later step whose settings it changes.',
   },
   connectionsLabel: {
     id: 'configuration.workflow.connectionsLabel',
@@ -163,6 +170,7 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
   // Labels placed to fit are placed for their text in the language shown.
   const layout = useMemo(() => layoutWorkflow(graph, (edge) => labelWidth(edge.label?.(intl) ?? '')), [graph, intl]);
   const disabledEdges = new Set(graph.edges.filter((edge) => edge.disabled).map((edge) => edge.id));
+  const overrideEdges = new Set(graph.edges.filter((edge) => edge.kind === 'override').map((edge) => edge.id));
   const edgeLabels = new Map(graph.edges.map((edge) => [edge.id, edge.label]));
   // What each drawn edge joins, in words, for a screen reader.
   const titles = new Map(graph.nodes.map((node) => [node.id, node.title]));
@@ -207,7 +215,7 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
               <polyline
                 key={edge.id}
                 points={edge.points.map((point) => point.join(',')).join(' ')}
-                className={`workflow-edge${muted ? ' workflow-disabled' : ''}`}
+                className={classes('workflow-edge', overrideEdges.has(edge.id) && 'workflow-edge-override', muted && 'workflow-disabled')}
                 markerEnd={`url(#${markerPrefix}-arrow${muted ? '-muted' : ''})`}
               />
             );
@@ -295,8 +303,17 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
   );
 };
 
-/** The shapes the diagram uses, with what each means. The disabled shape only while disabled items are shown. */
-export const WorkflowLegend = ({ showDisabled }: { showDisabled: boolean }): React.JSX.Element => {
+/**
+ * The shapes the diagram uses, with what each means. The disabled shape only while disabled
+ * items are shown, and the override arrow only when the diagram has one.
+ */
+export const WorkflowLegend = ({
+  showDisabled,
+  showOverride = false,
+}: {
+  showDisabled: boolean;
+  showOverride?: boolean;
+}): React.JSX.Element => {
   const intl = useIntl();
   const box: Box = { x: 1, y: 1, w: 34, h: 16 };
   const items: { key: string; kind: WorkflowNodeKind; disabled: boolean; label: string }[] = [
@@ -318,6 +335,14 @@ export const WorkflowLegend = ({ showDisabled }: { showDisabled: boolean }): Rea
           <span>{item.label}</span>
         </li>
       ))}
+      {showOverride && (
+        <li key="override" className="workflow-legend-item">
+          <svg width={36} height={18} aria-hidden="true">
+            <line x1={2} y1={9} x2={34} y2={9} className="workflow-edge workflow-edge-override" />
+          </svg>
+          <span>{intl.formatMessage(messages.legendOverride)}</span>
+        </li>
+      )}
     </ul>
   );
 };

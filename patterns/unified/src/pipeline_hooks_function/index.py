@@ -122,8 +122,15 @@ whatever the hooks around it declare, and a policy check counts it as a gate.
 A table that answers `rerun` ends the point there: later entries do not run,
 and the result carries `routing` (the decision, the document and the `rerun`
 request), which the state machine's Check<Point>Routing Choice reads to end
-the run as the Review Routing step's `rerun` does. A point with no enabled
-table invokes nothing new.
+the run as the Review Routing step's `rerun` does. A table that answers
+`continue` returns the document with the call's usage on it, which becomes the
+document the later entries and the next step see, as a hook's `updatedDocument`
+does (`_table_document`). After an `override` outcome it also carries the
+settings of the steps still to run (`config_overrides`), the result records the
+keys it changed, and a document the dispatcher refuses then stops the document.
+A table's answer is the only entry whose document may change the run's
+overrides: a Lambda hook's has them held (`_hold_run_overrides`). A point with
+no enabled table invokes nothing new.
 """
 
 from __future__ import annotations
@@ -1371,13 +1378,28 @@ def _resolve_updated_document(
         if reason or resolved is None:
             return None, reason or "could not process inline document"
 
+    _carry_run_fields(resolved, previous, hook)
+    return resolved, None
+
+
+def _carry_run_fields(
+    resolved: Dict[str, Any], previous: Any, hook: Dict[str, Any]
+) -> None:
+    """Hold the run's own fields on a document a hook or a table handed back.
+
+    In place: the profile and revision, the run's overrides (which a routing
+    table's answer may change: ``_OVERRIDES_EXEMPT_KINDS``), the review result
+    references, the state machine's control fields and the wrapper fields it
+    reads. ``hook`` is the entry that returned the document.
+    """
+    feature_id = hook["featureId"]
     # The profile and revision decide the configuration for the REST of the run,
     # so a hook must not drop or repoint either. Restore the inbound values rather
     # than rejecting the whole update, since the hook's real intent is the
     # document content. A compressed reference points at a body the hook wrote,
     # so Document.decompress takes both from this wrapper. The run's overrides
     # decide it too, and are held the same way.
-    _hold_config_pin(resolved, previous, hook["featureId"])
+    _hold_config_pin(resolved, previous, feature_id)
     _hold_run_overrides(resolved, previous, hook, wrapper=True)
 
     # Carry forward the state machine's routing control fields, which are not
@@ -1407,10 +1429,9 @@ def _resolve_updated_document(
                 logger.info(
                     "Back-filling %r on the document returned by hook %s",
                     field,
-                    hook["featureId"],
+                    feature_id,
                 )
                 resolved[field] = previous[field]
-    return resolved, None
 
 
 def _invoke_hook(hook: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1660,21 +1681,33 @@ def _invoke_table(
 
 
 def _table_document(
-    answer: Dict[str, Any], current: Any, table: Dict[str, Any], point: Any
+    answer: Dict[str, Any],
+    current: Any,
+    table: Dict[str, Any],
+    point: Any,
+    *,
+    required: bool = False,
 ) -> Any:
     """The document the run goes on with after a table that answered continue.
 
     The Review Routing function returns the document with the call's usage on it
     (``Routing``), so the cost of a table that changes nothing is on the document
-    as a rerun's is. It is taken as a hook's ``updatedDocument`` is
-    (:func:`_resolve_updated_document`: the identity checked, the profile, the
-    revision and the run's fields held), as an entry of kind ``routing_table``: the
-    run's overrides are the ones the function returned, where a Lambda hook's are
-    held (``_OVERRIDES_EXEMPT_KINDS``). An answer with none, or one that is
-    refused, keeps the document as it was: only the usage is lost.
+    as a rerun's is. After an ``override`` outcome it also carries the settings of
+    the steps still to run (``config_overrides``). It is taken as a hook's
+    ``updatedDocument`` is (:func:`_resolve_updated_document`: the identity
+    checked, the profile, the revision and the run's fields held), as an entry of
+    kind ``routing_table``: the run's overrides are the ones the function
+    returned, where a Lambda hook's are held (``_OVERRIDES_EXEMPT_KINDS``).
+
+    An answer with none, or one that is refused, keeps the document as it was:
+    only the usage is lost. With ``required`` (an ``override`` outcome, whose
+    settings would be lost with it) it raises the table's ``HookFatalError``
+    instead, as a table fails closed.
     """
     returned = answer.get("document")
     if not isinstance(returned, dict):
+        if required:
+            raise _table_failure(table, str(point), "the answer carries no document")
         return current
     taken, reason = _resolve_updated_document(
         {"result": {_UPDATED_DOC_KEY: returned}},
@@ -1687,6 +1720,10 @@ def _table_document(
         str(point),
     )
     if taken is None:
+        if required:
+            raise _table_failure(
+                table, str(point), f"the document it returned is refused: {reason}"
+            )
         logger.warning(
             "Kept the document as it was after routing table %s at %s: %s",
             table["tableId"],
@@ -1908,19 +1945,19 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             except HookFatalError as failure:
                 _record_table_failure(current_document, h, failure)
                 raise
-            results.append(
-                {
-                    "featureId": h["featureId"],
-                    "routingTable": h["tableId"],
-                    "ok": True,
-                    # The decision only: never a value the table read.
-                    "result": {
-                        "decision": answer["decision"],
-                        "reason": answer.get("reason"),
-                        "rule_id": answer.get("rule_id"),
-                    },
-                }
-            )
+            decided: Dict[str, Any] = {
+                "decision": answer["decision"],
+                "reason": answer.get("reason"),
+                "rule_id": answer.get("rule_id"),
+            }
+            entry: Dict[str, Any] = {
+                "featureId": h["featureId"],
+                "routingTable": h["tableId"],
+                "ok": True,
+                # The decision only: never a value the table read or set.
+                "result": decided,
+            }
+            results.append(entry)
             if answer["decision"] == "rerun":
                 routing = {
                     "decision": "rerun",
@@ -1938,6 +1975,28 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                     point,
                 )
                 break
+            keys = answer.get("override_keys")
+            if isinstance(keys, list) and keys:
+                # An override outcome: the settings of the steps still to run
+                # changed, and the document that carries them goes on. Its keys
+                # are recorded; the values stay in the document.
+                decided["override_keys"] = [str(key) for key in keys]
+                try:
+                    current_document = _table_document(
+                        answer, current_document, h, point, required=True
+                    )
+                except HookFatalError as failure:
+                    _record_table_failure(current_document, h, failure)
+                    raise
+                updated_by.append(h["featureId"])
+                entry["documentUpdated"] = True
+                logger.info(
+                    "Routing table %s at %s changed settings of later steps: %s",
+                    h["tableId"],
+                    point,
+                    ",".join(decided["override_keys"]),
+                )
+                continue
             current_document = _table_document(answer, current_document, h, point)
             continue
         # Provide args both as the raw list and a flattened {key: value} map for

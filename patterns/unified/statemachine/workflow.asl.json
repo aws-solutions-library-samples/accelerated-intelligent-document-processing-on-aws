@@ -1526,7 +1526,7 @@
     },
     "CheckPostExtractionRoutingDecision": {
       "Type": "Choice",
-      "Comment": "rerun ends the run as RoutingStep's rerun does, through MarkRoutingRerun. A continue that returns the document goes on with it, through ApplyPostExtractionRoutingDocument; anything else goes on to CheckReviewToApply.",
+      "Comment": "rerun ends the run as RoutingStep's rerun does, through MarkRoutingRerun. A continue that returns the document goes on with it, through ApplyPostExtractionRoutingDocument: it carries the routing call's usage and, after an override outcome, the settings of the steps still to run. Anything else goes on to CheckReviewToApply.",
       "Choices": [
         {
           "Variable": "$.RoutingResult.decision",
@@ -1543,7 +1543,7 @@
     },
     "ApplyPostExtractionRoutingDocument": {
       "Type": "Pass",
-      "Comment": "The tables' answer returns the document with the routing call's usage on it, so the run goes on with that document and its cost includes the call, as a rerun's does. An answer from before it returned one has none, and the Choice above skips this state.",
+      "Comment": "The tables' answer returns the document with the routing call's usage on it, so the run goes on with that document and its cost includes the call, as a rerun's does. After an override outcome it also carries the settings of the steps still to run (config_overrides, summarization's at this point). It replaces the assembled one at $.Result.document, which policy rule validation, ApplyReviewChangesStep and RoutingStep read. An answer from before it returned one has none, and the Choice above skips this state.",
       "InputPath": "$.RoutingResult.document",
       "ResultPath": "$.Result.document",
       "Next": "CheckReviewToApply"
@@ -2145,7 +2145,7 @@
     },
     "CheckSummarizationSkipped": {
       "Type": "Choice",
-      "Comment": "A run plan can skip summarization. The rule tests that the path is present before reading it, because a run without a plan is valid.",
+      "Comment": "A run plan can skip summarization, and so can the run's overrides: RoutingStep answers skip_summarization true when they set summarization.enabled to false, from the run plan or from an override outcome of a routing table at a hook point. Each rule tests that the path is present before reading it, because a run without a plan is valid and RoutingStep leaves the key out otherwise.",
       "Choices": [
         {
           "And": [
@@ -2159,13 +2159,26 @@
             }
           ],
           "Next": "SkipSummarization"
+        },
+        {
+          "And": [
+            {
+              "Variable": "$.RoutingResult.skip_summarization",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.RoutingResult.skip_summarization",
+              "BooleanEquals": true
+            }
+          ],
+          "Next": "SkipSummarization"
         }
       ],
       "Default": "SummarizationStep"
     },
     "SkipSummarization": {
       "Type": "Pass",
-      "Comment": "The run plan skips summarization: $ becomes the document, the shape SummarizationStep's OutputPath leaves, and PostSummarizationHook does not fire (a step the plan skips fires no hook).",
+      "Comment": "The run plan or the run's overrides skip summarization: $ becomes the document, the shape SummarizationStep's OutputPath leaves, and PostSummarizationHook does not fire (a step the run skips fires no hook).",
       "InputPath": "$.RoutingResult.document",
       "Next": "CheckEvaluationSkipped"
     },

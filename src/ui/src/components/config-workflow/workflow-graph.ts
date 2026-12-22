@@ -24,10 +24,13 @@
 // hooks, ordered by `order`. A table at `post_extraction` runs once for the document, so
 // it is drawn after the per-section steps and before policy rule validation. A table at a
 // stage this view does not know is listed in `notDrawn`. A field this file does not read
-// is ignored, so a newer configuration still draws.
+// is ignored, so a newer configuration still draws. A rule that runs the document again
+// has an edge back to its start step, and a rule that overrides settings an edge to each
+// later step whose settings it changes.
 import { defineMessages, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
 import { conditionText } from '../config-routing/RoutingConditionsEditor';
+import { overrideKey } from '../config-routing/routing-actions';
 import type { RoutingCondition } from '../config-routing/routing-types';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import { flagIsTrue, stepEnabled } from '../step-function-flow/is-step-disabled';
@@ -65,8 +68,10 @@ export interface WorkflowNode {
  * - `review`: from a queue to the reviewer, and the reviewer's decisions.
  * - `loop`: back into the main line after a review.
  * - `rerun`: from a row whose action runs the document again, to the step it starts at.
+ * - `override`: from a row whose action overrides settings, to each step whose settings it
+ *   changes. That step runs later in the same run.
  */
-export type WorkflowEdgeKind = 'flow' | 'table' | 'queue' | 'review' | 'loop' | 'rerun';
+export type WorkflowEdgeKind = 'flow' | 'table' | 'queue' | 'review' | 'loop' | 'rerun' | 'override';
 
 export interface WorkflowEdge {
   id: string;
@@ -145,7 +150,7 @@ const messages = defineMessages<{
   toNoReview: NoMessageValues;
   toContinue: NoMessageValues;
   toRunFrom: { readonly step: string };
-  toOverride: NoMessageValues;
+  toOverride: { readonly settings: string };
   toOther: { readonly type: string };
   reviewQueue: NoMessageValues;
   reviewer: NoMessageValues;
@@ -336,9 +341,9 @@ const messages = defineMessages<{
   },
   toOverride: {
     id: 'configuration.workflow.toOverride',
-    defaultMessage: '→ Change later steps',
+    defaultMessage: '→ Override {settings}',
     description:
-      'Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed.',
+      'Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed. {settings} is the list of configuration keys it changes, such as extraction.model.',
   },
   toOther: {
     id: 'configuration.workflow.toOther',
@@ -569,6 +574,8 @@ interface ActionView {
   outcome: WorkflowText;
   queue?: string;
   runFrom?: { startAt: string; label?: WorkflowText };
+  /** For an override: the steps whose settings it changes, in the order its keys name them. */
+  overrides?: string[];
 }
 
 /** What the first action of an outcome does. An outcome holds at most one. */
@@ -593,7 +600,11 @@ const readAction = (actions: unknown, atReviewRouting: boolean): ActionView => {
       runFrom: { startAt, label },
     };
   }
-  if (type === ACTION_OVERRIDE) return { outcome: say(messages.toOverride) };
+  if (type === ACTION_OVERRIDE) {
+    const keys = Object.keys(asRecord(action.overrides));
+    const steps = [...new Set(keys.map((key) => overrideKey(key)?.step).filter((step): step is string => Boolean(step)))];
+    return { outcome: (intl) => intl.formatMessage(messages.toOverride, { settings: keys.join(', ') || '—' }), overrides: steps };
+  }
   return { outcome: (intl) => intl.formatMessage(messages.toOther, { type }) };
 };
 
@@ -637,6 +648,9 @@ class GraphBuilder {
 
   /** Rows whose action runs the document again, resolved once the main line is known. */
   readonly reruns: { from: string; startAt: string; label?: WorkflowText; disabled: boolean }[] = [];
+
+  /** Rows whose action overrides settings, with each step it changes, resolved the same way. */
+  readonly overrides: { from: string; step: string; disabled: boolean }[] = [];
 
   constructor(private readonly showDisabled: boolean) {}
 
@@ -700,6 +714,7 @@ const addTableRows = (
       builder.edge({ from: rowId, to: builder.queue(action.queue, rowDisabled), kind: 'queue', disabled: rowDisabled });
     }
     if (action.runFrom) builder.reruns.push({ from: rowId, ...action.runFrom, disabled: rowDisabled });
+    action.overrides?.forEach((step) => builder.overrides.push({ from: rowId, step, disabled: rowDisabled }));
   };
 
   asList(entry.table.rules).forEach((value, index) => {
@@ -1046,6 +1061,23 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled, builtInRules
     const start = blueprint && BLUEPRINT_STEPS.has(rerun.startAt) ? BLUEPRINT : rerun.startAt;
     const to = builder.resolve(start);
     if (to) builder.edge({ from: rerun.from, to, kind: 'rerun', label: rerun.label, disabled: rerun.disabled });
+  });
+
+  // A routing rule that overrides settings points at each step it changes. A step that is
+  // not drawn, or that does not follow the rule's table, gets no edge: the save refuses an
+  // override of a step that has run.
+  builder.overrides.forEach((override) => {
+    const position = (id: string): number => builder.line.findIndex((entry) => entry.id === id && entry.drawn);
+    const table = builder.columns.find((column) => column.rows.includes(override.from))?.decision;
+    const step = position(override.step);
+    // The Review Routing step takes no override: a stored one is not followed.
+    if (step < 0 || !table || table === REVIEW_ROUTING || position(table) > step) return;
+    builder.edge({
+      from: override.from,
+      to: override.step,
+      kind: 'override',
+      disabled: override.disabled || Boolean(builder.nodes.get(override.step)?.disabled),
+    });
   });
 
   // A held document is reviewed. Complete applies the corrections and runs policy rule
