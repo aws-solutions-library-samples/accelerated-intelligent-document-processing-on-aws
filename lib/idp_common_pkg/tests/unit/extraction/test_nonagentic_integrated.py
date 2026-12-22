@@ -329,7 +329,9 @@ def test_integrated_retry_keeps_the_one_row_floor_for_a_smaller_escalation_cap()
     svc.config.extraction.confidence.model = "us.amazon.nova-pro-v1:0"
     section_info = SimpleNamespace(class_label="invoice")
     scalars = {f"F{i}": f"v{i}" for i in range(170)}
-    extracted = {"Items": [{"a": "1", "b": "2", "c": str(i)} for i in range(20)]}
+    extracted: dict[str, object] = {
+        "Items": [{"a": "1", "b": "2", "c": str(i)} for i in range(20)]
+    }
     extracted.update(scalars)
     merged = {
         "Items": [{"a": {"confidence": None}} for _ in range(20)],
