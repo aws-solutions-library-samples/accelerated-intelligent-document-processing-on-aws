@@ -1086,7 +1086,7 @@ When a document is processed, the configuration profile used is recorded:
    | `active-profile` | Active profile | Nothing named a profile, so the globally active one applied |
    | `document-pin` | Kept from the previous run | A reprocess with no explicit profile reused what the document already carried |
    | `explicit-request` | Chosen when reprocessing | A profile named in the Reprocess dialog |
-   | `routing-rule` | Chosen by a routing rule | A routing rule's `run_from` action ran the document again under the profile it names (see [Review Routing](./review-routing.md#running-a-document-again-under-another-profile)) |
+   | `routing-rule` | Chosen by a routing rule | A routing rule's `run_from` action ran the document again under the profile it names (see [Review Routing](./review-routing.md#running-a-document-again)) |
    | `internal-producer` | Pinned by the submitting feature | A `submission-source` producer (Test Studio, the PII anonymizer) pinned its own |
    | `rejected` | Refused at ingest | A "Refuse the conflict" mapping failed the document, or a mapping named a profile that does not exist, and no configuration was applied to it. The row still shows the profile the **upload** declared — that is deliberate, since a document with no profile is invisible to every scope-restricted user, including the one whose upload was refused |
 

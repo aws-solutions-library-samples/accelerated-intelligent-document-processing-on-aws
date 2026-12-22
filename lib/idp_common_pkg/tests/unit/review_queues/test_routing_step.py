@@ -1078,6 +1078,7 @@ class TestTheReasonTheReviewerReads:
             "rule_id",
             "start_at",
             "profile",
+            "overrides",
         }
         assert "ZETA" not in decision.model_dump_json()
         assert decision.reason == "rule"
@@ -2514,9 +2515,9 @@ def _rerun_config(*rules, default=None):
 def _decide_rerun(document, store, s3, config, *, plan=PLAN, check=None):
     asked = []
 
-    def rerun_check(start_at, profile):
-        asked.append((start_at, profile))
-        return check(start_at, profile) if check else ""
+    def rerun_check(start_at, profile, overrides):
+        asked.append((start_at, profile, overrides))
+        return check(start_at, profile, overrides) if check else ""
 
     decision = decide(
         document,
@@ -2548,7 +2549,7 @@ class TestRunFrom:
             "rescan",
         )
         assert (decision.start_at, decision.profile) == ("extraction", "careful")
-        assert asked == [("extraction", "careful")]
+        assert asked == [("extraction", "careful", {})]
         # Nothing is placed, and the run's routing decision is returned for the
         # run left behind to record, in the shape a placement records.
         assert store.get_item(key) is None
@@ -2709,7 +2710,7 @@ class TestRunFrom:
                 store,
                 s3,
                 _rerun_config(_run_from()),
-                check=lambda start_at, profile: why,
+                check=lambda start_at, profile, overrides: why,
             )
 
         (line,) = [
@@ -2729,7 +2730,7 @@ class TestRunFrom:
         why = "The profile 'careful' could not be read."
 
         decision, _ = _decide_rerun(
-            document, store, s3, config, check=lambda start_at, profile: why
+            document, store, s3, config, check=lambda start_at, profile, _: why
         )
 
         item = store.get_item(key)
@@ -2773,13 +2774,16 @@ class TestRunFrom:
 
         assert (decision.decision, decision.reason) == ("hold", "rerun_unavailable")
         assert asked == []
-        assert "names no step or no profile" in store.get_item(key).routed_by.reason
+        assert (
+            "names no step, or neither a profile nor overrides"
+            in store.get_item(key).routed_by.reason
+        )
 
     def test_a_check_that_fails_for_a_moment_is_retried(self, store, s3):
         key = "a.pdf"
         document = _document(key, _section(key, s3, "1"))
 
-        def throttled(start_at, profile):
+        def throttled(start_at, profile, overrides):
             raise TransientError("throttled")
 
         with pytest.raises(TransientError):
@@ -2823,6 +2827,171 @@ class TestRunFrom:
         assert (result.decision, result.outcome_kind) == ("rerun", "run_from")
         assert (result.start_at, result.profile) == ("extraction", "careful")
         assert result.placed_queue is None
+
+
+#: Model escalation: extraction runs again on a larger model.
+LARGE_MODEL = "us.anthropic.claude-sonnet-4-6"
+ESCALATION = {"extraction.model": LARGE_MODEL}
+
+
+def _escalate(rule_id="escalate", *conditions, profile="", overrides=None):
+    return RoutingRule(
+        id=rule_id,
+        label="Escalate the model",
+        conditions=[RoutingCondition(**c) for c in conditions],
+        actions=[
+            RoutingAction(
+                type="run_from",
+                start_at="extraction",
+                profile=profile,
+                overrides=dict(ESCALATION if overrides is None else overrides),
+            )
+        ],
+    )
+
+
+_ALERTS = {"input": "confidence_alert_count", "test": "> 0"}
+
+
+class TestRunFromWithOverrides:
+    def test_the_overrides_reach_the_decision_the_check_and_the_record(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+        config = _rerun_config(_escalate("escalate", _ALERTS))
+
+        decision, asked = _decide_rerun(document, store, s3, config)
+
+        assert (decision.decision, decision.rule_id) == ("rerun", "escalate")
+        # No profile: the document runs again under its own.
+        assert (decision.start_at, decision.profile) == ("extraction", "")
+        assert decision.overrides == ESCALATION
+        assert asked == [("extraction", "", ESCALATION)]
+        routed = decision.routed_by
+        assert routed.overrides == ESCALATION
+        assert (routed.start_at, routed.to_profile) == ("extraction", None)
+        assert store.get_item(key) is None
+
+    def test_a_profile_and_overrides_together(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(_escalate(profile="careful"))
+
+        decision, asked = _decide_rerun(document, store, s3, config)
+
+        assert (decision.profile, decision.overrides) == ("careful", ESCALATION)
+        assert asked == [("extraction", "careful", ESCALATION)]
+
+    def test_the_decision_line_names_the_override_keys_only(self, store, s3, caplog):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        with caplog.at_level(logging.INFO):
+            _decide_rerun(document, store, s3, _rerun_config(_escalate()))
+
+        (line,) = [
+            r.getMessage()
+            for r in caplog.records
+            if r.getMessage().startswith("event=routing_decision")
+        ]
+        assert line == (
+            "event=routing_decision decision=rerun reason=rule rule=escalate queue=- "
+            "reason_source=- start_at=extraction profile=- overrides=extraction.model"
+        )
+
+    def test_overrides_the_check_refuses_hold_the_document_in_default(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        why = "The override 'extraction.model' takes a model id."
+
+        decision, _ = _decide_rerun(
+            document,
+            store,
+            s3,
+            _rerun_config(_escalate()),
+            check=lambda start_at, profile, overrides: why,
+        )
+
+        assert (decision.decision, decision.reason, decision.queue) == (
+            "hold",
+            "rerun_unavailable",
+            "default",
+        )
+        routed = store.get_item(key).routed_by
+        assert routed.overrides == ESCALATION
+        assert routed.to_profile is None
+        assert why in routed.reason
+
+    def test_testing_a_table_shows_the_overrides(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        result = routing_step.test_table(
+            document, _rerun_config(_escalate()), mode="pipeline", store=store, s3=s3
+        )
+
+        assert (result.decision, result.start_at, result.profile) == (
+            "rerun",
+            "extraction",
+            "",
+        )
+        assert result.overrides == ESCALATION
+
+    def test_a_queue_outcome_records_no_overrides(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        _decide(document, store, s3)
+
+        assert "Overrides" not in store.get_item(key).routed_by.to_attributes()
+
+
+class TestModelEscalation:
+    """Acceptance: a larger model first, then review if alerts remain.
+
+    Rule 1 runs the document again from extraction with a larger model when it has
+    confidence alerts. Rule 2 is the built-in confidence rule, which holds a
+    document with alerts in the Default queue.
+    """
+
+    def _config(self):
+        return _rerun_config(_escalate("escalate", _ALERTS))
+
+    def test_the_first_run_is_run_again_with_the_larger_model(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        decision, _ = _decide_rerun(document, store, s3, self._config())
+
+        assert (decision.decision, decision.rule_id) == ("rerun", "escalate")
+        assert decision.overrides == {"extraction.model": LARGE_MODEL}
+
+    def test_the_run_that_follows_holds_the_document_if_alerts_remain(self, store, s3):
+        """On the routing_rerun run rule 1 is skipped, so rule 2 applies."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        decision, asked = _decide_rerun(
+            document, store, s3, self._config(), plan=RERUN_PLAN
+        )
+
+        assert (decision.decision, decision.rule_id, decision.queue) == (
+            "hold",
+            "builtin-confidence-alerts",
+            "default",
+        )
+        assert decision.overrides == {}
+        assert asked == []
+
+    def test_the_run_that_follows_continues_when_the_alerts_are_gone(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        decision, asked = _decide_rerun(
+            document, store, s3, self._config(), plan=RERUN_PLAN
+        )
+
+        assert (decision.decision, decision.reason) == ("continue", "default_outcome")
+        assert asked == []
 
 
 class TestOncePerChain:

@@ -37,6 +37,25 @@ def coerce_revision(value: Any) -> Optional[int]:
         return None
 
 
+def coerce_config_overrides(value: Any) -> Optional[Dict[str, Any]]:
+    """A run's overrides as they arrive: a dict, or ``None`` when they are absent.
+
+    ``{}`` stays ``{}`` (the run has none), so a write still removes them from the
+    tracking row. Numbers read from DynamoDB arrive as ``Decimal`` and are read
+    back as ints and floats.
+    """
+    if value is None or not isinstance(value, dict):
+        return None
+    from decimal import Decimal
+
+    def native(item: Any) -> Any:
+        if isinstance(item, Decimal):
+            return int(item) if item == item.to_integral_value() else float(item)
+        return item
+
+    return {str(key): native(item) for key, item in value.items()}
+
+
 def _optional_int(value: Any) -> Optional[int]:
     """``value`` as an int, or None when it is absent or not a number.
 
@@ -1019,6 +1038,14 @@ class Document:
     # so the ProcessingIssue channel is unavailable. Without this the person whose
     # upload was refused sees a FAILED document and no reason anywhere.
     config_assignment_error: Optional[str] = None
+    # Settings a routing rule's run_from action changed for this run, by dotted
+    # key (``idp_common.config.run_overrides``), such as a larger extraction
+    # model. The step Lambdas pass them to ``get_config``, which applies them
+    # after the pinned revision loads. The queue processor sets them from the run
+    # plan for the run the rule asked for, and to ``{}`` for a later run that
+    # starts without them. ``None`` says nothing: a write of the document leaves
+    # the tracking row's ``ConfigOverrides`` as it is, where ``{}`` removes it.
+    config_overrides: Optional[Dict[str, Any]] = None
     submission_source: Optional[str] = None
     test_set_id: Optional[str] = None
     # Class every page must be treated as, instead of classifying. Set when a
@@ -1231,6 +1258,12 @@ class Document:
         if self.metering_baseline:
             result["metering_baseline"] = self.metering_baseline
 
+        # The run's overrides. Omitted while unset (``None``), so payloads of
+        # documents no routing rule ran again are unchanged; ``{}`` is kept, as
+        # it says the run has none.
+        if self.config_overrides is not None:
+            result["config_overrides"] = dict(self.config_overrides)
+
         # Required fields left absent (#1527). Omitted at 0, like the issue
         # count below, so payloads of documents without any are unchanged.
         if self.missing_required_field_count:
@@ -1419,6 +1452,7 @@ class Document:
             config_source=data.get("config_source"),
             config_mapping_prefix=data.get("config_mapping_prefix"),
             config_assignment_error=data.get("config_assignment_error"),
+            config_overrides=coerce_config_overrides(data.get("config_overrides")),
             submission_source=data.get("submission_source"),
             test_set_id=data.get("test_set_id"),
             forced_document_class=data.get("forced_document_class"),
@@ -1910,6 +1944,15 @@ class Document:
                 # where that configuration came from without decompressing.
                 "config_source": self.config_source,
                 "config_mapping_prefix": self.config_mapping_prefix,
+                # The settings a routing rule changed for the run decide the
+                # configuration too, so they ride along the same way, and the
+                # dispatcher holds them to the run's (only when the run has a
+                # value: None means a writer that does not know them).
+                **(
+                    {"config_overrides": dict(self.config_overrides)}
+                    if self.config_overrides is not None
+                    else {}
+                ),
                 "compressed": True,
                 # The review result references ride in the wrapper too, so the
                 # pipeline-hooks dispatcher can resolve them without
@@ -1978,6 +2021,11 @@ class Document:
             if "config_revision" in compressed_data:
                 document.config_revision = coerce_revision(
                     compressed_data["config_revision"]
+                )
+            # The run's overrides as well: a hook's body does not set them.
+            if "config_overrides" in compressed_data:
+                document.config_overrides = coerce_config_overrides(
+                    compressed_data["config_overrides"]
                 )
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")

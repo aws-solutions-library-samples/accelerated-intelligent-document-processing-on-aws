@@ -26,6 +26,7 @@ const messages = defineMessages<{
   notRunUnreadable: NoMessageValues;
   notRunRunEnded: { readonly status: string };
   notRunRefused: { readonly why: string };
+  overrideKeys: { readonly keys: string };
 }>({
   section: {
     id: 'documentHistory.detail.section',
@@ -88,6 +89,12 @@ const messages = defineMessages<{
     description:
       "Details of a Run again by a routing rule: not started entry in a document's History: the profile could no longer be used. {why} is the server's explanation, in English.",
   },
+  overrideKeys: {
+    id: 'documentHistory.detail.overrideKeys',
+    defaultMessage: 'Settings changed: {keys}',
+    description:
+      "Details of a Run again by a routing rule entry in a document's History: the settings the routing rule changed for the run, by name, such as extraction.model. {keys} is the list of names.",
+  },
 });
 
 /** The events a routing rule's run_from action records, whose details are the routing record. */
@@ -97,9 +104,10 @@ const RERUN_EVENTS = new Set(['rerun_by_routing', 'rerun_by_routing_not_run']);
 const RUN_ENDED_REASONS = new Set(['failed', 'timed_out']);
 
 /**
- * The lines of a routing rule's run_from entry: the profiles, and for one that was not
- * started, why. The routing record's input values are never shown: they can hold
- * extracted values.
+ * The lines of a routing rule's run_from entry: the profiles, the settings it changed
+ * by name, and for one that was not started, why. The routing record's input values
+ * are never shown, as they can hold extracted values, and nor are the settings'
+ * values: the entry keeps them as the audit record.
  */
 const rerunLines = (intl: IntlShape, entry: DocumentHistoryEntry, details: Details): string[] => {
   const lines: string[] = [];
@@ -107,6 +115,9 @@ const rerunLines = (intl: IntlShape, entry: DocumentHistoryEntry, details: Detai
   const to = text(details.to_profile);
   if (from && to) lines.push(intl.formatMessage(messages.profiles, { from, to }));
   else if (to) lines.push(intl.formatMessage(messages.toProfile, { to }));
+  const overrides = record(details.overrides) ?? record(record(details.routed_by)?.overrides);
+  const keys = overrides ? Object.keys(overrides).sort() : [];
+  if (keys.length > 0) lines.push(intl.formatMessage(messages.overrideKeys, { keys: intl.formatList(keys, { type: 'conjunction' }) }));
   if (entry.event !== 'rerun_by_routing_not_run') return lines;
   const reason = text(details.reason);
   if (reason === 'aborted') lines.push(intl.formatMessage(messages.notRunAborted));

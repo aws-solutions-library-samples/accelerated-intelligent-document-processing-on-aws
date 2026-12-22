@@ -307,6 +307,37 @@ class TestWhenTheRunCannotBeQueued:
         tracker["_emit_event_metric"].assert_called_once_with("RoutingRerunRefused")
         assert tracker["events"][-1] == "decrement"
 
+    def test_a_refusal_of_overrides_names_their_keys_only(self, tracker, monkeypatch):
+        from idp_common.models import Document
+        from idp_common.run_plan.routing_rerun import RerunRefused
+
+        row = Document.from_dict(_output()["document"])
+        monkeypatch.setattr(
+            tracker["module"].document_service,
+            "get_document",
+            lambda key, **kwargs: row,
+        )
+        tracker["sender"]._error = RerunRefused(
+            "OVERRIDES_REFUSED", "The override 'extraction.model' takes a model id."
+        )
+        request = {
+            **REQUEST,
+            "profile": "",
+            "overrides": {"extraction.model": "us.example.model-v1:0"},
+        }
+
+        tracker["module"].handler(_event(_output(rerun=request)), None)
+
+        values = (
+            tracker["ddb"]
+            .update_item.call_args_list[-1]
+            .kwargs["expression_attribute_values"]
+        )
+        assert values[":ObjectStatus"] == "FAILED"
+        issues = json.dumps([str(value) for value in values.values()])
+        assert "again from extraction with overrides of extraction.model" in issues
+        assert "us.example.model-v1:0" not in issues
+
     def test_a_send_that_fails_is_raised_after_the_slot_is_released(self, tracker):
         tracker["sender"]._error = RuntimeError("ServiceUnavailable")
 

@@ -132,9 +132,10 @@ class RoutingTestResult(_View):
     #: ``queue``, ``no_review`` or ``run_from``.
     outcome_kind: str
     #: For a ``run_from`` outcome: the step and the profile the document would
-    #: run again from and under.
+    #: run again from and under, and the settings it would change.
     start_at: Optional[str] = None
     profile: Optional[str] = None
+    overrides: Optional[dict[str, Any]] = None
     #: The queue the outcome names.
     outcome_queue: Optional[str] = None
     #: The queue a run would place the document in: the outcome's queue, or the

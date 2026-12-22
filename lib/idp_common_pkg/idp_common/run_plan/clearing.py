@@ -275,6 +275,7 @@ def requeue_for_later_start(
     revision: Optional[int],
     source: Optional[str],
     mapping_prefix: Optional[str],
+    overrides: Optional[Mapping[str, Any]] = None,
     before_delete: Optional[Callable[[str], None]] = None,
     write_options: Optional[Mapping[str, Any]] = None,
 ) -> Any:
@@ -284,9 +285,11 @@ def requeue_for_later_start(
     the document and in S3; the document is queued again (status ``QUEUED``; it
     has no start, completion or execution, and the row keeps the last run's
     until the next run writes its own) under ``version`` at ``revision``, with
-    ``source`` and ``mapping_prefix`` saying where that came from. The review
-    results of its last processing are dropped (#1980): the results stay with
-    their review items. The tracking row is written from the document, and the
+    ``source`` and ``mapping_prefix`` saying where that came from, and with
+    ``overrides``, the settings a routing rule changed for the run (none for any
+    other run, which removes an earlier run's from the row). The review results of
+    its last processing are dropped (#1980): the results stay with their review
+    items. The tracking row is written from the document, and the
     attributes of what was cleared are removed from it. Earlier outputs (OCR,
     and the steps before ``start``) and the document's metering are kept, so the
     run that follows carries them.
@@ -320,6 +323,7 @@ def requeue_for_later_start(
     document.config_revision = revision
     document.config_source = source
     document.config_mapping_prefix = mapping_prefix
+    document.config_overrides = dict(overrides or {})
     had_results = bool(document.review_results)
     document.review_results = []
     document_service.update_document(document, **dict(write_options or {}))

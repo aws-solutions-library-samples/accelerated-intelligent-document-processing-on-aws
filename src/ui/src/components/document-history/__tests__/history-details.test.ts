@@ -54,6 +54,15 @@ describe('historyDetailLines for a routing rule that runs the document again', (
     expect(lines).toEqual(['Routing rule: Poor scan', 'Start step: Classification', 'Profile: routing-demo → plain-text']);
   });
 
+  it('names the settings the routing rule changed, never their values', () => {
+    const overrides = { 'extraction.model': 'us.anthropic.claude-sonnet-4-6', 'extraction.temperature': 0.2 };
+    const lines = historyDetailLines(intl, entry('rerun_by_routing', { ...stored, to_profile: undefined, overrides }));
+
+    expect(lines).toContain('Settings changed: extraction.model and extraction.temperature');
+    expect(lines.join('\n')).not.toContain('claude-sonnet');
+    expect(lines.join('\n')).not.toContain('0.2');
+  });
+
   it('never shows a value the routing rule read', () => {
     const lines = historyDetailLines(intl, entry('rerun_by_routing', stored)).join('\n');
 

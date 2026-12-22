@@ -645,7 +645,7 @@ extraction:
 
 | Field | Value |
 |---|---|
-| `runKind` | Why the run exists: `new_upload`, `reprocess`, `saved_edits` (Process Changes after edits), `review_completed`, `review_rejected`, `review_skipped` (a review that was removed or skipped), `sent_back`, `restart_failed`, `legacy_review`, `routing_rerun` (a routing rule ran the document again under another profile); `unplanned` for a run with no run plan |
+| `runKind` | Why the run exists: `new_upload`, `reprocess`, `saved_edits` (Process Changes after edits), `review_completed`, `review_rejected`, `review_skipped` (a review that was removed or skipped), `sent_back`, `restart_failed`, `legacy_review`, `routing_rerun` (a routing rule ran the document again, under another profile or with overrides); `unplanned` for a run with no run plan |
 | `startStep` | The step the run started at: `beginning`, `classification`, `extraction`, `assessment`, `policy_rule_validation`, `summarization`, `evaluation`, or `apply_review_changes`. The run after a completed review starts at `apply_review_changes`, or at `extraction` when it extracts sections again first |
 | `reviewed` | `true` when the document's review was completed and this run does not extract again, so the values the hook sees are the ones a reviewer confirmed. `false` in every other run, including the run after a completed review that starts at `extraction` (`runKind` is then `review_completed` with `reviewed` `false`) and the run of a document that was sent back |
 
@@ -769,6 +769,7 @@ fails the workflow):
 | `id` / `input_key` / `input_bucket` / `output_bucket` are immutable | The tracking-table row and output S3 prefixes are keyed off them. A hook that needs a *different* document should spawn one and `halt`. |
 | `sections` in a compressed reference must be a list of section-id strings | The workflow's `ProcessSections` Map iterates it directly, so a malformed value would fail the whole execution. |
 | `config_version` and `config_revision` (the document's configuration profile and its revision) are preserved | They pick the configuration later steps load, and `config_version` resolves hooks for the rest of the pipeline. A changed value is restored, and the content change is still honored. |
+| `config_overrides` (the settings a routing rule changed for the run) are preserved | They change the configuration later steps load, as the profile does. A hook that drops, changes or adds them has the run's own restored, and the content change is still honored. |
 | A compressed reference's `s3_uri` must be under `compressed_documents/` in the stack's working bucket | Downstream, `Document.decompress()` parses the URI but *discards its bucket*, reading the key against the consumer's own working bucket — so an unconstrained URI is a key-injection vector, not just a cross-bucket read. |
 | Inline documents are capped at 5 MB | Bounded by Lambda's own 6 MB synchronous response limit. Return a compressed reference instead. |
 

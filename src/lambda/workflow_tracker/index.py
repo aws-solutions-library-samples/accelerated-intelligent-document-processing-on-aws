@@ -208,7 +208,8 @@ def queue_routing_rerun(
 ) -> None:
     """Queue the run a routing rule asked for, after this run's own writes.
 
-    A refusal (the profile changed since the routing step checked it) fails the
+    A refusal (the profile changed since the routing step checked it, or the
+    overrides no longer apply) fails the
     document with the reason, so it does not stay queued for a run that never
     comes; it can be reprocessed. An abort that landed first stands: nothing is
     queued and the document stays ABORTED. Either way a /Jobs API file is
@@ -233,18 +234,17 @@ def queue_routing_rerun(
         )
     except RerunRefused as refusal:
         logger.error(
-            f"A routing rule could not run {object_key} again from "
-            f"{request.start_at} under '{request.profile}' ({refusal.code}); "
-            "failing the document"
+            f"A routing rule could not run {object_key} again "
+            f"{request.describe()} ({refusal.code}); failing the document"
         )
         _emit_event_metric("RoutingRerunRefused")
         fail_routing_rerun(
             object_key,
             code="routing_rerun_refused",
             message=(
-                f"A routing rule asked to run the document again from "
-                f"{request.start_at} under the profile '{request.profile}', "
-                f"and it cannot: {refusal.message} Reprocess the document."
+                f"A routing rule asked to run the document again "
+                f"{request.describe()}, and it cannot: {refusal.message} "
+                f"Reprocess the document."
             ),
             reason=refusal.code,
         )

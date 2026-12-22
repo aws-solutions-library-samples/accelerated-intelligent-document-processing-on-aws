@@ -250,6 +250,10 @@ class ProfileInfo(NamedTuple):
 #: use it (it does not exist, or it is outside the caller's configuration scope).
 ProfileLookup = Callable[[str], Optional[ProfileInfo]]
 
+#: Returns the model ids the stack offers for an override's model setting, or
+#: ``None`` when it cannot say (``run_overrides.ModelChoices``).
+ModelChoices = Callable[[str], Optional[Sequence[str]]]
+
 #: A profile name, as the configuration API accepts one.
 PROFILE_NAME_PATTERN = r"^[A-Za-z0-9._-]{1,50}$"
 _PROFILE_NAME_RE = re.compile(PROFILE_NAME_PATTERN)
@@ -517,6 +521,7 @@ def _check_actions(
     queue_lookup: Optional[QueueLookup],
     profile: Optional[str] = None,
     profile_lookup: Optional[ProfileLookup] = None,
+    model_choices: Optional[ModelChoices] = None,
 ) -> None:
     """Refuse actions a run could not carry out. ``rule`` is empty for the
     default outcome."""
@@ -548,6 +553,7 @@ def _check_actions(
             scope=scope,
             profile=profile,
             profile_lookup=profile_lookup,
+            model_choices=model_choices,
         )
         return
     if actions[0].start_at or actions[0].profile or actions[0].overrides:
@@ -598,15 +604,17 @@ def _check_run_from(
     scope: str,
     profile: Optional[str],
     profile_lookup: Optional[ProfileLookup],
+    model_choices: Optional[ModelChoices] = None,
 ) -> None:
     """Refuse a run_from action a run could not carry out.
 
-    Checked: no queue and no overrides (they come in a later release); a profile,
-    named in the form the configuration API accepts, that is not the profile
-    being saved; a start step a run can start again at, in this profile's
-    processing mode; and, with ``profile_lookup``, that the saving caller can use
-    the profile, that it has this profile's processing mode and that it runs no
-    preprocessing hook, which a later start would skip.
+    Checked: no queue; a profile, overrides or both; a profile named in the form
+    the configuration API accepts, that is not the profile being saved; a start
+    step a run can start again at, in this profile's processing mode; overrides
+    as ``run_overrides.override_problem`` checks them, with ``model_choices``; and,
+    with ``profile_lookup``, that the saving caller can use the profile, that it
+    has this profile's processing mode and that it runs no preprocessing hook,
+    which a later start would skip.
 
     Both modes are decided as a run decides them
     (``run_plan.mode.runs_in_blueprint_mode``): a profile that selects Blueprint
@@ -626,19 +634,17 @@ def _check_run_from(
 
     if action.queue:
         refuse(f"a {ACTION_RUN_FROM} action takes no queue")
-    if action.overrides:
+    if not action.profile and not action.overrides:
         refuse(
-            f"overrides on a {ACTION_RUN_FROM} action are not supported yet; "
-            f"name a profile and remove the overrides"
+            f"the {ACTION_RUN_FROM} action names neither a profile nor overrides; "
+            f"name a profile, overrides or both"
         )
-    if not action.profile:
-        refuse(f"the {ACTION_RUN_FROM} action names no profile")
-    if not _PROFILE_NAME_RE.match(action.profile):
+    if action.profile and not _PROFILE_NAME_RE.match(action.profile):
         refuse(f"'{action.profile}' is not a configuration profile name")
     if profile and action.profile == profile:
         refuse(
             f"the {ACTION_RUN_FROM} action names the profile it is saved in; "
-            f"name another profile"
+            f"name another profile, or leave the profile out to run under this one"
         )
     if action.start_at not in RUN_FROM_STARTS:
         refuse(
@@ -663,7 +669,15 @@ def _check_run_from(
             f"'{action.start_at}' step to start again at; use "
             f"{POLICY_RULE_VALIDATION}"
         )
-    if profile_lookup is None:
+    if action.overrides:
+        from idp_common.config.run_overrides import override_problem
+
+        problem = override_problem(
+            action.overrides, action.start_at, model_choices=model_choices
+        )
+        if problem:
+            refuse(problem)
+    if profile_lookup is None or not action.profile:
         return
     target = profile_lookup(action.profile)
     if target is None:
@@ -891,6 +905,7 @@ def validate_routing(
     queue_lookup: Optional[QueueLookup] = None,
     profile: Optional[str] = None,
     profile_lookup: Optional[ProfileLookup] = None,
+    model_choices: Optional[ModelChoices] = None,
 ) -> None:
     """Refuse a configuration whose ``routing`` section could not be evaluated.
 
@@ -913,6 +928,9 @@ def validate_routing(
         profile_lookup: Returns the profile a ``run_from`` action names, or
             ``None`` when the saving caller cannot use it. Without one, profile
             names are checked for their form only.
+        model_choices: Returns the models the stack offers for an override's
+            model setting. Without one, a model id is checked for its form, and
+            refused when it reached end of life.
 
     Raises:
         ConfigurationValidationError: naming the table, the rule, and the input
@@ -1009,6 +1027,7 @@ def validate_routing(
         queue_lookup=queue_lookup,
         profile=profile,
         profile_lookup=lookup,
+        model_choices=model_choices,
     )
     _check_reason(config, table, table.default_outcome.reason, rule=None)
     for rule in table.rules:
@@ -1020,6 +1039,7 @@ def validate_routing(
             queue_lookup=queue_lookup,
             profile=profile,
             profile_lookup=lookup,
+            model_choices=model_choices,
         )
         _check_reason(config, table, rule.reason, rule=rule)
         for condition in rule.conditions:

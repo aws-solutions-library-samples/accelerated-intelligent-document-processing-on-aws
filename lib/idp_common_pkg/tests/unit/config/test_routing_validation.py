@@ -496,12 +496,12 @@ class TestRunFromRules:
             )
         )
 
-    def test_a_profile_is_required(self):
+    def test_a_profile_or_overrides_are_required(self):
         message = _refused(_config([_rule(actions=_run_from(profile=""))]))
 
         assert message == (
             "Routing table 'review-routing', rule 'r1': the run_from action names "
-            "no profile"
+            "neither a profile nor overrides; name a profile, overrides or both"
         )
 
     @pytest.mark.parametrize("profile", ["two words", "a/b", "x" * 51])
@@ -517,17 +517,8 @@ class TestRunFromRules:
 
         assert message == (
             "Routing table 'review-routing', rule 'r1': the run_from action names "
-            "the profile it is saved in; name another profile"
-        )
-
-    def test_overrides_are_not_supported_yet(self):
-        actions = _run_from(overrides={"extraction.model": "a-larger-model"})
-
-        message = _refused(_config([_rule(actions=actions)]))
-
-        assert message == (
-            "Routing table 'review-routing', rule 'r1': overrides on a run_from "
-            "action are not supported yet; name a profile and remove the overrides"
+            "the profile it is saved in; name another profile, or leave the "
+            "profile out to run under this one"
         )
 
     def test_a_run_from_action_takes_no_queue(self):
@@ -563,7 +554,269 @@ class TestRunFromRules:
 
         assert message == (
             "Routing table 'review-routing', default outcome: the run_from action "
-            "names no profile"
+            "names neither a profile nor overrides; name a profile, overrides or both"
+        )
+
+
+#: A model the shipped configuration schema offers, and a larger one.
+_SMALL_MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+_LARGE_MODEL = "us.anthropic.claude-sonnet-4-6"
+
+
+def _overrides(overrides, start_at="extraction", profile=""):
+    return _run_from(profile=profile, start_at=start_at, overrides=overrides)
+
+
+class TestRunFromOverrides:
+    """A run_from action's overrides: the allowlist, the values and the start."""
+
+    def test_overrides_alone_are_saved(self):
+        """No profile: the document runs again under its own, with the overrides."""
+        config = _config(
+            [_rule(actions=_overrides({"extraction.model": _LARGE_MODEL}))]
+        )
+
+        validate_routing(config, profile="lean")
+
+        (action,) = config.routing.tables[0].rules[0].actions
+        assert action.model_dump() == {
+            "type": "run_from",
+            "start_at": "extraction",
+            "overrides": {"extraction.model": _LARGE_MODEL},
+        }
+
+    def test_a_profile_and_overrides_together_are_saved(self):
+        validate_routing(
+            _config(
+                [
+                    _rule(
+                        actions=_overrides(
+                            {"summarization.enabled": False}, profile="detailed"
+                        )
+                    )
+                ]
+            ),
+            profile="lean",
+        )
+
+    def test_every_setting_of_the_allowlist_is_accepted_from_classification(self):
+        from idp_common.config.run_overrides import (
+            KIND_COUNT,
+            KIND_FLAG,
+            KIND_MODEL,
+            OVERRIDE_KEYS,
+        )
+
+        sample = {KIND_MODEL: _LARGE_MODEL, KIND_COUNT: 4096, KIND_FLAG: False}
+        overrides = {entry.key: sample.get(entry.kind, 0.5) for entry in OVERRIDE_KEYS}
+
+        validate_routing(
+            _config([_rule(actions=_overrides(overrides, start_at="classification"))])
+        )
+
+    def test_a_setting_outside_the_allowlist_is_refused(self):
+        message = _refused(
+            _config(
+                [_rule(actions=_overrides({"extraction.system_prompt": "Be brief"}))]
+            )
+        )
+
+        assert message.startswith(
+            "Routing table 'review-routing', rule 'r1': 'extraction.system_prompt' "
+            "is not a setting an override can change; the settings are "
+            "classification.combined.llm.model, "
+        )
+
+    def test_extraction_has_no_max_tokens_to_override(self):
+        message = _refused(
+            _config([_rule(actions=_overrides({"extraction.max_tokens": 1000}))])
+        )
+
+        assert "'extraction.max_tokens' is not a setting an override" in message
+
+    def test_a_setting_of_a_step_before_the_start_is_refused(self):
+        """The run starts at extraction, so classification does not run again."""
+        actions = _overrides({"classification.combined.llm.model": _LARGE_MODEL})
+
+        message = _refused(_config([_rule(actions=actions)]))
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': "
+            "'classification.combined.llm.model' is a setting of classification, "
+            "which comes before extraction, so the run does not do it again; start "
+            "at classification or remove the override"
+        )
+
+    @pytest.mark.parametrize(
+        ("start_at", "key"),
+        [
+            ("extraction", "extraction.model"),
+            ("extraction", "extraction.confidence.model"),
+            ("assessment", "extraction.confidence.model"),
+            ("policy_rule_validation", "summarization.model"),
+        ],
+    )
+    def test_a_setting_of_the_start_or_a_later_step_is_accepted(self, start_at, key):
+        validate_routing(
+            _config([_rule(actions=_overrides({key: _LARGE_MODEL}, start_at))])
+        )
+
+    @pytest.mark.parametrize(
+        ("start_at", "key"),
+        [
+            ("assessment", "extraction.model"),
+            ("policy_rule_validation", "extraction.confidence.top_k"),
+            ("policy_rule_validation", "extraction.temperature"),
+        ],
+    )
+    def test_each_earlier_step_is_refused(self, start_at, key):
+        message = _refused(_config([_rule(actions=_overrides({key: 0.0}, start_at))]))
+
+        assert f"'{key}' is a setting of " in message
+        assert f"which comes before {start_at}" in message
+
+    def test_blueprint_mode_overrides_summarization_only(self):
+        config = _blueprint(
+            _config(
+                [
+                    _rule(
+                        actions=_overrides(
+                            {"summarization.model": _LARGE_MODEL},
+                            start_at="policy_rule_validation",
+                        )
+                    )
+                ]
+            )
+        )
+
+        validate_routing(config)
+
+    @pytest.mark.parametrize(
+        ("key", "value", "problem"),
+        [
+            (
+                "extraction.temperature",
+                1.5,
+                "is not valid: Input should be less than or equal to 1",
+            ),
+            (
+                "extraction.top_p",
+                -0.1,
+                "is not valid: Input should be greater than or equal to 0",
+            ),
+            (
+                "extraction.top_k",
+                -1,
+                "is not valid: Input should be greater than or equal to 0",
+            ),
+            ("extraction.temperature", "0.5", "takes a number"),
+            ("extraction.temperature", True, "takes a number"),
+            ("extraction.temperature", float("nan"), "takes a number"),
+            ("summarization.max_tokens", 0, "takes a whole number above 0"),
+            ("summarization.max_tokens", 100.5, "takes a whole number above 0"),
+            ("summarization.max_tokens", "4096", "takes a whole number above 0"),
+            ("summarization.enabled", "false", "takes true or false"),
+            ("summarization.enabled", 0, "takes true or false"),
+            ("extraction.model", "", "takes a model id"),
+            ("extraction.model", 7, "takes a model id"),
+            ("extraction.model", f" {_LARGE_MODEL}", "takes a model id without spaces"),
+            ("extraction.model", "m" * 257, "takes a model id of at most 256 bytes"),
+        ],
+    )
+    def test_a_value_of_the_wrong_type_or_range_is_refused(self, key, value, problem):
+        message = _refused(_config([_rule(actions=_overrides({key: value}))]))
+
+        assert message.startswith(
+            f"Routing table 'review-routing', rule 'r1': the override '{key}' {problem}"
+        ), message
+
+    def test_a_model_past_its_end_of_life_is_refused(self):
+        from idp_common.config.retired_models import RETIRED_MODELS
+
+        retired = next(iter(RETIRED_MODELS))
+
+        message = _refused(
+            _config([_rule(actions=_overrides({"extraction.model": retired}))])
+        )
+
+        assert (
+            "the override 'extraction.model' names a model that reached end of life"
+            in message
+        )
+
+    def test_twenty_overrides_is_the_limit(self):
+        from idp_common.config.run_overrides import MAX_OVERRIDES
+
+        overrides = {f"extraction.setting_{n}": 0 for n in range(MAX_OVERRIDES + 1)}
+
+        message = _refused(_config([_rule(actions=_overrides(overrides))]))
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the action has 21 overrides; "
+            "the limit is 20"
+        )
+
+    def test_a_model_the_stack_does_not_offer_is_refused_with_its_list(self):
+        offered = {"extraction.model": [_SMALL_MODEL, _LARGE_MODEL]}
+        actions = _overrides({"extraction.model": "us.example.unknown-model-v1:0"})
+
+        message = _refused(_config([_rule(actions=actions)]), model_choices=offered.get)
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the override "
+            "'extraction.model' names 'us.example.unknown-model-v1:0', which is not "
+            "a model this deployment offers for that setting"
+        )
+        validate_routing(
+            _config([_rule(actions=_overrides({"extraction.model": _LARGE_MODEL}))]),
+            model_choices=offered.get,
+        )
+
+    def test_a_setting_with_no_list_is_checked_for_its_form_only(self):
+        validate_routing(
+            _config([_rule(actions=_overrides({"extraction.model": "any.model-v1"}))]),
+            model_choices=lambda key: None,
+        )
+
+    def test_the_default_outcome_is_checked_too(self):
+        message = _refused(
+            _config(
+                default_outcome={"actions": _overrides({"extraction.temperature": 9})}
+            )
+        )
+
+        assert message.startswith(
+            "Routing table 'review-routing', default outcome: the override "
+            "'extraction.temperature' is not valid"
+        )
+
+    def test_overrides_with_a_profile_still_check_the_profile(self):
+        lookup = {"detailed": ProfileInfo("detailed", True, False)}.get
+
+        message = _refused(
+            _config(
+                [
+                    _rule(
+                        actions=_overrides(
+                            {"extraction.model": _LARGE_MODEL}, profile="detailed"
+                        )
+                    )
+                ]
+            ),
+            profile_lookup=lookup,
+        )
+
+        assert (
+            "processes in Blueprint mode and this profile in Pipeline mode" in message
+        )
+
+    def test_overrides_alone_need_no_profile_lookup(self):
+        def lookup(name):
+            raise AssertionError(f"looked up {name}")
+
+        validate_routing(
+            _config([_rule(actions=_overrides({"extraction.model": _LARGE_MODEL}))]),
+            profile_lookup=lookup,
         )
 
 
@@ -1537,6 +1790,110 @@ class TestRunFromAtTheWriteBoundary:
             profiles.handle_update_custom_configuration(
                 {**_run_from_delta("copy"), "saveAsVersion": True}, version="copy"
             )
+
+
+def _overrides_delta(overrides, start_at="extraction"):
+    action = {"type": "run_from", "start_at": start_at, "overrides": overrides}
+    return {
+        "routing": {"tables": [{"rules": [{"id": "escalate", "actions": [action]}]}]}
+    }
+
+
+def _schema(**enums):
+    """A configuration schema that offers ``enums`` for the model settings named."""
+    schema: dict = {"type": "object", "properties": {}}
+    for key, models in enums.items():
+        node = schema
+        for part in key.split("__"):
+            node = node["properties"].setdefault(
+                part, {"type": "object", "properties": {}}
+            )
+        node["type"] = "string"
+        node["enum"] = list(models)
+        node.pop("properties")
+    return schema
+
+
+class TestOverridesAtTheWriteBoundary:
+    """A save checks an override's model against the stack's configuration schema."""
+
+    @pytest.fixture
+    def profiles(self, manager):
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="default")
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=PROFILE)
+        return manager
+
+    def test_a_model_the_schema_offers_is_saved(self, profiles):
+        from idp_common.config.constants import CONFIG_TYPE_SCHEMA
+
+        profiles.save_configuration(
+            CONFIG_TYPE_SCHEMA,
+            _schema(extraction__model=[_SMALL_MODEL, _LARGE_MODEL, "LambdaHook"]),
+        )
+
+        profiles.handle_update_custom_configuration(
+            _overrides_delta({"extraction.model": _LARGE_MODEL}), version=PROFILE
+        )
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        (action,) = saved.routing.tables[0].rules[0].actions
+        assert action.overrides == {"extraction.model": _LARGE_MODEL}
+        assert action.profile == ""
+
+    def test_a_model_the_schema_does_not_offer_is_refused(self, profiles):
+        from idp_common.config.constants import CONFIG_TYPE_SCHEMA
+
+        profiles.save_configuration(
+            CONFIG_TYPE_SCHEMA,
+            _schema(extraction__confidence__model=[_SMALL_MODEL]),
+        )
+
+        with pytest.raises(
+            ConfigurationValidationError, match="not a model this deployment offers"
+        ):
+            profiles.handle_update_custom_configuration(
+                _overrides_delta({"extraction.confidence.model": _LARGE_MODEL}),
+                version=PROFILE,
+            )
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        assert saved.routing.tables[0].rules[0].id != "escalate"
+
+    def test_without_a_schema_record_the_model_is_checked_for_its_form(self, profiles):
+        profiles.handle_update_custom_configuration(
+            _overrides_delta({"extraction.model": "us.example.new-model-v1:0"}),
+            version=PROFILE,
+        )
+
+    def test_a_value_out_of_range_is_refused_at_the_write(self, profiles):
+        with pytest.raises(ConfigurationValidationError, match="less than or equal"):
+            profiles.handle_update_custom_configuration(
+                _overrides_delta({"summarization.temperature": 3}),
+                version=PROFILE,
+            )
+
+    def test_the_schema_is_read_once_per_save(self, profiles, monkeypatch):
+        from idp_common.config.constants import CONFIG_TYPE_SCHEMA
+
+        reads = []
+        read = profiles.get_configuration
+
+        def counting(config_type, version=None):
+            if config_type == CONFIG_TYPE_SCHEMA:
+                reads.append(config_type)
+            return read(config_type, version)
+
+        monkeypatch.setattr(profiles, "get_configuration", counting)
+        overrides = {
+            "extraction.model": _LARGE_MODEL,
+            "summarization.model": _LARGE_MODEL,
+        }
+
+        profiles.handle_update_custom_configuration(
+            _overrides_delta(overrides), version=PROFILE
+        )
+
+        assert reads == [CONFIG_TYPE_SCHEMA]
 
 
 class TestACopy:
