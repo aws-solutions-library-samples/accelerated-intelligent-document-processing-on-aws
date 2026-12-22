@@ -80,6 +80,19 @@ fail after this or any other v0.6 update with `Lambda does not have permission t
 access the provided code artifact`, or the rollback fails that way, see
 [Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
 
+⚠️ **A stack upgrading from before v0.6.15 is exposed to losing its previous images on
+rollback.** v0.6.14 and earlier keep 15 images in the pattern stack's repository, and
+every release pushes 15. During this update the rule keeps 30, so both releases' images
+stay. If the update rolls back, the rollback writes the 15-image rule back. The 15 most
+recently pushed images are then this release's, so the images the rolled-back
+functions point to can expire. If the rollback does not rebuild them, it then fails with
+the same `Lambda does not have permission to access the provided code artifact` error.
+Before you start the update, note the most recent build of the project
+`<PatternStackName>-docker-build` and its `IMAGE_VERSION`, so you can rebuild the images
+if you need to. The recovery is in
+[The previous release's images have expired](./troubleshooting.md#the-previous-releases-images-have-expired).
+v0.7.0 keeps the previous release's images through an update and its rollback.
+
 ## What stays the same
 
 - Statuses, the tracking table's keys, the S3 layout of results and the review
@@ -581,6 +594,9 @@ and starts a run of every step, in which each step detects work that exists, as
 in v0.6.15.
 
 ## Rollback
+
+A rollback to v0.6.14 or earlier can lose the previous release's images; see
+[Updating from v0.6.13 or earlier](#updating-from-v0613-or-earlier).
 
 Rolling the stack back to v0.6.15 is possible, with these effects:
 
