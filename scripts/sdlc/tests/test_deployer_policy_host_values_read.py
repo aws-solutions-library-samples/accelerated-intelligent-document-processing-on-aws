@@ -156,3 +156,24 @@ def test_the_ssm_grant_is_get_parameter_only_and_partition_safe():
     assert _as_list(statement["Action"]) == ["ssm:GetParameter"]
     for resource in _as_list(statement["Resource"]):
         assert resource["Fn::Sub"].startswith("arn:${AWS::Partition}:ssm:")
+
+
+#: What the policy has been created with since the template first shipped it.
+#: ``Description`` and ``Path`` of an ``AWS::IAM::ManagedPolicy`` can change only
+#: by replacement, and with a fixed ``ManagedPolicyName`` the replacement cannot be
+#: created, so an edit to either fails every existing stack's update. Measured: a
+#: change set from an edited Description reported PassRolePolicy as Replacement:
+#: True; a new statement updated the same policy in place to a new version.
+PASS_ROLE_POLICY_DESCRIPTION = (
+    "Policy to allow passing the IDP CloudFormation service role to CloudFormation"
+)
+
+
+def test_the_policy_can_still_be_updated_in_place():
+    template = load_template(SERVICE_ROLE)
+    properties = template["Resources"]["PassRolePolicy"]["Properties"]
+    assert properties["Description"] == PASS_ROLE_POLICY_DESCRIPTION
+    assert "Path" not in properties
+    assert properties["ManagedPolicyName"] == {
+        "Fn::Sub": "${AWS::StackName}-PassRolePolicy"
+    }
