@@ -440,8 +440,8 @@ ablations:
     # Claude Sonnet 5.6 and Opus 5.6 (#2808) run on the recommended baseline
     # unchanged: it uses structured output, which both accept, and no forced tool,
     # which both reject. Their sampling parameters are stripped, as on the 5.5 Claude
-    # rows. Thinking cannot be disabled on either, so their output tokens include
-    # thinking that a Sonnet 5.5 row need not spend. Run only the new rows with
+    # rows. Thinking cannot be disabled on either, but no accelerator path disables
+    # it on any model, so every Claude row runs at its model's default. Run only the new rows with
     # `run_guidance_ablation.py EX-02 --only 5.6 ...`.
     values: ["Amazon Nova 2 Lite", "Claude Haiku 5.5", "Claude Sonnet 5.5", "Claude Sonnet 5.6", "Claude Opus 5.5", "Claude Opus 5.6", "OpenAI GPT-6 Astra", "xAI Grok 4.6"]
     set: [{"extraction.model": "us.amazon.nova-2-lite-v1:0"}, {"extraction.model": "us.anthropic.claude-haiku-5-5"}, {"extraction.model": "us.anthropic.claude-sonnet-5-5"}, {"extraction.model": "us.anthropic.claude-sonnet-5-6"}, {"extraction.model": "us.anthropic.claude-opus-5-5"}, {"extraction.model": "us.anthropic.claude-opus-5-6"}, {"extraction.model": "us.openai.gpt-6-astra"}, {"extraction.model": "us.xai.grok-4.6"}]
@@ -643,7 +643,7 @@ ablations:
     changes: "Scoring model"
     # Claude Sonnet 5.6 (#2808) beside Sonnet 5.5. There is no Opus row to put Opus
     # 5.6 beside. Scoring uses no forced tool, so nothing here is one 5.6 rejects;
-    # its thinking cannot be disabled, which adds output tokens to every scoring call.
+    # its thinking cannot be disabled, but scoring never disables it on any model.
     values: ["Amazon Nova Lite (preset default)", "Amazon Nova 2 Lite", "Claude Haiku 5.5", "Claude Sonnet 5.5", "Claude Sonnet 5.6"]
     set: [{"extraction.confidence.model": "us.amazon.nova-lite-v1:0"}, {"extraction.confidence.model": "us.amazon.nova-2-lite-v1:0"}, {"extraction.confidence.model": "us.anthropic.claude-haiku-5-5"}, {"extraction.confidence.model": "us.anthropic.claude-sonnet-5-5"}, {"extraction.confidence.model": "us.anthropic.claude-sonnet-5-6"}]
     baseline: recommended
