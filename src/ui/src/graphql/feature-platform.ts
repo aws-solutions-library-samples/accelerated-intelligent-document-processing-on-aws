@@ -49,6 +49,8 @@ export const LIST_INSTALLED_FEATURES = /* GraphQL */ `
       iconUrl
       installedAt
       installedBy
+      hostValues
+      hostValueSource
     }
   }
 `;

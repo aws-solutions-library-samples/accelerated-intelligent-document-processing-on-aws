@@ -4,7 +4,7 @@
 """Stack operations for IDP SDK."""
 
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
 from idp_sdk.models import (
@@ -297,8 +297,17 @@ class StackOperation:
         terraform_state: str = "local",
         cfn_stack_label: Optional[bool] = None,
         module_version: Optional[str] = None,
+        allow_stale_extensions: bool = False,
     ) -> StackDeploymentResult:
         """Deploy or update the accelerator with Terraform (or OpenTofu).
+
+        On an update, the saved plan is also read for the host values extensions
+        read (``aws_ssm_parameter`` resources at ``/idp/<name>/<Name>``,
+        :func:`idp_sdk._core.host_value_drift.changes_from_terraform_plan`). The
+        plan is refused when an installed extension that reads a changing value
+        cannot be applied again afterwards, unless ``allow_stale_extensions``; after
+        the apply each extension a changed value affects is applied again with the
+        template it runs now, and the result's ``extension_reapply`` reports each.
 
         Writes a root configuration into ``terraform_dir`` (default
         ``./idp-terraform/<stack_name>``) — ``main.tf`` calling the published
@@ -533,6 +542,7 @@ class StackOperation:
         before_plan.track(runner)
         plan_path = directory / tf.PLAN_FILE
         applying = False
+        host_value_plan = None
         try:
             # An upgrade from a module that created resources through awscc adopts
             # them as hashicorp/aws ones: removed from state, imported at their new
@@ -573,6 +583,10 @@ class StackOperation:
             for address in blocked:
                 logger.warning(
                     "Deleting protected resource %s (allow_replace_stateful)", address
+                )
+            if operation == "UPDATE":
+                host_value_plan = self._terraform_host_value_check(
+                    plan_json, name, allow_stale_extensions
                 )
             applying = True
             runner.apply_plan(tf.PLAN_FILE)
@@ -623,6 +637,9 @@ class StackOperation:
         )
         if stack is not None:
             outputs = deployer._get_stack_outputs(stack)
+        lines, reapplied, reapply_error = self._terraform_reapply(
+            host_value_plan, name, allow_stale_extensions
+        )
         return StackDeploymentResult(
             success=True,
             operation=operation,
@@ -630,7 +647,67 @@ class StackOperation:
             stack_name=name,
             stack_id=(stack or {}).get("StackId"),
             outputs=outputs,
+            host_value_lines=lines,
+            extension_reapply=reapplied,
+            extension_reapply_error=reapply_error,
         )
+
+    def _terraform_reapply(self, plan: Any, name: str, allow_stale: bool):
+        """After a Terraform apply, re-apply the extensions a changed host value
+        affects. Returns ``(report lines, results or None, error or None)``; the
+        error is set when the re-apply could not run at all."""
+        if plan is None:
+            return [], None, None
+        lines: List[str] = plan.lines(allow_stale=allow_stale)
+        reapplied = None
+        error_text: Optional[str] = None
+        if plan.before is not None:
+            try:
+                reapplied = self._client.upgrade.reapply_extensions(
+                    stack_name=name, plan=plan
+                )
+            except Exception as error:  # noqa: BLE001 - the apply succeeded
+                error_text = (
+                    f"the re-apply of the extensions could not run ({error}); run "
+                    f"`idp-cli upgrade reapply-extensions --stack-name {name}`"
+                )
+        lines.extend(f"Still stale: {s}" for s in plan.stale_lines())
+        return lines, reapplied, error_text
+
+    def _terraform_host_value_check(
+        self, plan_json: Dict[str, Any], name: str, allow_stale: bool
+    ):
+        """The host-value pre-flight of a Terraform update; raises IDPStackError
+        when it refuses. A pre-flight that cannot run is logged and lets the apply
+        go on: the re-apply after it compares the values themselves."""
+        try:
+            plan = self._client.upgrade.host_values_from_terraform_plan(
+                plan_json, stack_name=name
+            )
+        except Exception as error:  # noqa: BLE001 - a prediction, not the apply
+            logger.warning(
+                "The host-value pre-flight could not run (%s); after the apply, run "
+                "`idp-cli upgrade reapply-extensions --stack-name %s`",
+                error,
+                name,
+            )
+            return None
+        for line in plan.lines(allow_stale=allow_stale):
+            logger.info("%s", line)
+        if plan.hard_refusals or (plan.blocked and not allow_stale):
+            raise IDPStackError(
+                "The plan was not applied: "
+                + " ".join(plan.refusals)
+                + (
+                    ""
+                    if plan.hard_refusals
+                    else " Pass allow_stale_extensions (--allow-stale-extensions) to "
+                    "apply anyway and leave them with the old value."
+                )
+            )
+        for line in plan.stale_lines():
+            logger.warning("allow_stale_extensions: %s stays stale", line)
+        return plan
 
     def delete_terraform(
         self,

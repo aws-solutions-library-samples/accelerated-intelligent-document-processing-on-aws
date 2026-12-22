@@ -177,6 +177,10 @@ client.terraform.migrate_from_genai_idp_terraform.plan(...)
 client.upgrade.check(...)
 client.upgrade.shimmed_functions(...)
 client.upgrade.restore_shims(...)
+client.upgrade.host_values(...)
+client.upgrade.host_values_from_terraform_plan(...)
+client.upgrade.reapply_extensions(...)
+client.upgrade.stale_extensions(...)
 
 # Fit check (sample documents against the stack)
 client.fit_check.run(...)
@@ -1567,6 +1571,26 @@ if plan.ok:
 ```
 
 `upgrade.shimmed_functions(stack_name)` lists the functions of the stack's tree that carry the upgrade shim now, and `upgrade.restore_shims(stack_name)` removes it from each (the handler encoded in the shimmed one, and the layer list without the shim layer; the code is never touched), refusing while the stack is being updated. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
+
+### upgrade.host_values() and upgrade.reapply_extensions()
+
+The host-value pre-flight and re-apply that `idp-cli deploy` runs around an update of a host with extensions (see [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value)).
+
+- `upgrade.host_values(stack_name, template_path=None, template_url=None, parameters=None, rehearse=True)` creates a change set of the update (`IncludeNestedStacks`, the given `parameters` and every other one at its previous value), reads which host values it changes, deletes it, and names each installed extension that reads one. With `rehearse` each affected extension's re-apply is rehearsed with a change set of its own. Returns a `HostValuePlan` (`idp_sdk._core.host_value_drift`): `prediction.changes` (name to `ValueChange`: `certainty` `will change`, `may change` or `removed`, `new_value` where known), `prediction.complete`, `affected` (each with the names it reads and the `problem` that stops its re-apply, if any), `refusals`, `ok(allow_stale=False)`, `stale_lines()` (what an override leaves stale), `before` (the values published now) and `lines()`.
+- `upgrade.host_values_from_terraform_plan(plan_json, stack_name)` does the same from `terraform show -json` of a saved plan.
+- `upgrade.reapply_extensions(stack_name, plan=None, extension_ids=None, host_value_source=None, stale=False)` updates extension stacks with the template each runs now and every parameter's previous value, and waits: with `plan`, each one reading a value that differs between `plan.before` and now; with `extension_ids`, those (`host_value_source="ssm"` also switches them to Parameter Store); with `stale`, each one `stale_extensions` reports. Returns one `ReapplyResult` per extension (`outcome` `updated`, `unchanged`, `failed`, `refused`, or `skipped` for an extension the pre-flight found it cannot apply again and the update left stale; `ok` is True for `skipped`, so read `outcome` to know which stay stale).
+- `upgrade.stale_extensions(stack_name)` returns `(extension, stale names, unknown names)` for each extension whose stack was last updated while a value it reads held something other than what the host publishes now, from each parameter's history.
+
+```python
+plan = client.upgrade.host_values(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok():
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url, wait=True)
+    for result in client.upgrade.reapply_extensions(stack_name="my-idp", plan=plan):
+        print(result.text())
+```
+
+`client.stack.deploy_terraform(..., allow_stale_extensions=False)` runs the Terraform form itself and reports in the result's `host_value_lines` and `extension_reapply`.
 
 ### stack.delete()
 

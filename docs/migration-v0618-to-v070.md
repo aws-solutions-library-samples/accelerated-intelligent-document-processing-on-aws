@@ -546,15 +546,23 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   `parameter/idp/<StackName>/*`, because CloudFormation resolves the values with its
   credentials. The example CloudFormation service role grants it. **Action:** if you
   install extensions with a role of your own, add the grant.
-- ⚠️ **An extension reading parameters does not stop a main-stack update that changes
-  one.** An imported export cannot change value, so CloudFormation refused such an
-  update; a parameter can, and the extension keeps the value it resolved until its stack
-  is next updated with its template submitted. An update that reuses the stored
-  template (the console's **Use current template**) does not pick up the new value.
-  **Action:** after a main-stack update that replaces a resource whose name or ARN is a
-  host value (a bucket, a table, the User Pool or its client, the key), run
-  `idp-feature-cli deploy` again for each extension that reads it. Do not uninstall and
-  reinstall it instead, which deletes the data its stack holds.
+- ⚠️ **CloudFormation does not stop a main-stack update that changes a value an
+  extension reads from Parameter Store; `idp-cli` does.** An imported export cannot
+  change value, so CloudFormation refused such an update; a parameter can, and the
+  extension keeps the value it resolved until an update changes the text carrying the
+  reference, which resubmitting its template unchanged does not do. `idp-cli deploy` (CloudFormation or `--terraform`) and
+  `idp-cli upgrade check --template-url` now name the extensions an update affects,
+  from a change set or plan of the update; `idp-cli deploy --wait` refuses the update
+  when one cannot be applied again afterwards (`--allow-stale-extensions` overrides
+  that and prints what stays stale), and after the update applies each affected
+  extension again with the template its stack runs now. An update made in the
+  CloudFormation console, including from the web UI's **Update** link, does none of
+  this. **Action:** update the main stack with `idp-cli deploy --wait`; after an
+  update made in the console, run `idp-cli upgrade reapply-extensions --stack-name
+  <StackName>`. Give the principal that runs it the permissions listed in
+  [When a host update changes a host value](./feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value).
+  Do not uninstall and reinstall an extension instead, which deletes the data its stack
+  holds.
 - ⚠️ **An extension reading parameters does not stop the main stack being deleted.**
   **Action:** uninstall the extensions before deleting the main stack.
 - **A Terraform deployment of v0.7.0 publishes the same parameters**, and has no exports.

@@ -228,13 +228,20 @@ release pass `ssm` when the host publishes the set:
 
 CloudFormation resolves a `{{resolve:ssm:...}}` reference with the deploying
 principal's credentials when it creates the resource, and again on an update that
-submits the template, and compares the resolved values. Measured on throwaway
-stacks: switching a property between a literal and a reference that resolves to
-the same value changes nothing, so moving an installed extension from `exports` to
-`ssm` replaces none of its resources; an update that submits the same template
-again, as a template body or a template URL, picks up a value that has changed
-since; and an update that reuses the stack's stored template (`UsePreviousTemplate`,
-the console's **Use current template**) does not, and reports no updates to perform.
+changes the text of the resource carrying it, and compares the resolved values.
+Measured on throwaway stacks: switching a property between a literal and a reference
+that resolves to the same value changes nothing, so moving an installed extension
+from `exports` to `ssm` replaces none of its resources. A reference written as a
+literal string is resolved again by an update that submits the same template; a
+reference built with `!Sub`, which is how the pair writes every host value, is not:
+resubmitting the template unchanged, with or without the SAM transform, leaves the
+resource holding the old value. Pinning the reference to the parameter's version
+(`{{resolve:ssm:/idp/${MainStackName}/<Name>:<version>}}`) changes its text, so an
+update pinned to the new version resolves it, and one pinned to the version it
+already holds changes nothing. That is how `idp-cli` applies an extension again (see
+[When a host update changes a host value](#when-a-host-update-changes-a-host-value)).
+An update that reuses the stack's stored template (`UsePreviousTemplate`, the
+console's **Use current template**) resolves nothing again.
 That principal
 (or the CloudFormation service role) needs `ssm:GetParameters` on
 `arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`. The
@@ -265,18 +272,179 @@ set with the previous release's. The previous release, 0.6.18, published none, s
 until a release that publishes the set has been tagged that comparison has nothing
 to compare against and passes by construction.
 
-⚠️ **CloudFormation no longer stops a host value changing under an `ssm`-mode
-extension.** An export another stack imports cannot change value, so a host update
-that would have replaced, for example, the web UI bucket used to fail. A parameter
-can change, and nothing in this release detects it: an `ssm`-mode extension keeps
-the value it resolved until its stack is next updated with its template submitted.
-After a host update that replaces one of the resources above, run
-`idp-feature-cli deploy` again for each extension that reads its value (its
-`hostValues` in `InstalledFeatures` names them), which submits the template and
-so picks up the new value. Do not choose **Use current template** in the console,
-which does not. Do not uninstall and reinstall the extension instead: that deletes
-the data the extension's stack holds, such as the PII anonymizer's token vault.
-The `HostValues` and `artifact` records are what a check for this needs.
+### When a host update changes a host value
+
+An export another stack imports cannot change value, so CloudFormation refused a
+host update that would have replaced, for example, the web UI bucket. A parameter
+can change, and CloudFormation refuses nothing: an `ssm`-mode extension keeps the
+value it resolved until an update changes the text carrying the reference, which
+resubmitting its template unchanged does not do.
+`idp-cli` closes that gap around every host update it makes, in three steps.
+
+1. **Pre-flight.** `idp-cli deploy` on an existing host, `idp-cli deploy
+   --terraform` and `idp-cli upgrade check --template-url` (or `--template-path`)
+   predict which host values the update changes, and name every installed extension
+   that reads one. For a CloudFormation host the prediction comes from a change set
+   of the update, created with `IncludeNestedStacks` and the parameters the deploy
+   will submit, read, and deleted again. For a Terraform host it comes from the saved
+   plan the deploy is about to apply. The extensions and the values each reads come
+   from the host's `InstalledFeatures` table (the `hostValues` the registration
+   recorded) together with every `/idp/${MainStackName}/<Name>` the extension's
+   running template names.
+2. **Refusal.** The update is refused, before anything is changed, when an affected
+   extension cannot be applied again afterwards: its stack is gone or mid-operation,
+   its template cannot be read, it was installed with Terraform (see below), or a
+   rehearsal of its re-apply fails. The rehearsal stages the extension's running
+   template, creates a change set of the update the re-apply will make, and deletes
+   it, which exercises `GetTemplate`, the staging bucket, `CreateChangeSet` with the
+   stack's role, and CloudFormation resolving the extension's references with the
+   caller's credentials. `idp-cli deploy` without `--wait` is refused the same way,
+   because it does not stay to re-apply anything. `--allow-stale-extensions` updates
+   anyway and prints each extension and value it leaves stale.
+3. **Re-apply.** After the update, each extension in `ssm` mode that reads a value
+   that differs between before and after the update is updated with the template its
+   stack runs now (`GetTemplate` with `TemplateStage=Original`, never the
+   version-free published template, which may already be a newer release), staged
+   in the `idp-cli` configuration bucket because the extension templates are over
+   CloudFormation's 51,200-byte inline limit, and every parameter at its previous
+   value. Each host-value reference in that template is pinned to its parameter's
+   current version, because CloudFormation does not resolve a `!Sub` reference again
+   when the template is resubmitted unchanged; a reference whose value did not change
+   is pinned to the version it already holds and its resource is left alone, so the
+   update touches only the resources that read a changed value. The pins stay in the
+   template the stack runs, and the next re-apply moves them; an update from the
+   published template removes them again. Each update is waited for and reported. Which extensions to re-apply is
+   decided from the values the host publishes before and after the update, not from
+   the prediction, so a value the change set said may change but did not costs
+   nothing, and one the prediction missed is still re-applied.
+
+**What the pre-flight can predict.** A change set's entry for a host-value parameter
+in a nested stack does not say whether its value changes. On a host update that
+replaced the User Pool client, every host-value parameter of the Feature Platform's
+nested stack carried a `Static` `ParameterReference` detail on its `Value`, and most
+an action of `Dynamic`, whether its value changed or not; the `Value`'s
+`DirectModification` detail was `Dynamic` in two change sets of that update and
+`Static` in a third. The parent's entry for the nested stack named the cause (the new
+client) but not which parameter it fed. So the pre-flight works each value out from
+what it refers to, in the template the change set would deploy, and uses the change
+set only for what happens to those things:
+
+- `removed`: its parameter is removed, or is in the template the stack runs now and
+  not in the one the update deploys.
+- `will change`: a resource it refers to is removed, added or replaced; a stack
+  parameter it refers to is given a new value (by the update, or by the parent stack
+  from such a resource); or its `Value` is a literal that differs from the one in the
+  template the stack runs now, in which case the new value is reported.
+- `may change`: a resource it refers to may be replaced, or is modified in place
+  while the value reads one of its attributes (`GetAtt`, `${Name.Attribute}`), which
+  includes an output of a nested stack the update modifies; its `Value` expression
+  differs from the one the stack runs now; the parent passes the nested-stack
+  parameter it refers to a different expression; a condition that chooses between
+  its `Fn::If` branches reads anything that changes; or a mapping it reads with
+  `Fn::FindInMap` differs between the two templates.
+- no change: a `Ref` of a resource modified in place, which keeps its physical id.
+
+The new value is reported only where it is known: a literal such as `HostVersion`, or
+a known value in a Terraform plan. Everywhere else it is "new value unknown until
+deploy". A Terraform plan marks a value it cannot know as unknown, and that is
+reported as `will change`. Conditions are not evaluated: both branches of an
+`Fn::If` are read, and the condition itself is followed to what it reads. A value is
+reported unchanged only when every stack the change set modifies, the nested change
+set below it, and the template that stack runs now were all read and none of the
+rules above applies; when a template cannot be read, the report says so and names the
+extensions whose values are therefore not known until after the update. An intrinsic
+the rules above do not cover (an `Fn::ImportValue` of another stack's export, say) is
+read only as far as the references inside it, so a value built from one is reported
+unchanged when nothing it refers to in the host changes. On the measured update
+it reported `UserPoolClientId` as `will change` and two values read from a nested
+stack's outputs (`ApplicationWebUrl`, `HttpApiFieldFunctionMapParameterName`) as
+`may change`, and only `UserPoolClientId` changed.
+
+**What it cannot predict.** It knows only the extensions the host's
+`InstalledFeatures` table records, so a stack that reads `/idp/<host>/<Name>`
+without registering is not found. It cannot see a value changed outside the update
+(a parameter edited by hand, a resource replaced out of band). `Dynamic` evaluations
+make it report `may change` for values that often do not change, which costs a
+rehearsal before the update and nothing after it. An extension in `exports` mode
+(or from before 0.7.0) imports `<host>-<Name>`; those are found with `ListImports`,
+and a `will change` value one imports is refused whatever the override says, because
+CloudFormation would refuse the update anyway. Switch such an extension to Parameter
+Store first, which replaces nothing while the values are equal:
+`idp-cli upgrade reapply-extensions --stack-name <host> --extension <feature id>
+--host-value-source ssm`.
+
+**After an update `idp-cli` did not make** (the CloudFormation console, which the
+web UI's **Update** link opens), nothing is predicted or re-applied. The link warns
+an Admin which extensions read host values (or that they could not be read) and is
+shown only after they acknowledge
+that those may keep old values. Afterwards, `idp-cli upgrade check --stack-name
+<host>` (with no template) reports each extension holding a value other than the one
+the host publishes now, and `idp-cli upgrade reapply-extensions --stack-name <host>`
+re-applies them. A reference the extension's template pins (every re-apply pins
+them) is stale when the value its pinned version holds differs from the current
+value (a newer version can hold the same value, after a rolled-back update or an edit
+to the description), and unknown when the history no longer holds that version. For one
+that is not pinned, the value the parameter held when the extension's stack was last
+updated is read from its history and compared with the value now. Parameter Store
+keeps a parameter's last 100 versions, so a value whose history no longer reaches
+that moment is reported as unknown; and an extension update that resolved nothing
+again (one that reused the stored template, or resubmitted it unchanged) moves that
+moment without changing the value the stack holds, which this cannot see. For an
+extension that has never been re-applied, name it explicitly: `idp-cli upgrade
+reapply-extensions --stack-name <host> --extension <feature id>`.
+
+**An extension installed with Terraform** (`idp-feature-cli deploy --terraform`,
+recognised by its registration's `artifact.deployer`) reads its host values through
+`aws_ssm_parameter` data sources, which Terraform reads again at every plan. Its
+root configuration is on the machine that installed it, so `idp-cli` does not
+re-apply it: the pre-flight refuses it and prints the command to run, `terraform
+-chdir=./idp-feature-terraform/<host>-feature-<id> apply` (or in the `--terraform-dir`
+it was installed with, `<dir>/extension` for one `deploy-pack --terraform` installed;
+`tofu` for an OpenTofu install), which re-applies the module it runs now. Do not re-run
+`idp-feature-cli deploy --terraform` for that, which installs the release its
+template URL names. `idp-cli upgrade check` without a template does not check a
+Terraform-installed extension. `idp_sdk._core.host_value_drift.register_reapplier
+("terraform", ...)` is where a Terraform re-apply can be registered.
+
+Do not uninstall and reinstall an extension to pick up a new value: that deletes the
+data the extension's stack holds, such as the PII anonymizer's token vault.
+
+The principal running `idp-cli` needs, beyond what the update itself needs:
+
+- on the host's stack and its nested stacks: `cloudformation:CreateChangeSet`,
+  `DescribeChangeSet`, `DeleteChangeSet`, `GetTemplate`, `ValidateTemplate` and
+  `ListImports`;
+- on each extension stack: `cloudformation:DescribeStacks`, `GetTemplate`,
+  `ValidateTemplate`, `CreateChangeSet`, `DescribeChangeSet` and `DeleteChangeSet`
+  (the rehearsal), `UpdateStack` and `DescribeStackEvents`, with everything an update
+  of that extension needs (or the stack's service role holding it);
+- `ssm:GetParametersByPath` and `GetParameterHistory` on `parameter/idp/<host>/*`,
+  `ssm:GetParameter` on `parameter/<host>/feature-platform/installed-features-table`,
+  and `ssm:GetParameters` on `parameter/idp/<host>/*` for CloudFormation to resolve
+  the references;
+- `dynamodb:Scan` on the `InstalledFeatures` table;
+- for a template over the inline limit, which every extension template here is:
+  `s3:PutObject`, `GetObject` and `DeleteObject` on the `idp-cli` configuration
+  bucket (`idp-cli-config-<account>-<region>-<suffix>`), and `sts:GetCallerIdentity`
+  and `s3:ListAllMyBuckets` to find it, or `s3:CreateBucket` and
+  `s3:PutBucketPolicy` to create it when there is none. A staging failure is
+  reported as the extension's problem, so it refuses the update rather than skipping
+  the re-apply.
+
+`idp-cli upgrade check` changes no stack, but its rehearsals stage each affected
+extension's template in that bucket (creating the bucket if there is none) and
+delete the staged copies again. A pre-flight that cannot take the before-update
+values at all is printed as a warning and does not stop the update; nothing is then
+re-applied, so run `idp-cli upgrade reapply-extensions` afterwards. One that stops
+later keeps them, reports every value as one that may change, and the re-apply
+after the update still runs.
+
+The pins a re-apply leaves in an extension's template name parameter versions.
+Parameter Store keeps a parameter's last 100 versions, and a parameter deleted and
+created again starts at version 1, so a later update of that extension that reuses
+its stored template (the console's **Use current template**) could name a version
+that no longer exists; the next re-apply or an update from the published template
+replaces the pins.
 
 ⚠️ **Nothing stops the host being deleted under an `ssm`-mode extension either.**
 CloudFormation refuses to delete a stack whose exports another stack imports, so
@@ -1630,8 +1798,10 @@ module is the template with these differences:
   export branch of each pair, with every condition built on `HostValuesFromSsm`,
   is folded away, so the module names no export. Terraform reads a data source
   on every plan, so a re-apply picks up a host value that has changed since, with
-  no other step; a CloudFormation stack picks it up only on an update that
-  submits the template again (see above).
+  no other step; a CloudFormation stack picks it up only on an update that changes
+  the text carrying the reference, which the `idp-cli` re-apply does by pinning it
+  to the parameter's version (see
+  [When a host update changes a host value](#when-a-host-update-changes-a-host-value)).
 - The custom resources, the image bootstrap and `RegisterFeature` among them, run
   through the custom-resource bridge, as the host module's do. So the extension
   registers with the host inside the apply, through the same handler and the same

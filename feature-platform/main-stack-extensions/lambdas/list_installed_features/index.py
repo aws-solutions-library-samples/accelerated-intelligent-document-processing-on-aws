@@ -399,6 +399,27 @@ def _update_available(installed: str, latest: Optional[str]) -> bool:
     return lv > iv
 
 
+def _host_values(row: Dict[str, Any]) -> Optional[List[str]]:
+    """The host values the extension reads (register_feature's `hostValues`), or
+    None for a row that does not say, such as one an extension published before
+    0.7.0 wrote. A non-string member is dropped rather than failing the list."""
+    raw = row.get("hostValues")
+    if not isinstance(raw, list):
+        return None
+    return [v for v in raw if isinstance(v, str)]
+
+
+def _host_value_source(row: Dict[str, Any]) -> Optional[str]:
+    """How the extension reads its host values: the `HostValueSource` stack
+    parameter recorded in `artifact.parameters.values` (`ssm` or `exports`), or
+    None when the extension does not declare it or the row predates the field."""
+    artifact = row.get("artifact")
+    parameters = artifact.get("parameters") if isinstance(artifact, dict) else None
+    values = parameters.get("values") if isinstance(parameters, dict) else None
+    source = values.get("HostValueSource") if isinstance(values, dict) else None
+    return source if isinstance(source, str) else None
+
+
 def _row_to_feature(
     row: Dict[str, Any], latest_by_id: Dict[str, str]
 ) -> Dict[str, Any]:
@@ -421,6 +442,8 @@ def _row_to_feature(
         "iconUrl": row.get("iconUrl"),
         "installedAt": row.get("installedAt", ""),
         "installedBy": row.get("installedBy"),
+        "hostValues": _host_values(row),
+        "hostValueSource": _host_value_source(row),
     }
 
 
