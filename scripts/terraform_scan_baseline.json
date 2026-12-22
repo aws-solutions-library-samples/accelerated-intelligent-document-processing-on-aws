@@ -47,6 +47,11 @@
       "check": "CKV_AWS_290",
       "resource": "PATTERNSTACK/TextractInsightsOCRProjectFunctionRole",
       "reason": "The same case as PATTERNSTACK/BDAOCRProjectFunctionRole: the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *) under `!If [DeployInVPC, ...]`, which checkov evaluates at the default on the CloudFormation side and does not evaluate on the Terraform side, where it is its own aws_iam_role_policy with a count. Both deploy it under the same condition; the actions on * are those of AWS's managed AWSLambdaVPCAccessExecutionRole policy."
+    },
+    {
+      "check": "CKV_AWS_290",
+      "resource": "DMNENGINESTACK/DmnEngineFunctionRole",
+      "reason": "The same case as PATTERNSTACK/BDAOCRProjectFunctionRole: the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *) under `!If [DeployInVPC, ...]`, which checkov evaluates at the default on the CloudFormation side and does not evaluate on the Terraform side, where it is its own aws_iam_role_policy with a count. The DMN engine function joins the VPC under DeployInVPC because the document values a routing table reads reach it; the actions on * are those of AWS's managed AWSLambdaVPCAccessExecutionRole policy."
     }
   ]
 }
