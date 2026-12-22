@@ -363,10 +363,11 @@ edges:
     between: [pii-anonymizer, profile-scoping]
     summary: >-
       The anonymizer's feature API gates the PII mapping on the caller's
-      allowedConfigVersions, read from the host's users table with the host's rule:
-      the Cognito sub first, through its pointer item, then the email, normalised the
-      same way, and failing closed. It is one of the readers of that row that must
-      agree, or a pointer can widen a scope rather than only tighten it. It reads
+      allowedConfigVersions, read from the host's users table by the host's own
+      lookup (idp_common.config_scope.find_scope_row): the Cognito sub first, through
+      its pointer item, then every email row, chosen by rank, and failing closed. It
+      restates the claim and matching rules, which must agree with the host's, or a
+      pointer can widen a scope rather than only tighten it. It reads
       the host's tenant isolation mode and grant source at run time from the
       parameters the host publishes, so that a change to either applies without
       redeploying the extension.
@@ -375,6 +376,8 @@ edges:
         detail: the users-table scope row and its SUB# pointer item
       - kind: shared-rule
         detail: how a reader resolves and normalises allowedConfigVersions
+      - kind: library-import
+        detail: idp_common.config_scope (find_scope_row)
       - kind: host-parameter
         detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
     sides:
@@ -386,6 +389,8 @@ edges:
         - src/lambda/user_management/index.py
         - src/lambda/chat_with_document_processor/index.py
         - src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py
+    sites:
+      - import:pii-anonymizer:idp_common.config_scope
     docs:
       - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
       - docs/extensions/pii-anonymizer.md#rbac--how-access-works
