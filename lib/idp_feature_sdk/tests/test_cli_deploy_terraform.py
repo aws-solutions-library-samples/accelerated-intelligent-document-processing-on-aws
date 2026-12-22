@@ -352,3 +352,244 @@ def test_an_extension_with_workflow_service_roles_gets_no_module(tmp_path):
     )
     with pytest.raises(RuntimeError, match="workflowServiceRoles"):
         FeaturePublisher(tmp_path)._precheck_terraform(manifest, None)
+
+
+# --------------------------------------------------- the remaining branches
+class _Published:
+    feature_id = "docs-by-status"
+    version = "1.0.0"
+    template_url = TEMPLATE_URL
+    bundle_url = manifest_url = latest_json_url = launch_url = "u"
+    artifacts: list = []
+    terraform = {
+        "moduleUrl": "https://s3.us-east-1.amazonaws.com/b/m.zip",
+        "sha256": "a" * 64,
+        "pointerUrl": "https://s3.us-east-1.amazonaws.com/b/p.json",
+        "zipKey": "k",
+    }
+
+
+@pytest.fixture
+def published(monkeypatch):
+    calls: list[dict] = []
+
+    def publish(self, **kwargs):
+        calls.append(kwargs)
+        return _Published()
+
+    monkeypatch.setattr(cli_module.FeaturePublisher, "publish", publish)
+    monkeypatch.setattr(
+        cli_module, "_resolve_bucket", lambda b, r, make_public=False: BUCKET
+    )
+    monkeypatch.setattr(
+        cli_module,
+        "load_manifest",
+        lambda d: type("M", (), {"featureId": "docs-by-status"})(),
+    )
+    return calls
+
+
+def test_publish_with_terraform_prints_the_module(aws_env, published, tmp_path):
+    result = CliRunner().invoke(main, ["publish", str(tmp_path), "--terraform"])
+    assert result.exit_code == 0, result.output
+    assert published[0]["terraform"] is True
+    assert (
+        "m.zip" in result.output
+        and "a" * 64 in result.output
+        and "p.json" in result.output
+    )
+
+
+@mock_aws
+def test_from_code_publishes_with_the_module_and_deploys_it(
+    aws_env, recorder, published, no_cloudformation, tmp_path
+):
+    _contract()
+    result = _deploy("--from-code", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    assert published[0]["terraform"] is True
+    call = recorder.calls[0][1]
+    assert call["module_url"] == _Published.terraform["moduleUrl"]
+    assert call["module_sha256"] == "a" * 64
+    assert call["parameters"]["FeatureBucket"] == BUCKET
+
+
+@mock_aws
+def test_a_failed_publish_stops_the_install(aws_env, recorder, monkeypatch, tmp_path):
+    _contract()
+
+    def fail(self, **kwargs):
+        raise RuntimeError("the image build failed")
+
+    monkeypatch.setattr(cli_module.FeaturePublisher, "publish", fail)
+    monkeypatch.setattr(
+        cli_module, "_resolve_bucket", lambda b, r, make_public=False: BUCKET
+    )
+    monkeypatch.setattr(
+        cli_module, "load_manifest", lambda d: type("M", (), {"featureId": "x"})()
+    )
+    result = _deploy("--from-code", str(tmp_path))
+    assert result.exit_code == 1 and "the image build failed" in result.output
+    assert recorder.calls == []
+
+
+@mock_aws
+def test_an_sdk_refusal_is_an_exit_with_its_message(aws_env, monkeypatch, tmp_path):
+    _contract()
+    from idp_sdk.exceptions import IDPStackError
+
+    class _Refusing:
+        def deploy_extension(self, **kwargs):
+            raise IDPStackError("the plan would delete module.idp.aws_s3_bucket.data")
+
+        def destroy_extension(self, **kwargs):
+            raise IDPStackError("destroy refused")
+
+    class _Client:
+        def __init__(self, region=None, **_):
+            self.terraform = _Refusing()
+
+    import idp_sdk
+
+    monkeypatch.setattr(idp_sdk, "IDPClient", _Client)
+    result = _deploy("--template-url", TEMPLATE_URL)
+    assert result.exit_code == 1 and "aws_s3_bucket.data" in result.output
+    result = _deploy("--destroy", "--terraform-dir", str(tmp_path))
+    assert result.exit_code == 1 and "destroy refused" in result.output
+
+
+def test_a_template_url_without_a_bucket_or_id_is_refused(aws_env, recorder):
+    with mock_aws():
+        _contract()
+        result = _deploy(
+            "--template-url", "https://example.com/somewhere/template.yaml"
+        )
+    assert result.exit_code == 1 and "feature bucket" in result.output
+
+
+def test_destroy_with_nothing_to_name_it_is_refused(aws_env, recorder):
+    result = _deploy("--destroy", "--template-url", "https://example.com/x.yaml")
+    assert result.exit_code == 1 and "--terraform-dir" in result.output
+
+
+def _pack(*extra: str):
+    return CliRunner().invoke(
+        main,
+        [
+            "deploy-pack",
+            "--terraform",
+            "--stack-name",
+            "claims",
+            "--admin-email",
+            "a@example.com",
+            "--region",
+            "us-east-1",
+            *extra,
+        ],
+    )
+
+
+@mock_aws
+def test_a_pack_from_code_publishes_its_module_and_deploys_both(
+    aws_env, pack_recorder, published, no_cloudformation, tmp_path
+):
+    host = cli_module._pack_host_name("claims")
+    boto3.client("ssm", region_name="us-east-1").put_parameter(
+        Name=f"/idp/{host}/ContractVersion", Value="1", Type="String"
+    )
+    result = _pack(
+        "--from-code",
+        str(tmp_path),
+        "--host-module-url",
+        "https://s3.us-east-1.amazonaws.com/b/host.zip",
+        "--terraform-dir",
+        str(tmp_path / "t"),
+    )
+    assert result.exit_code == 0, result.output
+    assert published[0]["terraform"] is True and "image_request" in published[0]
+    (k1, host_call), (k2, ext_call) = pack_recorder.calls
+    assert (
+        host_call["module_url"].endswith("host.zip")
+        and host_call["pointer_url"] is None
+    )
+    assert ext_call["module_url"] == _Published.terraform["moduleUrl"]
+
+
+@pytest.mark.parametrize(
+    "extra, fragment",
+    [
+        (
+            [
+                "--wrapper-url",
+                "https://b/x/deploy.yaml",
+                "--build",
+                "accelerator",
+                "--host-template-url",
+                "https://b/h/idp-main.yaml",
+            ],
+            "--build accelerator",
+        ),
+        (
+            [
+                "--wrapper-url",
+                "https://b/x/other.yaml",
+                "--host-template-url",
+                "https://b/h/idp-main.yaml",
+            ],
+            "not a published pack wrapper",
+        ),
+    ],
+)
+def test_a_terraform_pack_refuses_what_it_cannot_deploy(
+    aws_env, pack_recorder, extra, fragment
+):
+    result = _pack(*extra)
+    assert result.exit_code == 1 and fragment in result.output
+    assert pack_recorder.calls == []
+
+
+def test_pack_terraform_options_without_terraform_are_refused(aws_env):
+    result = CliRunner().invoke(
+        main,
+        [
+            "deploy-pack",
+            "--wrapper-url",
+            "https://b/x/deploy.yaml",
+            "--stack-name",
+            "s",
+            "--admin-email",
+            "a@example.com",
+            "--host-module-url",
+            "https://b/h.zip",
+        ],
+    )
+    assert result.exit_code == 1 and "need --terraform" in result.output
+
+
+@mock_aws
+def test_a_failed_host_deploy_stops_the_pack(aws_env, monkeypatch, recorder):
+    from idp_sdk.exceptions import IDPStackError
+
+    class _Stack:
+        def deploy_terraform(self, **kwargs):
+            raise IDPStackError("host apply failed")
+
+    class _Client:
+        def __init__(self, region=None, **_):
+            self.terraform = recorder
+            self.stack = _Stack()
+
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    recorder.default_pointer_url = TerraformOperation.default_pointer_url
+    import idp_sdk
+
+    monkeypatch.setattr(idp_sdk, "IDPClient", _Client)
+    result = _pack(
+        "--wrapper-url",
+        TEMPLATE_URL.replace("template.yaml", "deploy.yaml"),
+        "--host-template-url",
+        f"https://{BUCKET}.s3.us-east-1.amazonaws.com/host/idp-main.yaml",
+    )
+    assert result.exit_code == 1 and "host apply failed" in result.output
+    assert recorder.calls == []

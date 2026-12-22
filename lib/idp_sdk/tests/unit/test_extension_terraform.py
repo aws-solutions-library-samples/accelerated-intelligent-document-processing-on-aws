@@ -404,3 +404,134 @@ def test_a_pointer_older_than_the_published_version_is_refused(monkeypatch):
     ext.check_pointer_is_current(
         f"{base}/template.yaml", f"{base}/terraform/latest.json"
     )
+
+
+def test_publish_extension_module_uploads_through_the_client(tmp_path):
+    (tmp_path / "idp-terraform.json").write_text(json.dumps(MANIFEST))
+    s3 = _S3()
+    out = IDPClient(region="us-west-2").terraform.publish_extension_module(
+        str(tmp_path),
+        bucket="b",
+        extension_base="extensions/x",
+        feature_id="x",
+        version="2.0.0",
+        s3_client=s3,
+    )
+    assert out["zipKey"] == "extensions/x/2.0.0/terraform/x-terraform-2.0.0.zip"
+    assert out["pointerUrl"].endswith("extensions/x/terraform/latest.json")
+    assert len(out["sha256"]) == 64 and len(s3.puts) == 3
+
+
+def test_deploy_extension_from_a_template_checks_and_follows_its_pointer(
+    tmp_path, runner, monkeypatch
+):
+    base = "https://b.s3.us-west-2.amazonaws.com/extensions/x"
+    pointer = {"version": "1.0.0", "moduleUrl": f"{base}/1.0.0/m.zip", "sha256": "s"}
+    bodies = {
+        f"{base}/latest.json": json.dumps({"version": "1.0.0"}).encode(),
+        f"{base}/terraform/latest.json": json.dumps(pointer).encode(),
+    }
+    monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: bodies[url])
+    loaded = {}
+    monkeypatch.setattr(
+        tf,
+        "load_module_zip",
+        lambda url, sha: loaded.update(url=url, sha=sha) or _zip(MANIFEST),
+    )
+    out = IDPClient(region="us-west-2").terraform.deploy_extension(
+        stack_name="h-feature-x",
+        parameters={"MainStackName": "h", "FeatureBucket": "b"},
+        terraform_dir=str(tmp_path / "d"),
+        template_url=f"{base}/template.yaml",
+    )
+    assert loaded == {"url": pointer["moduleUrl"], "sha": "s"}
+    assert out["moduleUrl"] == pointer["moduleUrl"]
+
+
+def test_destroy_extension_runs_in_the_directory(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(tf, "read_manifest_from_dir", lambda directory: MANIFEST)
+    runner.state = []
+    kept = IDPClient(region="us-west-2").terraform.destroy_extension(
+        stack_name="h-feature-x", terraform_dir=str(tmp_path)
+    )
+    assert kept == [] and ("destroy",) in runner.instances[0].calls
+
+
+def test_the_main_modules_pointer_sits_beside_its_template():
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    assert TerraformOperation.default_pointer_url(
+        "https://b.s3.us-west-2.amazonaws.com/p/idp-main.yaml"
+    ).endswith("/p/terraform/idp-terraform-latest.json")
+
+
+def test_an_extension_operation_needs_a_region(tmp_path, monkeypatch):
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    client = IDPClient(region=None)
+    client._region = None
+    with pytest.raises(IDPConfigurationError, match="region"):
+        client.terraform.destroy_extension(stack_name="s", terraform_dir=str(tmp_path))
+
+
+def test_an_unreadable_installed_manifest_stops_the_write(tmp_path):
+    d = _deployment(tmp_path)
+    (d.directory / ".idp-module").mkdir(parents=True)
+    (d.directory / ".idp-module" / "idp-terraform.json").write_text("{not json")
+    with pytest.raises(ext.ExtensionTerraformError, match="plan guard needs"):
+        d.write(_zip(MANIFEST), "u", {"MainStackName": "h", "FeatureBucket": "b"})
+
+
+def test_resolve_module_needs_a_url_or_a_pointer():
+    with pytest.raises(ext.ExtensionTerraformError, match="no module URL"):
+        ext.resolve_module(None, None)
+    assert ext.resolve_module("u", None) == ("u", None)
+
+
+def test_an_unreadable_pointer_says_how_to_publish_one(monkeypatch):
+    def missing(url, s3_factory=None):
+        raise RuntimeError("NoSuchKey")
+
+    monkeypatch.setattr(tf, "fetch_url", missing)
+    with pytest.raises(ext.ExtensionTerraformError, match="--terraform"):
+        ext.resolve_module(None, "https://b/x/terraform/latest.json")
+    with pytest.raises(ext.ExtensionTerraformError, match="cannot compare"):
+        ext.check_pointer_is_current(
+            "https://b/x/template.yaml", "https://b/x/terraform/latest.json"
+        )
+
+
+def test_outputs_are_informational_and_never_fail(tmp_path, monkeypatch):
+    class _Broken(_Runner):
+        def capture(self, *args):
+            raise RuntimeError("no state")
+
+    monkeypatch.setattr(tf, "TerraformRunner", _Broken)
+    assert _deployment(tmp_path).outputs() == {}
+
+
+def test_a_missing_terraform_binary_is_reported(tmp_path, monkeypatch):
+    def missing(binary, directory):
+        raise IDPConfigurationError("'nope' was not found on PATH")
+
+    monkeypatch.setattr(tf, "TerraformRunner", missing)
+    d = _deployment(tmp_path, terraform_bin="nope")
+    manifest = d.write(
+        _zip(MANIFEST), "u", {"MainStackName": "h", "FeatureBucket": "b"}
+    )
+    with pytest.raises(ext.ExtensionTerraformError, match="not found on PATH"):
+        d.apply(manifest)
+
+
+def test_a_sensitive_variable_stays_sensitive_in_main_tf():
+    manifest = {
+        "parameters": {
+            "Token": {
+                "variable": "token",
+                "type": "String",
+                "required": True,
+                "sensitive": True,
+            }
+        }
+    }
+    assert "sensitive = true" in ext.render_main_tf("r", manifest, "u", "s", ["token"])
