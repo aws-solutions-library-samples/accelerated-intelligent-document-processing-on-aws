@@ -535,7 +535,8 @@ How the merge treats each kind of value:
   scalar, so a shard that returned an object's keys with null values does not
   hide the values a later shard found. Lists inside an object are concatenated in
   page order, so a list that several shards each return in full, such as one
-  repeated in a page header, appears once per shard.
+  repeated in a page header, appears once per shard. The phantom-row rule
+  above applies to top-level list fields only.
 - **Conflicts.** When two shards return different non-null values for the same
   field, the value from the earlier pages is kept, because a section normally
   states its value of record where it starts. The other value is recorded in
