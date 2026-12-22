@@ -523,25 +523,31 @@ def test_unregister_removes_the_service_role_registration(
 
 
 # --------------------------------------------------------------------------- #
-# A Terraform install has no stack: the bridge sends .../stack/<name>/terraform,
-# and on a Terraform host its roles must carry the deployment's name instead.
+# A Terraform install has no stack: the bridge sends .../stack/<name>/terraform.
+# On a Terraform host the deployment must be <MainStackName>-feature-<featureId>
+# and each role must have the name its own module generates.
 # --------------------------------------------------------------------------- #
 
-TF_NAME = "host-feature-docs-by-status"
+HOST = "host"
+TF_NAME = f"{HOST}-feature-docs-by-status"
 TF_STACK_ID = f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/{TF_NAME}/terraform"
-# The names the extension's Terraform module gives roles created from the
-# template: substr("<name>-<LogicalId>", 0, 55)-<hash>, here with and without a
-# template Path, and one cut short at 55 characters.
-TF_DESIGNER = f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}-DesignerRole-0a1b2c3d"
-TF_STARTER = f"arn:aws:iam::{ACCOUNT}:role/workflows/{TF_NAME}-StarterRole-9f8e7d6c"
-TF_LONG = (
-    f"arn:aws:iam::{ACCOUNT}:role/"
-    f"{(TF_NAME + '-CaseStarterFunctionExecutionRole')[:55]}-1122aabb"
+# Names Terraform itself evaluated from the translator's expressions
+# (aws_mappers.default_name and IamRoleMapper._retained_name) in us-east-1:
+#   "${substr("<pair>", 0, 55)}-${substr(md5("<pair>-us-east-1"), 0, 8)}"
+# for <pair> = host-feature-docs-by-status-DesignerRole, a full logical id, with a
+# template Path; one cut short at 55 characters; and a retained role, cut at 44
+# and followed by its creation time.
+TF_DESIGNER = f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}-DesignerRole-6c9e5cdc"
+TF_STARTER = f"arn:aws:iam::{ACCOUNT}:role/workflows/{TF_NAME}-StarterRole-56095db4"
+TF_LONG = f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}-CaseStarterFunctionExecutio-da496fe1"
+TF_RETAINED = (
+    f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}-CaseStarterFunct-da496fe1-1766440000"
 )
 
 
 def _load_on_host(monkeypatch, table, load_lambda, tool, catalog_roles):
     monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", tool)
+    monkeypatch.setenv("MAIN_STACK_NAME", HOST)
     mod = _load_with_catalog(monkeypatch, table, load_lambda, catalog_roles)
     assert mod._HOST_DEPLOYMENT_TOOL == tool
     # Nothing may ask CloudFormation about a stack id that names no stack.
@@ -577,6 +583,7 @@ def test_a_terraform_install_on_a_terraform_host_registers_its_own_roles(
         TF_DESIGNER: ["designer"],
         TF_STARTER: ["case-starter"],
         TF_LONG: ["case-starter"],
+        TF_RETAINED: ["designer"],
     }
     out = _register_tf(mod, principals)
     assert out["workflowServiceRolesStatus"] == "approved"
@@ -600,22 +607,45 @@ def test_a_terraform_install_without_a_declared_list_is_pending(
     assert _row(installed_features_table)["workflowServiceRolesStatus"] == "pending"
 
 
+def _role(name):
+    return f"arn:aws:iam::{ACCOUNT}:role/{name}"
+
+
 @pytest.mark.parametrize(
     "role",
     [
         # A role of another workload: any name not under the deployment's.
-        f"arn:aws:iam::{ACCOUNT}:role/Admin",
-        f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}",
-        # The bare prefix with nothing after it.
-        f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}-",
-        # The name only in the path, not in the role's own name.
-        f"arn:aws:iam::{ACCOUNT}:role/{TF_NAME}-x/Admin",
-        # Another deployment whose name the registering one starts with.
-        f"arn:aws:iam::{ACCOUNT}:role/host-feature-docs-by-stat-DesignerRole-0a1b2c3d",
-        # Another deployment of the same extension on another host.
-        f"arn:aws:iam::{ACCOUNT}:role/other-feature-docs-by-status-Designer-0a1b2c3d",
+        _role("Admin"),
+        _role(TF_NAME),
+        _role(f"{TF_NAME}-"),
+        # The host's own roles.
+        _role(f"{HOST}-RegisterFeatureFunctionRole-0a1b2c3d"),
+        # The deployment's name only in the path.
+        _role(f"{TF_NAME}-x/Admin"),
+        # A RoleName under the deployment's name, but not a generated one.
+        _role(f"{TF_NAME}-designer"),
+        _role(f"{TF_NAME}-prod-admin-0a1b2c3d"),
+        # The generated shape with a hash that is not this deployment's, or not
+        # this Region's.
+        _role(f"{TF_NAME}-DesignerRole-0a1b2c3d"),
+        _role(f"{TF_NAME}-DesignerRole-6c9e5cdd"),
+        # A role of a nested module of the deployment, as a nested stack's role
+        # is not found by the stack check.
+        _role(f"{TF_NAME}-NESTEDSTACK-DesignerRole-6c9e5cdc"),
+        # Another deployment whose name starts with the registering one's: the
+        # extension docs-by-status-x, and the extension docs-by.
+        _role(f"{TF_NAME}-x-DesignerRole-0a1b2c3d"),
+        _role(f"{HOST}-feature-docs-by-status-DesignerRole-6c9e5cdc-x"),
+        # The same two, in a name cut at 55 characters, whose hash cannot be
+        # checked: the text after the deployment's name still holds a hyphen.
+        _role(
+            f"{(TF_NAME + '-x-DesignerRoleForTheCaseStarterFunction')[:55]}-0a1b2c3d"
+        ),
+        _role(f"{(TF_NAME + '-NESTED-DesignerRoleForTheCaseStarter')[:55]}-0a1b2c3d"),
+        # The same extension on another host.
+        _role("other-feature-docs-by-status-DesignerRole-6c9e5cdc"),
         # The registering deployment's name in the wrong partition.
-        f"arn:aws-us-gov:iam::{ACCOUNT}:role/{TF_NAME}-DesignerRole-0a1b2c3d",
+        f"arn:aws-us-gov:iam::{ACCOUNT}:role/{TF_NAME}-DesignerRole-6c9e5cdc",
     ],
 )
 def test_a_role_that_is_not_the_terraform_deployment_s_is_rejected(
@@ -630,29 +660,37 @@ def test_a_role_that_is_not_the_terraform_deployment_s_is_rejected(
     assert fake.calls == []
 
 
-def test_the_rejection_names_the_prefix_and_the_remedy(
+def test_the_rejection_names_the_role_and_the_remedy(
     monkeypatch, installed_features_table, load_lambda
 ):
     mod, _ = _load_on_host(
         monkeypatch, installed_features_table, load_lambda, "terraform", ["designer"]
     )
-    other = f"arn:aws:iam::{ACCOUNT}:role/designer-backend"
+    other = _role("designer-backend")
     with pytest.raises(ValueError) as exc:
         _register_tf(mod, {other: ["designer"]})
     message = str(exc.value)
     assert other in message
-    assert f"must start with '{TF_NAME}-'" in message
+    assert f"'{TF_NAME}-<LogicalId>-<hash>'" in message
     assert "Leave RoleName unset" in message
-    assert "${AWS::StackName}-" in message
+    assert "not a nested one" in message
 
 
 @pytest.mark.parametrize(
     ("stack_id", "reason"),
     [
-        # Another account's deployment.
+        # Another account, Region or partition than the host function's.
         (
             f"arn:aws:cloudformation:us-east-1:999999999999:stack/{TF_NAME}/terraform",
-            "not in this account",
+            "not in this function's partition, Region and account",
+        ),
+        (
+            f"arn:aws:cloudformation:us-west-2:{ACCOUNT}:stack/{TF_NAME}/terraform",
+            "not in this function's partition, Region and account",
+        ),
+        (
+            f"arn:aws-us-gov:cloudformation:us-east-1:{ACCOUNT}:stack/{TF_NAME}/terraform",
+            "not in this function's partition, Region and account",
         ),
         # Not the bridge's shape.
         (f"{TF_NAME}/terraform", "not the one the Terraform"),
@@ -664,18 +702,46 @@ def test_the_rejection_names_the_prefix_and_the_remedy(
             f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack//terraform",
             "not the one the Terraform",
         ),
+        # A deployment other than the one an install of this extension on this
+        # host takes: a name of the installer's choosing, or another host's.
+        (
+            f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/{HOST}/terraform",
+            "is not named 'host-feature-docs-by-status'",
+        ),
+        (
+            f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/my-docs/terraform",
+            "without --stack-name",
+        ),
+        (
+            f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/"
+            "other-feature-docs-by-status/terraform",
+            "is not named",
+        ),
     ],
 )
-def test_a_malformed_terraform_stack_id_rejects_the_registration(
+def test_a_terraform_stack_id_that_is_not_this_install_s_is_rejected(
     monkeypatch, installed_features_table, load_lambda, stack_id, reason
 ):
     mod, fake = _load_on_host(
         monkeypatch, installed_features_table, load_lambda, "terraform", ["designer"]
     )
     with pytest.raises(ValueError, match=reason):
-        _register_tf(mod, {TF_DESIGNER: ["designer"]}, **{"stackId": stack_id})
+        _register_tf(mod, {TF_DESIGNER: ["designer"]}, stackId=stack_id)
     assert _row(installed_features_table) is None
     assert fake.calls == []
+
+
+def test_a_terraform_host_that_does_not_know_its_name_rejects(
+    monkeypatch, installed_features_table, load_lambda
+):
+    monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    monkeypatch.delenv("MAIN_STACK_NAME", raising=False)
+    mod = _load_with_catalog(
+        monkeypatch, installed_features_table, load_lambda, ["designer"]
+    )
+    with pytest.raises(ValueError, match="is not named"):
+        _register_tf(mod, {TF_DESIGNER: ["designer"]})
+    assert _row(installed_features_table) is None
 
 
 @pytest.mark.parametrize("tool", ["cloudformation", None])
@@ -717,31 +783,47 @@ def test_a_terraform_install_without_principals_needs_no_check_on_either_host(
 
 
 @pytest.mark.parametrize(
+    "stack_id",
+    [
+        VALID_INPUT["stackId"],
+        # A CloudFormation stack whose name holds "terraform" is still a stack.
+        f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/terraform-docs/abc",
+        f"arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/docs/terraform-1",
+    ],
+)
+@pytest.mark.parametrize(
     ("roles", "accepted"),
     [(("docs-designer",), True), (("other-role",), False)],
 )
 def test_a_cloudformation_install_on_a_terraform_host_keeps_the_stack_check(
-    monkeypatch, installed_features_table, load_lambda, roles, accepted
+    monkeypatch, installed_features_table, load_lambda, roles, accepted, stack_id
 ):
     """The stack check is unchanged for a CloudFormation stack id, whatever the
     host: a role is accepted only as an AWS::IAM::Role of the registering stack,
-    and a name under the stack's name does not stand in for that."""
+    and a generated-looking name does not stand in for that."""
     monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    monkeypatch.setenv("MAIN_STACK_NAME", HOST)
     mod = _load_with_catalog(
         monkeypatch, installed_features_table, load_lambda, ["designer"]
     )
     monkeypatch.setattr(mod, "_cloudformation", _stack(*roles))
-    prefixed = f"arn:aws:iam::{ACCOUNT}:role/{VALID_INPUT['stackName']}-x-0a1b2c3d"
+    payload = {**VALID_INPUT, "stackId": stack_id}
     if accepted:
-        _register(mod, {DESIGNER_ROLE: ["designer"]})
+        payload["workflowServicePrincipals"] = {DESIGNER_ROLE: ["designer"]}
+        mod.handler(
+            make_appsync_event("registerFeature", {"input": payload}), _Context()
+        )
         assert _row(installed_features_table)["workflowServiceRolesStatus"] == (
             "approved"
         )
     else:
+        payload["workflowServicePrincipals"] = {TF_DESIGNER: ["designer"]}
         with pytest.raises(ValueError, match="not AWS::IAM::Role resources"):
-            _register(mod, {prefixed: ["designer"]})
+            mod.handler(
+                make_appsync_event("registerFeature", {"input": payload}), _Context()
+            )
         assert _row(installed_features_table) is None
-    assert {name for name, _ in mod._cloudformation.calls} == {VALID_INPUT["stackId"]}
+    assert {name for name, _ in mod._cloudformation.calls} == {stack_id}
 
 
 # --------------------------------------------------------------------------- #

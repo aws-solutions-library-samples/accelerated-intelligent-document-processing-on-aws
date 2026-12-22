@@ -1197,6 +1197,12 @@ def test_register_feature_knows_what_deployed_the_host():
         {"Ref": "HostDeploymentTool"},
         {"!Ref": "HostDeploymentTool"},
     )
+    # A Terraform install's deployment must be <MainStackName>-feature-<featureId>,
+    # the name the extensions' InvokeHostResolvers grant builds the function's from.
+    assert variables["MAIN_STACK_NAME"] in (
+        {"Ref": "MainStackName"},
+        {"!Ref": "MainStackName"},
+    )
     translator = REPO / "terraform" / "translator"
     if str(translator) not in sys.path:
         sys.path.insert(0, str(translator))

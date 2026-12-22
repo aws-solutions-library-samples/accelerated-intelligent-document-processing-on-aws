@@ -1009,8 +1009,9 @@ class PublishOperation:
         ``published`` is what this run uploaded (the publisher's
         ``published_extension_templates``): each template is read back from the
         bucket, so the module is translated from exactly the bytes published. An
-        extension that declares ``workflowServiceRoles`` gets no module, since a
-        Terraform install has no stack for the host to check them against.
+        extension that declares ``workflowServiceRoles`` gets one too: a Terraform
+        host checks its registration's roles by their generated names instead of by
+        a stack (register_feature's ``_terraform_role_check``).
 
         Returns one ``{"featureId", "moduleUrl", "sha256"}`` per module uploaded.
         """
@@ -1025,12 +1026,6 @@ class PublishOperation:
         modules: List[Dict[str, str]] = []
         for entry in published:
             feature_id = entry["featureId"]
-            if entry.get("workflowServiceRoles"):
-                print(
-                    f"  {feature_id} declares workflowServiceRoles, so it gets no "
-                    "Terraform module"
-                )
-                continue
             work = (
                 Path(source_dir) / ".aws-sam" / "terraform" / "extensions" / feature_id
             )

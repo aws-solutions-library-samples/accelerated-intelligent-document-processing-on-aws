@@ -27,9 +27,9 @@ with a ValueError naming the reason; nothing is dropped silently:
   in a nested stack of the feature stack is not found. A Terraform install has no
   stack: the custom-resource bridge sends `arn:...:stack/<name>/terraform`, which
   names none. On a Terraform host (`HOST_DEPLOYMENT_TOOL=terraform`) such a
-  registration's roles must instead carry the deployment's name, `<name>-`, as the
-  prefix of their role name, which is the name the extension's Terraform module gives
-  every role it creates from the template (`_terraform_role_check`). On a
+  registration must come from the deployment named `<MainStackName>-feature-<featureId>`,
+  and each role must have the name that deployment's Terraform module generates for a
+  role of its own top-level template (`_terraform_role_check`). On a
   CloudFormation host a `/terraform` registration that nominates roles is rejected,
   because every install route that host supports can be held to the stack check;
 * the service roles requested are within the set the extension's catalog entry
@@ -53,9 +53,12 @@ Environment:
     CATALOG_KEY                Key of the catalog manifest (default config_library/catalog.json)
     HOST_DEPLOYMENT_TOOL       What deployed the host: cloudformation (default) or
                                terraform, which only the host's Terraform module sets
-    LOG_LEVEL                 Logging level (default INFO)
+    MAIN_STACK_NAME            The host's name, which names a Terraform install's
+                               deployment (<MainStackName>-feature-<featureId>)
+    LOG_LEVEL                  Logging level (default INFO)
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -75,6 +78,7 @@ _INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 _CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
 _CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
 _HOST_DEPLOYMENT_TOOL = os.environ.get("HOST_DEPLOYMENT_TOOL", "cloudformation")
+_MAIN_STACK_NAME = os.environ.get("MAIN_STACK_NAME", "")
 
 _dynamodb = boto3.resource("dynamodb")
 _s3 = boto3.client("s3")
@@ -91,9 +95,15 @@ _APPROVED, _PENDING = "approved", "pending"
 #: which names no stack: idp_common.cfn.custom_resource.TERRAFORM_STACK_ID_SUFFIX.
 _TERRAFORM_STACK_ID_SUFFIX = "/terraform"
 _TERRAFORM_STACK_ID = re.compile(
-    r"^arn:(aws[a-z-]*):cloudformation:[a-z0-9-]+:(\d{12}):"
+    r"^arn:(aws[a-z-]*):cloudformation:([a-z0-9-]+):(\d{12}):"
     r"stack/([A-Za-z][A-Za-z0-9-]{0,127})/terraform$"
 )
+#: The two role names the translator generates: (longest `<head>`, pattern).
+_GENERATED_ROLE_NAME_FORMS = (
+    (55, re.compile(r"^(?P<head>.+)-(?P<hash>[0-9a-f]{8})$")),
+    (44, re.compile(r"^(?P<head>.+)-(?P<hash>[0-9a-f]{8})-\d{10}$")),
+)
+_LOGICAL_ID = re.compile(r"^[A-Za-z0-9]+$")
 
 # Required top-level fields on the `input` payload.
 _REQUIRED_FIELDS = (
@@ -356,25 +366,63 @@ def _check_stack_roles(stack_id: str, principals: Dict[str, List[str]]) -> None:
         )
 
 
-def _terraform_role_check(
-    payload: Dict[str, Any], principals: Dict[str, List[str]], account: str
-) -> None:
-    """A Terraform install: every role carries the deployment's name.
+def _is_generated_role_name(role_name: str, deployment: str, region: str) -> bool:
+    """Whether `role_name` is a name the deployment's Terraform module generates
+    for a role of its own template.
 
-    A Terraform install has no stack to list. What stands in for the stack's
-    resource list is the deployment's name, which the bridge puts in the stack id
-    and which the extension's module gives, as the prefix `<name>-`, to every role
-    it creates from the template without a RoleName
-    (`substr("<name>-<LogicalId>", 0, 55)-<hash>`, terraform/translator). An IAM role
-    cannot be renamed, so a role created under another name, such as a role of
-    another workload, never qualifies. Only a host deployed with Terraform accepts
-    this: on a CloudFormation host the stack check is available for every install
-    route the host supports, so a `/terraform` registration there is held to it.
+    The translator (terraform/translator/idp_tf/aws_mappers.py, `default_name` and
+    `IamRoleMapper._retained_name`) names a role `<head>-<hash>`, or
+    `<head>-<hash>-<unix time>` for one the template retains on delete, where
+    `<head>` is `<deployment>-<LogicalId>` cut to 55 (44) characters and `<hash>`
+    the first 8 hex digits of md5(`<deployment>-<LogicalId>-<region>`). A logical id
+    is alphanumeric, so the text after `<deployment>-` holds no hyphen: a role of
+    a nested module (`<deployment>-<NestedId>-...`) or of another deployment whose
+    name starts with this one's does not match. When `<head>` was not cut, the
+    logical id is all there and the hash is checked; when it was, the hash covers
+    characters the name no longer holds, so the shape is all that can be checked.
+    """
+    prefix = f"{deployment}-"
+    for limit, form in _GENERATED_ROLE_NAME_FORMS:
+        match = form.match(role_name)
+        if not match:
+            continue
+        head, digest = match.group("head"), match.group("hash")
+        logical_id = head[len(prefix) :]
+        if not (
+            head.startswith(prefix)
+            and len(head) <= limit
+            and _LOGICAL_ID.match(logical_id)
+        ):
+            continue
+        expected = hashlib.md5(  # nosec B324 - a name, as the translator makes it
+            f"{head}-{region}".encode(), usedforsecurity=False
+        ).hexdigest()[:8]
+        if len(head) < limit and digest != expected:
+            continue
+        return True
+    return False
+
+
+def _terraform_role_check(
+    payload: Dict[str, Any], principals: Dict[str, List[str]], context: Any
+) -> None:
+    """A Terraform install: every role is one its own module generates.
+
+    A Terraform install has no stack to list: the bridge sends a stack id naming
+    only the deployment. What stands in for the stack's resource list is the name
+    the extension's module gives each role it creates from its template
+    (`_is_generated_role_name`), for the deployment an install of this extension
+    on this host takes, `<MainStackName>-feature-<featureId>`. An IAM role cannot be
+    renamed, so a role created under any other name never qualifies. Only a host
+    deployed with Terraform accepts this: on a CloudFormation host the stack check
+    is available for every install route the host supports, so a `/terraform`
+    registration there is held to it.
     """
     stack_id = payload["stackId"]
+    feature_id = payload["featureId"]
     if _HOST_DEPLOYMENT_TOOL != "terraform":
         raise ValueError(
-            f"workflowServicePrincipals cannot be checked for {payload['featureId']}: "
+            f"workflowServicePrincipals cannot be checked for {feature_id}: "
             f"it was installed with Terraform (stack id {stack_id}), and this host "
             "was deployed with CloudFormation, which accepts service principals only "
             "from an extension installed as a CloudFormation stack, whose roles it "
@@ -382,6 +430,7 @@ def _terraform_role_check(
             "Install the extension with CloudFormation (idp-feature-cli deploy "
             "without --terraform, or the Extensions page)"
         )
+    arn = (getattr(context, "invoked_function_arn", "") or "").split(":")
     match = _TERRAFORM_STACK_ID.match(stack_id)
     if not match:
         raise ValueError(
@@ -390,31 +439,39 @@ def _terraform_role_check(
             "stack/<name>/terraform), so workflowServicePrincipals cannot be checked; "
             "the registration is rejected"
         )
-    partition, stack_account, name = match.groups()
-    if stack_account != account:
+    partition, region, stack_account, deployment = match.groups()
+    if len(arn) < 5 or (arn[1], arn[3], arn[4]) != (partition, region, stack_account):
         raise ValueError(
-            f"stack id {stack_id} is not in this account ({account}), so "
-            "workflowServicePrincipals cannot be checked; the registration is rejected"
+            f"stack id {stack_id} is not in this function's partition, Region and "
+            "account, so workflowServicePrincipals cannot be checked; the "
+            "registration is rejected"
         )
-    prefix = f"{name}-"
-    outside = []
-    for arn in principals:
-        role = _ROLE_ARN.match(arn)
-        role_name = role.group(4)
-        if role.group(1) != partition or not (
-            role_name.startswith(prefix) and len(role_name) > len(prefix)
-        ):
-            outside.append(arn)
+    expected = f"{_MAIN_STACK_NAME}-feature-{feature_id}"
+    if not _MAIN_STACK_NAME or deployment != expected:
+        raise ValueError(
+            f"the Terraform deployment {deployment!r} is not named "
+            f"{expected!r}, the name an install of {feature_id} on this host takes, "
+            "so its workflowServicePrincipals cannot be checked; the registration is "
+            "rejected. Install the extension under that name (idp-feature-cli deploy "
+            "--terraform without --stack-name)"
+        )
+    outside = sorted(
+        role_arn
+        for role_arn in principals
+        if _ROLE_ARN.match(role_arn).group(1) != partition
+        or not _is_generated_role_name(
+            _ROLE_ARN.match(role_arn).group(4), deployment, region
+        )
+    )
     if outside:
         raise ValueError(
             "workflowServicePrincipals names roles that are not roles of the "
-            f"registering Terraform deployment {name!r}: {', '.join(sorted(outside))}. "
-            f"On a Terraform host a nominated role's name must start with {prefix!r}, "
-            "the prefix the extension's Terraform module gives every role it creates "
-            "from the template. Leave RoleName unset on the role in the extension's "
-            "template, or start it with ${AWS::StackName}-, and keep the deployment's "
-            "name short enough for the prefix to fit in the generated role name (54 "
-            "characters or fewer, or 43 for a role the template retains on delete)"
+            f"registering Terraform deployment {deployment!r}: {', '.join(outside)}. "
+            "On a Terraform host a nominated role must have the name the "
+            "extension's Terraform module generates for a role of its own top-level "
+            f"template, '{deployment}-<LogicalId>-<hash>'. Leave RoleName unset on "
+            "that role in the extension's template and declare it in the top-level "
+            "template, not a nested one"
         )
 
 
@@ -465,7 +522,7 @@ def _service_role_fields(
     account = _own_account(context)
     principals = _validate_principals(raw, account)
     if str(payload["stackId"]).endswith(_TERRAFORM_STACK_ID_SUFFIX):
-        _terraform_role_check(payload, principals, account)
+        _terraform_role_check(payload, principals, context)
     else:
         _check_stack_roles(payload["stackId"], principals)
     requested = set().union(*principals.values())

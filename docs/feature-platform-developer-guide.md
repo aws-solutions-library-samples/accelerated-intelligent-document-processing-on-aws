@@ -1436,7 +1436,7 @@ feature, put the same `workflowServiceRoles` list on its entry in
 `workflowServicePrincipals`, a map from each calling role's ARN to the service roles it
 needs. The host checks that every role is an `AWS::IAM::Role` of the feature's own stack
 (not a nested stack of it), or, for a Terraform install on a Terraform host, that its
-name starts with the deployment's name (see [Terraform hosts](#terraform-hosts---terraform)),
+has the name the extension's own Terraform module generates for it (see [Terraform hosts](#terraform-hosts---terraform)),
 and that every service role is in the catalog entry's list.
 A registration within the list takes effect at once; for a feature installed from source,
 whose catalog entry carries no list, it waits for an Admin to approve it. The checks, the
@@ -1995,40 +1995,48 @@ module is the template with these differences:
 (see [Workflow API: who the caller is](workflows-api.md#who-the-caller-is)). For a
 CloudFormation install the host checks each role against the registering stack's
 `AWS::IAM::Role` resources with `cloudformation:ListStackResources`. A Terraform
-install has no stack to list, so a host deployed with Terraform checks each role by
-the deployment's name instead, the `<name>` in the `/terraform` stack id above:
+install has no stack to list, so a host deployed with Terraform checks the names
+that the extension's own module gives its roles instead:
 
-- the role is in the host's account and partition, and its name, without the path,
-  starts with `<name>-`. That is the name the module gives every role it creates
-  from the template without a `RoleName`, `<name>-<LogicalId>` cut to 55
-  characters followed by a hash, and a `RoleName` that starts with
-  `${AWS::StackName}-` gives the same prefix;
+- the deployment, the `<name>` in the `/terraform` stack id above, must be
+  `<host>-feature-<featureId>`, the name `deploy --terraform` and the web UI give an
+  install of that extension on that host, and the stack id must be in the host's
+  own partition, Region and account;
+- each role must be in that partition and account and have the name the module
+  generates for a role of the extension's top-level template:
+  `<name>-<LogicalId>` cut to 55 characters, then `-` and the first 8 hex digits of
+  the MD5 of `<name>-<LogicalId>-<region>`, or, for a role the template retains on
+  delete, the same pair cut to 44 characters with the hash and the role's creation
+  time after it. When the logical id is whole in the name, the host recomputes the
+  hash and compares it. The text after `<name>-` must hold no hyphen, so a role of
+  a nested module, or of another deployment whose name starts with this one's, is
+  not accepted, as the stack check does not find a role of a nested stack;
 - the service roles requested are within the catalog entry's
   `workflowServiceRoles`, and a registration with no catalog list is stored
   `pending` for an Admin to approve, exactly as for a CloudFormation install.
 
-A role that fails the check rejects the whole registration, and the apply fails
-with a message naming the role and the prefix it needed. To fix it, leave
-`RoleName` unset on that role in the extension's template, or start it with
-`${AWS::StackName}-`, and keep the deployment's name short enough for the prefix to
-fit in the generated name: 54 characters or fewer, or 43 for a role the template
-retains on delete, whose generated name is shorter. The default name,
-`<host>-feature-<featureId>`, fits for any host and extension of ordinary length.
+A failed check rejects the whole registration, and the apply fails with a message
+naming the role or the stack id and what it needed. To fix it, install the extension
+under its default name (`deploy --terraform` without `--stack-name`), leave
+`RoleName` unset on each nominated role, and declare those roles in the extension's
+top-level template.
 
 An IAM role's name cannot be changed, so a role created under any other name, such
-as a role of another workload, can never be registered this way. The check cannot
-tell a role the module created from one that someone with `iam:CreateRole` created
-by hand under the deployment's name. The CloudFormation check has the matching
-limit: it accepts any role a principal with CloudFormation access puts into the
-named stack, and neither binds the registration to the principal that sends it.
-What decides which service roles an extension gets is the catalog entry and, for an
-extension with no catalog list, an Admin's approval. So keep `iam:CreateRole` on
-`<host>-feature-*` names, like `lambda:InvokeFunction` on the host's
-`<host>-fp-register-feature`, to the identities that install extensions. A host
-deployed with CloudFormation does not accept this check, and rejects a `/terraform`
-registration that names service principals with a message saying to install the
-extension with CloudFormation, so every registration on such a host is still held
-to the stack check.
+as one of another workload or of the host, can never be registered for an extension
+this way. Under honest input the check therefore accepts only the roles the
+extension's own deployment created, which is what the stack check establishes for a
+CloudFormation install. The two checks differ in what a principal who sends the
+registration itself would need to defeat them: the stack check accepts any role that
+principal puts into a CloudFormation stack it then names, and the name check any role
+it creates under the generated name with `iam:CreateRole`, without CloudFormation.
+Neither binds the registration to the principal that sends it, and the catalog entry,
+or an Admin's approval for an extension with no catalog list, decides which service
+roles an extension gets. Keep `lambda:InvokeFunction` on the host's
+`<host>-fp-register-feature`, and `iam:CreateRole` on `<host>-feature-*` names, to
+the identities that install extensions. A host deployed with CloudFormation does not
+accept the name check: it rejects a `/terraform` registration that names service
+principals, with a message saying to install the extension with CloudFormation, so
+every registration on such a host is still held to the stack check.
 
 **Deploying.** `idp-feature-cli deploy --terraform` installs or updates one
 extension:
@@ -2129,9 +2137,9 @@ those calls.
 **Limits.**
 
 - An extension that registers Workflow API service principals can be installed
-  this way only on a host deployed with Terraform, and only with roles named under
-  the deployment's name (see "Workflow API service principals" above). On a host
-  deployed with CloudFormation, install it with CloudFormation.
+  this way only on a host deployed with Terraform, under its default name and with
+  roles named by its own module (see "Workflow API service principals" above). On a
+  host deployed with CloudFormation, install it with CloudFormation.
 - `deploy --terraform --template-url` refuses a module pointer that names another
   version than the extension's `latest.json`, which is what a later `publish`
   without `--terraform` leaves; publish again with `--terraform`, or name the

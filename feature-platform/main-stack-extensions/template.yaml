@@ -939,6 +939,8 @@ Resources:
           # registering deployment: only a Terraform host accepts the check for a
           # Terraform install, which has no stack to list (see the function).
           HOST_DEPLOYMENT_TOOL: !Ref HostDeploymentTool
+          # A Terraform install's deployment is <MainStackName>-feature-<featureId>.
+          MAIN_STACK_NAME: !Ref MainStackName
           LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref RegisterFeatureFunctionLogGroup

@@ -924,9 +924,8 @@ A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publis
 `/idp/<StackName>/ContractVersion`, and its extension pages never open the
 CloudFormation console. Install, Update and Uninstall open a dialog with two tabs.
 Each extension's module is published beside its template: `idp-cli publish
---terraform` publishes one for every bundled extension (except one that declares
-`workflowServiceRoles`), and `idp-feature-cli publish --terraform` for an extension
-published on its own.
+--terraform` publishes one for every bundled extension, and `idp-feature-cli publish
+--terraform` for an extension published on its own.
 
 - **Terraform configuration**, always. It shows the root configuration that installs,
   updates or uninstalls the extension from your own pipeline: `main.tf`, whose module
