@@ -78,7 +78,7 @@ from decimal import Decimal
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional
 
-from idp_common.cognito_groups import groups_from_claim
+from idp_common.cognito_groups import groups_from_claim, is_unreadable_claim
 
 logger = logging.getLogger(__name__)
 
@@ -462,7 +462,17 @@ def _refuse_if_contradicts_verified(
     if not isinstance(asserted_claims, dict):
         asserted_claims = {}
 
-    extra_groups = set(_coerce_groups(asserted_claims.get("cognito:groups"))) - set(
+    asserted_groups = asserted_claims.get("cognito:groups")
+    if is_unreadable_claim(asserted_groups) and asserted_groups != (
+        verified_claims.get("cognito:groups")
+    ):
+        # A groups claim that names nothing readable is still an assertion the
+        # token does not back; read as "no groups" it would pass this check.
+        raise CallerIdentityRefused(
+            "Unauthorized: the event asserts a group claim that cannot be read "
+            "and is not the claim the verified token carries"
+        )
+    extra_groups = set(_coerce_groups(asserted_groups)) - set(
         _coerce_groups(verified_claims.get("cognito:groups"))
     )
     if extra_groups:
