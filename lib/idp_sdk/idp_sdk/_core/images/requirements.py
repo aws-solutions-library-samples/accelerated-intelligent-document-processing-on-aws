@@ -154,7 +154,7 @@ def _project_package(
     package. Its name is recorded as spelled from its root, so no key or record
     holds where the repository is.
     """
-    from .roots import ignored_by_git
+    from .roots import git_ignores
     from .roots import resolve as resolve_rooted
     from .tools import BuildError
 
@@ -185,7 +185,7 @@ def _project_package(
             raise RequirementsError(
                 f"{where}: {line!r} is not a directory of the extension project"
             )
-        if ignored_by_git(project, directory.relative_to(project)):
+        if git_ignores(project, directory.relative_to(project)):
             raise RequirementsError(
                 f"{where}: {line!r} is a directory git ignores, and nothing git "
                 "ignores is put in an image"

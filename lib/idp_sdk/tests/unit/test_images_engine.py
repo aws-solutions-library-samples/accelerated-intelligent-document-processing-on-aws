@@ -1131,7 +1131,7 @@ def test_an_added_link_out_of_its_root_is_refused(tools, source, tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# Review follow-ups: what git ignores, links, the guard, nested added files
+# What git ignores, links out of a root, the name guard, nested added files
 # --------------------------------------------------------------------------- #
 
 
@@ -1263,10 +1263,28 @@ def test_an_ignore_question_git_cannot_answer_counts_as_ignored(tmp_path, monkey
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     answers.update(inside="true\n", check=128)
-    assert roots.ignored_by_git(tmp_path, "x") is True
+    assert roots.git_ignores(tmp_path, "x") is True
     answers.update(check=1)
-    assert roots.ignored_by_git(tmp_path, "x") is False
+    assert roots.git_ignores(tmp_path, "x") is False
     answers.update(check=0)
-    assert roots.ignored_by_git(tmp_path, "x") is True
+    assert roots.git_ignores(tmp_path, "x") is True
     answers.update(inside="false\n", check=128)
-    assert roots.ignored_by_git(tmp_path, "x") is False
+    assert roots.git_ignores(tmp_path, "x") is False
+
+
+@pytest.mark.parametrize(
+    "context", ["${IDP_EXTENSION_ROOT}/.", "${IDP_PLATFORM_CHECKOUT}/.", "."]
+)
+def test_an_added_context_that_is_a_whole_root_is_refused(
+    tools, source, tmp_path, context
+):
+    repo, project = _extension_repo(source, tmp_path)
+    with pytest.raises(BuildError, match="names the whole of a root"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[_added(context)],
+            platform_dir=source,
+            extension_dir=repo,
+        )

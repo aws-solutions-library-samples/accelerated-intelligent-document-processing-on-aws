@@ -760,7 +760,14 @@ def added_files(
     """
     found: dict[str, Path] = {}
     for to, context in entries:
-        target, _root = resolve_rooted(context, tree, where, f"addFiles {to}")
+        target, root = resolve_rooted(context, tree, where, f"addFiles {to}")
+        # A whole root ('.', or a prefix on its own) would put every file of a
+        # repository into one layer; name the directory that is meant.
+        if target.resolve() == root:
+            raise BuildError(
+                f"{where}: addFiles {to} names the whole of a root ({context}); "
+                "name the directory or file to add"
+            )
         if target.is_dir():
             names = source_files(target)
             if not names:

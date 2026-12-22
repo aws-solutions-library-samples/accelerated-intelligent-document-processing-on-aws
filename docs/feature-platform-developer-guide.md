@@ -1367,7 +1367,7 @@ UiDeployerFunction:
 ```
 
 `to` is an absolute path in the image, and `context` is a file or a directory of the
-project, or of a named root. They are added in one final layer, after the code, so
+project, or of a named root, but not the whole of one (`.` is refused). They are added in one final layer, after the code, so
 an image without `addFiles` is built exactly as before and keeps its digest. Every
 function that pulls the same image must give the same list. An environment variable
 that tells the code where a file is (`BUNDLE_PATH`) stays the function's own:

@@ -105,7 +105,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Mapping
 
-from .roots import EXTENSION_PREFIX, Roots, ignored_by_git
+from .roots import EXTENSION_PREFIX, Roots, git_ignores
 from .roots import resolve as resolve_rooted
 from .settings import ImageRef, apply_mirrors, normalize_reference, split_digest
 from .tools import BuildError, Runner, fresh_dir, key_lock, publish_dir, tree_hash
@@ -154,7 +154,8 @@ class Descriptor:
     qemu_safe: bool = False
     #: ``(to, kind, value, extra)``: kind is ``context`` (a file of the build
     #: context), ``url`` (``extra`` is its pinned SHA-256) or ``checkout`` (an
-    #: absolute file of the platform checkout, ``extra``).
+    #: absolute file of a named root, the platform checkout or the extension
+    #: root, which is ``extra``).
     add_files: tuple[tuple[str, str, str, str | None], ...] = field(default=())
     required_files: tuple[str, ...] = field(default=())
 
@@ -221,12 +222,12 @@ def _checkout_path(
 def _ignored_by_git(root: Path, relative: str) -> bool:
     """Whether git ignores ``relative`` in ``root``, asked of where it resolves to.
 
-    The one policy (``roots.ignored_by_git``): a tree with no git ignores nothing,
+    The one policy (``roots.git_ignores``): a tree with no git ignores nothing,
     and inside a work tree an answer git cannot give counts as ignored.
     """
     target = (Path(root) / relative).resolve()
     base = Path(root).resolve()
-    return ignored_by_git(
+    return git_ignores(
         base, target.relative_to(base) if target.is_relative_to(base) else relative
     )
 
@@ -257,11 +258,13 @@ def read_descriptor(
       it, in whichever tree the descriptor is;
     * a named context is relative to ``source_dir`` (the checkout's root, or an
       out-of-tree project's directory), or, spelled
-      ``${IDP_PLATFORM_CHECKOUT}/<path>``, relative to the platform checkout;
+      ``${IDP_PLATFORM_CHECKOUT}/<path>`` or ``${IDP_EXTENSION_ROOT}/<path>``,
+      relative to the platform checkout or to the extension root
+      (``extension_dir``);
     * an ``addFiles`` ``context`` is a file of the build context, or, spelled
-      ``${IDP_PLATFORM_CHECKOUT}/<path>``, one file of the platform checkout, so
-      that a single file (its root ``template.yaml``) can be added without making
-      the checkout a context.
+      with either prefix, one file of that root, so that a single file (the
+      checkout's root ``template.yaml``) can be added without making the whole
+      root a context.
 
     Every path must stay inside its root and exist when the descriptor is read.
     """

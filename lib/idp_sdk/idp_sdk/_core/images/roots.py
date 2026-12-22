@@ -112,7 +112,7 @@ def resolve(
         )
     # Asked of the path the link resolves to: git cannot answer for a path beyond a
     # link, and a directory it ignores would otherwise be copied whole.
-    if ignored_by_git(base, target.resolve().relative_to(base)):
+    if git_ignores(base, target.resolve().relative_to(base)):
         raise BuildError(
             f"{where}: {what} {value!r} is something git ignores in the {name}, and "
             "an ignored file is never put in an image"
@@ -120,7 +120,7 @@ def resolve(
     return target, base
 
 
-def ignored_by_git(root: Path, relative: PurePosixPath | Path | str) -> bool:
+def git_ignores(root: Path, relative: PurePosixPath | Path | str) -> bool:
     """Whether git ignores ``relative`` in ``root``.
 
     A tree that is not in a git work tree (an unpacked archive), or a host without
