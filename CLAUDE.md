@@ -539,7 +539,7 @@ rule is in `.claude/rules/lint-and-gates.md`.
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
-Of what runs only on GitLab apart from `ai_review_gate` (described below), four
+Of what runs only on GitLab apart from `ai_review_gate` (described below), five
 things are left to describe here, and none is a gate, so the parity assertion is unaffected by them. `deployment_validation` is
 the IAM check that runs alongside the deploy; it belongs to the deploy path
 above and is nightly-only for the same reason — note the *check itself* still runs on every MR
@@ -554,7 +554,12 @@ pipeline (never the weekly variant-probe or region ones), are all `allow_failure
 absent from `SHARED_GATES` (footnote ⁴ in the same file). The cross-feature edge
 sweep is the fourth: `edge_sweep`, in the same stage of the scheduled `develop`
 pipeline and only with `IDP_EDGE_SWEEP=true`, is `allow_failure: true` and absent
-from `SHARED_GATES` (footnote ⁵ in the same file).
+from `SHARED_GATES` (footnote ⁵ in the same file). The pytest `integration` marker
+tier is the fifth: `integration_marked_tests`, on the scheduled `develop` pipeline
+and as a manual button on a `develop` push, runs `make test-integration-all`
+against real Bedrock and Textract with the CI account's credentials, deploys
+nothing, is `allow_failure: true` and absent from `SHARED_GATES` (footnote ⁶ in
+the same file), and is to be made blocking after a week of green runs.
 
 ### The advisory AI review runs on both platforms
 

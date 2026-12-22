@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.1 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.18 |
+| **Document Version** | 1.2 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Feature** | Workflows preview (`EnableWorkflows=true`, default `false`): workflow definitions (`idp-workflow/1`) and rule sets (`idp-ruleset/1`), compile and activation, cases and their steps, the DMN engine, human tasks as review-queue items, calibration, S3 and SQS triggers, the Workflow API on the stack's REST API and on a SigV4-only IAM API, and workflow service roles registered by extensions or by an Admin |
 | **Classification** | Internal |
 
@@ -25,8 +25,14 @@
 ## 1. Feature Overview
 
 - **Deployment.** `EnableWorkflows` (`template.yaml`, default `false`) creates the
-  nested stack `nested/workflows/template.yaml` (`WORKFLOWSSTACK`) and the
-  `EngineArtifactBucket` that holds the DMN engine's built jars. The stack adds
+  nested stack `nested/workflows/template.yaml` (`WORKFLOWSSTACK`). Every workflow
+  function, the DMN engine included, is an arm64 container image built when the
+  release is published and copied into the stack's image repository at deployment;
+  no stack builds anything. Through 0.6.18 the engine was built in the account by
+  CodeBuild into an `EngineArtifactBucket`, which an upgrade to 0.7.0 empties so
+  that the update can remove it. Because the engine's function and its `live` alias
+  are replaced, the `<StackName>-DmnEngineFunctionArn` export changes value, and
+  the upgrade is refused at its start while another stack imports it. The stack adds
   `WorkflowsTable` (definitions, revisions, rule sets, calibration sets and runs,
   service-role registrations, trigger claims), `CasesTable` (case state, events,
   task tokens, waiters) and `PoliciesTable` (policy records and running totals),
@@ -48,7 +54,9 @@
   DMN model on the engine. A `lookup` step reads policies, running totals or a JSON
   record under `InputBucket/workflow-records/`. A `human_task` step creates a
   review-queue item. An `agent` step calls the stack's one configured model
-  (`WorkflowsAgentModelId`). An `action` step sends an SQS message.
+  (`WorkflowsAgentModelId`), and refers the case to a person instead while the
+  active configuration profile is hook-only (`model_routing.require_lambda_hook`).
+  An `action` step sends an SQS message.
 - **The Workflow API, two routes, one function** (`WorkflowsApiFunction`,
   `<StackName>-workflows-api-img`). On the **Cognito route** a person calls a field of
   the host `POST /op/{field}` route; the dispatcher applies its default-deny group
@@ -146,9 +154,9 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | `idp_common/workflows/` (`compiler.py`, `definitions.py`, `steps.py`, `actions.py`, `agent_steps.py`, `documents.py`, `runtime.py`), `WorkflowStepsFunctionRole`, `WorkflowStateMachineRole`, `WorkflowsApiRuntimePolicy` |
-| **Mitigations** | **Review point.** Drafting, validation and compile are Admin, Author or `designer`; making a revision live is Admin-only and person-only, needs a successful compile of the draft as it stands, and an edit after compile drops that record, so what goes live is what was compiled. **Execution role.** A workflow state machine's role may invoke only the steps function; only the Workflow API function may create or update `<StackName>-wf-*` state machines, and it may pass only that role. **Model calls.** An agent step calls only `WorkflowsAgentModelId`, checked at compile and again at run time; only the step's declared inputs are sent, under a fixed system prompt that treats case values as data, the reply is validated against the step's schema, and the stack's guardrail is applied when one is configured. **Messages.** An action sends only to an SQS queue in the stack's account and Region that is among the revision's approved bindings and that carries the tag `idp:workflow-target=true`, which IAM also requires; test and calibration cases capture messages instead of sending them. **Documents.** A `run_profile` source must be in the stack's own Input or Output bucket — the Test Set bucket only for a calibration case — and must name an existing profile, and the submitted copy is processed by the host like any upload, under the host's controls. **Logging.** Handlers log operations, caller kinds and outcomes, not case values; the state machines log errors without execution data. |
-| **Residual risk / recommendation** | Activation is the review point, and what it reviews is the definition: an Admin who activates a revision accepts what its steps send and to whom. Tag a queue `idp:workflow-target=true` only if any approved workflow may write to it. The model a definition may call is the stack's one configured profile, and the data it sends is whatever the step declares as its inputs. Workflow functions run outside a VPC in this release. |
-| **Evidence** | `lib/idp_common_pkg/tests/unit/workflows/test_documents.py::test_only_a_calibration_case_reads_the_test_set_bucket`; `nested/workflows/src/workflow_steps/tests/test_handler.py::test_the_execution_role_invokes_only_the_step_function`; `nested/workflows/src/workflow_steps/tests/test_handler.py::test_the_api_may_manage_only_this_stacks_workflow_state_machines`; `nested/workflows/src/workflow_steps/tests/test_actions_agents.py::test_sends_reach_only_tagged_queues_in_this_account_and_region`; `nested/workflows/src/workflow_steps/tests/test_actions_agents.py::test_the_model_grant_is_the_one_profile_and_models_through_it`; `nested/workflows/src/document_signal/tests/test_handler.py::test_the_step_function_submits_only_under_the_workflow_prefix`; `lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py`; `lib/idp_common_pkg/tests/unit/workflows/test_runtime_api.py`; UNVERIFIED: the IAM tag and inference-profile conditions are asserted in the template but have not been observed against a deployed stack |
+| **Mitigations** | **Review point.** Drafting, validation and compile are Admin, Author or `designer`; making a revision live is Admin-only and person-only, needs a successful compile of the draft as it stands, and an edit after compile drops that record, so what goes live is what was compiled. **Execution role.** A workflow state machine's role may invoke only the steps function; only the Workflow API function may create or update `<StackName>-wf-*` state machines, and it may pass only that role. **Model calls.** An agent step calls only `WorkflowsAgentModelId`, checked at compile and again at run time; only the step's declared inputs are sent, under a fixed system prompt that treats case values as data, the reply is validated against the step's schema, and the stack's guardrail is applied when one is configured. While the active profile is hook-only an agent step makes no model call and refers the case to a person; when that setting cannot be read and no earlier reading is known, the step is retried rather than run. The steps function reads the configuration table for that check with `dynamodb:GetItem` only. **Messages.** An action sends only to an SQS queue in the stack's account and Region that is among the revision's approved bindings and that carries the tag `idp:workflow-target=true`, which IAM also requires; test and calibration cases capture messages instead of sending them. **Documents.** A `run_profile` source must be in the stack's own Input or Output bucket — the Test Set bucket only for a calibration case — and must name an existing profile, and the submitted copy is processed by the host like any upload, under the host's controls. **Logging.** Handlers log operations, caller kinds and outcomes, not case values; the state machines log errors without execution data. |
+| **Residual risk / recommendation** | Activation is the review point, and what it reviews is the definition: an Admin who activates a revision accepts what its steps send and to whom. Tag a queue `idp:workflow-target=true` only if any approved workflow may write to it. The model a definition may call is the stack's one configured profile, and the data it sends is whatever the step declares as its inputs. The hook-only refusal is a check in the step, not an IAM control: the steps function's role still holds `bedrock:InvokeModel` on that profile. With `DeployInVPC=true` every workflow function is attached to the subnets and security group the stack is given; with it `false`, the default, they run outside a VPC with Lambda's default egress. |
+| **Evidence** | `lib/idp_common_pkg/tests/unit/workflows/test_documents.py::test_only_a_calibration_case_reads_the_test_set_bucket`; `lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py::test_a_hook_only_profile_refers_the_case_before_bedrock`; `lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py::test_an_unconfirmed_policy_is_retried_before_the_case_refers`; `scripts/tests/test_workflow_steps_config_table_grant.py::test_the_workflow_steps_role_may_only_get_items_from_the_configuration_table`; `nested/workflows/src/workflow_steps/tests/test_handler.py::test_the_execution_role_invokes_only_the_step_function`; `nested/workflows/src/workflow_steps/tests/test_handler.py::test_the_api_may_manage_only_this_stacks_workflow_state_machines`; `nested/workflows/src/workflow_steps/tests/test_actions_agents.py::test_sends_reach_only_tagged_queues_in_this_account_and_region`; `nested/workflows/src/workflow_steps/tests/test_actions_agents.py::test_the_model_grant_is_the_one_profile_and_models_through_it`; `nested/workflows/src/document_signal/tests/test_handler.py::test_the_step_function_submits_only_under_the_workflow_prefix`; `lib/idp_common_pkg/tests/unit/workflows/test_actions_and_agents.py`; `lib/idp_common_pkg/tests/unit/workflows/test_runtime_api.py`; UNVERIFIED: the IAM tag and inference-profile conditions are asserted in the template but have not been observed against a deployed stack |
 
 ### WF.T03: Workflows and Cases Are Not Narrowed by Configuration-Profile or Tenant Scope
 
@@ -178,9 +186,9 @@ flowchart TD
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | `idp_common/workflows/dmn_guard.py`, `idp_common/workflows/decision.py`, `nested/workflows/src/dmn_engine/` (`ModelGuard.java`, `DmnEvaluator.java`, `Handler.java`), `DmnEngineFunction` |
-| **Mitigations** | Every model is checked twice before anything loads it: in Python before it is stored or evaluated (`dmn_guard`, parsing with `defusedxml` and DTDs, entities and external references forbidden), and in the engine before KIE sees it (`ModelGuard`, with DOCTYPE disallowed, external entities and XInclude off and external DTD and schema access emptied). Both refuse a model over 512 KiB, a DTD, anything that is not DMN 1.3–1.5, an expression language other than FEEL, a function definition or encapsulated logic that is not FEEL, the FEEL keyword `external` in any case outside strings and comments, unreadable FEEL and an import that is not another DMN model of the same revision. The engine's role grants only its own logs and X-Ray, it reads no files and calls no service, only the Workflow API and steps functions may invoke it, and error and throttle alarms watch it. The engine is built in the account by CodeBuild, whose role reads only the source zip and writes only `dmn-engine/*` in the engine bucket, and a build whose tests fail stores no jar. |
-| **Residual risk / recommendation** | The engine runs outside a VPC with Lambda's default egress, so the guards are what stand between a model and the network; the planned hardening is a VPC without NAT. The engine's JUnit suite runs in the deploy-time build and locally (`make -C nested/workflows test`), not in either CI; the Python guard runs in both. |
-| **Evidence** | `lib/idp_common_pkg/tests/unit/workflows/test_dmn_guard.py`; `lib/idp_common_pkg/tests/unit/workflows/test_runtime_api.py::test_the_engine_compiles_only_models_the_guard_accepts`; UNVERIFIED: the engine-side guard (`ModelGuardTest.java`, `HandlerTest.java`) is tested only in the deploy-time build, and the engine's evaluation limits are not matched to a test |
+| **Mitigations** | Every model is checked twice before anything loads it: in Python before it is stored or evaluated (`dmn_guard`, parsing with `defusedxml` and DTDs, entities and external references forbidden), and in the engine before KIE sees it (`ModelGuard`, with DOCTYPE disallowed, external entities and XInclude off and external DTD and schema access emptied). Both refuse a model over 512 KiB, a DTD, anything that is not DMN 1.3–1.5, an expression language other than FEEL, a function definition or encapsulated logic that is not FEEL, the FEEL keyword `external` in any case outside strings and comments, unreadable FEEL and an import that is not another DMN model of the same revision. The engine's role grants only its own logs and X-Ray, it reads no files and calls no service, only the Workflow API and steps functions may invoke it (through its `live` alias), and error and throttle alarms watch it. The engine is a container image built when the release is published, by Maven in a pinned container, and Maven runs the engine's tests in that build, so a release whose engine tests fail is not published; nothing is built in the account. The engine's JUnit suite also runs in both CI systems (`make dmn-engine-test`, the `dmn_engine_checks` job), and every Jackson library the engine uses resolves to one version through the Jackson BOM. |
+| **Residual risk / recommendation** | With `DeployInVPC=false`, the default, the engine runs outside a VPC with Lambda's default egress, so the guards are what stand between a model and the network. With `DeployInVPC=true` it is attached to the stack's private subnets and Lambda security group, and its reach is whatever those allow; the engine itself calls no service, so a VPC without a NAT route and with no endpoints for it is the tighter placement. |
+| **Evidence** | `lib/idp_common_pkg/tests/unit/workflows/test_dmn_guard.py`; `lib/idp_common_pkg/tests/unit/workflows/test_runtime_api.py::test_the_engine_compiles_only_models_the_guard_accepts`; `make dmn-engine-test`; UNVERIFIED: the engine's evaluation limits are not matched to a test, and the engine's placement in a VPC has not been exercised against a deployed stack |
 
 ### WF.T05: Untrusted Document Content and Model Output Decide a Case's Verdict
 
@@ -238,8 +246,10 @@ flowchart TD
 | **Two-route admission** | Dispatcher group floor plus the function's own ID-token check; IAM API with `AWS_IAM`, account-only resource policy, own-API-id check and registered service roles | WF.T01, WF.T03 |
 | **Bounded registrations** | Extension roles of its own stack within its catalog declaration, `pending` until Admin approval otherwise; Admin-only direct registration; 60-second cache that fails closed | WF.T01 |
 | **Compile then activate** | Admin-only activation of the exact compiled draft | WF.T02 |
-| **Execution role bounds** | State machines invoke only the steps function; steps put only under `workflows/`, send only to tagged queues, call one inference profile, write `CASE#` review items | WF.T02 |
+| **Execution role bounds** | State machines invoke only the steps function; steps put only under `workflows/`, send only to tagged queues, call one inference profile, write `CASE#` review items, and only `GetItem` the configuration table | WF.T02 |
+| **Hook-only refusal of agent steps** | An agent step under a hook-only active profile calls no model and refers the case; an unreadable setting is retried | WF.T02 |
 | **DMN guards** | `dmn_guard` and `ModelGuard`; engine role with no service grants | WF.T04 |
+| **Engine built and tested at publish and in CI** | Engine image built by Maven at publish with its tests; `make dmn-engine-test` in both CI systems; one Jackson version through the BOM | WF.T04 |
 | **Validated agent replies and task answers** | Schema-checked `respond` tool; questionnaire validator; claim before answer | WF.T05 |
 | **Verdict controls** | Confirm changes no totals; Admin-only reversal; calibration before activation | WF.T05 |
 | **Trigger and record bounds** | Intake prefix read only, tagged source queues, record folder and size limits, workflow prefixes not processed as documents | WF.T06 |
@@ -250,8 +260,7 @@ flowchart TD
 | Item | Threat | Status |
 |------|--------|--------|
 | Direct invoke on the Workflow API function amounts to every registered service role | WF.T01 | **Accepted** — by design; held only by the stack's own roles |
-| Workflow functions run outside a VPC; the DMN engine has default egress | WF.T02, WF.T04 | **Open** — VPC without NAT planned |
+| With `DeployInVPC=false` (the default) workflow functions run outside a VPC and the DMN engine has default egress | WF.T02, WF.T04 | **Open** — every workflow function is attached with `DeployInVPC=true`; a VPC without NAT for the engine is the recommended placement |
 | Workflows, cases and tasks are scoped by group only | WF.T03 | **Accepted** — preview scope, documented |
-| The engine's JUnit suite does not run in CI | WF.T04 | **Open** — runs in the deploy-time build |
 | Production cases have no expiry | WF.T07 | **Open** — recommendation |
 | End-to-end paths have not been run against a deployed stack | WF.T01–WF.T07 | **Open** — see the design's open items |

@@ -58,16 +58,23 @@ capabilities:
       - limitation:step-hooks-not-in-bda
 
   - id: ocr-backends
-    title: Choice of OCR backend in pipeline mode (Textract, Bedrock LLM OCR, BDA OCR, none)
+    title: Choice of OCR backend in pipeline mode (Textract, Bedrock LLM OCR, BDA OCR, Textract Insights, none)
     description: >-
-      Pipeline mode reads text with one of four backends set by ocr.backend. Amazon
+      Pipeline mode reads text with one of five backends set by ocr.backend. Amazon
       Textract is the default, with TABLES, LAYOUT and SIGNATURES features on by
       default, and it is the backend that gives per-line OCR confidence; the docs
       quote about $1.50 per 1,000 pages for raw text, plus $15 per 1,000 for TABLES
       and $50 per 1,000 for FORMS. The BDA backend uses Bedrock Data Automation
       standard output as a pure OCR engine at a flat $10 per 1,000 pages, returning
       markdown tables and word-level confidence; it is available in the commercial
-      partition only and not in ca-central-1. The Bedrock backend uses an LLM (or a
+      partition only and not in ca-central-1. The textract-insights backend sends each
+      page as a job to a stack-scoped Amazon Textract Insights project with no
+      blueprints and reads its standard output (Markdown with tables and layout, and
+      line- and word-level confidence and boxes); it is available only in some
+      Regions, may need account access, and a page that meets the account's
+      concurrent-job limit waits and retries. The stack creates both OCR projects at
+      deployment, and EnableBDAOCRProject and EnableTextractInsightsOCRProject leave
+      either out. The Bedrock backend uses an LLM (or a
       custom Lambda hook) for OCR and gives no confidence data unless the hook
       returns Textract-format blocks; none stores page images only. With Textract,
       ocr.mark_handwriting (off by default) marks handwritten words in the page text
@@ -77,6 +84,8 @@ capabilities:
       - docs/configuration.md#marking-handwriting-in-the-page-text
       - lib/idp_common_pkg/idp_common/ocr/README.md#ocr-backend-options
       - docs/pattern-2.md#bedrock-ocr-feature
+      - docs/textract-insights.md#as-an-ocr-backend-in-pipeline-mode
+      - docs/deployment.md#ocr-projects-created-at-deploy-time
       - docs/govcloud-deployment.md#bedrock-data-automation-as-the-ocr-backend
     modes: [pipeline]
     configuration: [ocr.backend, ocr.features, ocr.model_id, ocr.mark_handwriting]
@@ -487,9 +496,14 @@ capabilities:
       is translated, but text not yet in the catalog, mostly on admin, configuration,
       Capacity Planning and Test Studio screens, stays English. It is
       served through CloudFront by default or through API Gateway for VPC-only hosting,
-      and a headless deployment omits it.
+      and a headless deployment omits it. The same bundle, built once when the release
+      is published, serves both hosting modes and reads the stack's settings from
+      runtime-config.json at load time; chat.enabled false in a profile turns the
+      document chat panel off.
     evidence:
       - docs/web-ui.md#features
+      - docs/web-ui.md#runtime-configuration-runtime-configjson
+      - docs/web-ui.md#turning-chat-off
       - docs/web-ui.md#interface-language
       - docs/apigateway-hosting.md
       - docs/rbac.md
@@ -622,7 +636,9 @@ capabilities:
     title: Command-line interface
     description: >-
       idp-cli deploys, updates and deletes stacks (CloudFormation, headless, GovCloud
-      and the experimental Terraform path), processes batches of documents from a
+      and the experimental Terraform path), checks an upgrade before it is submitted
+      (upgrade check) and re-applies extensions after a host update, publishes the
+      templates, images and web UI from source, processes batches of documents from a
       directory or a CSV or JSON manifest with live progress, downloads results,
       manages configuration profiles and baselines, runs evaluations, Test Studio
       comparisons, discovery, tenancy checks, load tests and Agent Companion Chat. It
@@ -631,6 +647,7 @@ capabilities:
     evidence:
       - docs/idp-cli.md
       - lib/idp_cli_pkg/idp_cli/cli.py
+      - lib/idp_cli_pkg/idp_cli/upgrade.py
       - docs/dependency-confusion.md
     related:
       - capability:idp-sdk

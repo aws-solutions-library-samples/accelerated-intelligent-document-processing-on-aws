@@ -11,9 +11,15 @@ flow_minutes = 12
 mr_stories = 2
 mr_flows = 3
 mr_runs = 4
-job_usd = 10.00
+# A CI job's dollar cap is derived from what it plans: its flow count times
+# flow_usd, plus one extended_flow_usd re-run (stories.job_budget_usd). job_usd is
+# only the ceiling on that, a safety net no planned job reaches.
+job_usd = 40.00
 extended_flow_usd = 6.00
 deadline_minutes = 55
+# The nightly job's deadline on the weekday it runs every tier (the job's
+# --full-set-weekday), sized so the full set fits its shards.
+full_set_deadline_minutes = 115
 setup_minutes = 6
 reserve_minutes = 12
 

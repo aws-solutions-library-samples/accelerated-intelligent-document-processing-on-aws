@@ -318,8 +318,10 @@ MODEL_NAMES = {
     "anthropic.claude-sonnet-4-6": "Claude Sonnet 4.6",
     "anthropic.claude-sonnet-5": "Claude Sonnet 5",
     "anthropic.claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "anthropic.claude-sonnet-5-6": "Claude Sonnet 5.6",
     "anthropic.claude-opus-5": "Claude Opus 5",
     "anthropic.claude-opus-5-5": "Claude Opus 5.5",
+    "anthropic.claude-opus-5-6": "Claude Opus 5.6",
     "openai.gpt-6-astra": "OpenAI GPT-6 Astra",
     "xai.grok-4.6": "xAI Grok 4.6",
 }

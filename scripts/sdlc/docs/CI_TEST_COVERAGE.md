@@ -156,10 +156,11 @@ nightly schedule or on request.
 | **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
+| **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
-| **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, in parallel shards), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to the catalogue's dollar cap and deadline inside a 60-minute job |
+| **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, tier `p0`, in parallel shards, and every tier on the weekly full-set night), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to a dollar cap derived from its flows and to the catalogue's deadline inside a 120-minute job |
 | **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 3-hour job |
 
 **The RBAC matrix makes its real `createUser` create on the nightly only.** The
@@ -1327,19 +1328,19 @@ GitHub's own Merge button runs no code from this tree.
 
 **Trigger matrix** — what runs, when:
 
-| Event | fast_checks (parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ |
-|-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| Push to any branch, **no MR** | ✅ | — | — | — | — | — | — | — |
-| Push to branch with a **Draft** MR → `develop` | ✅ | — (`ai_review_gate` is a blocking ▶️ **manual** job: press it once the MR is ready) | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — |
-| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto, then `ai_review_gate` | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — |
-| Push to **`develop`** | ✅ | — | ▶️ **manual** | ▶️ **manual** | — | — | ▶️ **manual** | — |
-| **Nightly schedule** | ✅ | — | ✅ auto | ✅ auto¹ | — | — | ✅ auto | ✅ auto, with `IDP_EDGE_SWEEP=true` |
-| **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — |
-| **Weekly region schedule** (eu-central-1, ca-central-1) | ✅ | — | ✅ auto | ✅ auto¹, in that region | — | — | — | — |
-| **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — | — |
-| **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — |
-| **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — |
-| **Weekly Terraform no-CloudFormation schedule** (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the no-CloudFormation driver instead of the primary suite | — | — | — | — |
+| Event | fast_checks (parallel jobs) | ai_mr_review² | deployment_validation | integration_tests | ux_test_build / ai_ux_test³ | ai_ux_test_stories⁴ | ux_nightly⁴ | edge_sweep⁵ | integration_marked_tests⁶ |
+|-------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| Push to any branch, **no MR** | ✅ | — | — | — | — | — | — | — | — |
+| Push to branch with a **Draft** MR → `develop` | ✅ | — (`ai_review_gate` is a blocking ▶️ **manual** job: press it once the MR is ready) | ▶️ **manual** | ▶️ **manual** (button on MR) | — | — | — | — | — |
+| Push to branch with a **non-Draft** MR → `develop` | ✅ | ✅ auto, then `ai_review_gate` | ▶️ **manual** | ▶️ **manual** (button on MR) | ✅ auto if `src/ui/` changed | ✅ auto if `CHANGELOG.md` changed | — | — | — |
+| Push to **`develop`** | ✅ | — | ▶️ **manual** | ▶️ **manual** | — | — | ▶️ **manual** | — | ▶️ **manual** |
+| **Nightly schedule** | ✅ | — | ✅ auto | ✅ auto¹ | — | — | ✅ auto | ✅ auto, with `IDP_EDGE_SWEEP=true` | ✅ auto |
+| **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — | — |
+| **Weekly region schedule** (eu-central-1, ca-central-1) | ✅ | — | ✅ auto | ✅ auto¹, in that region | — | — | — | — | — |
+| **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — | — | — |
+| **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — | — |
+| **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — | — |
+| **Weekly Terraform no-CloudFormation schedule** (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the no-CloudFormation driver instead of the primary suite | — | — | — | — | — |
 
 ¹ ⚠️ **THE DEPLOY IS NO LONGER A MERGE GATE.** This is the central trade in the
 current pipeline shape and it has to be read before a green MR pipeline is relied
@@ -2079,8 +2080,28 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   log on the MR, which is kept when a newer push cancels a job or it times out.
 - **At night.** `ux_nightly` comes after `notify`, so it neither delays
   `nightly_notification` nor feeds it. `ai_ux_test_stories_nightly` runs the nightly
-  set in parallel shards, each with a dollar cap of its own and a time gate that
-  starts a flow only when it can finish. `ai_ux_test_stories_digest` merges the shards
+  set, the catalogue's `p0` tier, in parallel shards, each with a dollar cap of its
+  own and a time gate that starts a flow only when it can finish. A shard's cap is
+  derived from what it planned: its flow count times `flow_usd`, plus one
+  `extended_flow_usd` re-run (`stories.job_budget_usd`), under the catalogue's
+  `job_usd`, which is only a ceiling no planned shard reaches. The shards record
+  their caps and the digest reports the night's spend against their sum. With
+  the catalogue as it stands that sum is a cap of $134 on a `p0` night (20 flows
+  over 9 shards) and $314 on the weekly full-set night (65 flows), against $70
+  under the flat cap; these are ceilings, and a night spends what its flows use.
+- **The weekly full set.** On the UTC weekday `UX_TEST_STORIES_FULL_SET_WEEKDAY`
+  names (`sat` in the job; set it empty on the schedule to turn it off), read from
+  the pipeline's creation time so every shard agrees, the same job runs every tier,
+  `p0` and `p1`, against the same review stack and into the same digest. That
+  night's shards keep to `full_set_deadline_minutes` instead of `deadline_minutes`,
+  which is why the job's timeout is 120 minutes and why it has more shards than a
+  `p0` night needs; on a `p0` night the flows spread over every shard, fewer to each.
+  `scripts/tests/test_ux_test_stories_ci_jobs.py` recomputes the shard count both
+  sets need from the catalogue. ⚠️ A flow that runs only on that night is observed
+  once a week, and the digest needs more prior observations than the nights it
+  reads hold, so its result is listed every week but it is never reported as a
+  regression; read the weekly digest's per-flow lines for the `p1` stories.
+- **The digest.** `ai_ux_test_stories_digest` merges the shards
   and writes `digest.md` and `digest.json`. In the scheduled pipeline it also compares
   the night with earlier scheduled nights, read with `GITLAB_REVIEW_TOKEN` by GET
   requests alone, and with `UX_TEST_STORIES_SLACK_WEBHOOK_URL` set posts the night to
@@ -2242,14 +2263,22 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `--concurrency 3` reviews at once so more of a run fits inside it.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
-  reviews well inside the job's 3-hour timeout, so the report names every edge it
-  did not reach. A review that reports no cost stops the run. A bound stops new
+  reviews inside the job's 3-hour timeout, so the report names every edge it did not
+  reach. The deadline is `--deadline-minutes 165`, the timeout less about 15 minutes
+  of setup; at 15 minutes a review and three at a time that admits 11 waves, 33
+  reviews, and `test_the_deadline_fits_a_full_sweep_of_the_map` fails, naming that
+  option, when the map holds more edges than that. It is a fixed number rather than
+  one derived from the map, because the job's timeout is the bound either way: a
+  derived deadline could only come out shorter on a smaller map. A review that reports no cost stops the run. A bound stops new
   reviews from starting; the ones already running finish and count, so with three
   in flight the dollar cap can be passed by up to three reviews. The nightly job sets
   its edge and dollar caps on its command line, at the weekly full sweep's values,
   so a busy night reviews every edge it touched; `edge_sweep.py --help` shows the
-  script's own, much smaller defaults, which apply only when it runs without them.
-  The first nightly run (2026-12-02), which reviewed four edges, cost $14.72.
+  script's own, much smaller nightly defaults, which apply only when it runs without
+  them. The edge cap is `--max-edges all`, every edge the map holds at the swept
+  head, so an edge added to the map is admitted with no new number, and the dollar
+  cap is $500. The night of 2026-12-22 reviewed twelve edges for $29.62, about $2.47
+  an edge, so a full sweep of the whole map costs a small fraction of the cap.
 - **No summary line in a digest.** The only nightly digest is the first-time-user
   stories' (⁴), whose document has a validated schema of its own and whose Slack
   post lists flows; a foreign line there means changing that harness. The sweep
@@ -2286,6 +2315,69 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 | Variable | Read by | What it holds |
 |---|---|---|
 | `EDGE_SWEEP_SLACK_WEBHOOK_URL` | `edge_sweep`, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `edge-sweep`, which only `edge_sweep` declares, and protect that environment where `develop` is a protected branch. The job also runs the model, so the script removes the variable from its own environment before any review starts and no review session inherits it. It is neither `SLACK_WEBHOOK_URL`, which reaches every job and whose workflow names the integration deploy, nor the stories' webhook, which is scoped to the digest |
+
+⁶ **`integration_marked_tests` is advisory and is not a gate yet.** It runs the
+pytest `integration` marker tier, `make test-integration-all`
+(`scripts/run_all_tests.py --integration` over every registered root), on the
+scheduled `develop` pipeline and as a manual button on a push to `develop`. It is
+`allow_failure: true`, absent from `test_ci_gate_parity.py`'s `SHARED_GATES`, posts
+nothing, and `nightly_notification` does not count it. It is GitLab-only because it
+needs the CI account's AWS credentials, as `integration_tests` does; it is not
+`integration_tests`, which deploys a stack and never runs `pytest -m integration`.
+`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job` asserts that
+this job is the only CI job that runs the tier, that it is advisory, and that no
+merge-request pipeline admits it.
+
+- **To be promoted to blocking after a week of green runs.** Once seven consecutive
+  scheduled runs have passed, set `allow_failure: false`, so a red run marks the
+  nightly pipeline red and `nightly_notification` reports it. It still runs on no
+  merge request. ⚠️ Decide at the same time what to do with the ConfBench
+  catalogue check, which `CONFBENCH_NETWORK_TESTS=1` puts in the job's verdict:
+  it reads HuggingFace, so once the job blocks, an outage there turns the nightly
+  red with no change in this tree.
+- **What it calls.** Claude Sonnet (the shipped extraction default through a `us.`
+  profile, and rule discovery's default through a `global.` profile), Amazon Nova 2
+  Lite with the `flex` and `priority` service tiers, OpenAI GPT-5.4, GPT-5.5 and
+  GPT-5.6 Terra through the `bedrock-mantle` Responses API, and Textract's
+  `DetectDocumentText` and `AnalyzeDocument`, in `us-east-1` and `us-west-2`. Every
+  one of those models was measured available and authorized in the CI account in
+  both regions in December 2026 (`bedrock get-foundation-model-availability`).
+- **Credentials.** The job's own, minted by the runner fleet's credential vendor
+  for every job: the GitLab role in `scripts/sdlc/cfn/credential-vendor.yml`, whose
+  `ModelsAndOcrForIntegrationTier` policy grants those calls and nothing else. ⚠️ Like
+  the role's other grants, it reaches the live role only through a manual stack
+  update by the pipeline owners (`scripts/sdlc/cfn/README.md`); until then the
+  calls fail with AccessDenied and the job is red. `IDP_INTEGRATION_REQUIRE_MODEL_ACCESS=1`
+  makes the OpenAI and global-profile tests fail on an access error instead of
+  skipping, because in this account an access error is a missing grant, not an
+  account without the model.
+- **It deploys nothing and creates nothing.** The agentic extraction tests hold
+  their S3 bucket in moto, and the rule-discovery smoke test reads its PDF from the
+  checkout, so there is no resource to clean up.
+- **What does not run there, and why.** The SDK's stack-bound tests
+  (`lib/idp_sdk/tests/integration`, all but the two that create and validate a
+  config file) skip, because they need a deployed stack named by `IDP_STACK_NAME`
+  and this job deploys none; release validation runs them against its reference
+  stack. The remote arm64 builder's live test skips, because it needs Docker with
+  buildx on the host and creates a CodeBuild project, a role and a log group in the
+  account (`IDP_REMOTE_ARM64_LIVE_BUCKET`). `CONFBENCH_NETWORK_TESTS=1` is set, so
+  the ConfBench catalogue check does run, against the published dataset on
+  HuggingFace.
+- **Measured once before the job existed.** In December 2026 the tier was run
+  against the CI account exactly as the job runs it, but on a broader operator role
+  rather than the GitLab role, so it shows that the models, regions and tests work
+  there and says nothing about the grant above. Every test outside the skips listed
+  above passed: 19 in `lib/idp_common_pkg`, the SDK's two stack-free tests, and the
+  ConfBench catalogue check, in about 11 minutes, most of it collecting the roots
+  that hold no integration test.
+- **Cost.** Each run makes a few dozen small model calls and one six-page Textract
+  analysis; the agentic license test runs five times over by design. The spend was
+  not metered separately; it is a small fraction of the story jobs' nightly cap.
+- **The model families it may call** are pinned against the shipped defaults:
+  `scripts/sdlc/tests/test_gitlab_role_polly_grant.py` resolves the models the
+  tier's tests take from `idp_common`'s system defaults and fails when one falls
+  outside the grant, so a default moving to another family turns that test red
+  before it turns the nightly job red.
 
 Notes:
 - **Every push runs fast_checks** (all nine jobs but `dep_audit`), so

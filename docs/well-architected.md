@@ -180,10 +180,12 @@ per-stage progress lines. See
 to 30 days.
 
 Automated testing exists at several tiers and is described in full in
-[Testing](./testing.md). An end-to-end integration suite lives in
-`lib/idp_common_pkg/tests/integration/` behind the `@pytest.mark.integration` marker and
-runs via `make -C lib/idp_common_pkg test-integration`; because it deploys real AWS resources it runs in the
-GitLab `integration_tests` stage rather than on GitHub pull requests. Repeatable accuracy,
+[Testing](./testing.md). Tests that call real AWS services carry the `@pytest.mark.integration` marker and
+run with `make test-integration-all`. They call models and OCR directly and deploy
+nothing, and they run nightly in their own GitLab job rather than on pull requests
+([Testing](./testing.md#the-integration-marked-tier-runs-nightly-on-gitlab-and-on-no-merge-request)).
+The suite that deploys a whole stack and processes documents through it is a
+separate one, the [integration smoke suite](./testing.md#5-integration-smoke-suite-ci-only). Repeatable accuracy,
 latency, token and cost measurement across a matrix of document sizes and configurations
 is in `benchmarks/`, with sample documents in `samples/`.
 

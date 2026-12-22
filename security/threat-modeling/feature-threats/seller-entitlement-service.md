@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.2 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.18 |
+| **Document Version** | 1.3 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Feature** | `feature-platform/seller-entitlement-service/` — activation endpoint deployed in an AWS Marketplace **seller** account |
 | **Classification** | Internal |
 
@@ -268,7 +268,7 @@ seller account → AWS Marketplace. The buyer is **semi-trusted**: authenticated
 | **Fail-closed here, grace-period there** | Service denies on error; extension caches last-good token | SELL.T08 |
 | **Update-only roster grant** | Function cannot read or delete the customer list | SELL.T09 |
 | **Roster fail-open** | Bookkeeping failure never causes a refusal | SELL.T08 |
-| **Attribution** | Verified account in the API access log and the roster; allow-listed activations in the Lambda log at the default `LogLevel` | SELL.T04, SELL.T10 |
+| **Attribution** | Verified account in the API access log and the roster; allow-listed activations in the Lambda log at the default `LogLevel`. The function's role is denied `logs:CreateLogGroup` on its own encrypted log group, so a deleted group is not recreated by Lambda without retention or key (#2736) | SELL.T04, SELL.T10 |
 | **Static template tests** | `test_template_security.py`: auth, IAM, key spec, encryption, concurrency, caching, log-group encryption; mutation-verified | SELL.T02, T03, T05, T09 |
 | **Live activation test** | Unsigned→403, oracle equality, malformed→400, oversized→413, signature verifies | SELL.T02, T06, T07 |
 

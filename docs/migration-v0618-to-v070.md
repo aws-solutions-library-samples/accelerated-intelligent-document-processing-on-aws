@@ -120,7 +120,13 @@ rolls back as it was. Update in two steps instead:
    for example [v0.5 to v0.6](./migration-v05-to-v06.md) from a v0.5 stack and
    [v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) from v0.6.12 or earlier; measured
    from v0.5.16 and from v0.6.8, the step completed in 37 and 22 minutes and the stack
-   processed documents afterwards.
+   processed documents afterwards. Before the next step, wait until the table and every
+   index are `ACTIVE` (`aws dynamodb describe-table`), because CloudFormation reports
+   the update complete before DynamoDB has finished building the index. From v0.6.14 or
+   earlier this step also modifies the pattern stack's image repository; if the pattern
+   functions then fail with `Lambda does not have permission to access the provided
+   code artifact`, see
+   [Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
 2. Update it to v0.7.0 as described above. This adds `AttributeLookupIndex` only.
 
 The direct update is refused before the table changes, in one of two places:
