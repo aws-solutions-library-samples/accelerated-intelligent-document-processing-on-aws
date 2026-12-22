@@ -290,6 +290,25 @@ def test_a_group_that_could_not_be_checked_is_reported_as_not_checked(
     )
 
 
+def test_the_deadline_is_checked_before_every_page(world, monkeypatch):
+    """A slow reply must not carry the check far past the deadline: the second
+    page is not requested once the deadline has passed."""
+    world.logs.page_size = 1
+    world.logs.groups.discard(GENERATED_GROUP)
+    world.logs.groups |= {GENERATED_GROUP + s for s in ("-a", "-b")}
+    # Before the first page, then past the deadline from the second check on.
+    readings = []
+
+    def clock():
+        readings.append(None)
+        return 0.0 if len(readings) == 1 else 10.0
+
+    monkeypatch.setattr(index.time, "monotonic", clock)
+    exists, why = index.log_group_exists(world.logs, GENERATED_GROUP, until=5.0)
+    assert (exists, why) == (None, "not reached in time")
+    assert len([op for op, _ in world.logs.calls if op == "DescribeLogGroups"]) == 1
+
+
 def test_a_group_to_check_after_the_deadline_is_reported_as_not_checked(world):
     report = index.Report()
     index.report_left_group(world.logs, GENERATED_GROUP, report, until=0.0)

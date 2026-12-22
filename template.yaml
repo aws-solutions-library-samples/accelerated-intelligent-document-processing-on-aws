@@ -20099,9 +20099,9 @@ Resources:
                 # END upgrade-neutraliser legacy-build-log-group-arns
             # Checking that a group this role may not delete (UnscopedBuildProjects)
             # exists before reporting it for deleting by hand. DescribeLogGroups
-            # supports no resource-level permission, so it cannot be narrowed to
-            # those names; it returns group metadata (names, retention, key), never
-            # log events.
+            # cannot be scoped to individual log group names, so it is granted as
+            # this repository's other roles grant it; it returns group metadata
+            # (names, retention, key), never log events.
             - Effect: Allow
               Action: logs:DescribeLogGroups
               Resource: "*"

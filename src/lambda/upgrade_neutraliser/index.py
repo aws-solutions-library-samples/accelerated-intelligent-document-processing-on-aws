@@ -142,9 +142,10 @@ BUILD_PROJECT_TYPE = "AWS::CodeBuild::Project"
 
 _CONFIG = Config(retries={"max_attempts": 10, "mode": "standard"})
 #: The log-group step is best effort and runs after every function is shimmed, so an
-#: unreachable CloudWatch Logs endpoint must cost at most about 80 s per group (4
+#: unreachable CloudWatch Logs endpoint must cost at most about 80 s per call (4
 #: attempts of 5 s to connect and 15 s to read). The deadline is checked before each
-#: group, so that stays inside the 120 s reserve.
+#: call (each delete, and each page of an existence check), so that stays inside the
+#: 120 s reserve.
 _LOGS_CONFIG = Config(
     connect_timeout=5, read_timeout=15, retries={"max_attempts": 3, "mode": "standard"}
 )
@@ -679,15 +680,21 @@ def legacy_cleanup(
 DESCRIBE_LOG_GROUPS_MAX_PAGES = 10
 
 
-def log_group_exists(logs: Any, group: str) -> Tuple[Optional[bool], str]:
+def log_group_exists(
+    logs: Any, group: str, until: float = float("inf")
+) -> Tuple[Optional[bool], str]:
     """``(True or False, "")`` once checked, or ``(None, why)`` when it could not be.
 
     ``DescribeLogGroups`` with the name as the prefix returns that group and any
-    longer name starting with it, so the answer is an exact match among them.
+    longer name starting with it, so the answer is an exact match among them. The
+    deadline is checked before every page, so a slow reply costs one call's
+    timeout at most past it, as a delete does.
     """
     token = None
     try:
         for _ in range(DESCRIBE_LOG_GROUPS_MAX_PAGES):
+            if time.monotonic() > until:
+                return None, "not reached in time"
             kwargs: Dict[str, Any] = {"logGroupNamePrefix": group}
             if token:
                 kwargs["nextToken"] = token
@@ -713,10 +720,7 @@ def report_left_group(
     of the report, and one that could not be checked is reported as a candidate,
     saying so, never as a leftover that was seen.
     """
-    if time.monotonic() > until:
-        report.log_groups_unverified.append(f"{group}: not reached in time")
-        return
-    exists, why = log_group_exists(logs, group)
+    exists, why = log_group_exists(logs, group, until)
     if exists:
         report.log_groups_left.append(group)
     elif exists is None:

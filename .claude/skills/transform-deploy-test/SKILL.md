@@ -111,7 +111,7 @@ against a GovCloud account. The script is built to run there unchanged.
 
 Never report a green commercial `govcloud` run as "GovCloud works".
 
-## In CI: the GovCloud jobs (manual, and failing at the image build today)
+## In CI: the GovCloud jobs (manual, and failing at the image build on their runner)
 
 ⚠️ **`govcloud_deploy` cannot build its container images on its current runner,
 so do not start it expecting a result.** The publish it runs builds the images
