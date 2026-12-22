@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -122,17 +121,11 @@ def _neutraliser_waits_for(path: Path) -> set[str]:
     return set([depends] if isinstance(depends, str) else depends)
 
 
-#: Every tracked template one directory under feature-platform/: the extensions, and
-#: the host's main-stack-extensions and seller-entitlement-service stacks, which the
-#: host contract test does not read.
-FEATURE_PLATFORM_TEMPLATES = sorted(
-    subprocess.run(
-        ["git", "ls-files", "feature-platform/*/template.yaml"],
-        cwd=REPO,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+#: Every template one directory under feature-platform/ (tracked, or new and not
+#: ignored): the extensions, which the host contract test also checks for cycles,
+#: and the host's main-stack-extensions stack, which it does not read.
+FEATURE_PLATFORM_TEMPLATES = image_inventory._tracked(
+    image_inventory.FEATURE_TEMPLATE_GLOB, REPO
 )
 
 
