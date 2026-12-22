@@ -432,7 +432,13 @@ Resources:
       # Named, so the main stack can build the live alias's ARN from the name and
       # give it to the pattern and API stacks without making them wait for the build.
       FunctionName: !Sub "${StackName}-dmn-engine"
-      Description: DMN decision engine (Apache KIE Drools DMN) for routing tables and workflows
+      # Carries what the version's description carries. Lambda publishes a version only
+      # when the function's code or configuration changed since the last one, so a new
+      # version description with an unchanged function fails with AlreadyExists.
+      Description: !If
+        - DeployInVPC
+        - !Sub "DMN engine for routing tables and workflows: ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}, vpc ${VpcId} ${LambdaSecurityGroupId}"
+        - !Sub "DMN engine for routing tables and workflows: ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}"
       Runtime: java21
       Handler: com.amazon.idp.workflows.dmn.Handler::handleRequest
       Architectures:
