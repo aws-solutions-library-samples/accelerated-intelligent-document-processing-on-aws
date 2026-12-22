@@ -166,7 +166,7 @@ def test_the_template_timeout_meets_what_the_run_needs():
 def test_both_slack_posts_name_the_run_and_keep_it_out_of_the_nightly_label():
     text = CI_CONFIG.read_text(encoding="utf-8")
     assert text.count(f'"🚫 {LABEL} · "') == 2
-    assert text.count("or no_cloudformation_run\n") == 2
+    assert text.count("or no_cloudformation_run or cfn_upgrade_run\n") == 2
 
 
 @pytest.mark.parametrize(
@@ -260,7 +260,7 @@ def test_main_refuses_before_publish_and_dispatches_the_driver():
     assert main.index("terraform_no_cloudformation_unsupported_reason()") < check
     branch = main.split("# A weekly Terraform-migration run ends here", 1)[1]
     branch = branch.split("os._exit(", 1)[0]
-    assert "if migration or upgrade or no_cloudformation:" in branch
+    assert "if migration or upgrade or no_cloudformation or cfn_upgrade:" in branch
     assert "ok, migration_summary = run_terraform_no_cloudformation(" in branch
 
 

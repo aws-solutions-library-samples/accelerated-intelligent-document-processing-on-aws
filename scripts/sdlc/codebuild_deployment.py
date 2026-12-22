@@ -9613,9 +9613,13 @@ def _deleted_roles_behind_delete_failure(stack_name):
         return None
 
 
-def cleanup_stack(result, before_iam_cleanup=None):
+def cleanup_stack(result, cleanup_iam=True, before_iam_cleanup=None):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
+
+    ``cleanup_iam=False`` leaves the IAM pre-stack and boundary to the caller that
+    created them: the CloudFormation-upgrade driver deletes its stack here, but
+    the pre-stack belongs to run_cfn_upgrade, which deletes it after the driver.
 
     ``before_iam_cleanup``, when given, is called once the stack is confirmed
     deleted and before the IAM pre-stack goes, and returns findings (empty when
@@ -9748,7 +9752,9 @@ def cleanup_stack(result, before_iam_cleanup=None):
             ]
         for finding in extra_findings:
             print(f"[{stack_name}] ❌ {finding}")
-    iam_findings = cleanup_iam_resources(stack_name) if deletion.deleted else []
+    iam_findings = (
+        cleanup_iam_resources(stack_name) if deletion.deleted and cleanup_iam else []
+    )
     return TeardownFindings(
         ([stack_finding] if stack_finding else [])
         + extra_findings
@@ -14101,6 +14107,8 @@ def ux_nightly_update_requested(options: dict, environ: dict | None = None) -> b
         and not terraform_upgrade_mode(env)
         and options.get("terraform_no_cloudformation") is not True
         and not terraform_no_cloudformation_mode(env)
+        and options.get("cfn_upgrade") is not True
+        and not cfn_upgrade_mode(env)
         and not load_probe_options(options)
     )
 
@@ -14725,13 +14733,17 @@ def label_terraform_run(summary_text: str, environ: dict | None = None) -> str:
 
 def label_ci_run(summary_text: str, environ: dict | None = None) -> str:
     """The summary with every label that applies: probe run, region run,
-    Terraform run, migration run, upgrade run, no-CloudFormation run."""
-    return label_terraform_no_cloudformation_run(
-        label_terraform_upgrade_run(
-            label_terraform_migration_run(
-                label_terraform_run(
-                    label_region_run(
-                        label_variant_probe_run(summary_text, environ), environ
+    Terraform run, migration run, upgrade run, no-CloudFormation run,
+    CloudFormation-upgrade run."""
+    return label_cfn_upgrade_run(
+        label_terraform_no_cloudformation_run(
+            label_terraform_upgrade_run(
+                label_terraform_migration_run(
+                    label_terraform_run(
+                        label_region_run(
+                            label_variant_probe_run(summary_text, environ), environ
+                        ),
+                        environ,
                     ),
                     environ,
                 ),
@@ -14766,6 +14778,8 @@ def failure_subject(stack_name: str, environ: dict | None = None) -> str:
         labels.append(TERRAFORM_UPGRADE_RUN_LABEL.lower())
     if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() == "true":
         labels.append(TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL.lower())
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        labels.append(CFN_UPGRADE_RUN_LABEL.lower())
     if not labels:
         return f"IDP CI failure: {stack_name}"
     return f"IDP CI failure ({'; '.join(labels)}): {stack_name}"
@@ -15063,6 +15077,11 @@ def terraform_migration_unsupported_reason(environ: dict | None = None) -> str |
         return (
             f"{TERRAFORM_MIGRATION_VARIABLE}=true cannot be combined with "
             f"{IAC_VARIABLE}=terraform: the migration run replaces the primary suite"
+        )
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        return (
+            f"{TERRAFORM_MIGRATION_VARIABLE}=true cannot be combined with "
+            f"{CFN_UPGRADE_VARIABLE}=true; give each its own schedule"
         )
     if variant_probe_run(env):
         return (
@@ -15493,6 +15512,11 @@ def terraform_upgrade_unsupported_reason(environ: dict | None = None) -> str | N
             f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
             f"{TERRAFORM_MIGRATION_VARIABLE}=true; give each its own schedule"
         )
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        return (
+            f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
+            f"{CFN_UPGRADE_VARIABLE}=true; give each its own schedule"
+        )
     if variant_probe_run(env):
         return (
             f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
@@ -15798,7 +15822,11 @@ def terraform_no_cloudformation_unsupported_reason(
             f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
             "no-CloudFormation run replaces the primary suite"
         )
-    for other in (TERRAFORM_MIGRATION_VARIABLE, TERRAFORM_UPGRADE_VARIABLE):
+    for other in (
+        TERRAFORM_MIGRATION_VARIABLE,
+        TERRAFORM_UPGRADE_VARIABLE,
+        CFN_UPGRADE_VARIABLE,
+    ):
         if str(env.get(other, "")).strip().lower() == "true":
             return (
                 f"{name}=true cannot be combined with {other}=true; give each its "
@@ -15970,6 +15998,386 @@ TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
     "a document is processed, and that CloudTrail recorded no CloudFormation or "
     "Cloud Control call by the deploy session or the deployment's roles, and "
     "destroys the deployment."
+)
+
+
+# ---------------------------------------------------------------------------
+# Weekly CloudFormation-upgrade run (IDP_RUN_CFN_UPGRADE=true)
+#
+# Instead of the primary suite, the build runs scripts/sdlc/cfn_upgrade_test.py: it
+# deploys the newest published release's CloudFormation template (FROM, resolved
+# from the public release bucket's idp-main-latest.json pointer, then taken from
+# that release's own idp-main_<version>.yaml), installs that release's published
+# docs-by-status extension, seeds a document, an Admin and a profile, proves that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension, then updates the extension and the
+# main stack to what this build published, runs Step 3, checks the extension,
+# the seed and the neutraliser, and deletes both stacks. Every stack goes through
+# this run's `-iam` CloudFormation service role, as a nightly's does.
+# ---------------------------------------------------------------------------
+
+CFN_UPGRADE_VARIABLE = "IDP_RUN_CFN_UPGRADE"
+#: Heads the summary and marks the failure email on a CloudFormation-upgrade run,
+#: so its result is never read as a nightly's.
+CFN_UPGRADE_RUN_LABEL = "WEEKLY CLOUDFORMATION UPGRADE RUN"
+#: The CodeBuild project timeout the run needs. The driver took 78 minutes end to
+#: end in one run from 0.6.18 (its own docstring has the phases), and publish and
+#: the `-iam` pre-stack come in front of it: the publish took 24 minutes on a warm
+#: host, and a cold CI cache takes longer. 180 leaves an hour for a slow update or
+#: a slow publish; the project's 240 covers it, and a shorter build is refused
+#: before publish (cfn_upgrade_timeout_shortfall).
+CFN_UPGRADE_MIN_TIMEOUT_MINUTES = 180
+#: What the driver's failure teardown needs: the extension's delete, the main
+#: stack's delete with its retained buckets (14 minutes for both in the measured
+#: run, so this allows for a slow one), and the `-iam` cleanup after it.
+CFN_UPGRADE_RESERVE_SECONDS = 40 * 60
+#: The extension the run installs (cfn_upgrade_test.DEFAULT_EXTENSION_ID).
+CFN_UPGRADE_EXTENSION_ID = "docs-by-status"
+
+
+def cfn_upgrade_mode(environ: dict | None = None, options: dict | None = None) -> bool:
+    """Whether this build runs the CloudFormation-upgrade test: IDP_RUN_CFN_UPGRADE
+    in the environment (a run started by hand), else the schedule's choice in
+    ci_run_options.json. main() writes the answer back to the environment."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower()
+    if not value and isinstance(options, dict):
+        value = "true" if options.get("cfn_upgrade") is True else ""
+    return value == "true"
+
+
+def cfn_upgrade_unsupported_reason(environ: dict | None = None) -> str | None:
+    """Why this build cannot be a CloudFormation-upgrade run, or None. The run
+    replaces the primary suite, so it combines with nothing that changes the
+    primary suite, nor with the weekly Terraform runs that replace it too."""
+    env = os.environ if environ is None else environ
+    name = CFN_UPGRADE_VARIABLE
+    if terraform_run(env):
+        return (
+            f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
+            "CloudFormation-upgrade run replaces the primary suite"
+        )
+    for other in (
+        TERRAFORM_MIGRATION_VARIABLE,
+        TERRAFORM_UPGRADE_VARIABLE,
+        TERRAFORM_NO_CLOUDFORMATION_VARIABLE,
+    ):
+        if str(env.get(other, "")).strip().lower() == "true":
+            return (
+                f"{name}=true cannot be combined with {other}=true; give each its "
+                "own schedule"
+            )
+    if variant_probe_run(env):
+        return (
+            f"{name}=true cannot be combined with IDP_RUN_PROBES=true; give each "
+            "its own schedule"
+        )
+    region = region_run(env)
+    if region is not None:
+        return (
+            f"{name}=true runs in {PRIMARY_CI_REGION} only; this build is in {region}"
+        )
+    return None
+
+
+def label_cfn_upgrade_run(summary_text: str, environ: dict | None = None) -> str:
+    env = os.environ if environ is None else environ
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() != "true":
+        return summary_text
+    return (
+        f"⏫ {CFN_UPGRADE_RUN_LABEL} — a CloudFormation stack of the newest "
+        "published release, with an extension installed, was upgraded in place to "
+        "this build's. This is not the nightly result.\n\n" + summary_text
+    )
+
+
+def cfn_upgrade_timeout_shortfall(codebuild=None) -> str | None:
+    """Why this build is too short for a CloudFormation-upgrade run, or None;
+    checked before publish, as terraform_upgrade_timeout_shortfall is."""
+    minutes = build_timeout_minutes(codebuild)
+    if minutes is None or minutes >= CFN_UPGRADE_MIN_TIMEOUT_MINUTES:
+        return None
+    return (
+        f"this build's timeout is {minutes} min, and a CloudFormation-upgrade run "
+        f"needs at least {CFN_UPGRADE_MIN_TIMEOUT_MINUTES}; update the CI account's "
+        "codepipeline stack (scripts/sdlc/cfn/codepipeline-s3.yml) first"
+    )
+
+
+def resolve_cfn_upgrade_source(region: str) -> tuple[dict | None, str | None]:
+    """``(source, None)`` from :func:`resolve_cfn_upgrade_from`, or
+    ``(None, reason)``; resolved before publish, as resolve_upgrade_source is."""
+    try:
+        return resolve_cfn_upgrade_from(region, CFN_UPGRADE_EXTENSION_ID), None
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        return None, f"the release to upgrade from could not be resolved: {e}"
+
+
+def _template_description_version(text: str) -> str | None:
+    match = re.search(r"^Description:.*\(v(\d+\.\d+\.\d+)\)", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def resolve_cfn_upgrade_from(
+    region: str,
+    extension_id: str,
+    version: str | None = None,
+    fetch: Callable[[str], bytes] | None = None,
+) -> dict:
+    """The release a CloudFormation-upgrade run deploys first, and its extension.
+
+    Reads the release bucket's ``idp-main-latest.json`` for ``region`` once (the
+    pointer the web UI's update indicator reads, beside TEMPLATE_URLS's
+    ``idp-main.yaml``, imported rather than restated) unless ``version`` names the
+    release. Only its ``version`` is taken from it: the template is that version's
+    own ``idp-main_<version>.yaml``, which no publish overwrites, and the pointer's
+    ``templateUrl`` must be that key or it is refused, since it would mean the
+    release layout changed. The template's Description must name the version.
+
+    The extension comes from that release's own catalog,
+    ``<version>/config_library/catalog.json``: its ``artifactBucket`` and
+    ``artifactPrefix`` locate the version-free ``template.yaml``, which every
+    publish overwrites, so the template read there must report the catalog's
+    ``latestVersion`` as its ``InstalledVersion`` and reference this release's
+    artifacts (``<prefix>/<version>/``), or it is refused as another release's.
+
+    Returns ``{"version", "template_url", "template_sha256", "pointer_url",
+    "catalog_url", "extension": {"feature_id", "version", "template_url",
+    "template_sha256", "template_text", "artifact_bucket"}}``; raises ValueError
+    naming what is wrong.
+    """
+    from idp_cli.cli import TEMPLATE_URLS
+    from idp_feature_sdk.host_values import load_template_text
+
+    read = fetch or _fetch_public_https
+    latest_url = TEMPLATE_URLS.get(region)
+    if not latest_url:
+        raise ValueError(f"no published release bucket is known for {region}")
+    base = latest_url.rpartition("/")[0]
+    pointer_url = f"{base}/idp-main-latest.json"
+    if version is None:
+        try:
+            pointer = json.loads(read(pointer_url))
+        except ValueError as e:
+            raise ValueError(f"{pointer_url} is not JSON: {e}") from e
+        if not isinstance(pointer, dict):
+            raise ValueError(f"{pointer_url} is not a JSON object")
+        version = pointer.get("version")
+        if not isinstance(version, str) or not _RELEASE_VERSION_RE.match(version):
+            raise ValueError(f"{pointer_url} names no release version: {version!r}")
+        expected = f"{base}/idp-main_{version}.yaml"
+        if pointer.get("templateUrl") != expected:
+            raise ValueError(
+                f"{pointer_url} names templateUrl {pointer.get('templateUrl')!r}, "
+                f"not the release's own key {expected}"
+            )
+    elif not _RELEASE_VERSION_RE.match(version):
+        raise ValueError(f"{version!r} is not a release version")
+    template_url = f"{base}/idp-main_{version}.yaml"
+    template = read(template_url)
+    named = _template_description_version(template.decode("utf-8", "replace"))
+    if named != version:
+        raise ValueError(
+            f"{template_url}'s Description names release {named!r}, not {version}"
+        )
+
+    catalog_url = f"{base}/{version}/config_library/catalog.json"
+    try:
+        catalog = json.loads(read(catalog_url))
+    except ValueError as e:
+        raise ValueError(f"{catalog_url} is not JSON: {e}") from e
+    entry = next(
+        (
+            f
+            for f in (catalog.get("features") if isinstance(catalog, dict) else None)
+            or []
+            if isinstance(f, dict) and f.get("featureId") == extension_id
+        ),
+        None,
+    )
+    if not entry or not entry.get("artifactBucket") or not entry.get("artifactPrefix"):
+        raise ValueError(
+            f"{catalog_url} lists no published {extension_id} with an artifact "
+            "bucket and prefix"
+        )
+    ext_version = entry.get("latestVersion")
+    ext_url = (
+        f"https://s3.{region}.amazonaws.com/{entry['artifactBucket']}/"
+        f"{entry['artifactPrefix']}/template.yaml"
+    )
+    ext_bytes = read(ext_url)
+    ext_text = ext_bytes.decode("utf-8")
+    installed = (
+        (load_template_text(ext_text).get("Outputs") or {}).get("InstalledVersion")
+        or {}
+    ).get("Value")
+    if installed != ext_version:
+        raise ValueError(
+            f"{ext_url} reports InstalledVersion {installed!r}, but release "
+            f"{version}'s catalog lists {extension_id} {ext_version}: the "
+            "version-free template is another release's"
+        )
+    release_prefix = entry["artifactPrefix"].partition("/extensions/")[0]
+    if f"{release_prefix}/{version}/" not in ext_text:
+        raise ValueError(
+            f"{ext_url} references no artifact of release {version} "
+            f"({release_prefix}/{version}/): it is another release's"
+        )
+    return {
+        "version": version,
+        "template_url": template_url,
+        "template_sha256": hashlib.sha256(template).hexdigest(),
+        "pointer_url": pointer_url,
+        "catalog_url": catalog_url,
+        "extension": {
+            "feature_id": extension_id,
+            "version": ext_version,
+            "template_url": ext_url,
+            "template_sha256": hashlib.sha256(ext_bytes).hexdigest(),
+            "template_text": ext_text,
+            "artifact_bucket": entry["artifactBucket"],
+        },
+    }
+
+
+def cfn_upgrade_driver_command(
+    stack_name,
+    admin_email,
+    template_url,
+    work_dir,
+    region,
+    account,
+    role_arn,
+    boundary_arn,
+    from_version,
+):
+    """The CloudFormation-upgrade driver's argv. Every stack it creates or updates
+    goes through the run's service role, and the boundary that role requires is
+    both stacks' PermissionsBoundaryArn. ``from_version`` is the release main()
+    resolved before publishing, so the driver deploys exactly that one."""
+    return [
+        sys.executable,
+        "scripts/sdlc/cfn_upgrade_test.py",
+        "--stack-name",
+        stack_name,
+        "--admin-email",
+        admin_email,
+        "--region",
+        region,
+        "--to-template-url",
+        template_url,
+        "--from-version",
+        from_version,
+        "--work-dir",
+        work_dir,
+        "--role-arn",
+        role_arn,
+        "--permissions-boundary-arn",
+        boundary_arn,
+        "--expected-account",
+        account,
+    ]
+
+
+def run_cfn_upgrade(stack_name, template_url, started=None, source=None):
+    """Run the CloudFormation-upgrade driver from the newest published release to
+    ``template_url`` (this build's). Returns ``(success, summary_text)``; never
+    raises. ``started`` is the build's ``time.monotonic()`` at start. ``source`` is
+    the release main() resolved before publishing; without it it is resolved here.
+    The `-iam` pre-stack is deleted afterwards only once the driver's stack is
+    confirmed gone, for the reason cleanup_stack keeps it otherwise."""
+    region = ci_region()
+    work_dir = terraform_work_directory(f"cfnup-{stack_name}")
+    os.makedirs(work_dir, exist_ok=True)
+    summary = ""
+    success = False
+    iam_created = False
+    try:
+        source = source or resolve_cfn_upgrade_from(region, CFN_UPGRADE_EXTENSION_ID)
+        summary += (
+            f"FROM: release {source['version']} ({source['template_url']}, named by "
+            f"{source['pointer_url']}), with {CFN_UPGRADE_EXTENSION_ID} "
+            f"{source['extension']['version']}\n"
+            f"TO: this build ({template_url})\n\n"
+        )
+        print(f"⏫ CloudFormation upgrade run: {source['version']} -> this build")
+        role_arn, boundary_arn = create_iam_resources(stack_name)
+        iam_created = True
+        if not role_arn or not boundary_arn:
+            return False, summary + (
+                f"❌ the run's CloudFormation service role for {stack_name} was not "
+                "created"
+            )
+        account = boto3.client("sts").get_caller_identity()["Account"]
+        cmd = cfn_upgrade_driver_command(
+            stack_name,
+            SUPPRESS_INVITE_ADMIN_EMAIL,
+            template_url,
+            work_dir,
+            region,
+            account,
+            role_arn,
+            boundary_arn,
+            source["version"],
+        )
+        deadline, timeout = terraform_migration_budget(
+            time.monotonic() - started if started is not None else 0,
+            build_timeout_minutes(),
+            reserve_seconds=CFN_UPGRADE_RESERVE_SECONDS,
+            fallback_minutes=CFN_UPGRADE_MIN_TIMEOUT_MINUTES,
+        )
+        cmd += ["--deadline-seconds", str(deadline)]
+        print(f"⏫ deadline {deadline // 60} min, hard stop {timeout // 60} min")
+        try:
+            proc = subprocess.run(cmd, timeout=timeout, check=False)  # nosec B603
+            success = proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            summary += (
+                f"❌ the CloudFormation-upgrade driver ran past {timeout // 60} "
+                "minutes and was stopped; its teardown may not have finished\n\n"
+            )
+        summary_path = os.path.join(work_dir, "summary.txt")
+        if os.path.isfile(summary_path):
+            with open(summary_path) as f:
+                summary += f.read()
+        else:
+            summary += "❌ the CloudFormation-upgrade driver wrote no summary"
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        summary += (
+            f"❌ the CloudFormation-upgrade run failed before the driver finished: {e}"
+        )
+    finally:
+        if iam_created:
+            deletion = _confirm_stack_deleted(stack_name)
+            if deletion.deleted:
+                for finding in cleanup_iam_resources(stack_name):
+                    summary += f"\n⚠️ IAM cleanup: {finding}"
+            else:
+                summary += (
+                    f"\n⚠️ IAM cleanup skipped: {deletion.finding()}; {stack_name}-iam "
+                    "and its boundary policy were kept, because the stack deletes "
+                    "through the service role they hold and a retry needs it"
+                )
+    if not success:
+        analysis = generate_migration_failure_summary(
+            summary,
+            migration_failure_evidence(work_dir),
+            description=CFN_UPGRADE_ANALYSIS_DESCRIPTION,
+        )
+        summary = f"{analysis}\n\n{summary}"
+    return success, summary
+
+
+CFN_UPGRADE_ANALYSIS_DESCRIPTION = (
+    "The weekly CloudFormation-upgrade integration test of the IDP accelerator "
+    "failed. It deploys the newest published release's CloudFormation template "
+    "and that release's docs-by-status extension, seeds a document, a user and a "
+    "configuration profile, checks that updating the main stack before the "
+    "extension is refused by `idp-cli upgrade check` and by ImageBootstrapPreflight, "
+    "updates the extension and then the main stack to the templates built from "
+    "the commit under test, runs the integration suite's Step 3, verifies the "
+    "extension, the seeded data, the upgrade shim and the neutraliser, and deletes "
+    "both stacks."
 )
 
 
@@ -16247,6 +16655,8 @@ def main():
     upgrade = False
     upgrade_from = None
     no_cloudformation = False
+    cfn_upgrade = False
+    cfn_upgrade_from = None
     parity = False
     parity_twin = None
     try:
@@ -16293,6 +16703,17 @@ def main():
                 "not run"
             )
             terraform_bin = ensure_terraform_binary()
+        cfn_upgrade = cfn_upgrade_mode(options=run_options)
+        os.environ[CFN_UPGRADE_VARIABLE] = "true" if cfn_upgrade else ""
+        if cfn_upgrade:
+            refusal = (
+                cfn_upgrade_unsupported_reason() or cfn_upgrade_timeout_shortfall()
+            )
+            if refusal:
+                raise ValueError(refusal)
+            print(
+                "⏫ Weekly CloudFormation-upgrade run: the primary suite does not run"
+            )
         if iac == IAC_TERRAFORM:
             refusal = terraform_unsupported_reason()
             if refusal:
@@ -16420,6 +16841,10 @@ def main():
     upgrade_refusal = None
     if upgrade:
         upgrade_from, upgrade_refusal = resolve_upgrade_source(ci_region())
+    # The CloudFormation-upgrade run's release, likewise before publish, so that a
+    # release that cannot be resolved is reported as itself.
+    if cfn_upgrade:
+        cfn_upgrade_from, upgrade_refusal = resolve_cfn_upgrade_source(ci_region())
     if upgrade_refusal:
         print(f"❌ {upgrade_refusal}")
         failure_reason = upgrade_refusal
@@ -16445,11 +16870,18 @@ def main():
             ai_summary = generate_publish_failure_summary(str(e))
 
     # A weekly Terraform-migration run ends here, and so do a weekly
-    # Terraform-upgrade run and a weekly Terraform no-CloudFormation run: the
-    # driver replaces the primary suite, the headless check and the probes, and
-    # its own summary is the result.
-    if migration or upgrade or no_cloudformation:
-        if publish_success and migration:
+    # Terraform-upgrade run, a weekly Terraform no-CloudFormation run and a weekly
+    # CloudFormation-upgrade run: the driver replaces the primary suite, the
+    # headless check and the probes, and its own summary is the result.
+    if migration or upgrade or no_cloudformation or cfn_upgrade:
+        if publish_success and cfn_upgrade:
+            ok, migration_summary = run_cfn_upgrade(
+                stack_name,
+                template_url,
+                started=main_started,
+                source=cfn_upgrade_from,
+            )
+        elif publish_success and migration:
             ok, migration_summary = run_terraform_migration(
                 stack_name,
                 artifacts["terraform_module_url"],
