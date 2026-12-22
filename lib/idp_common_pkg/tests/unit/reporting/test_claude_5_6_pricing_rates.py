@@ -16,9 +16,9 @@ Two properties are worth a test rather than a reading:
 
 * Opus 5.6's cache read is 0.05x its input rate, not the 0.1x most rows here use, so
   deriving it from input would bill cached reads at twice the real rate.
-* The Opus 5.5 rows above these carry the ``global.`` figures on their ``us.`` ids.
-  Copying them for Opus 5.6 would under-price every ``us.`` Opus 5.6 call by 10%,
-  so the ``us.`` Opus 5.6 row is asserted against the regional band explicitly.
+* The ``us.`` row takes the regional band, 1.1x the ``global.`` one. Copying the
+  global figures onto it would under-price every ``us.`` Opus 5.6 call by 10%, so
+  the ``us.`` Opus 5.6 row is asserted against the regional band explicitly.
 """
 
 from __future__ import annotations
