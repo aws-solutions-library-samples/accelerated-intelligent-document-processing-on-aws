@@ -420,9 +420,9 @@ def replaced_named_functions(template: str) -> List[str]:
     name: the update fails with "CloudFormation cannot update a stack when a
     custom-named resource requires replacing" and rolls back. A function moved to a
     new logical id under the released name fails too, because the new resource is
-    created before the old one is deleted and the name is still taken. A new name (a
-    ``-g2`` suffix, as the host's own renamed functions have) is what lets either
-    happen.
+    created before the old one is deleted and the name is still taken. A new name
+    (an ``-img`` suffix, as the host gave its own functions that became images) is
+    what lets either happen.
     """
     current = _function_names(template, image_inventory.load_template(template, REPO))
     found = []
@@ -1350,8 +1350,8 @@ def test_a_function_that_changes_package_type_takes_a_new_name(template):
     found = replaced_named_functions(template)
     assert not found, (
         f"{template}: CloudFormation cannot replace a function with a fixed name, and "
-        "a change of package type replaces it; give each a new FunctionName (a -g2 "
-        f"suffix): {found}"
+        "a change of package type or logical id replaces it; give each a new "
+        f"FunctionName (an -img suffix, say): {found}"
     )
 
 
