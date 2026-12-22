@@ -1883,6 +1883,22 @@ def test_the_sweeps_deadline_fires_before_the_jobs_timeout(
 
 
 @pytest.mark.unit
+def test_the_deadline_fits_a_full_sweep_of_the_map(
+    ci_config: dict[str, Any],
+) -> None:
+    """With the edge cap at ``all``, the run deadline is what bounds a full sweep.
+    Even if every review ran to its full timeout, the waves the deadline admits at
+    the job's concurrency must hold every edge the map has, so a map that outgrows
+    the deadline fails here rather than leaving edges unreviewed every Sunday."""
+    edges = edge_sweep.edges_of(
+        yaml.safe_load((REPO_ROOT / edge_sweep.MAP_PATH).read_text(encoding="utf-8"))
+    )
+    args = _job_args(ci_config)
+    waves = int((args.deadline_minutes * 60 - args.timeout) // args.timeout) + 1
+    assert waves * args.concurrency >= len(edges), (waves, args.concurrency, len(edges))
+
+
+@pytest.mark.unit
 def test_the_state_outlives_the_longest_gap_the_next_night_bridges(
     ci_config: dict[str, Any],
 ) -> None:

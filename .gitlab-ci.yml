@@ -2355,12 +2355,13 @@ ai_review_gate:
 # stripped from the model's environment. The edge
 # and dollar caps are set on the command line below, at the weekly full sweep's
 # values, so a busy night reviews every edge it touched rather than the script's
-# much smaller defaults. The edge cap is `all`, every edge the map holds, so the map
-# can grow without a new number here; the dollar cap is 500 USD, well above the
-# 2.47 USD per edge a night measured, so a full sweep is not stopped by it. The
-# script's per-review timeout and a deadline that fires
-# before this job's timeout bound the rest, and a day that touches no edge runs no
-# model. Reviews run three at a time (--concurrency 3): a renewal of the review
+# much smaller nightly defaults. The edge cap is `all`, every edge the map holds, so
+# the map can grow without a new number here; the dollar cap is 500 USD, well above
+# the 2.47 USD per edge a night measured, so a full sweep is not stopped by it. That
+# leaves the script's per-review timeout and its run deadline, which fires before
+# this job's timeout, as what bounds a full sweep;
+# test_the_deadline_fits_a_full_sweep_of_the_map fails when the map outgrows the
+# deadline. A day that touches no edge runs no model. Reviews run three at a time (--concurrency 3): a renewal of the review
 # role's session is signed with this job's own session, which expires too, so that
 # session bounds how long the run can review, and one at a time a full sweep ran
 # out of it. Three Claude Code sessions fit the job's pod.
