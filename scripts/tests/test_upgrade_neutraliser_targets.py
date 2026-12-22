@@ -604,6 +604,8 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
         "s3:ListBucketVersions",
         "s3:DeleteObjectVersion",
         "logs:DeleteLogGroup",
+        # Whether a group it may not delete exists, before it reports it (#2796).
+        "logs:DescribeLogGroups",
         "sns:Publish",
         "kms:GenerateDataKey",
         "kms:Decrypt",
@@ -619,6 +621,7 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
             assert set(_actions(statement)) <= {
                 "lambda:ListFunctions",
                 "lambda:GetLayerVersion",
+                "logs:DescribeLogGroups",
             }
 
 

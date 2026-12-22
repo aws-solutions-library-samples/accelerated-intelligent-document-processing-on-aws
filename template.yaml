@@ -19888,7 +19888,7 @@ Resources:
           - id: W92
             reason: "Runs only during stack operations; reserved concurrency not needed"
           - id: W11
-            reason: "lambda:ListFunctions and lambda:GetLayerVersion on the layers a target already carries (including AWS-owned layers in other accounts) support no narrower resource"
+            reason: "lambda:ListFunctions, logs:DescribeLogGroups and lambda:GetLayerVersion on the layers a target already carries (including AWS-owned layers in other accounts) support no narrower resource"
     # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
     # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
@@ -20097,6 +20097,14 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build"
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build:*"
                 # END upgrade-neutraliser legacy-build-log-group-arns
+            # Checking that a group this role may not delete (UnscopedBuildProjects)
+            # exists before reporting it for deleting by hand. DescribeLogGroups
+            # supports no resource-level permission, so it cannot be narrowed to
+            # those names; it returns group metadata (names, retention, key), never
+            # log events.
+            - Effect: Allow
+              Action: logs:DescribeLogGroups
+              Resource: "*"
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
