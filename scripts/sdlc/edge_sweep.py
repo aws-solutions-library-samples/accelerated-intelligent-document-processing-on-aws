@@ -1597,7 +1597,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--max-edges", type=int, default=4)
     parser.add_argument("--max-usd", type=float, default=12.0)
-    parser.add_argument("--full-max-edges", type=int, default=28)
+    parser.add_argument("--full-max-edges", type=int, default=29)
     parser.add_argument("--full-max-usd", type=float, default=50.0)
     parser.add_argument(
         "--timeout", type=int, default=900, help="seconds per review (default: 900)"
