@@ -296,7 +296,8 @@ for an extension the link installs with `HostValueSource=ssm`.
 The `RegisterFeature` custom resource lists the values the template reads in a
 `HostValues` property, and the deployer sends them with the registration, with the
 published artifact the stack came from (bucket, version-free prefix, version and
-the stack's parameters, a NoEcho one by key only). The host records both in the
+the stack's parameters, a NoEcho one by key only, and any value left out to keep
+the record within 48 KB named in `omitted`). The host records both in the
 extension's `InstalledFeatures` row. List a value your functions read at run time
 there too, since no pair shows it. `idp_common.cfn.registration` builds both
 fields. A host of 0.6.18 ignores them.

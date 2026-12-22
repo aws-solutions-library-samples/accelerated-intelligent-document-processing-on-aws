@@ -163,7 +163,21 @@ def _parameters(raw: Any) -> Dict[str, Any]:
         isinstance(k, str) and _PARAMETER_KEY.match(k) for k in no_echo
     ):
         raise ValueError("artifact.parameters.noEcho must list parameter keys")
-    if len(values) + len(no_echo) > _MAX_PARAMETERS:
+    # Values the extension left out of the record to keep it within the bound
+    # below (idp_common.cfn.registration), by key. Recorded so that a consumer
+    # applying the stack again from this record can refuse rather than let the
+    # template's default stand in for a value it does not have.
+    omitted = raw.get("omitted") or []
+    if not isinstance(omitted, list) or not all(
+        isinstance(k, str) and _PARAMETER_KEY.match(k) for k in omitted
+    ):
+        raise ValueError("artifact.parameters.omitted must list parameter keys")
+    both = sorted(set(omitted) & set(values))
+    if both:
+        raise ValueError(
+            f"artifact.parameters lists {both} as omitted and records a value for it"
+        )
+    if len(values) + len(no_echo) + len(omitted) > _MAX_PARAMETERS:
         raise ValueError(f"artifact.parameters holds more than {_MAX_PARAMETERS} keys")
     long_values = sorted(k for k, v in values.items() if len(v) > _MAX_PARAMETER_VALUE)
     if long_values:
@@ -180,7 +194,10 @@ def _parameters(raw: Any) -> Dict[str, Any]:
     leaked = sorted(k for k, v in values.items() if v == _NO_ECHO)
     if leaked:
         raise ValueError(f"artifact.parameters.values holds masked values for {leaked}")
-    return {"values": dict(values), "noEcho": sorted(set(no_echo))}
+    record: Dict[str, Any] = {"values": dict(values), "noEcho": sorted(set(no_echo))}
+    if omitted:
+        record["omitted"] = sorted(set(omitted))
+    return record
 
 
 def _artifact_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
