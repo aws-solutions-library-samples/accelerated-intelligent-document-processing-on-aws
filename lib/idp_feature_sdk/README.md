@@ -100,6 +100,10 @@ idp-feature-cli deploy \
     --template-url https://<bucket>.s3.<region>.amazonaws.com/extensions/<id>/template.yaml \
     --host-stack-name IDP-FeaturePlatform
 
+# Either mode takes the template's parameters as `idp-cli deploy` does; on an
+# update, every parameter not given keeps its value:
+#     --parameters "CoreWorkflowsIamApiUrl=https://api.example.com,CoreWorkflowsIamApiId=abc"
+
 # Inspect the manifest schema
 idp-feature-cli show-schema
 ```
@@ -120,6 +124,20 @@ CloudFormation then resolves the values with `ssm:GetParameters`, as the service
 role when one is passed and otherwise as the identity. The full list is under
 "Permissions to install an extension" in
 [the developer guide](../../docs/feature-platform-developer-guide.md#permissions-to-install-an-extension).
+
+`deploy --parameters` and `deploy-pack --parameters` are parsed by
+`idp_feature_sdk/parameters.py`, the byte-identical copy of `idp-cli`'s parser.
+What is done with the values is `idp_feature_sdk.stack_parameters`: each key is
+checked against the template (`check_requested`, which lists the valid keys in its
+refusal), a `--parameters` value wins over the command's own option for the same
+key, and on an update `stack_parameters` submits `UsePreviousValue` for every
+current parameter not given, except one still at the running template's default
+where the new template changes that default. `pack.create_or_update_stack` reads
+those running defaults with `cloudformation:GetTemplateSummary` and keeps every
+value if that is refused. With `--terraform` the values go to
+`IDPClient.terraform.deploy_extension(extra_parameters=...)`, and the root
+configuration keeps them in `idp-cli-parameters.json` for the next deploy. See
+[Template parameters](../../docs/feature-platform-developer-guide.md#template-parameters---parameters).
 
 ### `deploy` vs `publish` vs `deploy-pack`
 

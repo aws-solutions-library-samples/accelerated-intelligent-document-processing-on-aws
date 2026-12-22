@@ -7,7 +7,7 @@ wrapper must NOT raise AlreadyExistsException), and the no-op-update success
 exit.
 
 Note: moto's ValidateTemplate returns an empty parameter list, so deploy_pack's
-`_maybe_submit` (which gates on that list) submits nothing here. The wrapper
+its own parameters (gated on that list) are not submitted here. The wrapper
 params therefore carry Defaults so the create still succeeds; the param-build
 logic itself is unchanged by this fix and is covered against real AWS.
 """

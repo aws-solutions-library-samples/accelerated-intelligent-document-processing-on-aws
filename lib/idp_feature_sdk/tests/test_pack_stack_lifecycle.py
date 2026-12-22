@@ -26,7 +26,7 @@ similar from the outside and three of which a naive wait loop reports wrongly:
 what the wrapper declares, because CloudFormation rejects an undeclared parameter
 outright — so a wrapper that does not take `AdminEmail` must not have one forced
 on it, and a `--parameters` override naming something the wrapper has never heard
-of must be dropped rather than passed through.
+of is refused before anything is submitted, naming the parameters it does take.
 
 The bucket-policy helpers are here because their failure is the mirror image:
 `apply_enforce_ssl_only` is additive hardening and must preserve an operator's own
@@ -457,7 +457,7 @@ class _WrapperCfn:
     Not moto: moto's ``ValidateTemplate`` returns an empty ``Parameters`` list
     when handed a ``TemplateURL`` (it does not parse the fetched object), so every
     assertion about the submitted set would pass vacuously — with nothing
-    declared, ``_maybe_submit`` drops every parameter and there is nothing left to
+    declared, ``deploy_pack`` submits no parameter and there is nothing left to
     be wrong. The declared set is therefore supplied explicitly here, which is
     also the only way to assert the *negative* case (a name the wrapper does not
     declare being dropped).
@@ -550,11 +550,29 @@ def test_the_derived_host_stack_name_is_capped_at_25_characters(monkeypatch) -> 
     assert host == "a-very-long-wrapper-stack"
 
 
-def test_only_parameters_the_wrapper_declares_are_submitted(monkeypatch) -> None:
-    """CloudFormation rejects an undeclared parameter outright. A `--parameters`
-    override naming something this wrapper does not have would otherwise turn a
-    harmless typo into a refused deploy — and the baked publish-time defaults are
-    what the wrapper is meant to use anyway."""
+def test_a_parameters_key_the_wrapper_does_not_declare_is_refused(monkeypatch) -> None:
+    """CloudFormation rejects an undeclared parameter outright, so an unknown
+    `--parameters` key is refused before anything is submitted, with the keys the
+    wrapper takes. Dropping it instead left a typo looking like a value that had
+    been applied."""
+    cfn = _WrapperCfn(["AdminEmail", "HostStackName", "LogLevel"])
+    _install_cfn(monkeypatch, cfn)
+    with pytest.raises(RuntimeError) as err:
+        deploy_pack(
+            wrapper_url=_WRAPPER_URL,
+            stack_name="claims",
+            admin_email="a@example.com",
+            region="us-east-1",
+            extra_parameters={"LogLevel": "DEBUG", "NotAParameter": "x"},
+            wait=False,
+            console=_console(),
+        )
+    assert "NotAParameter" in str(err.value)
+    assert "AdminEmail, HostStackName, LogLevel" in str(err.value)
+    assert cfn.created == [] and cfn.updated == []
+
+
+def test_a_declared_parameters_key_is_submitted(monkeypatch) -> None:
     cfn = _WrapperCfn(["AdminEmail", "HostStackName", "LogLevel"])
     _install_cfn(monkeypatch, cfn)
     deploy_pack(
@@ -562,13 +580,28 @@ def test_only_parameters_the_wrapper_declares_are_submitted(monkeypatch) -> None
         stack_name="claims",
         admin_email="a@example.com",
         region="us-east-1",
-        extra_parameters={"LogLevel": "DEBUG", "NotAParameter": "x"},
+        extra_parameters={"LogLevel": "DEBUG"},
         wait=False,
         console=_console(),
     )
-    submitted = _submitted(cfn.created[0])
-    assert submitted["LogLevel"] == "DEBUG"
-    assert "NotAParameter" not in submitted
+    assert _submitted(cfn.created[0])["LogLevel"] == "DEBUG"
+
+
+def test_a_parameters_value_wins_over_the_commands_own(monkeypatch) -> None:
+    """As in `idp-cli deploy`, where `--parameters` is applied after the other
+    options: `--parameters AdminEmail=...` overrides `--admin-email`."""
+    cfn = _WrapperCfn(["AdminEmail", "HostStackName"])
+    _install_cfn(monkeypatch, cfn)
+    deploy_pack(
+        wrapper_url=_WRAPPER_URL,
+        stack_name="claims",
+        admin_email="a@example.com",
+        region="us-east-1",
+        extra_parameters={"AdminEmail": "b@example.com"},
+        wait=False,
+        console=_console(),
+    )
+    assert _submitted(cfn.created[0])["AdminEmail"] == "b@example.com"
 
 
 def test_a_wrapper_that_declares_no_admin_email_is_not_given_one(monkeypatch) -> None:
@@ -598,7 +631,6 @@ def test_a_wrapper_declaring_no_parameters_at_all_submits_none(monkeypatch) -> N
         stack_name="claims",
         admin_email="a@example.com",
         region="us-east-1",
-        extra_parameters={"LogLevel": "DEBUG"},
         wait=False,
         console=_console(),
     )

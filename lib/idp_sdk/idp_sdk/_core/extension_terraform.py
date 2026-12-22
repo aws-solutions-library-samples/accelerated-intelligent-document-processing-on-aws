@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -42,6 +43,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from idp_sdk._core import terraform_deploy as tf
 from idp_sdk.exceptions import IDPStackError
+
+logger = logging.getLogger(__name__)
 
 #: The root configuration's marker line.
 ROOT_MARKER = "# Managed by idp-feature-cli (idp-feature-cli deploy --terraform)."
@@ -413,12 +416,17 @@ _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 def root_values(
-    manifest: Dict[str, Any], parameters: Dict[str, str], stack_name: str
+    manifest: Dict[str, Any],
+    parameters: Dict[str, str],
+    stack_name: str,
+    kept: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The ``terraform.tfvars`` values of a root configuration: ``parameters``
     (CloudFormation parameter names) mapped onto the module's variables, plus
-    ``stack_name``. Refuses a module that is not an extension module or that
-    needs a value not given. Shared by :meth:`ExtensionDeployment.write` and the
+    ``stack_name``. ``kept`` (CloudFormation name -> variable value, from the
+    previous deploy) supplies each parameter of the module that ``parameters``
+    does not. Refuses a module that is not an extension module or that needs a
+    value not given. Shared by :meth:`ExtensionDeployment.write` and the
     configuration the web UI shows, so the two cannot differ."""
     if manifest.get("usesAwscc"):
         raise ExtensionTerraformError(
@@ -436,6 +444,10 @@ def root_values(
         values = tf.map_parameters(parameters, manifest)
     except Exception as exc:  # noqa: BLE001 - IDPConfigurationError
         raise ExtensionTerraformError(str(exc)) from None
+    known = manifest.get("parameters") or {}
+    for name, value in (kept or {}).items():
+        if name in known and name not in parameters:
+            values[known[name]["variable"]] = value
     values["stack_name"] = stack_name
     missing = tf.missing_required(values, manifest)
     if missing:
@@ -457,6 +469,9 @@ class ExtensionDeployment:
     #: Tags the provider puts on every resource (the runner's
     #: idp:extension-runner tag, which its role's writes require).
     default_tags: Dict[str, str] = field(default_factory=dict)
+    #: The CloudFormation names of the parameters :meth:`write` kept from the
+    #: previous deploy (it was not given them).
+    kept: List[str] = field(default_factory=list)
     _module_sha: Optional[str] = None
     _previous_manifest: Optional[Dict[str, Any]] = None
 
@@ -470,6 +485,37 @@ class ExtensionDeployment:
             raise ExtensionTerraformError(
                 f"cannot read the installed module's {tf.MANIFEST_NAME} ({exc}), "
                 "which the plan guard needs; nothing was changed"
+            ) from None
+
+    def previous_parameters(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
+        """The values this directory's previous deploy gave the module, by
+        CloudFormation name: ``idp-cli-parameters.json``, or, in a directory
+        written before that record, ``terraform.tfvars`` read back through the
+        variable names of ``manifest``. Empty for a new directory."""
+        record = self.directory / tf.PARAMETERS_FILE
+        tfvars = self.directory / "terraform.tfvars"
+        try:
+            if record.is_file():
+                data = json.loads(record.read_text())
+                if not isinstance(data, dict):
+                    raise ValueError("not a JSON object")
+                return data
+            if not tfvars.is_file():
+                return {}
+            by_variable = {
+                spec["variable"]: name
+                for name, spec in (manifest.get("parameters") or {}).items()
+            }
+            return {
+                by_variable[k]: v
+                for k, v in tf.parse_tfvars(tfvars.read_text()).items()
+                if k in by_variable
+            }
+        except Exception as exc:  # noqa: BLE001 - ValueError / IDPConfigurationError
+            raise ExtensionTerraformError(
+                f"cannot read the previous deploy's parameters in {self.directory} "
+                f"({exc}); nothing was changed. Fix or remove {record.name}, or pass "
+                "every parameter again"
             ) from None
 
     @property
@@ -489,11 +535,27 @@ class ExtensionDeployment:
         module_url: str,
         parameters: Dict[str, str],
     ) -> Dict[str, Any]:
-        """Install the module and write ``main.tf``, ``terraform.tfvars`` and
-        ``backend.tf``; returns the module's manifest."""
+        """Install the module and write ``main.tf``, ``terraform.tfvars``,
+        ``backend.tf`` and the parameter record; returns the module's manifest.
+
+        A parameter of the module that ``parameters`` does not name keeps the
+        value this directory's previous deploy gave it, as a CloudFormation
+        update keeps the previous value of every parameter it is not given
+        (:meth:`previous_parameters`); :attr:`kept` names those. One the module
+        no longer declares is dropped, and one new in the module takes its
+        default."""
         manifest = tf.manifest_from_zip(module_data)
+        previous = self.previous_parameters(manifest)
+        known = manifest.get("parameters") or {}
+        self.kept = sorted(n for n in previous if n in known and n not in parameters)
+        for name in sorted(set(previous) - set(known)):
+            logger.warning(
+                "Parameter %s from the previous deploy is not in this module and "
+                "was dropped",
+                name,
+            )
         try:
-            values = root_values(manifest, parameters, self.stack_name)
+            values = root_values(manifest, parameters, self.stack_name, kept=previous)
         except ExtensionTerraformError as exc:
             raise ExtensionTerraformError(
                 str(exc).replace("the module ", f"{module_url} ", 1)
@@ -516,6 +578,18 @@ class ExtensionDeployment:
             )
         )
         tf.write_private(self.directory / "terraform.tfvars", tf.render_tfvars(values))
+        # By CloudFormation name, which is stable where a variable name may not
+        # be; private, like tfvars, because the values include sensitive ones.
+        by_variable = {spec["variable"]: name for name, spec in known.items()}
+        tf.write_private(
+            self.directory / tf.PARAMETERS_FILE,
+            json.dumps(
+                {by_variable[k]: v for k, v in values.items() if k in by_variable},
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+        )
         backend = self.state.backend_tf()
         backend_path = self.directory / "backend.tf"
         if backend:

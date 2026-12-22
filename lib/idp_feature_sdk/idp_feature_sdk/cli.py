@@ -15,6 +15,7 @@ import click
 from rich.console import Console
 
 from . import host_values
+from . import stack_parameters as sp
 from .manifest import ManifestError, load_manifest
 from .parameters import parse_parameters
 from .publisher import FeaturePublisher
@@ -100,6 +101,15 @@ IMAGE_MIRROR_FLAGS = {
 }
 #: The settings a flag may give more than once, as ``idp-cli publish`` allows.
 REPEATABLE_IMAGE_SETTINGS = ("python_extra_index_url", "registry_mirrors")
+
+
+def _feature_parameters(requested: dict, flags: dict, declared: dict) -> dict:
+    """``stack_parameters.feature_parameters``, or an exit with the reason."""
+    try:
+        return sp.feature_parameters(requested, flags, declared)
+    except sp.ParameterError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        sys.exit(1)
 
 
 def image_build_options(command):
@@ -542,7 +552,10 @@ def publish_pack_cmd(
     "extra_params",
     default=None,
     help="Extra wrapper parameters as key=value,key2=value2 (matches "
-    "`idp-cli deploy`). Used to override values baked at publish time.",
+    "`idp-cli deploy`). Used to override values baked at publish time. A key "
+    "the wrapper does not declare is refused, naming the ones it takes; on an "
+    "update, every parameter not given keeps its value. With --terraform they go "
+    "to the host module.",
 )
 @click.option(
     "--wait",
@@ -682,6 +695,7 @@ def deploy_pack_cmd(
             stack_name=stack_name,
             admin_email=admin_email,
             region=region,
+            # The host module refuses a name it does not declare (map_parameters).
             host_parameters=extras,
             make_public=make_public,
             terraform_dir=terraform_dir,
@@ -965,6 +979,16 @@ def terraform_deploy_options(command):
     "before returning (matches `idp-cli deploy --wait`). Default: return "
     "immediately after submitting the create/update.",
 )
+@click.option(
+    "--parameters",
+    "extra_params",
+    default=None,
+    help="Additional feature template parameters as key=value,key2=value2 "
+    "(matches `idp-cli deploy`; with --terraform, module parameters by their "
+    "CloudFormation names). A key the template does not declare, or one the "
+    "installer sets (MainStackName, FeatureBucket, HostValueSource), is refused. "
+    "On an update, every parameter not given keeps its value.",
+)
 @terraform_deploy_options
 @image_build_options
 def deploy_cmd(
@@ -981,6 +1005,7 @@ def deploy_cmd(
     role_arn: Optional[str],
     make_public: bool,
     wait: bool,
+    extra_params: Optional[str],
     use_terraform: bool,
     module_url: Optional[str],
     terraform_dir: Optional[Path],
@@ -1079,6 +1104,17 @@ def deploy_cmd(
             )
             sys.exit(1)
 
+    # --parameters, parsed as `idp-cli deploy` and `deploy-pack` parse it (the
+    # shared idp_feature_sdk/parameters.py), before anything is published or
+    # deployed. What it cannot read is printed rather than dropped.
+    requested = parse_parameters(
+        extra_params,
+        on_warning=lambda message: console.print(f"[yellow]⚠ {message}[/yellow]"),
+    )
+    if requested and destroy:
+        console.print("[red]✗ --parameters does not apply to --destroy.[/red]")
+        sys.exit(1)
+
     if use_terraform:
         _deploy_terraform(
             from_code=from_code,
@@ -1094,6 +1130,7 @@ def deploy_cmd(
                 "LogLevel": log_level,
                 "PermissionsBoundaryArn": permissions_boundary_arn,
             },
+            requested=requested,
             make_public=make_public,
             terraform_dir=terraform_dir,
             terraform_state=terraform_state,
@@ -1147,8 +1184,21 @@ def deploy_cmd(
         )
         sys.exit(1)
 
+    optional = {
+        "FeatureDisplayName": feature_display_name,
+        "LogLevel": log_level,
+        "PermissionsBoundaryArn": permissions_boundary_arn,
+    }
+
     # 2. Resolve (template_url, feature_bucket, feature_id, version) by mode.
+    declared: dict = {}
     if from_code:
+        # The local template's parameters, checked against --parameters before
+        # anything is published (it declares what the published one does).
+        local = from_code / load_manifest(from_code).template.path
+        declared = sp.template_parameters(host_values.load_template(local))
+        given = _feature_parameters(requested, optional, declared)
+
         # Resolve the publish target: explicit basename gets the region
         # appended; when omitted, auto-generate + create the per-account
         # bucket (matches `idp-cli deploy --from-code`).
@@ -1221,37 +1271,24 @@ def deploy_cmd(
     # 3. Resolve parameters. FeatureArtifactPrefix + FeatureVersion are BAKED
     #    into the template (not params). MainStackName + FeatureBucket are part
     #    of every feature template's contract, so submit them unconditionally.
-    params: list[dict[str, str]] = [
-        {"ParameterKey": "MainStackName", "ParameterValue": host_stack_name},
-        {"ParameterKey": "FeatureBucket", "ParameterValue": feature_bucket},
-    ]
-
-    # Optional overrides — gate each on the template actually declaring it, so
-    # we never submit a param the template doesn't expose (a hard CFN
-    # "Parameters do not exist in template" error). The template's parameters are
-    # always needed, because whether it declares HostValueSource decides where it
-    # reads host values: --from-code reads them from the local template it just
-    # published (no AWS call), --template-url asks CloudFormation once.
-    optional = {
-        "FeatureDisplayName": feature_display_name,
-        "LogLevel": log_level,
-        "PermissionsBoundaryArn": permissions_boundary_arn,
-    }
-    if from_code:
-        local = from_code / load_manifest(from_code).template.path
-        expected = set(
-            (host_values.load_template(local).get("Parameters") or {}).keys()
-        )
-    else:
+    #    The template's parameters are always needed, because whether it declares
+    #    HostValueSource decides where it reads host values, and they are what
+    #    --parameters is checked against: --from-code read them from the local
+    #    template above (no AWS call), --template-url asks CloudFormation once.
+    if not from_code:
         try:
             validation = cfn.validate_template(TemplateURL=template_url)
         except Exception as exc:
             console.print(f"[red]✗ Failed to validate feature template: {exc}[/red]")
             sys.exit(1)
-        expected = {p["ParameterKey"] for p in validation.get("Parameters") or []}
-    for key, value in optional.items():
-        if value is not None and key in expected:
-            params.append({"ParameterKey": key, "ParameterValue": value})
+        declared = sp.validated_parameters(validation)
+        given = _feature_parameters(requested, optional, declared)
+    expected = set(declared)
+    params: list[dict[str, str]] = [
+        {"ParameterKey": "MainStackName", "ParameterValue": host_stack_name},
+        {"ParameterKey": "FeatureBucket", "ParameterValue": feature_bucket},
+    ]
+    params += [{"ParameterKey": k, "ParameterValue": v} for k, v in given.items()]
 
     # Where the extension reads host values: ssm on a host that publishes them
     # (CloudFormation or Terraform alike), exports on a CloudFormation host of an
@@ -1284,6 +1321,9 @@ def deploy_cmd(
             wait=wait,
             console=console,
             role_arn=role_arn,
+            # On an update every parameter not given keeps its value
+            # (stack_parameters.stack_parameters).
+            declared_parameters=declared,
         )
     except RuntimeError as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -1347,6 +1387,7 @@ def _deploy_terraform(
     destroy: bool,
     image_request: dict,
     module_sha256: Optional[str] = None,
+    requested: Optional[dict] = None,
 ) -> None:
     """``deploy --terraform``: the extension's module into its own root
     configuration, through ``IDPClient.terraform.deploy_extension``. The host is
@@ -1421,6 +1462,15 @@ def _deploy_terraform(
 
     # 2. The module and the bucket the extension's artifacts live in.
     if from_code:
+        # --parameters is checked against the local template before anything is
+        # published; the SDK checks it against the module's manifest again.
+        if requested:
+            local = from_code / load_manifest(from_code).template.path
+            _feature_parameters(
+                requested,
+                {},
+                sp.template_parameters(host_values.load_template(local)),
+            )
         feature_bucket = _resolve_bucket(
             bucket_basename, region, make_public=make_public
         )
@@ -1468,6 +1518,7 @@ def _deploy_terraform(
                 "FeatureBucket": feature_bucket,
             },
             optional_parameters=optional,
+            extra_parameters=requested,
             terraform_dir=str(directory),
             template_url=template_url,
             module_url=module_url,
@@ -1487,6 +1538,9 @@ def _deploy_terraform(
     console.print(f"  host:           {host_stack_name}")
     console.print(f"  extension:      {name} (Terraform, {deployed['directory']})")
     console.print(f"  module:         {deployed['moduleUrl']}")
+    if deployed.get("kept"):
+        # Names only: a kept value may be a NoEcho one.
+        console.print(f"  kept from the previous deploy: {', '.join(deployed['kept'])}")
     for key, value in (deployed.get("outputs") or {}).items():
         console.print(f"  {key}: {value}")
 
