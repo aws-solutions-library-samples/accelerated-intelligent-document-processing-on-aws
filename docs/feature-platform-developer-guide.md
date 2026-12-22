@@ -1752,6 +1752,9 @@ does not wait.
 The host contract test also expands each extension template with the SAM translator
 and fails on any dependency cycle, in this checkout and outside it, as
 `scripts/tests/test_extension_template_cycles.py` does for every bundled template.
+It uses the public API of `aws-sam-translator`, which the SDK installs, and not
+cfn-lint, so it runs with whatever cfn-lint version, if any, the extension's
+repository has.
 `make cfn-lint` reports such a cycle as `E3004`, except one through an
 `AWS::Serverless::Api`: its SAM transform replaces a REST API's definition before
 expanding, so the API never depends on its functions there, and the contract test is

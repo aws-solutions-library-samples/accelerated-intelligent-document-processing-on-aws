@@ -11,8 +11,8 @@ resource that waits for the neutraliser, closes such a cycle; two out-of-tree
 extensions were refused that way on deploy. ``scripts/feature_upgrade_neutraliser.py``
 now orders over the edges SAM adds (``dependency_edges``) and refuses an ordering it
 cannot write without a cycle; this checks the outcome on the expanded template
-(``sam_cycles``, the transform ``cfn-lint`` runs), for every extension in the tree
-and for out-of-tree fixtures of the shape that cycled.
+(``sam_cycles``, which expands it through ``aws-sam-translator``'s public API), for
+every extension in the tree and for out-of-tree fixtures of the shape that cycled.
 """
 
 from __future__ import annotations
@@ -318,3 +318,151 @@ def test_the_cycle_check_sees_a_cycle_through_a_rest_api(tmp_path):
     # And the generator's model sees the same edge.
     document = image_inventory.load_text(REST_API_CYCLE)
     assert "Fn" in fun.dependency_edges(document["Resources"])["Rest"]
+
+
+def test_the_expansion_runs_with_cfn_lint_unimportable(monkeypatch):
+    """The expansion does not depend on any cfn-lint version (#2822).
+
+    An extension repository runs the host contract test with its own packages, and
+    cfn-lint's SAM transform is a private module that later releases dropped, so
+    importing it failed there with a bare ``ModuleNotFoundError``. Every ``cfnlint``
+    module is made unimportable here, including any another test already loaded,
+    and a bundled template must still expand to the resources SAM writes.
+    """
+    for name in [m for m in sys.modules if m == "cfnlint" or m.startswith("cfnlint.")]:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setitem(sys.modules, "cfnlint", None)
+    with pytest.raises(ImportError):
+        __import__("cfnlint.template")
+    resources = sam_cycles.expanded_resources(SAMPLE / "template.yaml")
+    # SAM's own output: the function's role and the HTTP API's stage, neither of
+    # which the source template declares.
+    kinds = {(body or {}).get("Type") for body in resources.values()}
+    assert "AWS::Lambda::Function" in kinds and "AWS::ApiGatewayV2::Stage" in kinds
+    assert not any(str(k).startswith("AWS::Serverless::") for k in kinds)
+
+
+def test_the_expansion_imports_only_the_translators_public_api():
+    """``samtranslator.public`` is the translator's stated public API; anything
+    else is as private as the cfn-lint module this replaced."""
+    import ast  # noqa: PLC0415
+
+    tree = ast.parse(Path(sam_cycles.__file__).read_text(encoding="utf-8"))
+    imported = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    ] + [
+        node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+    ]
+    assert any(m.startswith("samtranslator.public.") for m in imported), imported
+    outside = [
+        m
+        for m in imported
+        if m.split(".")[0] in ("samtranslator", "cfnlint")
+        and not m.startswith("samtranslator.public.")
+    ]
+    assert not outside, f"sam_cycles imports outside samtranslator.public: {outside}"
+    dynamic = [
+        node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "__import__")
+            or (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "import_module"
+            )
+        )
+    ]
+    assert not dynamic, f"sam_cycles imports a module by name at run time: {dynamic}"
+
+
+LONG_FORM = """
+A: !Ref Name
+B: !GetAtt Res.Outputs.Value
+C: !GetAtt [Res, Arn]
+D: !Sub '${Res.Arn}'
+E: !If [Cond, !Ref X, !Ref 'AWS::NoValue']
+F: !Condition IsProd
+G: 2012-10-17
+"""
+
+
+def test_short_form_intrinsics_load_in_the_long_form_the_translator_reads(tmp_path):
+    path = tmp_path / "t.yaml"
+    path.write_text(LONG_FORM, encoding="utf-8")
+    assert sam_cycles.load_sam_template(path) == {
+        "A": {"Ref": "Name"},
+        "B": {"Fn::GetAtt": ["Res", "Outputs.Value"]},
+        "C": {"Fn::GetAtt": ["Res", "Arn"]},
+        "D": {"Fn::Sub": "${Res.Arn}"},
+        "E": {"Fn::If": ["Cond", {"Ref": "X"}, {"Ref": "AWS::NoValue"}]},
+        "F": {"Condition": "IsProd"},
+        "G": "2012-10-17",
+    }
+
+
+def test_local_locations_become_placeholders_and_rest_definitions_are_kept():
+    template = {
+        "Parameters": {"AliasName": {"Type": "String"}},
+        "Resources": {
+            "Fn": {
+                "Type": "AWS::Serverless::Function",
+                "Properties": {
+                    "CodeUri": "src/",
+                    "AutoPublishAlias": {"Ref": "AliasName"},
+                },
+            },
+            "Img": {
+                "Type": "AWS::Serverless::Function",
+                "Properties": {"PackageType": "Image", "ImageUri": {"Fn::Sub": "x"}},
+            },
+            "Kept": {
+                "Type": "AWS::Serverless::Function",
+                "Properties": {"CodeUri": {"Bucket": "b", "Key": "k"}},
+            },
+            "Rest": {
+                "Type": "AWS::Serverless::Api",
+                "Properties": {"StageName": "p", "DefinitionBody": {"openapi": "3"}},
+            },
+            "FromFile": {
+                "Type": "AWS::Serverless::Api",
+                "Properties": {"StageName": "p", "DefinitionUri": "api.yaml"},
+            },
+        },
+    }
+    assert sam_cycles.replace_local_locations(template) == {"AliasName": "Alias"}
+    resources = template["Resources"]
+    assert resources["Fn"]["Properties"]["CodeUri"] == "s3://bucket/value"
+    assert resources["Img"]["Properties"]["ImageUri"] == "s3://bucket/value"
+    assert resources["Kept"]["Properties"]["CodeUri"] == {"Bucket": "b", "Key": "k"}
+    assert resources["Rest"]["Properties"]["DefinitionBody"] == {"openapi": "3"}
+    assert resources["FromFile"]["Properties"]["DefinitionUri"] == "s3://bucket/value"
+
+
+def test_a_language_extensions_template_has_its_parameter_defaults_resolved():
+    template = {
+        "Transform": ["AWS::LanguageExtensions", "AWS::Serverless-2016-10-31"],
+        "Parameters": {
+            "Size": {"Type": "Number", "Default": 128},
+            "Names": {"Type": "CommaDelimitedList", "Default": "a,b"},
+            "FromSsm": {"Type": "AWS::SSM::Parameter::Value<String>", "Default": "/p"},
+        },
+        "Resources": {
+            "R": {
+                "Properties": {
+                    "M": {"Ref": "Size"},
+                    "L": {"Ref": "Names"},
+                    "S": {"Ref": "FromSsm"},
+                }
+            }
+        },
+    }
+    sam_cycles.resolve_language_extension_parameters(template)
+    assert template["Resources"]["R"]["Properties"] == {
+        "M": 128,
+        "L": ["a", "b"],
+        "S": {"Ref": "FromSsm"},
+    }
