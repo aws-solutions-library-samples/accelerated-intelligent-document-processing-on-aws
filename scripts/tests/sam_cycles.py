@@ -5,14 +5,15 @@
 A cycle CloudFormation refuses ("Circular dependency between resources") can be
 invisible in the source template: an ``HttpApi`` event of a function makes SAM write
 the route's integration into the API's own definition, so the API comes to depend on
-the function although nothing in the source says so. This expands the template the
-way ``cfn-lint`` does (``cfnlint.template.transforms._sam``, which drives
-``aws-sam-translator`` offline) and walks every ``Ref``, ``Fn::GetAtt``, ``Fn::Sub``
+the function although nothing in the source says so. This expands the template
+with ``aws-sam-translator`` offline, as cfn-lint does (see :func:`expanded_resources`
+for the one difference), and walks every ``Ref``, ``Fn::GetAtt``, ``Fn::Sub``
 and ``DependsOn`` between resources.
 """
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 from pathlib import Path
@@ -22,14 +23,38 @@ _SUB_NAME = re.compile(r"\$\{([A-Za-z0-9]+)(?:\.[A-Za-z0-9.]+)?\}")
 
 
 def expanded_resources(path: Path, region: str = "us-east-1") -> Dict[str, Any]:
-    """The resources of ``path`` after the SAM transform, as cfn-lint sees them."""
+    """The resources of ``path`` after the SAM transform.
+
+    This is cfn-lint's transform (``cfnlint.template.transforms._sam``) with one
+    difference. Before expanding, cfn-lint replaces the definition of every
+    ``AWS::Serverless::Api`` with a placeholder, so the integration an ``Api`` event
+    writes into a REST API, and the REST API's dependency on the function that comes
+    with it, never appears, and ``E3004`` cannot see a cycle through a REST API.
+    Here an API that names no definition file keeps the definition it was written
+    with (none, or its own ``DefinitionBody``), which SAM then fills in.
+    """
     from cfnlint.decode import decode  # noqa: PLC0415
     from cfnlint.template.transforms._sam import Transform  # noqa: PLC0415
+
+    class _KeepRestApiDefinitions(Transform):
+        def _replace_local_codeuri(self) -> None:
+            resources = self._template.get("Resources", {})
+            kept = {
+                name: copy.deepcopy(body["Properties"])
+                for name, body in resources.items()
+                if isinstance(body, dict)
+                and body.get("Type") == "AWS::Serverless::Api"
+                and isinstance(body.get("Properties"), dict)
+                and "DefinitionUri" not in body["Properties"]
+            }
+            super()._replace_local_codeuri()
+            for name, properties in kept.items():
+                resources[name]["Properties"] = properties
 
     template, matches = decode(str(path))
     if template is None:
         raise ValueError(f"{path}: cannot be read: {matches}")
-    transform = Transform(str(path), template, region)
+    transform = _KeepRestApiDefinitions(str(path), template, region)
     # The transform sets AWS_DEFAULT_REGION for the translator; put it back.
     before = os.environ.get("AWS_DEFAULT_REGION")
     try:

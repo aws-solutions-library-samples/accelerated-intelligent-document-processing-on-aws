@@ -80,6 +80,7 @@ CHECKS = [
     contract.test_the_neutraliser_may_change_only_this_stacks_target_functions,
     contract.test_no_extension_template_imports_a_host_export_outside_a_pair,
     contract.test_a_function_that_changes_package_type_takes_a_new_name,
+    contract.test_the_template_has_no_dependency_cycle_once_sam_expands_it,
 ]
 
 
@@ -266,51 +267,54 @@ def test_import_pairs_are_counted_on_the_parsed_template(template):
             )
 
 
-def test_a_recorded_custom_resource_need_not_wait_and_a_false_record_fails(
-    tmp_path_factory, monkeypatch
-):
-    """SettingsG2 is new since the release and cannot wait (the neutraliser's own
-    function reads it, through Globals), so the generator records it; the check then
-    accepts it. A record the generator would not write fails."""
-    from test_extension_template_cycles import shaped_sample
-
-    monkeypatch.delenv("IDP_PLATFORM_CHECKOUT", raising=False)
-    repo = tmp_path_factory.mktemp("ext-repo")
-    path = shaped_sample(repo / "features" / "sample-feature", through_globals=True)
-    path.write_text(
-        path.read_text(encoding="utf-8").replace(
-            "    # Renamed in this release, so it waits for the upgrade neutraliser.\n"
-            "    DependsOn: UpgradeNeutraliser\n",
-            "",
-        ),
-        encoding="utf-8",
-    )
-    assert fun.main(["--write", "--template", str(path)]) == 0
-    subprocess.run([*GIT, "init", "-q", "."], cwd=repo, check=True)
-    subprocess.run([*GIT, "add", "-A"], cwd=repo, check=True)
-    subprocess.run([*GIT, "commit", "-qm", "current"], cwd=repo, check=True)
-    template = str(path.resolve())
+def test_a_record_the_generator_would_not_write_fails(template, monkeypatch):
+    """The record is what lets the image bootstrap skip its wait, so a hand-edited
+    one fails: one missing it, one naming a custom resource the neutraliser does not
+    need, and one naming a custom resource it does need but may not."""
     _release(template, ZIP_RELEASE, "v0.9.0")
     monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.9.0")
-    assert {"SettingsG2", "ImageBootstrap"} <= contract.renamed_custom_resources(
-        template
-    )
-    contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
-        template
-    )
+    path = Path(template)
     good = path.read_text(encoding="utf-8")
-    for false_record in (
-        good.replace("          - SettingsG2\n", ""),
-        good.replace(
-            "          - SettingsG2\n",
-            "          - SettingsG2\n          - RegisterFeatureResourceG2\n",
+    record = "        CreatedBeforeIt:\n          - ImageBootstrap\n"
+    assert record in good
+    for false_record, message in (
+        (
+            good.replace(record, "        CreatedBeforeIt: []\n"),
+            "CreatedBeforeIt records",
+        ),
+        (
+            good.replace(record, record + "          - RegisterFeatureResourceG2\n"),
+            "CreatedBeforeIt records",
         ),
     ):
         path.write_text(false_record, encoding="utf-8")
-        with pytest.raises(AssertionError, match="CreatedBeforeIt records"):
+        with pytest.raises(AssertionError, match=message):
             contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
                 template
             )
+    path.write_text(good, encoding="utf-8")
+
+
+def test_only_the_image_bootstrap_may_be_recorded(template, monkeypatch):
+    """Even a record matching what the neutraliser needs fails when it names another
+    custom resource (the generator refuses to write one)."""
+    monkeypatch.setattr(
+        contract.fun,
+        "created_before_it",
+        lambda document: ["ImageBootstrap", "RegisterFeatureResourceG2"],
+    )
+    path = Path(template)
+    good = path.read_text(encoding="utf-8")
+    record = "        CreatedBeforeIt:\n          - ImageBootstrap\n"
+    path.write_text(
+        good.replace(record, record + "          - RegisterFeatureResourceG2\n"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="only \\['ImageBootstrap'\\] may"):
+        contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
+            template
+        )
+    path.write_text(good, encoding="utf-8")
 
 
 #: A released version whose API function was a zip package with a fixed name.
@@ -356,3 +360,89 @@ def test_a_new_name_lets_the_function_change_package_type(template, monkeypatch)
     # The same package type under the same name is no replacement, and passes too.
     monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.0.0")
     contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
+
+
+def _released_named(logical_id: str, code: str) -> str:
+    return (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Transform: AWS::Serverless-2016-10-31\n"
+        "Resources:\n"
+        f"  {logical_id}:\n"
+        "    Type: AWS::Serverless::Function\n"
+        "    Properties:\n"
+        "      FunctionName: !Sub '${MainStackName}-docs-by-status-settings'\n"
+        f"      {code}\n"
+        "      Handler: index.handler\n"
+        "      Runtime: python3.12\n"
+    )
+
+
+def _add_inline_settings_function(template: str) -> None:
+    path = Path(template)
+    added = (
+        "  SettingsFunction:\n"
+        "    Type: AWS::Serverless::Function\n"
+        "    Properties:\n"
+        "      FunctionName: !Sub '${MainStackName}-docs-by-status-settings'\n"
+        '      InlineCode: "def handler(event, context): pass"\n'
+        "      Handler: index.handler\n"
+        "      Runtime: python3.12\n"
+    )
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("\nOutputs:", "\n" + added + "\nOutputs:", 1))
+
+
+def test_inline_code_and_a_code_location_are_the_same_package_type(
+    template, monkeypatch
+):
+    """Both are Zip to Lambda, so the move replaces nothing."""
+    _release(
+        template, _released_named("SettingsFunction", "CodeUri: settings/"), "v0.8.0"
+    )
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.8.0")
+    _add_inline_settings_function(template)
+    contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
+
+
+def test_a_function_moved_to_a_new_logical_id_under_its_released_name_fails(
+    template, monkeypatch
+):
+    _release(
+        template,
+        _released_named("OldSettingsFunction", 'InlineCode: "def handler(e, c): pass"'),
+        "v0.8.0",
+    )
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.8.0")
+    _add_inline_settings_function(template)
+    with pytest.raises(AssertionError, match="under a new logical id"):
+        contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
+
+
+def test_a_template_no_refs_entry_names_fails_and_an_empty_entry_does_not(
+    template, monkeypatch, tmp_path
+):
+    other = tmp_path / "elsewhere" / "template.yaml"
+    monkeypatch.setattr(contract, "OUT_OF_TREE", [template, str(other)])
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, f"{template}=v1.0.0")
+    with pytest.raises(AssertionError, match="gives no released refs"):
+        contract.test_every_template_under_test_has_released_refs_when_they_are_set()
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, f"{template}=v1.0.0;{other}=")
+    contract.test_every_template_under_test_has_released_refs_when_they_are_set()
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.0.0")
+    contract.test_every_template_under_test_has_released_refs_when_they_are_set()
+
+
+def test_an_out_of_tree_template_with_a_cycle_fails_the_cycle_check(tmp_path):
+    """Run on the templates IDP_EXTENSION_CONTRACT_TEMPLATES names, where an edge
+    the neutraliser's ordering does not model would otherwise show at deploy time."""
+    from test_extension_template_cycles import REST_API_CYCLE
+
+    assert contract.test_the_template_has_no_dependency_cycle_once_sam_expands_it in (
+        CHECKS
+    )
+    cyclic = tmp_path / "template.yaml"
+    cyclic.write_text(REST_API_CYCLE, encoding="utf-8")
+    with pytest.raises(AssertionError, match="UpgradeNeutraliser"):
+        contract.test_the_template_has_no_dependency_cycle_once_sam_expands_it(
+            str(cyclic.resolve())
+        )

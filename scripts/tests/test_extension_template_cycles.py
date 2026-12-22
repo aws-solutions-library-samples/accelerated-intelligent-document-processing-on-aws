@@ -168,7 +168,12 @@ def test_an_ordering_that_would_close_a_cycle_is_refused_not_written(tmp_path, c
     assert path.read_text(encoding="utf-8") == before
 
 
-def test_without_the_wait_the_needed_custom_resource_is_recorded(tmp_path):
+def test_without_the_wait_a_custom_resource_the_neutraliser_needs_is_refused(
+    tmp_path, capsys
+):
+    """No cycle then, but SettingsG2 would be created before the neutraliser runs,
+    and a custom resource created then acts before the previous release's Deletes
+    are made harmless. Only the image bootstrap may be."""
     path = shaped_sample(tmp_path / "sample-feature", through_globals=True)
     text = path.read_text(encoding="utf-8").replace(
         "    # Renamed in this release, so it waits for the upgrade neutraliser.\n"
@@ -176,11 +181,11 @@ def test_without_the_wait_the_needed_custom_resource_is_recorded(tmp_path):
         "",
     )
     path.write_text(text, encoding="utf-8")
-    assert fun.main(["--write", "--template", str(path)]) == 0
-    resources = image_inventory.load_template(str(path), REPO)["Resources"]
-    recorded = resources["UpgradeNeutraliser"]["Metadata"]["IdpUpgradeNeutraliser"]
-    assert recorded["CreatedBeforeIt"] == ["ImageBootstrap", "SettingsG2"]
-    assert sam_cycles.template_cycles(path) == []
+    assert fun.main(["--write", "--template", str(path)]) == 1
+    error = capsys.readouterr().err
+    assert "SettingsG2" in error and "created before the neutraliser" in error
+    assert "Globals.Function" in error
+    assert path.read_text(encoding="utf-8") == text
 
 
 def test_sam_event_targets_and_globals_are_edges():
@@ -219,3 +224,91 @@ def test_sam_event_targets_and_globals_are_edges():
     assert "Fn" not in edges["Q"] and "Q" in edges["Fn"]
     # Globals.Function applies to SAM functions only.
     assert "Value" in edges["Fn"] and "Value" not in edges["Plain"]
+
+
+def test_a_state_machine_event_and_an_implicit_api_are_edges():
+    resources = {
+        "Machine": {
+            "Type": "AWS::Serverless::StateMachine",
+            "Properties": {
+                "Events": {
+                    "Start": {
+                        "Type": "Api",
+                        "Properties": {"RestApiId": {"Ref": "Rest"}},
+                    }
+                }
+            },
+        },
+        "Rest": {"Type": "AWS::Serverless::Api"},
+        # An HttpApi event naming no API: SAM creates ServerlessHttpApi for it.
+        "Implicit": {
+            "Type": "AWS::Serverless::Function",
+            "Properties": {"Events": {"A": {"Type": "HttpApi"}}},
+        },
+        "Endpoint": {
+            "Type": "AWS::SSM::Parameter",
+            "Properties": {"Value": {"Fn::Sub": "https://${ServerlessHttpApi}/x"}},
+        },
+        "Value": {"Type": "Custom::Value"},
+    }
+    globals_ = {"HttpApi": {"Description": {"Ref": "Value"}}}
+    edges = fun.dependency_edges(resources, globals_)
+    assert "Machine" in edges["Rest"]
+    assert edges["ServerlessHttpApi"] == {"Implicit", "Value"}
+    assert "ServerlessHttpApi" in edges["Endpoint"]
+    # Waiting through the implicit API: the parameter comes after the neutraliser.
+    resources["Implicit"]["DependsOn"] = "UpgradeNeutraliser"
+    assert {"Endpoint", "Implicit"} <= fun.after_neutraliser(resources, globals_)
+
+
+#: A function with an Api event on a REST API, reading a value that waits for the
+#: neutraliser, which waits for the REST API: the REST API depends on the function
+#: once expanded, so this is a cycle.
+REST_API_CYCLE = """\
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Value:
+    Type: Custom::Value
+    DependsOn: UpgradeNeutraliser
+    Properties:
+      ServiceToken: arn:aws:lambda:us-east-1:111122223333:function:x
+  Rest:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+  Fn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      InlineCode: "def handler(e, c): pass"
+      Environment:
+        Variables:
+          V: !GetAtt Value.Out
+      Events:
+        Get:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Rest
+            Path: /x
+            Method: get
+  UpgradeNeutraliser:
+    Type: Custom::IdpUpgradeNeutraliser
+    DependsOn: Rest
+    Properties:
+      ServiceToken: arn:aws:lambda:us-east-1:111122223333:function:y
+"""
+
+
+def test_the_cycle_check_sees_a_cycle_through_a_rest_api(tmp_path):
+    """cfn-lint's own transform replaces a REST API's definition before expanding,
+    so the API never depends on its function there; this check keeps it."""
+    path = tmp_path / "template.yaml"
+    path.write_text(REST_API_CYCLE, encoding="utf-8")
+    assert sam_cycles.template_cycles(path) == [
+        ["Fn", "Rest", "UpgradeNeutraliser", "Value"]
+    ]
+    # And the generator's model sees the same edge.
+    document = image_inventory.load_text(REST_API_CYCLE)
+    assert "Fn" in fun.dependency_edges(document["Resources"])["Rest"]

@@ -347,6 +347,24 @@ def test_every_released_refs_entry_names_a_template_under_test():
     )
 
 
+def test_every_template_under_test_has_released_refs_when_they_are_set():
+    """With only per-template entries, a template none names would get no released
+    versions, and every check against them would compare nothing. ``<path>=`` with
+    no refs says so on purpose (an extension not released yet)."""
+    if not os.environ.get(RELEASED_REFS_VARIABLE, "").strip():
+        pytest.skip(f"{RELEASED_REFS_VARIABLE} is not set")
+    named = set(released_refs_entries())
+    unnamed = sorted(
+        t
+        for t in OUT_OF_TREE
+        if str(Path(t).resolve()) not in named and not released_refs(t)
+    )
+    assert not unnamed, (
+        f"{RELEASED_REFS_VARIABLE} gives no released refs to {unnamed}: name each "
+        "(<path>= for one not released yet) or add a shared list"
+    )
+
+
 def released_documents(template: str) -> List[tuple]:
     """``[(ref, parsed template)]`` for each released version of ``template``.
 
@@ -389,14 +407,22 @@ def _function_names(template: str, document: Dict[str, Any]) -> Dict[str, tuple]
     return named
 
 
+def _package_type(packaging: str) -> str:
+    """Lambda's ``PackageType``: inline code and a code location are both ``Zip``."""
+    return "Image" if packaging == "image" else "Zip"
+
+
 def replaced_named_functions(template: str) -> List[str]:
-    """Functions whose package type changed from a released version, under its name.
+    """Functions replaced from a released version while keeping its fixed name.
 
     Changing a function's package type (a zip function becoming a container image)
     makes CloudFormation replace it, and it cannot replace a resource with a fixed
     name: the update fails with "CloudFormation cannot update a stack when a
-    custom-named resource requires replacing" and rolls back. A new name (a ``-g2``
-    suffix, as the host's own renamed functions have) is what lets it be replaced.
+    custom-named resource requires replacing" and rolls back. A function moved to a
+    new logical id under the released name fails too, because the new resource is
+    created before the old one is deleted and the name is still taken. A new name (a
+    ``-g2`` suffix, as the host's own renamed functions have) is what lets either
+    happen.
     """
     current = _function_names(template, image_inventory.load_template(template, REPO))
     found = []
@@ -404,11 +430,19 @@ def replaced_named_functions(template: str) -> List[str]:
         for name, (logical_id, packaging) in _function_names(
             template, document
         ).items():
-            if name in current and current[name][1] != packaging:
+            if name not in current:
+                continue
+            now_id, now_packaging = current[name]
+            if _package_type(now_packaging) != _package_type(packaging):
                 found.append(
-                    f"{current[name][0]} keeps the FunctionName {name!r} that "
-                    f"{logical_id} had at {ref}, as {packaging} rather than "
-                    f"{current[name][1]}"
+                    f"{now_id} keeps the FunctionName {name!r} that {logical_id} had "
+                    f"at {ref}, as a {_package_type(packaging)} function rather than "
+                    f"{_package_type(now_packaging)}"
+                )
+            elif now_id != logical_id:
+                found.append(
+                    f"{now_id} keeps the FunctionName {name!r} that {logical_id} had "
+                    f"at {ref}, under a new logical id"
                 )
     return sorted(set(found))
 
@@ -956,6 +990,15 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
         f"resources the neutraliser needs are {fun.created_before_it(document)}; "
         "run python3 scripts/feature_upgrade_neutraliser.py --write"
     )
+    # And it may name only the image bootstrap: any other custom resource created
+    # before the neutraliser would act before the previous release's Deletes are
+    # made harmless. The generator refuses that; this catches a hand-edited record.
+    assert recorded <= fun.NEUTRALISER_OWN_PREREQUISITES, (
+        f"{template}: CreatedBeforeIt names {sorted(recorded)}; only "
+        f"{sorted(fun.NEUTRALISER_OWN_PREREQUISITES)} may be created before the "
+        "neutraliser. Stop its function depending on the others (a value under "
+        "Globals.Function reaches it too)"
+    )
     renamed = renamed_custom_resources(template) - recorded
     waiting = {n for n, b in resources.items() if fun.waits_for(b)}
     if is_out_of_tree(template):
@@ -1275,6 +1318,19 @@ def test_a_function_that_changes_package_type_takes_a_new_name(template):
         f"{template}: CloudFormation cannot replace a function with a fixed name, and "
         "a change of package type replaces it; give each a new FunctionName (a -g2 "
         f"suffix): {found}"
+    )
+
+
+@pytest.mark.parametrize("template", FEATURES)
+def test_the_template_has_no_dependency_cycle_once_sam_expands_it(template):
+    """The backstop for an edge SAM adds that the neutraliser's ordering does not
+    model: CloudFormation would refuse the expanded template outright."""
+    import sam_cycles  # noqa: PLC0415
+
+    found = sam_cycles.template_cycles(REPO / template)
+    assert not found, (
+        f"{template}: once SAM expands it, these resources depend on each other in a "
+        f"circle, which CloudFormation refuses: {found}"
     )
 
 

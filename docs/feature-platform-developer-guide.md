@@ -1459,21 +1459,30 @@ resource with `DependsOn: UpgradeNeutraliser`, and everything that depends on on
 The script reads those dependencies as CloudFormation will see them once SAM has
 expanded the template, so it counts the `Globals` that apply to each SAM resource and
 the dependencies SAM adds for a function's events: an `HttpApi` or `Api` event
-(`ApiId`, `RestApiId`) makes the API depend on the function, as an `S3` event does
-the bucket and a `Cognito` event the user pool. A function that reads a value from a
-custom resource that waits for the neutraliser therefore takes its API with it, and
-the neutraliser does not wait for the API, which would be a circular dependency.
+(`ApiId`, `RestApiId`) makes the API depend on the function or state machine, as an
+`S3` event does the bucket and a `Cognito` event the user pool, and an event that
+names no API makes SAM create one (`ServerlessHttpApi`, `ServerlessRestApi`) that
+depends on it. A function that reads a value from a custom resource that waits for
+the neutraliser therefore takes its API with it, and the neutraliser does not wait for
+the API, which would be a circular dependency.
 
-Some custom resources cannot wait at all, because the neutraliser's own function,
-role or log group depends on them: `ImageBootstrap`, which delivers the neutraliser's
-image, or a custom resource whose value `Globals.Function` gives every function. The
-script refuses to write a block in which one of them waits, names it, and asks for its
-`DependsOn: UpgradeNeutraliser` to be removed. It then records them in the block,
-under `Metadata.IdpUpgradeNeutraliser.CreatedBeforeIt`, and the host contract test
-accepts exactly those as new custom resources that do not wait.
-`scripts/tests/test_extension_template_cycles.py` expands every extension template
-with the SAM translator and fails on any dependency cycle, and `make cfn-lint`
-(whose SAM transform reports one as `E3004`) does the same for a template it reads.
+The neutraliser's own function, role and log group must not depend on any custom
+resource but `ImageBootstrap`, which delivers the neutraliser's image. A value under
+`Globals.Function` reaches every function, the neutraliser's included, so a custom
+resource read there would either close a cycle (if it waits for the neutraliser) or
+be created, and act, before the neutraliser runs. The script refuses both, naming the
+custom resource; move the value into the functions that read it. It records
+`ImageBootstrap` in the block, under `Metadata.IdpUpgradeNeutraliser.CreatedBeforeIt`,
+and the host contract test accepts it, and only it, as a new custom resource that
+does not wait.
+
+The host contract test also expands each extension template with the SAM translator
+and fails on any dependency cycle, in this checkout and outside it, as
+`scripts/tests/test_extension_template_cycles.py` does for every bundled template.
+`make cfn-lint` reports such a cycle as `E3004`, except one through an
+`AWS::Serverless::Api`: its SAM transform replaces a REST API's definition before
+expanding, so the API never depends on its functions there, and the contract test is
+the check that sees it.
 
 A function whose package type changes from a released version, a zip function that
 becomes a container image, is replaced by the update, and CloudFormation cannot replace
@@ -1482,10 +1491,12 @@ with "CloudFormation cannot update a stack when a custom-named resource requires
 replacing" and rolls back. Give such a function a new name, a `-g2` suffix
 (`${MainStackName}-my-ext-refresher-g2`), as the host's own replaced functions have new
 names (see [What changes name or value](migration-v0618-to-v070.md#what-changes-name-or-value)).
-Anything that stores the old name or ARN must follow it. The host contract test
-refuses a function that keeps a released version's `FunctionName` under another
-package type: in this checkout against each bundled extension's release tags, and
-outside it against the refs `IDP_EXTENSION_CONTRACT_RELEASED_REFS` gives the template.
+Anything that stores the old name or ARN must follow it. The same applies to a function
+moved to a new logical id under its released `FunctionName`, because the new function
+is created before the old one is deleted. The host contract test refuses both: in
+this checkout against each bundled extension's release tags, and outside it against
+the refs `IDP_EXTENSION_CONTRACT_RELEASED_REFS` gives the template. It compares names
+as written, so write a fixed name the same way in every version.
 
 #### What the extension's repository shares (`${IDP_EXTENSION_ROOT}`)
 
@@ -1559,16 +1570,18 @@ template the bootstrap's `Stacks` must be the project-relative `template.yaml`, 
 neutraliser's source `${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser`, and
 each custom resource it declares that a released version (each ref of
 `IDP_EXTENSION_CONTRACT_RELEASED_REFS` that holds the template) did not must wait for
-the neutraliser, as a renamed one in this checkout must. The neutraliser's own
-prerequisites are the exception, because waiting would be a cycle: `ImageBootstrap`,
-new to an extension whose released versions were zip packages, delivers the
-neutraliser's own image.
+the neutraliser, as a renamed one in this checkout must. `ImageBootstrap` is the
+exception, because waiting would be a cycle: new to an extension whose released
+versions were zip packages, it delivers the neutraliser's own image.
 
 `IDP_EXTENSION_CONTRACT_RELEASED_REFS` takes one comma-separated list for every
 template, or, for a repository whose extensions are tagged separately, `;`-separated
 `<template path>=<ref>[,<ref>]` entries, one per template; an entry without `=` is the
-list for any template no entry names. A path is resolved from the working directory,
-and one that names no template in `IDP_EXTENSION_CONTRACT_TEMPLATES` fails the run:
+list for any template no entry names, and `<template path>=` with no refs is a
+template with no released version yet. A path is resolved from the working directory.
+The run fails on a path that names no template in `IDP_EXTENSION_CONTRACT_TEMPLATES`,
+and on a template that gets no refs because no entry names it and there is no shared
+list:
 
 ```bash
 IDP_EXTENSION_CONTRACT_RELEASED_REFS="features/my-ext/template.yaml=my-ext/v1.2.0,my-ext/v1.3.0;features/other/template.yaml=other/v0.4.0"

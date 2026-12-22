@@ -228,28 +228,70 @@ def _references(value: Any, names: set[str]) -> set[str]:
 
 
 #: The event property, per SAM event type, naming a resource that SAM rewrites to
-#: refer to the function the event belongs to: an ``HttpApi`` or ``Api`` event writes
-#: its route's integration into the API's definition, an ``S3`` event the bucket's
-#: notification configuration, a ``Cognito`` event the pool's trigger. The other event
-#: types generate resources of the function's own (a permission, a rule, a mapping).
+#: refer to the function or state machine the event belongs to: an ``HttpApi`` or
+#: ``Api`` event writes its route's integration into the API's definition, an ``S3``
+#: event the bucket's notification configuration, a ``Cognito`` event the pool's
+#: trigger. The other event types generate resources of the function's own (a
+#: permission, a rule, a mapping).
 SAM_EVENT_TARGETS = {
     "HttpApi": "ApiId",
     "Api": "RestApiId",
     "S3": "Bucket",
     "Cognito": "UserPool",
 }
-#: The Globals section that applies to each SAM resource type.
+#: The SAM resource types whose ``Events`` SAM expands.
+SAM_EVENT_SOURCES = ("AWS::Serverless::Function", "AWS::Serverless::StateMachine")
+#: The API SAM creates for an ``HttpApi`` or ``Api`` event that names none, and the
+#: SAM resource type whose ``Globals`` section applies to it.
+SAM_IMPLICIT_APIS = {
+    "HttpApi": ("ServerlessHttpApi", "AWS::Serverless::HttpApi"),
+    "Api": ("ServerlessRestApi", "AWS::Serverless::Api"),
+}
+#: The Globals section that applies to each SAM resource type
+#: (``samtranslator.plugins.globals.globals.Globals.supported_properties``).
 SAM_GLOBALS = {
     "AWS::Serverless::Function": "Function",
     "AWS::Serverless::Api": "Api",
     "AWS::Serverless::HttpApi": "HttpApi",
     "AWS::Serverless::SimpleTable": "SimpleTable",
     "AWS::Serverless::StateMachine": "StateMachine",
+    "AWS::Serverless::LayerVersion": "LayerVersion",
+    "AWS::Serverless::CapacityProvider": "CapacityProvider",
+    "AWS::Serverless::WebSocketApi": "WebSocketApi",
 }
 
 
+#: The one custom resource the neutraliser may need: its image is copied by it.
+NEUTRALISER_OWN_PREREQUISITES = frozenset({"ImageBootstrap"})
+
+
 class NeutraliserCycle(ValueError):
-    """The template's ordering cannot be written without a dependency cycle."""
+    """The template's ordering cannot be written safely: it would close a
+    dependency cycle, or create a custom resource before the neutraliser."""
+
+
+def _events(body: dict[str, Any]) -> list[dict[str, Any]]:
+    if body.get("Type") not in SAM_EVENT_SOURCES:
+        return []
+    events = (body.get("Properties") or {}).get("Events") or {}
+    if not isinstance(events, dict):
+        return []
+    return [e for e in events.values() if isinstance(e, dict)]
+
+
+def implicit_apis(resources: dict[str, Any]) -> dict[str, str]:
+    """``{name: SAM resource type}`` of the APIs SAM creates for events naming none."""
+    found: dict[str, str] = {}
+    for body in resources.values():
+        for event in _events(body if isinstance(body, dict) else {}):
+            kind = str(event.get("Type"))
+            key = SAM_EVENT_TARGETS.get(kind)
+            if kind in SAM_IMPLICIT_APIS and not (event.get("Properties") or {}).get(
+                key
+            ):
+                name, api_type = SAM_IMPLICIT_APIS[kind]
+                found[name] = api_type
+    return {n: t for n, t in found.items() if n not in resources}
 
 
 def dependency_edges(
@@ -259,39 +301,46 @@ def dependency_edges(
 
     What the source template says (``Ref``, ``Fn::GetAtt``, ``Fn::Sub``,
     ``DependsOn``), plus what SAM adds when it expands it: the ``Globals`` that apply
-    to a resource's type, and the edges :data:`SAM_EVENT_TARGETS` describes, from a
-    function's event target to the function. Without those, an API the neutraliser
-    waits for can depend, once expanded, on a function that waits for the
+    to a resource's type, the edges :data:`SAM_EVENT_TARGETS` describes, from an
+    event's target to the function or state machine it belongs to, and the APIs SAM
+    creates for events that name none (:data:`SAM_IMPLICIT_APIS`), which other
+    resources may refer to by their generated names. Without those, an API the
+    neutraliser waits for can depend, once expanded, on a function that waits for the
     neutraliser, which CloudFormation refuses as a circular dependency.
     """
-    names = set(resources)
+    implicit = implicit_apis(resources)
+    names = set(resources) | set(implicit)
     globals_ = globals_ or {}
     edges: dict[str, set[str]] = {}
+
+    def inherited(resource_type: str) -> set[str]:
+        section = SAM_GLOBALS.get(resource_type)
+        return _references(globals_.get(section) or {}, names) if section else set()
+
     for name, body in resources.items():
         body = body if isinstance(body, dict) else {}
         depends = body.get("DependsOn") or []
         depends = [depends] if isinstance(depends, str) else list(depends)
-        section = SAM_GLOBALS.get(str(body.get("Type")))
-        inherited = (
-            _references(globals_.get(section) or {}, names) if section else set()
-        )
         edges.setdefault(name, set())
         edges[name] |= (
-            _references(body, names) | (set(depends) & names) | inherited
+            _references(body, names)
+            | (set(depends) & names)
+            | inherited(str(body.get("Type")))
         ) - {name}
+    for name, api_type in implicit.items():
+        edges.setdefault(name, set())
+        edges[name] |= inherited(api_type) - {name}
     for name, body in resources.items():
-        body = body if isinstance(body, dict) else {}
-        if body.get("Type") != "AWS::Serverless::Function":
-            continue
-        events = (body.get("Properties") or {}).get("Events") or {}
-        for event in events.values() if isinstance(events, dict) else []:
-            if not isinstance(event, dict):
-                continue
-            key = SAM_EVENT_TARGETS.get(str(event.get("Type")))
+        for event in _events(body if isinstance(body, dict) else {}):
+            kind = str(event.get("Type"))
+            key = SAM_EVENT_TARGETS.get(kind)
             target = (event.get("Properties") or {}).get(key) if key else None
-            for referenced in _references({"x": target}, names):
-                if referenced != name:
-                    edges.setdefault(referenced, set()).add(name)
+            if key and not target and kind in SAM_IMPLICIT_APIS:
+                referenced = {SAM_IMPLICIT_APIS[kind][0]}
+            else:
+                referenced = _references({"x": target}, names)
+            for api in referenced - {name}:
+                edges.setdefault(api, set()).add(name)
     return edges
 
 
@@ -549,16 +598,28 @@ def block(
     needed = neutraliser_prerequisites(drafted_resources, drafted.get("Globals"))
     waiting = after_neutraliser(drafted_resources, drafted.get("Globals"))
     closing = sorted(waiting & needed)
+    remedy = (
+        " Stop the neutraliser's function depending on them: a value under "
+        "Globals.Function reaches every function in the template, the neutraliser's "
+        "included, so move it into the functions that read it."
+    )
     if closing:
         raise NeutraliserCycle(
             f"{template}: {', '.join(closing)} wait for the upgrade neutraliser (or "
             "depend on something that does), and the neutraliser's own function, role "
             "or log group depends on them, so CloudFormation would refuse the "
-            "template as a circular dependency. Remove `DependsOn: UpgradeNeutraliser` "
-            "from the custom resource that leads to them; it is then created before "
-            "the neutraliser and recorded under CreatedBeforeIt"
+            "template as a circular dependency." + remedy
         )
     created = created_before_it(drafted)
+    unexpected = [n for n in created if n not in NEUTRALISER_OWN_PREREQUISITES]
+    if unexpected:
+        raise NeutraliserCycle(
+            f"{template}: the neutraliser's own function, role or log group depends on "
+            f"the custom resource(s) {', '.join(unexpected)}, so they would be created "
+            "before the neutraliser runs, and a custom resource created then acts "
+            "(re-registers, for one) before the previous release's Deletes are made "
+            "harmless, which a rollback does not undo." + remedy
+        )
     if created:
         at = lines.index("    Type: Custom::IdpUpgradeNeutraliser") + 1
         lines[at:at] = [
