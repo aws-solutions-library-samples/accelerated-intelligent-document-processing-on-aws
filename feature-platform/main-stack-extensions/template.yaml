@@ -1807,7 +1807,7 @@ Resources:
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
                 Condition:
                   StringEquals:
-                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
+                    "iam:ResourceTag/idp:extension-runner": !Ref MainStackName
                     iam:PassedToService:
                       - !Sub "lambda.${AWS::URLSuffix}"
                       - !Sub "states.${AWS::URLSuffix}"
@@ -2115,7 +2115,7 @@ Resources:
             Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
             Condition:
               StringEquals:
-                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
+                "iam:ResourceTag/idp:extension-runner": !Ref MainStackName
           # Starting an execution runs as the state machine's role: only an
           # extension state machine a run made may be started.
           - Sid: ExtensionStateMachines
