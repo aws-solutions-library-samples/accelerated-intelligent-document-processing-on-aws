@@ -379,6 +379,105 @@ def test_a_throttled_read_is_refused_without_blaming_permissions():
 
 
 # --------------------------------------------------------------------------- #
+# A refused read names the permission, the ARN and the identity
+# --------------------------------------------------------------------------- #
+
+_CALLER = "arn:aws-us-gov:sts::111122223333:assumed-role/ci-builder/build-7"
+_DENIED_TEXT = (
+    f"User: {_CALLER} is not authorized to perform: ssm:GetParameter on resource: "
+    "arn:aws-us-gov:ssm:us-gov-west-1:111122223333:parameter/idp/my-host/"
+    "ContractVersion because no identity-based policy allows the ssm:GetParameter "
+    "action"
+)
+
+
+class _Denied(Exception):
+    def __init__(self, message=_DENIED_TEXT):
+        super().__init__(message)
+        self.response = {"Error": {"Code": "AccessDeniedException", "Message": message}}
+
+
+class _Meta:
+    partition = "aws-us-gov"
+    region_name = "us-gov-west-1"
+
+
+class _DeniedSsm(_Ssm):
+    meta = _Meta()
+
+    def __init__(self, message=_DENIED_TEXT):
+        super().__init__(_Denied(message))
+
+
+class _Sts:
+    def __init__(self, arn=_CALLER, fails=False):
+        self.arn, self.fails = arn, fails
+
+    def get_caller_identity(self):
+        if self.fails:
+            raise RuntimeError("no route to STS")
+        return {"Arn": self.arn, "Account": self.arn.split(":")[4]}
+
+
+_WANTED_ARN = "arn:aws-us-gov:ssm:us-gov-west-1:111122223333:parameter/idp/my-host/*"
+
+
+def _refusal(ssm, **kwargs) -> str:
+    with pytest.raises(hv.HostValueSourceError) as raised:
+        hv.published_contract_version(ssm, "my-host", **kwargs)
+    return str(raised.value)
+
+
+def test_an_access_denied_names_the_action_the_arn_and_the_identity():
+    message = _refusal(_DeniedSsm(), sts=_Sts())
+    assert f"ssm:GetParameter on {_WANTED_ARN} " in message
+    assert _CALLER in message
+    assert "/idp/my-host/ContractVersion" in message
+    assert "AccessDeniedException" in message
+
+
+def test_the_identity_comes_from_sts_rather_than_the_error_text():
+    other = "arn:aws-us-gov:iam::111122223333:user/operator"
+    message = _refusal(_DeniedSsm(), sts=_Sts(arn=other))
+    assert other in message
+    assert _CALLER not in message
+
+
+def test_without_sts_the_identity_is_read_from_the_access_denied_text():
+    message = _refusal(_DeniedSsm(), sts=_Sts(fails=True))
+    assert _CALLER in message
+    assert _WANTED_ARN in message
+    assert _refusal(_DeniedSsm()) == message
+
+
+def test_an_identity_nobody_names_is_not_guessed():
+    message = _refusal(_DeniedSsm(message="denied"), sts=_Sts(fails=True))
+    assert "STS did not name it" in message
+    assert (
+        "arn:aws-us-gov:ssm:us-gov-west-1:<account>:parameter/idp/my-host/*" in message
+    )
+
+
+def test_the_refusal_says_it_does_not_fall_back_to_exports():
+    message = _refusal(_DeniedSsm(), sts=_Sts())
+    assert "does not fall back to the host's exports" in message
+
+
+def test_the_cloudformation_advice_names_the_service_role_and_get_parameters():
+    message = _refusal(_DeniedSsm(), sts=_Sts())
+    assert "--role-arn does not make this read" in message
+    assert "ssm:GetParameters on the same ARN" in message
+
+
+def test_the_terraform_advice_does_not_mention_a_service_role():
+    message = _refusal(_DeniedSsm(), sts=_Sts(), installer=hv.INSTALLER_TERRAFORM)
+    assert "--role-arn" not in message
+    assert "ssm:GetParameters" not in message
+    assert "Terraform then reads each value as this identity" in message
+    assert f"ssm:GetParameter on {_WANTED_ARN} " in message
+
+
+# --------------------------------------------------------------------------- #
 # Through idp-feature-cli deploy
 # --------------------------------------------------------------------------- #
 
@@ -555,6 +654,76 @@ def test_no_host_at_all_is_refused(aws_env, deployed):
     assert deployed == []
 
 
+@pytest.fixture
+def ssm_denied(monkeypatch):
+    """Every ``ssm:GetParameter`` the CLI makes is refused as AccessDenied, the way
+    IAM refuses an identity with no grant on ``parameter/idp/*`` (moto enforces no
+    IAM). Applied over ``deployed``, so the stack calls are still observed."""
+    from botocore.exceptions import ClientError
+
+    inner = boto3.client
+
+    def _client(service, **kwargs):
+        client = inner(service, **kwargs)
+        if service == "ssm":
+
+            def _get_parameter(**kw):
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "AccessDeniedException",
+                            "Message": f"User: {_MOTO_CALLER} is not authorized to "
+                            "perform: ssm:GetParameter",
+                        }
+                    },
+                    "GetParameter",
+                )
+
+            client.get_parameter = _get_parameter  # type: ignore[method-assign]
+        return client
+
+    monkeypatch.setattr("boto3.client", _client)
+
+
+#: A principal the error text names, which is not the one STS (moto) reports.
+_MOTO_CALLER = "arn:aws:sts::123456789012:assumed-role/from-error-text/s"
+
+
+def test_a_denied_read_refuses_the_install_on_a_host_that_publishes(
+    aws_env, deployed, ssm_denied
+):
+    """The regression this guards: the host publishes the set, the identity may not
+    read it, and the install must neither proceed against exports nor fail without
+    saying which permission on which ARN is missing for whom."""
+    with mock_aws():
+        _host_stack("AWS GenAI IDP Accelerator (v0.7.0)")
+        _publish_set()
+        result = _deploy(_publish(_FEATURE_TEMPLATE))
+    assert result.exit_code == 1, result.output
+    assert deployed == [], "the install went ahead after the read was refused"
+    text = " ".join(result.output.split())
+    assert (
+        "ssm:GetParameter on "
+        f"arn:aws:ssm:us-east-1:123456789012:parameter/idp/{_HOST}/*" in text
+    )
+    assert "arn:aws:sts::123456789012:user/moto needs" in text  # from STS
+    assert "from-error-text" not in text
+    assert "does not fall back to the host's exports" in text
+
+
+def test_a_denied_read_refuses_the_install_on_a_host_of_the_previous_release(
+    aws_env, deployed, ssm_denied
+):
+    """A 0.6.18 host publishes nothing, but a refused read cannot tell that from a
+    set it may not see, so it is refused too rather than read as exports."""
+    with mock_aws():
+        _host_stack()
+        result = _deploy(_publish(_FEATURE_TEMPLATE))
+    assert result.exit_code == 1, result.output
+    assert deployed == []
+    assert "ssm:GetParameter on" in " ".join(result.output.split())
+
+
 def test_an_extension_published_before_the_switch_gets_no_source(aws_env, deployed):
     with mock_aws():
         _host_stack("AWS GenAI IDP Accelerator (v0.7.0)")
@@ -636,3 +805,15 @@ def test_a_path_to_no_file_is_an_error_not_an_empty_template(tmp_path):
 def test_anything_else_is_a_type_error(value):
     with pytest.raises(TypeError, match="expected a loaded template"):
         hv.template_problems(value)
+
+
+def test_the_identity_lookup_cannot_hold_up_the_refusal(aws_env):
+    """A refused read asks STS who the caller is. Where STS is unreachable that call
+    must fail fast, so the client makes one attempt with short timeouts."""
+    from idp_feature_sdk import cli as cli_module
+
+    client = cli_module._identity_client("us-east-1")
+    config = client.meta.config
+    assert client.meta.service_model.service_name == "sts"
+    assert config.connect_timeout <= 5 and config.read_timeout <= 5
+    assert config.retries["total_max_attempts"] == 1

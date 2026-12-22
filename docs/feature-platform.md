@@ -914,6 +914,29 @@ The default brings up:
 - the `InstalledFeatures` DDB table + feature-platform Lambdas,
 - `catalog.json` in the ConfigurationBucket, listing the [bundled extensions](#bundled-extensions).
 
+### Permissions to install an extension
+
+An extension reads the host's values (its User Pool, bucket names, key and so on)
+from Parameter Store at `/idp/<stack name>/<Name>`, so installing one reads them
+twice, as two principals, both on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<stack name>/*`:
+
+- The identity running `idp-feature-cli deploy` needs `ssm:GetParameter`. It reads
+  `/idp/<stack name>/ContractVersion` before anything is created, on every host and
+  also when it passes a CloudFormation service role with `--role-arn`. Without the
+  grant the command stops and names the permission, the ARN and the identity; it
+  does not install the extension against the host's exports instead.
+- The principal CloudFormation creates the extension as needs `ssm:GetParameters`
+  to resolve the values: the service role passed with `--role-arn` or chosen in the
+  console, or else the identity itself. This applies to an install from the web
+  UI's **Install** and **Update** links too, which open the console as the
+  signed-in identity.
+
+The example service role in `iam-roles/cloudformation-management/` holds `ssm:*`,
+and the `PassRolePolicy` its stack creates for deploying identities grants the
+first read. The details are in
+[Permissions to install an extension](feature-platform-developer-guide.md#permissions-to-install-an-extension).
+
 ### An extension as the home page
 
 Two optional parameters make an installed extension the home page of the web

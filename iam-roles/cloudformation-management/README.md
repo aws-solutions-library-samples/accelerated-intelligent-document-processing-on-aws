@@ -339,14 +339,14 @@ afterwards rather than assuming.
 ## <span style="color: blue;">Security Features</span>
 
 ### Session Management
-- **Administrator Note**: This role also creates an IAM Managed Policy to allow passing the Cloudformation service role.  Administrators must attach this managed policy to users wanting to deploy or modify CloudFormation IDP stacks with this service role, allowing them to pass the service role to the CloudFormation principal:
+- **Administrator Note**: This role also creates an IAM Managed Policy for the identities that deploy with it. Administrators must attach this managed policy to users wanting to deploy or modify CloudFormation IDP stacks, or install extensions on them, with this service role. It lets them pass the service role to the CloudFormation principal, and read the host values `idp-feature-cli deploy` reads as the user before it installs an extension:
 
   ```yaml
   PassRolePolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
       ManagedPolicyName: IDP-PassRolePolicy
-      Description: Policy to allow passing the IDP CloudFormation service role
+      Description: Pass the IDP CloudFormation service role, and read host values
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -360,6 +360,11 @@ afterwards rather than assuming.
             Condition:
               StringEquals:
                 iam:PassedToService: !Sub 'cloudformation.${AWS::URLSuffix}'
+          # Read only, on the hosts this role may deploy, in every Region.
+          - Effect: Allow
+            Action:
+              - ssm:GetParameter
+            Resource: !Sub 'arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/idp/${ManagedStackNamePrefix}*'
   ```
 
   You can tighten this further on the deploying principal's own policy with a
@@ -462,7 +467,13 @@ afterwards rather than assuming.
 ### Post-Deployment
 - The role is now ready to be used with `--role-arn` parameter in CloudFormation deployments via CLI or as a "an existing AWS Identity and Access Management (IAM) service role that CloudFormation can assume" from the Permissions-Optional section in the Cloudformation Console. 
 - Users will need `iam:PassRole` permission to use this role — attach the
-  `PassRolePolicyArn` managed policy this stack creates
+  `PassRolePolicyArn` managed policy this stack creates. It also grants
+  `ssm:GetParameter` on `parameter/idp/<ManagedStackNamePrefix>*`, in every Region:
+  `idp-feature-cli deploy --role-arn <this role>` reads the host's
+  `/idp/<host>/ContractVersion` as the user, not as this role, and refuses to
+  install an extension when it cannot. This role resolves the extension's host
+  values itself, with the `ssm:*` it holds. See
+  [Permissions to install an extension](../../docs/feature-platform-developer-guide.md#permissions-to-install-an-extension)
 - **The IDP stack you deploy with this role must**: (a) have a name starting with
   `ManagedStackNamePrefix`, and (b) set its own `PermissionsBoundaryArn` parameter
   to the same ARN you passed as `CreatedRolePermissionsBoundaryArn`. Both are
