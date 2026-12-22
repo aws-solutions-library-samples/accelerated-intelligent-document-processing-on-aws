@@ -3615,6 +3615,54 @@ class TestBundledExtensionModules:
         assert pointer["sha256"] == modules[0]["sha256"]
         assert not any(k.startswith("p/extensions/workflows/terraform") for k in keys)
 
+    @pytest.mark.parametrize("failure", ["unreadable", "untranslatable"])
+    def test_a_module_that_cannot_be_made_names_its_extension(
+        self, monkeypatch, tmp_path, failure
+    ):
+        import boto3
+        from moto import mock_aws
+
+        from idp_sdk._core import extension_terraform as ext
+
+        def refuse(checkout, template, out, **kw):
+            raise ext.ExtensionTerraformError("no mapping for AWS::Strays::Thing")
+
+        monkeypatch.setattr(ext, "translate_template", refuse)
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+        with mock_aws():
+            s3 = boto3.client("s3", region_name=REGION)
+            s3.create_bucket(
+                Bucket="b-us-west-2",
+                CreateBucketConfiguration={"LocationConstraint": REGION},
+            )
+            if failure == "untranslatable":
+                s3.put_object(
+                    Bucket="b-us-west-2",
+                    Key="p/extensions/x/template.yaml",
+                    Body=b"# x\n",
+                )
+            with pytest.raises(IDPStackError) as caught:
+                IDPClient(region=REGION).publish.publish_bundled_extension_modules(
+                    source_dir=str(tmp_path),
+                    bucket="b-us-west-2",
+                    region=REGION,
+                    public=False,
+                    published=[
+                        {
+                            "featureId": "x",
+                            "version": "1.0.0",
+                            "extensionBase": "p/extensions/x",
+                            "templateKey": "p/extensions/x/template.yaml",
+                        }
+                    ],
+                )
+        if failure == "unreadable":
+            assert "cannot read the published template" in str(caught.value)
+        else:
+            assert str(caught.value).startswith("x: ")
+            assert "AWS::Strays::Thing" in str(caught.value)
+
     def test_nothing_published_reads_nothing(self):
         assert (
             IDPClient(region=REGION).publish.publish_bundled_extension_modules(
