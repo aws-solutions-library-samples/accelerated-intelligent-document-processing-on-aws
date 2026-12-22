@@ -100,13 +100,5 @@
     "unmapped": true,
     "reason": "Not reachable; no fix published (4.0.7 is the latest release). The flaw is a ** pattern not matching a newline in a name, so a deny glob misses it. Every picomatch in the tree (2.3.2, 4.0.4, 4.0.5, 4.0.7) is build or test tooling: under vite, vitest, eslint plugins and tinyglobby in src/ui and the feature UIs (devDependencies), and under astro in docs-site at docs build time. It matches the repository's own file paths, none of which contains a newline, and no access decision in the solution is made with it.",
     "triagedOn": "2026-12-13"
-  },
-  {
-    "id": "GHSA-fmhg-jj2c-g77v",
-    "package": "pillow",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Not reachable; no fix published (13.0.0 is the latest release; the advisory's 'through 13.1.0' names a version PyPI does not have). The flaw is a divide exception in ImageMath's integer divide and modulo when INT32_MIN is divided by -1. Pillow is a runtime dependency that opens uploaded images, but the crash needs an ImageMath expression run on the decoded image: no first-party code calls ImageMath (git grep), and no other package installed with lib/idp_common_pkg's test extra references it outside PIL itself.",
-    "triagedOn": "2026-12-13"
   }
 ]
