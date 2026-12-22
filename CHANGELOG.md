@@ -182,6 +182,8 @@ Every Lambda function is now an arm64 container image that `idp-cli publish` bui
 
 Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow documented behaviour for API callers, scripts and some roles; read [v0.6.17 → v0.6.18 Migration](docs/migration-v0617-to-v0618.md) before upgrading if any applies to you.
 
+⚠️ **Upgrade note (added later): from 0.6.13 or earlier, update to 0.6.16 first.** 0.6.14 added the `TypeDateIndexV2` index to the tracking table and 0.6.17 added `AttributeLookupIndex`, and DynamoDB creates at most one index of a table per update, so an update from 0.6.13 or earlier straight to 0.6.18 fails with `Cannot perform more than one GSI creation or deletion in a single update` and can leave the stack in `UPDATE_ROLLBACK_FAILED`. Update to 0.6.16, wait until every index of the tracking table is `ACTIVE` (`aws dynamodb describe-table`), then update to 0.6.18. See [v0.6.17 → v0.6.18 Migration](docs/migration-v0617-to-v0618.md#updating-from-v0613-or-earlier) and [Troubleshooting](docs/troubleshooting.md#update-from-v0613-or-earlier-fails-on-the-tracking-tables-indexes).
+
 ### Changed
 
 - ⚠️ **Document uploads write only page text below an existing document, and the attributes file is bound to the upload it accompanies.** In the Output bucket `uploadDocument` now writes a page's text and nothing else, refuses that for a document in a review queue, and no longer writes a Test Studio run document's Evaluation Baseline objects for any role. A document attributes sidecar is signed into its upload, and intake uses it only if it still matches. ⚠️ **Action:** an API caller that wrote section results (`<document>/sections/<id>/result.json`) through `uploadDocument` must use `saveDocumentSectionEdits` instead, as the web UI already does; such an upload is now refused. See [Role-based access control](docs/rbac.md) and [Document attributes](docs/document-attributes.md).
@@ -218,6 +220,8 @@ Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow d
    - ca-central-1: `https://s3.ca-central-1.amazonaws.com/aws-bigdata-blog-replica-ca-central-1/artifacts/genai-idp/idp-main_0.6.18.yaml`
 
 ## [0.6.17]
+
+⚠️ **Upgrade note (added later): from 0.6.13 or earlier, update to 0.6.16 first.** 0.6.14 added the `TypeDateIndexV2` index to the tracking table and 0.6.17 added `AttributeLookupIndex`, and DynamoDB creates at most one index of a table per update, so an update from 0.6.13 or earlier straight to 0.6.17 fails with `Cannot perform more than one GSI creation or deletion in a single update` and can leave the stack in `UPDATE_ROLLBACK_FAILED`. Update to 0.6.16, wait until every index of the tracking table is `ACTIVE` (`aws dynamodb describe-table`), then update to 0.6.17. See [v0.6.16 → v0.6.17 Migration](docs/migration-v0616-to-v0617.md#updating-from-v0613-or-earlier) and [Troubleshooting](docs/troubleshooting.md#update-from-v0613-or-earlier-fails-on-the-tracking-tables-indexes).
 
 ### Added
 
@@ -499,6 +503,8 @@ Most stacks update to 0.6.18 with nothing to do. The ⚠️ items below narrow d
    - ca-central-1: `https://s3.ca-central-1.amazonaws.com/aws-bigdata-blog-replica-ca-central-1/artifacts/genai-idp/idp-main_0.6.16.yaml`
 
 ## [0.6.15]
+
+⚠️ **Upgrade note (added later): the pattern stack's image repository.** 0.6.15 changes the lifecycle rule of the pattern stack's ECR repository, so an update from 0.6.14 or earlier modifies that repository, which declares no repository policy in any 0.6 release. If the pattern functions then fail with `Lambda does not have permission to access the provided code artifact`, or the rollback fails that way, restore the Lambda pull statement on the repository as described in [Troubleshooting](docs/troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update). 0.7.0 removes this repository.
 
 ### Added
 

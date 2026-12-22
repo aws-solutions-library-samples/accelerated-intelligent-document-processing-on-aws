@@ -28,6 +28,50 @@ Check each of these that applies to you:
 | run the PII Anonymizer in Redact copy and stop mode | [PII Anonymizer stop mode](#pii-anonymizer-stop-mode) |
 | read the cause of a Jobs API server error from its response | [Jobs API server errors](#jobs-api-server-errors) |
 | deploy with Terraform | [Terraform](#terraform) |
+| update a stack that is on v0.6.14 or earlier | [Updating from v0.6.13 or earlier](#updating-from-v0613-or-earlier) |
+
+## Updating from v0.6.13 or earlier
+
+The stack's `TrackingTable` gained the `TypeDateIndexV2` global secondary index in
+v0.6.14 and the `AttributeLookupIndex` index in v0.6.17. DynamoDB creates or deletes at
+most one global secondary index of a table in one update, so an update from v0.6.13 or
+earlier straight to v0.6.18 asks for two and fails at `TrackingTable` with
+`Cannot perform more than one GSI creation or deletion in a single update`. The
+v0.6.18 template does not check for this before the update starts, so the failure
+comes partway through the update and the stack rolls back. If the rollback fails as
+well, the stack is left in `UPDATE_ROLLBACK_FAILED`; see
+[Update from v0.6.13 or earlier fails on the tracking table's indexes](./troubleshooting.md#update-from-v0613-or-earlier-fails-on-the-tracking-tables-indexes).
+
+Update in two steps instead:
+
+1. Update the stack to v0.6.16 with its published template,
+   `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
+   (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`).
+   It adds `TypeDateIndexV2` only. Read the migration pages of the releases this step
+   crosses.
+2. Wait until the table and every index are `ACTIVE`. CloudFormation reports the update
+   complete before DynamoDB has finished building the new index from the table's
+   existing items, and DynamoDB does not create a second index on a table while one is
+   still being created:
+
+   ```bash
+   aws cloudformation describe-stack-resource --stack-name <StackName> \
+     --logical-resource-id TrackingTable \
+     --query StackResourceDetail.PhysicalResourceId --output text
+   aws dynamodb describe-table --table-name <TrackingTableName> \
+     --query 'Table.GlobalSecondaryIndexes[].[IndexName,IndexStatus]' --output table
+   ```
+
+3. Update the stack to v0.6.18. This adds `AttributeLookupIndex` only.
+
+The same two steps apply to v0.7.0, whose template refuses the direct update before
+the table changes ([From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates)).
+
+An update from v0.6.14 or earlier to v0.6.18 also modifies the pattern stack's
+image repository, because v0.6.15 changed its lifecycle rule. If the pattern functions
+then fail with `Lambda does not have permission to access the provided code artifact`,
+or the rollback fails that way, see
+[Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
 
 ## Document uploads write page text only
 

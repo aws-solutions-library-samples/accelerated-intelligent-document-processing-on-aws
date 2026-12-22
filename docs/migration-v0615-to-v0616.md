@@ -49,6 +49,36 @@ Check each of these that applies to you:
 | query the reporting database | [Reporting](#reporting) |
 | document or script the configuration page | [Names in the web UI](#names-in-the-web-ui) |
 | delete documents, filter by status, use prefix mappings, deploy in an EU Region, deploy with Terraform, or write hooks or extensions | [Other behaviour changes in this release](#other-behaviour-changes-in-this-release) |
+| update a stack that is on v0.6.14 or earlier | [Updating from v0.6.13 or earlier](#updating-from-v0613-or-earlier) |
+
+## Updating from v0.6.13 or earlier
+
+v0.6.14 added the `TypeDateIndexV2` global secondary index to the stack's
+`TrackingTable`, and v0.6.16 adds no other, so an update from v0.6.13 or earlier to
+v0.6.16 creates one index and can be done in one step. DynamoDB allows one index
+creation or deletion per table update, and v0.6.17 adds a second index
+(`AttributeLookupIndex`), which is why v0.6.16 is the release to stop at on the way from
+v0.6.13 or earlier to v0.6.17, v0.6.18 or v0.7.0
+([From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates)).
+
+Before the next update, wait until the table and every index are `ACTIVE`.
+CloudFormation reports the update complete before DynamoDB has finished building the
+new index from the table's existing items, which takes longer on a larger table, and
+DynamoDB does not create a second index on a table while one is still being created:
+
+```bash
+aws cloudformation describe-stack-resource --stack-name <StackName> \
+  --logical-resource-id TrackingTable \
+  --query StackResourceDetail.PhysicalResourceId --output text
+aws dynamodb describe-table --table-name <TrackingTableName> \
+  --query 'Table.GlobalSecondaryIndexes[].[IndexName,IndexStatus]' --output table
+```
+
+An update from v0.6.14 or earlier to v0.6.16 also modifies the pattern stack's
+image repository, because v0.6.15 changed its lifecycle rule. If the pattern functions
+then fail with `Lambda does not have permission to access the provided code artifact`,
+or the rollback fails that way, see
+[Pattern functions cannot pull their image after a v0.6.x update](./troubleshooting.md#pattern-functions-cannot-pull-their-image-after-a-v06x-update).
 
 ## What stays the same
 
