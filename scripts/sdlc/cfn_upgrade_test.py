@@ -616,6 +616,20 @@ class Run(tmt.Run):
 
     # -- plumbing ------------------------------------------------------------
 
+    def idp_cli(
+        self, *args: str, log: str, timeout: int = 3 * 3600, check: bool = True
+    ) -> Tuple[int, Any]:
+        """The inherited ``idp-cli`` wrapper, with the CLI's stdout appended to its
+        log as well: ``idp-cli deploy`` reports a failed stack on stdout."""
+        code, out = super().idp_cli(*args, log=log, timeout=timeout, check=False)
+        with (self.work / "logs" / log).open("a") as f:
+            f.write(out if isinstance(out, str) else json.dumps(out))
+        if check and code != 0:
+            raise PhaseFailed(
+                f"idp-cli {' '.join(args[:2])} exited {code}; see logs/{log}"
+            )
+        return code, out
+
     def read_s3_text(self, url: str) -> str:
         bucket, key = s3_location(url)
         body = self.boto("s3").get_object(Bucket=bucket, Key=key)["Body"].read()
@@ -675,7 +689,11 @@ class Run(tmt.Run):
             cmd += ["--role-arn", self.s.role_arn]
         if self.s.permissions_boundary_arn:
             cmd += ["--permissions-boundary-arn", self.s.permissions_boundary_arn]
-        return self.sh(cmd, log, check=False).returncode
+        proc = self.sh(cmd, log, check=False)
+        # The CLI reports on stdout; keep it beside its stderr for a failed phase.
+        with (self.work / "logs" / log).open("a") as out:
+            out.write(proc.stdout or "")
+        return proc.returncode
 
     def upgrade_check(self, log: str) -> Tuple[int, str]:
         code, out = self.idp_cli(
@@ -730,7 +748,8 @@ class Run(tmt.Run):
             state["error"] = f"{self.extension_stack} has no FeatureApiEndpoint output"
             return state
         request = urllib.request.Request(
-            f"{endpoint.rstrip('/')}/counts", headers={"Authorization": token}
+            f"{endpoint.rstrip('/')}/counts",
+            headers={"Authorization": f"Bearer {token}"},
         )
         try:
             with urllib.request.urlopen(request, timeout=60) as r:  # nosec B310 - the extension's own API
