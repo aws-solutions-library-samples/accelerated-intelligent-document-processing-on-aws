@@ -8210,6 +8210,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             enrich_assessment_with_thresholds,
         )
         from idp_common.assessment.service import AssessmentService
+        from idp_common.bedrock.sizing import CONFIDENCE_DOES_NOT_FIT
 
         # Which list fields still have unscored rows?
         targets = {
@@ -8291,6 +8292,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # rest of ``extracted_fields`` unsliced, so that is reserved as the fixed
             # part of each call's output.
             fixed_results = {k: v for k, v in extracted_fields.items() if k != field}
+            retry_scope: dict[str, Any] = extracted_fields
             batch_size = compute_token_aware_batch_size(
                 confidence_cfg.model,
                 rows,
@@ -8298,15 +8300,33 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 configured_batch_size,
                 fixed_results=fixed_results,
             )
-            if split_stats["derived_batch_size"] is None:
-                split_stats["derived_batch_size"] = batch_size
-            esc_batch = (
-                compute_token_aware_batch_size(
-                    escalation_model,
+            if batch_size == CONFIDENCE_DOES_NOT_FIT:
+                # #2805: the other fields leave no room for one row, so every
+                # retry call carrying them would truncate. The rung keeps only
+                # this field's rows, so send the rows on their own.
+                retry_scope = {field: rows}
+                fixed_results = {}
+                batch_size = compute_token_aware_batch_size(
+                    confidence_cfg.model,
                     rows,
                     geometry_mode,
                     configured_batch_size,
-                    fixed_results=fixed_results,
+                )
+            if split_stats["derived_batch_size"] is None:
+                split_stats["derived_batch_size"] = batch_size
+            # A smaller-cap escalation model can find the fixed part does not fit
+            # even where the primary did. Keep the one-row floor there rather than
+            # letting the ladder fall back to the PRIMARY model's batch size.
+            esc_batch = (
+                max(
+                    1,
+                    compute_token_aware_batch_size(
+                        escalation_model,
+                        rows,
+                        geometry_mode,
+                        configured_batch_size,
+                        fixed_results=fixed_results,
+                    ),
                 )
                 if escalation_one_call is not None
                 else batch_size
@@ -8315,7 +8335,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # model escalation for whatever still truncates.
             merged_assessment, _field_alerts, _metering, _dur = _retry_missing_rows(
                 _one_call,
-                extraction_results=extracted_fields,
+                extraction_results=retry_scope,
                 big_field=field,
                 merged_assessment=merged_assessment,
                 merged_alerts=new_alerts,
