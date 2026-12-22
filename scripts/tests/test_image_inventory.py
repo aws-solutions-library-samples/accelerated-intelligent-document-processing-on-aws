@@ -786,6 +786,126 @@ def test_an_unreadable_container_resource_is_refused(
         image_inventory.build_inventory(tmp_path, [_FEATURE])
 
 
+_TASK = """\
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Metadata:
+      IdpImage: {source: src/lambda/other, recipe: python-terraform}
+    Properties:
+      ContainerDefinitions:
+        - Name: sidecar
+          Image: public.ecr.aws/example/sidecar:1
+        - Name: runner
+          Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"
+"""
+
+
+def test_a_task_definition_container_is_an_image_user(tmp_path: Path) -> None:
+    """The built container may sit at any index; another container's image is not
+    the build's and is ignored."""
+    _write(tmp_path, image_inventory.ROOT_TEMPLATE, _SYNTHETIC + _TASK)
+    inventory = image_inventory.build_inventory(
+        tmp_path, [image_inventory.ROOT_TEMPLATE]
+    )
+    (runner,) = [i for i in inventory.images if i.key == "runner"]
+    assert (runner.scope, runner.recipe, runner.source, runner.users) == (
+        "root",
+        "python-terraform",
+        "src/lambda/other",
+        (f"{image_inventory.ROOT_TEMPLATE}#Task",),
+    )
+    (task,) = [c for c in inventory.containers if c.logical_id == "Task"]
+    assert (task.resource_type, task.image_form, task.image_repository) == (
+        "AWS::ECS::TaskDefinition",
+        "digest",
+        "ImageRepositoryUri",
+    )
+
+
+def test_a_task_definition_with_no_built_image_is_not_read(tmp_path: Path) -> None:
+    """No Metadata.IdpImage and no token: a task definition the build does not
+    touch, whatever its Image says."""
+    text = _SYNTHETIC + _TASK.replace(
+        "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python-terraform}\n",
+        "",
+    ).replace('!Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"', "busybox:1")
+    _write(tmp_path, image_inventory.ROOT_TEMPLATE, text)
+    inventory = image_inventory.build_inventory(
+        tmp_path, [image_inventory.ROOT_TEMPLATE]
+    )
+    assert "Task" not in {c.logical_id for c in inventory.containers}
+
+
+_TASK_RUNNER_IMAGE = 'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (
+            "Image: public.ecr.aws/example/sidecar:1",
+            'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:other>"',
+            r"exactly one container definition.*2 do \(ContainerDefinitions \[0, 1\]\)",
+        ),
+        (_TASK_RUNNER_IMAGE, "Image: busybox:1", "exactly one container.*0 do"),
+        (
+            _TASK_RUNNER_IMAGE,
+            'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>-x"',
+            r"ContainerDefinitions\[1\]\.Image must be exactly",
+        ),
+        (
+            "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python-terraform}\n",
+            "",
+            "no Metadata.IdpImage",
+        ),
+        (
+            "IdpImage: {source: src/lambda/other, recipe: python-terraform}",
+            "IdpImage: {source: no/such/dir, recipe: python-terraform}",
+            "does not exist",
+        ),
+        (
+            "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>",
+            "${Other.RepositoryUri}@<IMAGE_DIGEST:runner>",
+            "pulls from",
+        ),
+        (
+            "      ContainerDefinitions:\n",
+            "      ContainerDefinitions: !If [C, [], []]\n      Unused:\n",
+            "must be a list",
+        ),
+    ],
+    ids=[
+        "two-tokens",
+        "no-token",
+        "not-digest-form",
+        "no-metadata",
+        "missing-source",
+        "other-repository",
+        "not-a-list",
+    ],
+)
+def test_an_unreadable_task_definition_is_refused(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    text = _SYNTHETIC + _TASK
+    assert old in text
+    _write(tmp_path, image_inventory.ROOT_TEMPLATE, text.replace(old, new, 1))
+    with pytest.raises(image_inventory.InventoryError, match=expected):
+        image_inventory.build_inventory(tmp_path, [image_inventory.ROOT_TEMPLATE])
+
+
+def test_the_publisher_stamps_a_token_inside_a_container_definition() -> None:
+    """The stamp is textual over the template, so a token in a nested list of
+    container definitions is replaced like one in a function's ImageUri."""
+    from idp_sdk._core.image_publish import stamp_image_digests, unresolved_tokens
+
+    digest = "sha256:" + "ab" * 32
+    stamped, used = stamp_image_digests(_TASK, {"runner": digest})
+    assert used == {"runner"}
+    assert f"${{ImageRepositoryUri}}@{digest}" in stamped
+    assert unresolved_tokens(stamped) == []
+
+
 _TOKEN = re.compile(r"<IMAGE_DIGEST:([a-z0-9][a-z0-9._-]*)>")
 
 

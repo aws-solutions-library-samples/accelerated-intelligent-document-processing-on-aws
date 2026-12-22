@@ -178,6 +178,16 @@ ENVIRONMENT_DEFAULTS: dict[str, tuple[str, ...]] = {
     "registry_mirrors": ("IDP_REGISTRY_MIRRORS",),
 }
 
+#: Settings read from the environment only, with no publish flag: the same rule,
+#: first non-empty variable wins, and nothing set means the default.
+#: ``terraform_releases_url`` is a mirror of ``https://releases.hashicorp.com`` with
+#: the same layout, for the Terraform runner image's archives
+#: (``terraform_tools.py``), which are checked against the lock wherever they come
+#: from.
+ENVIRONMENT_ONLY_SETTINGS: dict[str, tuple[str, ...]] = {
+    "terraform_releases_url": ("IDP_TERRAFORM_RELEASES_URL",),
+}
+
 #: Setting name -> lock image name, for the container image settings.
 IMAGE_SETTINGS = {
     "lambda_python_base_image": "lambda-python",
@@ -207,6 +217,7 @@ class MirrorSettings:
     lambda_adapter_image: str | None = None
     buildkit_image: str | None = None
     registry_mirrors: tuple[RegistryMirror, ...] = field(default_factory=tuple)
+    terraform_releases_url: str | None = None
 
     @classmethod
     def from_sources(
@@ -236,6 +247,15 @@ class MirrorSettings:
                 )
             else:
                 values[name] = value.strip() if isinstance(value, str) else None
+        for name, variables in ENVIRONMENT_ONLY_SETTINGS.items():
+            values[name] = next(
+                (
+                    environ[v].strip()
+                    for v in variables
+                    if (environ.get(v) or "").strip()
+                ),
+                None,
+            )
         return cls(**values)  # type: ignore[arg-type]
 
     def resolve_images(

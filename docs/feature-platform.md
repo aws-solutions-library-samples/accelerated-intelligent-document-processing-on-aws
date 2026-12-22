@@ -438,7 +438,10 @@ flowchart LR
 | `listCatalogFeatures: [CatalogFeature]` | Cognito user | Features published to the feature bucket (includes not-yet-installed) |
 | `listInstalledFeatures: [InstalledFeature]` | Cognito user | Features whose stack has been launched & registered |
 | `checkFeatureEntitlement(featureId): FeatureEntitlement` | Cognito user | `NONE` / `ACTIVE` / `EXPIRED`, with `expiresAt` + `source`. Returns `ACTIVE`/`auto` in auto-subscribe mode. |
-| `getFeatureLaunchUrl(featureId): FeatureLaunchUrl` | Cognito user (Admin for launching) | Pre-signed CFN quick-create URL |
+| `getFeatureLaunchUrl(featureId): FeatureLaunchUrl` | Cognito user (Admin for launching) | Pre-signed CFN quick-create URL; on a Terraform host, `deploymentTool: terraform` and no URL |
+| `getExtensionTerraformConfiguration(featureId, action): ExtensionTerraformConfiguration` | Admin group | Terraform host only: the root configuration and commands that install, update or uninstall the extension from your own pipeline |
+| `startExtensionTerraformRun(featureId, action): ExtensionTerraformRun` | Admin group | Terraform host with the runner on: start the extension Terraform runner (409 while a run for the extension is in progress) |
+| `getExtensionTerraformRun(featureId, runId, logToken): ExtensionTerraformRun` | Admin group | A runner run's status and the next page of its log |
 | `subscribeFeature(featureId): FeatureEntitlement` | Admin group | Calls the marketplace/simulator admin API (errors in auto-subscribe mode) |
 | `unsubscribeFeature(featureId): FeatureEntitlement` | Admin group | Calls the marketplace/simulator admin API |
 | `registerFeature(input): InstalledFeature` | IAM (feature stack CR) | Feature stack registers itself on create |
@@ -913,6 +916,70 @@ The default brings up:
 - the main IDP stack,
 - the `InstalledFeatures` DDB table + feature-platform Lambdas,
 - `catalog.json` in the ConfigurationBucket, listing the [bundled extensions](#bundled-extensions).
+
+### Extensions on a Terraform host
+
+A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publishes
+`/idp/<StackName>/HostDeploymentTool = terraform` beside its
+`/idp/<StackName>/ContractVersion`, and its extension pages never open the
+CloudFormation console. Install, Update and Uninstall open a dialog with two tabs.
+
+- **Terraform configuration**, always. It shows the root configuration that installs,
+  updates or uninstalls the extension from your own pipeline: `main.tf`, whose module
+  block points at the extension's published module zip with
+  `?checksum=sha256:<hex>` (so `terraform init` refuses a zip whose SHA-256 differs
+  from the one published beside it in its `.sha256`), `terraform.tfvars` with the
+  host's values (the host's name, the extension's artifacts bucket, its name
+  `<StackName>-feature-<id>`), a `backend.tf` for an S3 state bucket of your own with
+  S3-native locking (`use_lockfile`, Terraform or OpenTofu 1.10 or later), the
+  commands, and the `idp-feature-cli deploy --terraform` command that does the same.
+  You copy or download the files; nothing is applied in the account. These are the
+  files `idp-feature-cli deploy --terraform` writes, apart from the module source,
+  which the CLI downloads and checks itself
+  ([Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform)).
+- **Run in this account**, when the host was deployed with
+  `EnableExtensionTerraformRunner=true` (default `false`). An Admin confirms the
+  action and an ECS Fargate task, the extension Terraform runner, runs `terraform
+  init`, `plan` and `apply` (or `destroy`) of the same module in the account, while
+  the dialog shows its status and log. Only one run per extension at a time; the
+  dialog follows a run already in progress. The runner refuses a plan that deletes or
+  replaces a resource holding data. It manages only extensions it installed itself:
+  an extension installed another way is updated and uninstalled the way it was
+  installed.
+
+What a caller chooses is the extension and the action. The module is the one the
+host's catalog names, read only from where the release published its extensions (or
+a marketplace extension's seller bucket in the host's Region), and checked against
+its pointer and its `.sha256` both by the API and again by the task. The values the
+module is given are the host's.
+
+**The runner's resources**, created only on a Terraform host with the runner on: an
+ECS cluster and task definition (arm64, 1 vCPU, 4 GB), whose image is built when the
+release is published, with Terraform 1.17.1 and the `hashicorp/aws` and
+`hashicorp/time` providers pinned and checksum-verified, so a run downloads nothing
+from a registry; an S3 bucket for the state, one object per extension, encrypted with
+the host's key, versioned and retained when the host is deleted; a DynamoDB table of
+runs; a log group; and two roles. With `DeployInVPC=true` the task runs in the host's
+subnets (the egress subnets when the host has them, since a run calls IAM) with the
+host's Lambda security group; otherwise it runs in the account's default VPC with a
+public IP. No CodeBuild project is created.
+
+**What the runner's role may do.** It creates, changes and deletes the resources of
+this host's extension modules, which are named `<StackName>-feature-<id>...`, and is
+scoped to that name wherever the service puts the name in the ARN: IAM roles and
+managed policies, Lambda functions and their event source mappings, log groups,
+DynamoDB tables, SQS queues, SNS topics, CloudWatch alarms. Three kinds of resource
+cannot be scoped to the host's name, and are scoped as narrowly as their names allow:
+ECR repositories and S3 buckets, whose names the module lower-cases and truncates
+(`*-feature-*` and `*-cfnbridge-*`), Step Functions state machines
+(`<StackName>-*`), and API Gateway HTTP APIs, whose ARN carries an id
+(`/apis/*`; the host's own API is a REST API, which the role cannot reach). It may
+attach only AWS managed service-role policies and the extension's own managed
+policies, pass the extension's roles only to Lambda, Step Functions, API Gateway and
+Bedrock AgentCore, read the host's values under `/idp/<StackName>/`, and use the
+host's key. With a `PermissionsBoundaryArn` on the host, the task's roles carry it and
+every role a run creates or changes must carry it too. Only the Admin group can start
+a run, through the API; the task role is assumable only by ECS tasks in the account.
 
 ### An extension as the home page
 

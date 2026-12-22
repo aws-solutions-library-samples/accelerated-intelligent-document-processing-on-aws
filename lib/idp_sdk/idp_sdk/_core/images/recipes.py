@@ -30,6 +30,15 @@ Recipes, named by ``Metadata.IdpImage.recipe`` in the templates:
     arm64 variant to ``/opt/extensions/``. The adapter owns the Runtime API, so the
     image's ``ENTRYPOINT`` is the function's ``run.sh``, which only starts the web
     server on port 8080; ``AWS_LWA_INVOKE_MODE=response_stream`` streams responses.
+``python-terraform``
+    Not a Lambda function: the image of the ECS Fargate task that runs Terraform
+    for an extension on a Terraform host. Python's layers on the same Lambda
+    Python base (for its interpreter and the AWS SDK), plus a ``terraform`` named
+    context copied to ``/opt/idp-terraform/`` (``terraform_tools.py``: the pinned
+    Terraform binary, a packed provider mirror and a ``terraformrc`` that installs
+    providers from that mirror only). ``ENTRYPOINT`` is ``/var/task/runner.py``
+    under the base's interpreter, with an empty ``CMD``, so the base image's Lambda
+    entrypoint and handler are never used.
 ``java``
     The Lambda java21 base plus the module's shaded jar in ``/var/task/lib/``; the
     functions must agree on ``ImageConfig.Command`` (the handler), which becomes
@@ -51,12 +60,24 @@ from dataclasses import dataclass
 #: Bumped when a recipe's generated Dockerfile changes, so every cache key moves.
 RECIPE_VERSION = 1
 
-RECIPES = ("python", "python-lwa", "java", "dockerfile")
-PYTHON_RECIPES = ("python", "python-lwa")
+RECIPES = ("python", "python-lwa", "python-terraform", "java", "dockerfile")
+PYTHON_RECIPES = ("python", "python-lwa", "python-terraform")
 #: Recipes whose image is described by a Dockerfile of its own, not generated here.
 DOCKERFILE_RECIPES = ("dockerfile",)
 DEFAULT_PYTHON_COMMAND = ("index.handler",)
 LWA_ENTRYPOINT = "/var/task/run.sh"
+#: The python-terraform recipe: its named context, where the image holds it, the
+#: program the task runs, and the environment that points Terraform at the bundle.
+TERRAFORM_CONTEXT = "terraform"
+TERRAFORM_ROOT = "/opt/idp-terraform"
+TERRAFORM_RUNNER = "runner.py"
+TERRAFORM_ENTRYPOINT = ("/var/lang/bin/python3", f"/var/task/{TERRAFORM_RUNNER}")
+TERRAFORM_ENVIRONMENT = (
+    ("TF_CLI_CONFIG_FILE", f"{TERRAFORM_ROOT}/terraformrc"),
+    ("IDP_TERRAFORM_BIN", f"{TERRAFORM_ROOT}/bin/terraform"),
+    ("TF_IN_AUTOMATION", "1"),
+    ("CHECKPOINT_DISABLE", "1"),
+)
 
 
 class RecipeError(ValueError):
@@ -113,9 +134,18 @@ def dockerfile(
         lines.append("COPY --from=code . /var/task/")
     if layers.added:
         lines.append("COPY --from=added . /")
+    if recipe == "python-terraform":
+        lines.append(f"COPY --from={TERRAFORM_CONTEXT} . {TERRAFORM_ROOT}/")
     if recipe in PYTHON_RECIPES:
         lines.append("ENV PYTHONDONTWRITEBYTECODE=1 GIT_PYTHON_REFRESH=quiet")
-    if recipe == "python-lwa":
+    if recipe == "python-terraform":
+        lines.append(
+            "ENV "
+            + " ".join(f"{name}={value}" for name, value in TERRAFORM_ENVIRONMENT)
+        )
+        lines.append(f"ENTRYPOINT {_cmd(TERRAFORM_ENTRYPOINT)}")
+        lines.append("CMD []")
+    elif recipe == "python-lwa":
         lines.append("ENV AWS_LWA_INVOKE_MODE=response_stream PORT=8080")
         lines.append(f'ENTRYPOINT ["{LWA_ENTRYPOINT}"]')
     elif recipe == "java":

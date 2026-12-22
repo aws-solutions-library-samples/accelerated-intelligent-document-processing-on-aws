@@ -11,7 +11,8 @@ has no exports at all, so the parameter is fixed to ``ssm`` before translation:
 * every condition whose value is then known (``HostValuesFromSsm`` and any
   condition built only from known ones) is folded: an ``Fn::If`` on it is replaced
   by the branch it selects, a resource or output under it is kept without the
-  condition or dropped, and the condition itself is removed;
+  condition or dropped, and the condition itself is removed (``idp_tf.fold``,
+  shared with the host's fixed parameters, ``expand.TERRAFORM_FIXED_PARAMETERS``);
 * an ``Fn::ImportValue`` left anywhere afterwards refuses the translation, naming
   the resource, because an export is something no Terraform host has.
 
@@ -33,6 +34,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from . import fold
 from .expand import CLOUDFORMATION_UPDATE_RESOURCES
 
 #: The extension contract's names (``idp_feature_sdk.host_values``: SOURCE_PARAMETER,
@@ -53,87 +55,6 @@ EXTENSION_UPDATE_RESOURCES = (
 
 class ExtensionError(ValueError):
     """The template cannot be translated as an extension."""
-
-
-_UNKNOWN = object()
-
-
-def _replace_refs(value: Any, name: str, literal: str) -> Any:
-    if isinstance(value, dict):
-        if value == {"Ref": name}:
-            return literal
-        return {k: _replace_refs(v, name, literal) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_replace_refs(v, name, literal) for v in value]
-    return value
-
-
-def _literal(value: Any) -> bool:
-    return isinstance(value, (str, int, float, bool)) and value is not None
-
-
-def _text(value: Any) -> str:
-    return str(value).lower() if isinstance(value, bool) else str(value)
-
-
-def _evaluate(node: Any, known: dict[str, bool]) -> Any:
-    """``True``/``False`` when ``node`` (a condition expression) is decided by
-    literals and conditions in ``known`` alone, else ``_UNKNOWN``."""
-    if not isinstance(node, dict) or len(node) != 1:
-        return _UNKNOWN
-    fn, arg = next(iter(node.items()))
-    if fn == "Condition":
-        return known.get(arg, _UNKNOWN)
-    if fn == "Fn::Equals" and isinstance(arg, list) and len(arg) == 2:
-        a, b = arg
-        if _literal(a) and _literal(b):
-            return _text(a) == _text(b)
-        return _UNKNOWN
-    if fn == "Fn::Not" and isinstance(arg, list) and len(arg) == 1:
-        inner = _evaluate(arg[0], known)
-        return _UNKNOWN if inner is _UNKNOWN else not inner
-    if fn in ("Fn::And", "Fn::Or") and isinstance(arg, list):
-        values = [_evaluate(x, known) for x in arg]
-        if fn == "Fn::And":
-            if any(v is False for v in values):
-                return False
-            return True if all(v is True for v in values) else _UNKNOWN
-        if any(v is True for v in values):
-            return True
-        return False if all(v is False for v in values) else _UNKNOWN
-    return _UNKNOWN
-
-
-#: A condition expression that is constantly true or false, for a known condition
-#: still named by one that is not. The translator renders an ``Fn::Equals`` of two
-#: literals as a constant.
-_CONSTANT = {
-    True: {"Fn::Equals": ["true", "true"]},
-    False: {"Fn::Equals": ["true", "false"]},
-}
-
-
-def _inline_known(node: Any, known: dict[str, bool]) -> Any:
-    if isinstance(node, dict):
-        if set(node) == {"Condition"} and node["Condition"] in known:
-            return _CONSTANT[known[node["Condition"]]]
-        return {k: _inline_known(v, known) for k, v in node.items()}
-    if isinstance(node, list):
-        return [_inline_known(v, known) for v in node]
-    return node
-
-
-def _fold_ifs(value: Any, known: dict[str, bool]) -> Any:
-    if isinstance(value, dict):
-        if set(value) == {"Fn::If"} and isinstance(value["Fn::If"], list):
-            args = value["Fn::If"]
-            if len(args) == 3 and args[0] in known:
-                chosen = args[1] if known[args[0]] else args[2]
-                return _fold_ifs(chosen, known)
-        return {k: _fold_ifs(v, known) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_fold_ifs(v, known) for v in value]
-    return value
 
 
 def _import_values(value: Any, path: str) -> list[str]:
@@ -173,74 +94,17 @@ def prepare(template: dict[str, Any]) -> dict[str, Any]:
     _check_contract(template)
     out = copy.deepcopy(template)
     del out["Parameters"][SOURCE_PARAMETER]
-    out = _replace_refs(out, SOURCE_PARAMETER, SOURCE_SSM)
+    out = fold.replace_refs(out, SOURCE_PARAMETER, SOURCE_SSM)
 
-    conditions: dict[str, Any] = dict(out.get("Conditions") or {})
-    known: dict[str, bool] = {}
-    changed = True
-    while changed:
-        changed = False
-        for name, expr in conditions.items():
-            if name in known:
-                continue
-            value = _evaluate(expr, known)
-            if value is not _UNKNOWN:
-                known[name] = bool(value)
-                changed = True
+    known = fold.known_conditions(dict(out.get("Conditions") or {}))
     if known.get(CONDITION) is not True:
         raise ExtensionError(
             f"the condition {CONDITION} does not evaluate to true with "
             f"{SOURCE_PARAMETER}={SOURCE_SSM}; it must be "
             f"!Equals [!Ref {SOURCE_PARAMETER}, {SOURCE_SSM}]"
         )
-    remaining = {
-        name: _inline_known(expr, known)
-        for name, expr in conditions.items()
-        if name not in known
-    }
-    if remaining:
-        out["Conditions"] = remaining
-    else:
-        out.pop("Conditions", None)
-
     # The neutraliser may already be gone: load_template leaves the host's three out.
-    dropped: set[str] = set(EXTENSION_UPDATE_RESOURCES)
-    resources: dict[str, Any] = {}
-    for lid, res in (out.get("Resources") or {}).items():
-        if lid in EXTENSION_UPDATE_RESOURCES:
-            dropped.add(lid)
-            continue
-        cond = res.get("Condition") if isinstance(res, dict) else None
-        if cond in known:
-            if not known[cond]:
-                dropped.add(lid)
-                continue
-            res = {k: v for k, v in res.items() if k != "Condition"}
-        resources[lid] = _fold_ifs(res, known)
-    for lid, res in resources.items():
-        deps = res.get("DependsOn")
-        if deps is None:
-            continue
-        listed = [deps] if isinstance(deps, str) else list(deps)
-        kept = [d for d in listed if d not in dropped]
-        if not kept:
-            res.pop("DependsOn")
-        elif len(kept) != len(listed):
-            res["DependsOn"] = kept
-    out["Resources"] = resources
-    if "Globals" in out:
-        out["Globals"] = _fold_ifs(out["Globals"], known)
-
-    outputs: dict[str, Any] = {}
-    for name, output in (out.get("Outputs") or {}).items():
-        cond = output.get("Condition") if isinstance(output, dict) else None
-        if cond in known:
-            if not known[cond]:
-                continue
-            output = {k: v for k, v in output.items() if k != "Condition"}
-        outputs[name] = _fold_ifs(output, known)
-    if "Outputs" in out:
-        out["Outputs"] = outputs
+    fold.apply_known(out, known, drop=EXTENSION_UPDATE_RESOURCES)
 
     leftovers = [
         found

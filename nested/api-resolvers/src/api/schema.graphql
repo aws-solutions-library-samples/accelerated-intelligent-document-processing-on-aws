@@ -3388,6 +3388,16 @@ type Mutation {
   unsubscribeFeature(featureId: String!): FeatureEntitlement
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
 
+  """Admin-only, Terraform host with the extension Terraform runner on: start an
+  ECS task that installs, updates or uninstalls an extension's published
+  Terraform module in this account (`action` is `install`, `update` or
+  `uninstall`). The module comes from this host's catalog and is checked against
+  its sha256; the caller names only the extension and the action. Refused with
+  409 Conflict while another run for the extension is in progress. Returns null
+  when EnableFeaturePlatform=false (no resolver attached)."""
+  startExtensionTerraformRun(featureId: String!, action: String!): ExtensionTerraformRun
+    @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
   # -----------------------------------------------------------------------
   # Workflows (optional) — mutations. Served by the Workflow API Lambda
   # (nested/workflows) only when EnableWorkflows=true; otherwise the dispatcher
@@ -3990,6 +4000,17 @@ type Query @aws_cognito_user_pools @aws_iam {
   Returns null when EnableFeaturePlatform=false (no resolver attached)."""
   getFeatureLaunchUrl(featureId: String!, version: String): FeatureLaunchUrl @aws_cognito_user_pools(cognito_groups: ["Admin"])
 
+  """Admin-only, Terraform host: the Terraform root configuration and commands
+  that install, update or uninstall an extension from the customer's own
+  pipeline (`action` is `install`, `update` or `uninstall`). Nothing is applied.
+  Returns null when EnableFeaturePlatform=false (no resolver attached)."""
+  getExtensionTerraformConfiguration(featureId: String!, action: String!): ExtensionTerraformConfiguration @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
+  """Admin-only, Terraform host: one run of the extension Terraform runner (the
+  latest for the extension when `runId` is omitted), with the next page of its
+  log from `logToken`. Returns null when there is no such run."""
+  getExtensionTerraformRun(featureId: String!, runId: String, logToken: String): ExtensionTerraformRun @aws_cognito_user_pools(cognito_groups: ["Admin"])
+
   # -----------------------------------------------------------------------
   # Workflows (optional) — queries. Served by the Workflow API Lambda
   # (nested/workflows) only when EnableWorkflows=true; otherwise the dispatcher
@@ -4194,6 +4215,9 @@ type InstalledFeature @aws_iam @aws_cognito_user_pools {
   iconUrl: String
   installedAt: AWSDateTime!
   installedBy: String
+  # "cloudformation" or "terraform": what installed the extension (the
+  # registration's artifact.deployer). Null for a registration before the field.
+  deployer: String
 }
 
 """A feature published to the feature bucket (available in the catalog), whether
@@ -4243,6 +4267,9 @@ type CatalogFeature @aws_cognito_user_pools {
   # (not region-scoped — they ship with the host). Used to tell the admin where
   # the extension IS available when it isn't available here.
   availableRegions: [String]
+  # How this host installs the feature: "cloudformation" (a console link) or
+  # "terraform" (a Terraform module, on a host deployed with Terraform).
+  installTool: String
 }
 
 """Subscription / entitlement state for a feature."""
@@ -4292,6 +4319,50 @@ type FeatureLaunchUrl {
   templateUrl: String!        # S3 https URL (or simulator URL) of the feature template
   stackName: String!          # Suggested stackName (e.g. idp-feature-docs-by-status)
   parameters: AWSJSON!        # Prefilled parameter values (JSON-encoded map)
+  # "cloudformation" or "terraform". On a Terraform host launchUrl is empty and
+  # the UI installs through getExtensionTerraformConfiguration instead.
+  deploymentTool: String
+  # True on a Terraform host whose extension Terraform runner is on.
+  terraformRunnerEnabled: Boolean
+}
+
+"""One file of an extension's Terraform root configuration."""
+type ExtensionTerraformFile {
+  name: String!
+  content: String!
+}
+
+"""The Terraform root configuration and commands for one extension action on a
+Terraform host (getExtensionTerraformConfiguration)."""
+type ExtensionTerraformConfiguration {
+  featureId: String!
+  action: String!             # install | update | uninstall
+  deploymentTool: String!     # terraform | cloudformation
+  runnerEnabled: Boolean!
+  version: String
+  stackName: String!          # <host>-feature-<featureId>
+  moduleUrl: String
+  moduleSha256: String
+  files: [ExtensionTerraformFile!]!
+  commands: String!
+  backendNote: String!
+  cliCommand: String!
+  activeRun: ExtensionTerraformRun
+}
+
+"""One run of the extension Terraform runner (an ECS task)."""
+type ExtensionTerraformRun {
+  featureId: String!
+  runId: String!
+  action: String!
+  status: String!             # PENDING | RUNNING | SUCCEEDED | FAILED
+  version: String
+  startedAt: AWSDateTime
+  finishedAt: AWSDateTime
+  startedBy: String
+  message: String
+  logLines: [String!]
+  nextLogToken: String
 }
 
 """Input passed by the feature stack's RegisterFeature custom resource."""

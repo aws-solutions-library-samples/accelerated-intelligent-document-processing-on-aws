@@ -1087,6 +1087,13 @@ Two optional things use CloudFormation's API:
   --terraform` installs it as a Terraform module instead, with no CloudFormation
   call; see
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform).
+  The deployment's web UI makes no CloudFormation call for an extension either: the
+  module publishes `/idp/<stack name>/HostDeploymentTool = terraform`, and the
+  extension pages show the Terraform configuration and commands for your own
+  pipeline instead of a CloudFormation console link, and, with
+  `EnableExtensionTerraformRunner=true`, can apply the module in the account with an
+  ECS Fargate task; see
+  [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host).
   Either way an extension that reads exports only is refused, which includes every
   extension of 0.6.18 or earlier. `EnableFeaturePlatform` set to `false` removes the
   platform.
@@ -1917,8 +1924,10 @@ CloudFormation deployment of the same version, but these things differ:
 - A feature-platform extension (see [Feature Platform](./feature-platform.md))
   installs beside the Terraform deployment either as a CloudFormation stack of its
   own (`idp-feature-cli deploy`) or as a Terraform module with its own root
-  configuration and state (`idp-feature-cli deploy --terraform`; see
+  configuration and state (`idp-feature-cli deploy --terraform`, the configuration
+  the web UI generates, or the web UI's extension Terraform runner; see
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform)).
+  A CloudFormation deployment's web UI opens the CloudFormation console instead.
   The cost of both is reported: the rollup finds extension functions under
   `aws:cloudformation:stack-name`, which a stack's carry, and under `idp:stack-name`,
   which a module's carry, each with the value `<stack name>-feature-<id>`, beside its

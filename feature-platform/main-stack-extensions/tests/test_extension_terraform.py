@@ -1,0 +1,491 @@
+"""Unit tests for the extension_terraform Lambda (Terraform host only).
+
+S3 and DynamoDB are moto; ECS, CloudWatch Logs and EC2 are replaced by
+recorders on the module, because what matters is what the function asks them.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import zipfile
+
+import boto3
+import pytest
+from _helpers import make_appsync_event
+
+REGION = "us-east-1"
+HOST = "xc-host"
+PREFIX = "idp"
+BASE = f"{PREFIX}/extensions/sample-feature"
+CATALOG_KEY = "config_library/catalog.json"
+MANIFEST = {
+    "extension": True,
+    "parameters": {
+        "MainStackName": {
+            "variable": "main_stack_name",
+            "type": "String",
+            "required": True,
+            "sensitive": False,
+        },
+        "FeatureBucket": {
+            "variable": "feature_bucket",
+            "type": "String",
+            "required": True,
+            "sensitive": False,
+        },
+    },
+    "retainedAddresses": [],
+    "outputs": [],
+}
+
+
+class _Ecs:
+    def __init__(self):
+        self.started = []
+        self.status = "RUNNING"
+        self.fail = False
+
+    def run_task(self, **kwargs):
+        self.started.append(kwargs)
+        if self.fail:
+            return {"tasks": [], "failures": [{"arn": "x", "reason": "RESOURCE:ENI"}]}
+        return {
+            "tasks": [
+                {
+                    "taskArn": f"arn:aws:ecs:us-east-1:123456789012:task/c/t{len(self.started)}"
+                }
+            ]
+        }
+
+    def describe_tasks(self, cluster, tasks):
+        return {
+            "tasks": [
+                {
+                    "taskArn": tasks[0],
+                    "lastStatus": self.status,
+                    "stoppedReason": "Essential container in task exited",
+                    "containers": [{"name": "runner", "exitCode": 137}],
+                }
+            ]
+        }
+
+
+class _Logs:
+    def get_log_events(self, **kwargs):
+        assert kwargs["logStreamName"].startswith("run/runner/t")
+        if kwargs.get("nextToken") == "f/2":
+            return {"events": [], "nextForwardToken": "f/2"}
+        return {
+            "events": [{"message": "terraform init"}, {"message": "Apply complete!"}],
+            "nextForwardToken": "f/2",
+        }
+
+
+class _Ec2:
+    def describe_vpcs(self, Filters):
+        return {"Vpcs": [{"VpcId": "vpc-default"}]}
+
+    def describe_subnets(self, Filters):
+        return {"Subnets": [{"SubnetId": "subnet-b"}, {"SubnetId": "subnet-a"}]}
+
+
+def _zip() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("idp-terraform.json", json.dumps(MANIFEST))
+    return buf.getvalue()
+
+
+def _strict_dynamodb(monkeypatch):
+    """Refuse an expression attribute value or name no expression uses, as
+    DynamoDB does (ValidationException) and moto does not."""
+    import botocore.client
+
+    real = botocore.client.BaseClient._make_api_call
+
+    def call(self, operation, params):
+        if self.meta.service_model.service_name == "dynamodb":
+            text = " ".join(
+                str(params.get(k, ""))
+                for k in (
+                    "ConditionExpression",
+                    "UpdateExpression",
+                    "KeyConditionExpression",
+                    "FilterExpression",
+                    "ProjectionExpression",
+                )
+            )
+            for key in params.get("ExpressionAttributeValues") or {}:
+                assert key in text, f"{operation}: {key} is unused"
+            for key in params.get("ExpressionAttributeNames") or {}:
+                assert key in text, f"{operation}: {key} is unused"
+        return real(self, operation, params)
+
+    monkeypatch.setattr(botocore.client.BaseClient, "_make_api_call", call)
+
+
+@pytest.fixture
+def env(mock_stack, monkeypatch, load_lambda):
+    _strict_dynamodb(monkeypatch)
+    bucket = mock_stack["bucket"]
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    ddb.create_table(
+        TableName="Runs",
+        KeySchema=[
+            {"AttributeName": "featureId", "KeyType": "HASH"},
+            {"AttributeName": "runId", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "featureId", "AttributeType": "S"},
+            {"AttributeName": "runId", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    ).wait_until_exists()
+    s3.create_bucket(Bucket="state")
+    data = _zip()
+    sha = hashlib.sha256(data).hexdigest()
+    key = f"{BASE}/1.0.0/terraform/sample-feature-terraform-1.0.0.zip"
+    url = f"https://s3.{REGION}.amazonaws.com/{bucket}/{key}"
+    for k, body in {
+        CATALOG_KEY: json.dumps(
+            {
+                "features": [
+                    {
+                        "featureId": "sample-feature",
+                        "source": "oss",
+                        "artifactBucket": bucket,
+                        "artifactPrefix": BASE,
+                    }
+                ]
+            }
+        ),
+        f"{BASE}/latest.json": json.dumps({"version": "1.0.0"}),
+        f"{BASE}/terraform/latest.json": json.dumps(
+            {"version": "1.0.0", "moduleUrl": url, "sha256": sha}
+        ),
+        key: data,
+        f"{key}.sha256": f"{sha}  x.zip\n",
+    }.items():
+        s3.put_object(Bucket=bucket, Key=k, Body=body)
+    for name, value in {
+        "MAIN_STACK_NAME": HOST,
+        "ADMIN_GROUP": "Admin",
+        "HOST_DEPLOYMENT_TOOL": "terraform",
+        "CONFIGURATION_BUCKET": bucket,
+        "CATALOG_KEY": CATALOG_KEY,
+        "INSTALLED_FEATURES_TABLE": mock_stack["table_name"],
+        "ARTIFACT_BUCKET": bucket,
+        "ARTIFACT_PREFIX": PREFIX,
+        "RUNNER_ENABLED": "true",
+        "RUNS_TABLE": "Runs",
+        "STATE_BUCKET": "state",
+        "RUNNER_CLUSTER": "arn:aws:ecs:us-east-1:123456789012:cluster/c",
+        "RUNNER_TASK_DEFINITION": "arn:aws:ecs:us-east-1:123456789012:task-definition/f:1",
+        "RUNNER_LOG_GROUP": "/x/ecs/ExtensionTerraformRunner",
+        "RUNNER_SUBNETS": "",
+        "RUNNER_SECURITY_GROUP": "",
+        "AWS_REGION": REGION,
+    }.items():
+        monkeypatch.setenv(name, value)
+    mod = load_lambda("extension_terraform")
+    mod._ecs, mod._logs, mod._ec2 = _Ecs(), _Logs(), _Ec2()
+    return {
+        "mod": mod,
+        "bucket": bucket,
+        "s3": s3,
+        "ddb": ddb,
+        "table": mock_stack["table_name"],
+    }
+
+
+def _call(mod, field, groups=("Admin",), **args):
+    return mod.handler(make_appsync_event(field, args, groups=list(groups)), None)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "getExtensionTerraformConfiguration",
+        "startExtensionTerraformRun",
+        "getExtensionTerraformRun",
+    ],
+)
+@pytest.mark.parametrize("groups", [(), ("Author",), ("Viewer",), ("Reviewer",)])
+def test_only_admins(env, field, groups):
+    with pytest.raises(env["mod"].AuthorizationError):
+        _call(
+            env["mod"],
+            field,
+            groups=groups,
+            featureId="sample-feature",
+            action="install",
+        )
+
+
+def test_the_configuration_is_generated_from_the_catalog_module(env):
+    out = _call(
+        env["mod"],
+        "getExtensionTerraformConfiguration",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert out["deploymentTool"] == "terraform" and out["runnerEnabled"] is True
+    assert out["version"] == "1.0.0"
+    assert out["stackName"] == f"{HOST}-feature-sample-feature"
+    names = [f["name"] for f in out["files"]]
+    assert names == ["main.tf", "terraform.tfvars", "backend.tf"]
+    assert f"?checksum=sha256:{out['moduleSha256']}" in out["files"][0]["content"]
+    assert out["activeRun"] is None
+
+
+@pytest.mark.parametrize(
+    "args, error",
+    [
+        ({"featureId": "nope", "action": "install"}, "ResourceNotFound"),
+        ({"featureId": "../x", "action": "install"}, "ValueError"),
+        ({"featureId": "sample-feature", "action": "apply"}, "ValueError"),
+    ],
+)
+def test_bad_arguments_are_refused(env, args, error):
+    with pytest.raises(Exception) as caught:
+        _call(env["mod"], "getExtensionTerraformConfiguration", **args)
+    assert type(caught.value).__name__ == error
+
+
+def test_a_tampered_module_is_a_client_error_before_anything_runs(env):
+    key = f"{BASE}/1.0.0/terraform/sample-feature-terraform-1.0.0.zip"
+    env["s3"].put_object(Bucket=env["bucket"], Key=key, Body=b"not the module")
+    with pytest.raises(ValueError, match="sha256"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
+    assert env["mod"]._ecs.started == []
+
+
+def test_a_cloudformation_host_serves_nothing(env, monkeypatch):
+    monkeypatch.setattr(env["mod"], "_HOST_DEPLOYMENT_TOOL", "cloudformation")
+    with pytest.raises(ValueError, match="CloudFormation"):
+        _call(
+            env["mod"],
+            "getExtensionTerraformConfiguration",
+            featureId="sample-feature",
+            action="install",
+        )
+
+
+def test_a_run_starts_the_task_with_only_the_id_and_the_action(env):
+    run = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert run["status"] == "PENDING" and run["version"] == "1.0.0"
+    assert run["startedBy"] == "alice@example.com"
+    (request,) = env["mod"]._ecs.started
+    overrides = request["overrides"]["containerOverrides"][0]
+    assert overrides["name"] == "runner"
+    assert {e["name"]: e["value"] for e in overrides["environment"]} == {
+        "RUN_ID": run["runId"],
+        "FEATURE_ID": "sample-feature",
+        "ACTION": "install",
+    }
+    # No VPC on the host: the default VPC's subnets with a public IP.
+    assert request["networkConfiguration"]["awsvpcConfiguration"] == {
+        "subnets": ["subnet-a", "subnet-b"],
+        "assignPublicIp": "ENABLED",
+    }
+
+
+def test_a_vpc_host_runs_in_its_subnets(env, monkeypatch):
+    monkeypatch.setattr(env["mod"], "_RUNNER_SUBNETS", "subnet-1,subnet-2")
+    monkeypatch.setattr(env["mod"], "_RUNNER_SECURITY_GROUP", "sg-1")
+    _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert env["mod"]._ecs.started[0]["networkConfiguration"][
+        "awsvpcConfiguration"
+    ] == {
+        "subnets": ["subnet-1", "subnet-2"],
+        "assignPublicIp": "DISABLED",
+        "securityGroups": ["sg-1"],
+    }
+
+
+def test_a_second_run_is_refused_while_the_first_is_running(env):
+    first = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    with pytest.raises(env["mod"].Conflict, match=first["runId"]):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
+    assert len(env["mod"]._ecs.started) == 1
+    config = _call(
+        env["mod"],
+        "getExtensionTerraformConfiguration",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert config["activeRun"]["runId"] == first["runId"]
+
+
+def test_a_run_whose_task_died_releases_the_lock(env):
+    first = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    env["mod"]._ecs.status = "STOPPED"
+    run = _call(env["mod"], "getExtensionTerraformRun", featureId="sample-feature")
+    assert run["runId"] == first["runId"] and run["status"] == "FAILED"
+    assert "exit code 137" in run["message"]
+    second = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert second["runId"] != first["runId"]
+
+
+def test_a_task_that_ecs_will_not_start_fails_the_run_and_frees_the_lock(env):
+    env["mod"]._ecs.fail = True
+    with pytest.raises(env["mod"].ReportedServerError, match="RESOURCE:ENI"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
+    env["mod"]._ecs.fail = False
+    assert _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+
+
+def test_the_run_returns_its_log_page_by_page(env):
+    run = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    page = _call(
+        env["mod"],
+        "getExtensionTerraformRun",
+        featureId="sample-feature",
+        runId=run["runId"],
+    )
+    assert page["logLines"] == ["terraform init", "Apply complete!"]
+    nxt = _call(
+        env["mod"],
+        "getExtensionTerraformRun",
+        featureId="sample-feature",
+        runId=run["runId"],
+        logToken=page["nextLogToken"],
+    )
+    assert nxt["logLines"] == []
+
+
+def test_an_update_of_an_extension_the_runner_did_not_install_is_refused(env):
+    boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
+        Item={
+            "featureId": "sample-feature",
+            "installedVersion": "0.9.0",
+            "artifact": {"deployer": "cloudformation"},
+        }
+    )
+    with pytest.raises(ValueError, match="installed with CloudFormation"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="update",
+        )
+    with pytest.raises(ValueError, match="already installed"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
+    assert env["mod"]._ecs.started == []
+
+
+def test_an_update_of_a_runner_install_starts(env):
+    boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
+        Item={
+            "featureId": "sample-feature",
+            "installedVersion": "0.9.0",
+            "artifact": {"deployer": "terraform"},
+        }
+    )
+    env["s3"].put_object(
+        Bucket="state",
+        Key=f"extensions/{HOST}-feature-sample-feature/terraform.tfstate",
+        Body=b"{}",
+    )
+    run = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="update",
+    )
+    assert run["action"] == "update"
+    run = _call(env["mod"], "getExtensionTerraformRun", featureId="sample-feature")
+    assert run["action"] == "update"
+
+
+def test_the_runner_off_refuses_a_run(env, monkeypatch):
+    monkeypatch.setattr(env["mod"], "_RUNNER_ENABLED", False)
+    with pytest.raises(ValueError, match="runner is off"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
+    assert (
+        _call(env["mod"], "getExtensionTerraformRun", featureId="sample-feature")
+        is None
+    )
+
+
+def test_an_install_resumes_from_the_runners_own_state(env):
+    """A failed install leaves state (and maybe a registration); installing again
+    applies the module again rather than being refused."""
+    boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
+        Item={"featureId": "sample-feature", "installedVersion": "1.0.0"}
+    )
+    env["s3"].put_object(
+        Bucket="state",
+        Key=f"extensions/{HOST}-feature-sample-feature/terraform.tfstate",
+        Body=b"{}",
+    )
+    run = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert run["action"] == "install" and len(env["mod"]._ecs.started) == 1

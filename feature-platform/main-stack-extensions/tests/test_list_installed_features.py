@@ -771,3 +771,34 @@ def test_unsigned_read_is_attempted_before_signed(monkeypatch, mock_stack, load_
     assert order[0] == "unsigned"
     assert "signed" in order
     assert feature["latestVersion"] == "0.2.0"
+
+
+@pytest.mark.parametrize(
+    "row, deployer",
+    [
+        ({"artifact": {"deployer": "terraform"}}, "terraform"),
+        ({"artifact": {"deployer": "cloudformation"}}, "cloudformation"),
+        # A registration before artifact.deployer: the Terraform stack id.
+        (
+            {
+                "stackId": "arn:aws:cloudformation:us-east-1:1:stack/h-feature-x/terraform"
+            },
+            "terraform",
+        ),
+        (
+            {"stackId": "arn:aws:cloudformation:us-east-1:1:stack/h-feature-x/0a1b"},
+            "cloudformation",
+        ),
+        ({}, None),
+    ],
+)
+def test_what_installed_each_extension_is_reported(
+    monkeypatch, installed_features_table, load_lambda, row, deployer
+):
+    _seed(
+        installed_features_table,
+        [{"featureId": "x", "displayName": "X", "installedVersion": "1.0.0", **row}],
+    )
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    (feature,) = mod.handler(make_appsync_event("listInstalledFeatures"), None)
+    assert feature["deployer"] == deployer

@@ -346,6 +346,12 @@
       "Annotator",
       "Author"
     ],
+    "getExtensionTerraformConfiguration": [
+      "Admin"
+    ],
+    "getExtensionTerraformRun": [
+      "Admin"
+    ],
     "getFeatureLaunchUrl": [
       "Admin"
     ],
@@ -926,6 +932,9 @@
     "startCase": [
       "Admin",
       "Author"
+    ],
+    "startExtensionTerraformRun": [
+      "Admin"
     ],
     "startMultiDocDiscovery": [
       "Admin",

@@ -476,6 +476,48 @@ def test_every_locked_binary_covers_every_locked_platform() -> None:
             assert re.fullmatch(r"[0-9a-f]{64}", digest), (spec, digest)
 
 
+@pytest.mark.unit
+def test_the_lock_holds_exactly_the_keys_its_readers_know() -> None:
+    """The gate reads ``binaries`` and ``providers``; the publish's runner image
+    reads ``runner`` and ``providerArchives`` too (``idp_sdk._core.images.
+    terraform_tools``). A key neither knows is a pin nothing enforces."""
+    doc = json.loads(tc.LOCK_FILE.read_text())
+    assert set(doc) == {
+        "_comment",
+        "providers",
+        "runner",
+        "providerArchives",
+        "binaries",
+    }
+    assert set(doc["runner"]) == {"terraform"}
+    runner = f"terraform@{doc['runner']['terraform']}"
+    assert "linux_arm64" in doc["binaries"].get(runner, {}), runner
+    assert set(doc["providerArchives"]) == {
+        f"{source}@{version}" for source, version in doc["providers"].items()
+    }
+    for spec, entry in doc["providerArchives"].items():
+        assert set(entry) == {"linux_arm64"}, spec
+        assert re.fullmatch(r"[0-9a-f]{64}", entry["linux_arm64"]), spec
+
+
+@pytest.mark.unit
+def test_recording_a_binary_keeps_the_runner_keys(monkeypatch, tmp_path) -> None:
+    lock = tmp_path / "lock.json"
+    doc = json.loads(tc.LOCK_FILE.read_text())
+    lock.write_text(json.dumps(doc))
+    monkeypatch.setattr(tc, "LOCK_FILE", lock)
+    sums = {
+        f"terraform_9.9.9_{plat}.zip": f"{index:064x}"
+        for index, plat in enumerate(tc.LOCKED_PLATFORMS)
+    }
+    monkeypatch.setattr(tc, "published_sums", lambda binary: sums)
+    assert tc.update_lock(["terraform@9.9.9"]) == 0
+    written = json.loads(lock.read_text())
+    assert written["runner"] == doc["runner"]
+    assert written["providerArchives"] == doc["providerArchives"]
+    assert "terraform@9.9.9" in written["binaries"]
+
+
 def _stub_fmt(tmp_path: Path, rc: int) -> Path:
     """A ``terraform`` that records its argv and exits ``rc`` for ``fmt``."""
     exe = tmp_path / "stub-fmt"

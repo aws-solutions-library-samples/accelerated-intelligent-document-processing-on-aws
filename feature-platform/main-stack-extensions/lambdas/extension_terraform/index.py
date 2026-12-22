@@ -1,0 +1,566 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""Extensions on a Terraform host: the generated configuration and the runner.
+
+Serves three admin-only fields, on a host deployed with Terraform only
+(``ExtensionTerraformFunction``, condition ``IsTerraformHost``):
+
+``getExtensionTerraformConfiguration(featureId, action)``
+    The Terraform root configuration and commands that install, update or
+    uninstall the extension from the customer's own pipeline. Nothing is applied.
+``startExtensionTerraformRun(featureId, action)``
+    Starts the extension Terraform runner (an ECS Fargate task, condition
+    ``IsExtensionTerraformRunner``) for the extension. Refused with ``Conflict``
+    (409) while another run for it has not finished.
+``getExtensionTerraformRun(featureId, runId, logToken)``
+    One run's status and the next page of its log.
+
+What a caller controls is the extension id and the action, nothing else. The
+module is the one this host's catalog names, read only from where this release
+publishes extensions (or a marketplace extension's seller bucket) and checked
+against its sha256 (``IDPClient.terraform.host_extension_module``); the runner task
+reads and checks it again itself, so the task does not depend on this function's
+checks. The values the module is given are the host's (``MainStackName``,
+``FeatureBucket`` and its permissions boundary).
+
+Runs are rows of ``RUNS_TABLE`` (``featureId``, ``runId``). The row with
+``runId = LOCK`` is the one-run-per-extension lock: it is written with a
+condition, names the run holding it, and is released by the task when it ends.
+A lock whose run's task has stopped (the task died without releasing it) is
+taken over, so a crashed run does not block the extension for good.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+import os
+import secrets
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import boto3
+from botocore.exceptions import ClientError
+
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
+from idp_sdk import IDPClient
+from idp_sdk.exceptions import IDPError
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
+
+_MAIN_STACK_NAME = os.environ.get("MAIN_STACK_NAME", "")
+_ADMIN_GROUP = os.environ.get("ADMIN_GROUP", "Admin")
+_HOST_DEPLOYMENT_TOOL = os.environ.get("HOST_DEPLOYMENT_TOOL", "cloudformation")
+_CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
+_CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
+_INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
+_ARTIFACT_BUCKET = os.environ.get("ARTIFACT_BUCKET", "")
+_ARTIFACT_PREFIX = os.environ.get("ARTIFACT_PREFIX", "")
+_PERMISSIONS_BOUNDARY_ARN = os.environ.get("PERMISSIONS_BOUNDARY_ARN", "")
+_RUNNER_ENABLED = os.environ.get("RUNNER_ENABLED", "false") == "true"
+_RUNS_TABLE = os.environ.get("RUNS_TABLE", "")
+_STATE_BUCKET = os.environ.get("STATE_BUCKET", "")
+_RUNNER_CLUSTER = os.environ.get("RUNNER_CLUSTER", "")
+_RUNNER_TASK_DEFINITION = os.environ.get("RUNNER_TASK_DEFINITION", "")
+_RUNNER_LOG_GROUP = os.environ.get("RUNNER_LOG_GROUP", "")
+_RUNNER_SUBNETS = os.environ.get("RUNNER_SUBNETS", "")
+_RUNNER_SECURITY_GROUP = os.environ.get("RUNNER_SECURITY_GROUP", "")
+_REGION = os.environ.get("AWS_REGION", "us-east-1")
+
+#: The task's container (ExtensionTerraformRunnerTaskDefinition).
+CONTAINER = "runner"
+#: The lock row's sort key.
+LOCK = "LOCK"
+ACTIVE = ("PENDING", "RUNNING")
+TERMINAL = ("SUCCEEDED", "FAILED")
+#: A run's rows are kept this long (the table's TTL attribute).
+RUN_RETENTION_SECONDS = 90 * 24 * 3600
+#: Log events returned per poll.
+LOG_PAGE = 500
+
+_s3 = boto3.client("s3")
+_dynamodb = boto3.resource("dynamodb")
+_ecs = boto3.client("ecs")
+_logs = boto3.client("logs")
+_ec2 = boto3.client("ec2")
+_terraform = IDPClient(region=_REGION).terraform
+
+
+class AuthorizationError(Exception):
+    """A caller outside the admin group (the dispatcher answers 403)."""
+
+
+class ResourceNotFound(Exception):
+    """No such extension in the catalog, or no such run (404). Named for the
+    dispatcher, which matches the class name across the invoke boundary."""
+
+
+class Conflict(Exception):
+    """Another run for the extension has not finished (409)."""
+
+
+class ReportedServerError(Exception):
+    """A fault described for the caller (500, message kept)."""
+
+
+# --------------------------------------------------------------------- helpers
+def _assert_admin(event: Dict[str, Any]) -> str:
+    claims = (event.get("identity") or {}).get("claims") or {}
+    groups = claims.get("cognito:groups") or []
+    if isinstance(groups, str):
+        groups = [groups]
+    if _ADMIN_GROUP not in groups:
+        raise AuthorizationError(
+            f"{(event.get('info') or {}).get('fieldName')} requires membership in "
+            f"group {_ADMIN_GROUP!r}"
+        )
+    return str(claims.get("email") or claims.get("cognito:username") or "unknown-admin")
+
+
+def _now() -> str:
+    return (
+        datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[
+            :-3
+        ]
+        + "Z"
+    )
+
+
+def _catalog_entry(feature_id: str) -> Dict[str, Any]:
+    try:
+        body = _s3.get_object(Bucket=_CONFIGURATION_BUCKET, Key=_CATALOG_KEY)["Body"]
+        catalog = json.loads(body.read())
+    except (ClientError, ValueError) as exc:
+        raise ReportedServerError(
+            f"cannot read this deployment's extension catalog: {exc}"
+        ) from None
+    for entry in catalog.get("features") or []:
+        if isinstance(entry, dict) and entry.get("featureId") == feature_id:
+            return entry
+    raise ResourceNotFound(
+        f"No feature {feature_id!r} in this deployment's extension catalog."
+    )
+
+
+def _module(feature_id: str) -> Any:
+    entry = _catalog_entry(feature_id)
+    try:
+        return _terraform.host_extension_module(
+            entry,
+            artifact_bucket=_ARTIFACT_BUCKET,
+            artifact_prefix=_ARTIFACT_PREFIX,
+            s3_client=_s3,
+        )
+    except IDPError as exc:
+        # The extension exists but cannot be installed this way: a client error.
+        raise ValueError(str(exc)) from None
+
+
+def _installed(feature_id: str) -> Optional[Dict[str, Any]]:
+    if not _INSTALLED_FEATURES_TABLE:
+        return None
+    item = (
+        _dynamodb.Table(_INSTALLED_FEATURES_TABLE)
+        .get_item(Key={"featureId": feature_id})
+        .get("Item")
+    )
+    return item or None
+
+
+def _state_exists(state_key: str) -> bool:
+    try:
+        _s3.head_object(Bucket=_STATE_BUCKET, Key=state_key)
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in (
+            "404",
+            "NoSuchKey",
+            "NotFound",
+        ):
+            return False
+        raise
+
+
+def _runs():
+    return _dynamodb.Table(_RUNS_TABLE)
+
+
+def _shape(item: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "featureId": item.get("featureId"),
+        "runId": item.get("runId"),
+        "action": item.get("action"),
+        "status": item.get("status"),
+        "version": item.get("version"),
+        "startedAt": item.get("startedAt"),
+        "finishedAt": item.get("finishedAt"),
+        "startedBy": item.get("startedBy"),
+        "message": item.get("message"),
+    }
+
+
+def _latest_run(feature_id: str) -> Optional[Dict[str, Any]]:
+    response = _runs().query(
+        KeyConditionExpression="featureId = :f AND begins_with(runId, :r)",
+        ExpressionAttributeValues={":f": feature_id, ":r": "r"},
+        ScanIndexForward=False,
+        Limit=1,
+    )
+    items = response.get("Items") or []
+    return items[0] if items else None
+
+
+def _task_stopped(task_arn: Optional[str]) -> Tuple[bool, str]:
+    """``(stopped, reason)``; a task ECS no longer knows of has stopped."""
+    if not task_arn:
+        return True, "the run's task was never started"
+    response = _ecs.describe_tasks(cluster=_RUNNER_CLUSTER, tasks=[task_arn])
+    tasks = response.get("tasks") or []
+    if not tasks:
+        return True, "the run's task is no longer known to ECS"
+    task = tasks[0]
+    if task.get("lastStatus") != "STOPPED":
+        return False, ""
+    container = next(
+        (c for c in task.get("containers") or [] if c.get("name") == CONTAINER), {}
+    )
+    reason = task.get("stoppedReason") or "stopped"
+    if container.get("exitCode") is not None:
+        reason += f" (exit code {container['exitCode']})"
+    return True, reason
+
+
+def _reconcile(item: Dict[str, Any]) -> Dict[str, Any]:
+    """A run the table says is active whose task has stopped without saying so
+    (the task was killed, or never reached its own bookkeeping) is FAILED, and
+    its lock released."""
+    if item.get("status") not in ACTIVE:
+        return item
+    stopped, reason = _task_stopped(item.get("taskArn"))
+    if not stopped:
+        return item
+    try:
+        updated = _runs().update_item(
+            Key={"featureId": item["featureId"], "runId": item["runId"]},
+            UpdateExpression="SET #s = :failed, finishedAt = :t, message = :m",
+            ConditionExpression="#s IN (:p, :r)",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={
+                ":failed": "FAILED",
+                ":t": _now(),
+                ":m": f"The runner task stopped before it reported a result: {reason}.",
+                ":p": "PENDING",
+                ":r": "RUNNING",
+            },
+            ReturnValues="ALL_NEW",
+        )["Attributes"]
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        updated = (
+            _runs()
+            .get_item(Key={"featureId": item["featureId"], "runId": item["runId"]})
+            .get("Item", item)
+        )
+    _release_lock(item["featureId"], item["runId"])
+    return updated
+
+
+def _release_lock(feature_id: str, run_id: str) -> None:
+    try:
+        _runs().delete_item(
+            Key={"featureId": feature_id, "runId": LOCK},
+            ConditionExpression="holder = :r",
+            ExpressionAttributeValues={":r": run_id},
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+
+def _acquire_lock(feature_id: str, run_id: str) -> None:
+    """Take the extension's lock for ``run_id``, or raise Conflict. A lock whose
+    run has ended (or whose task has stopped) is taken over."""
+    table = _runs()
+    for _ in range(3):
+        lock = table.get_item(Key={"featureId": feature_id, "runId": LOCK}).get("Item")
+        if lock:
+            holder = table.get_item(
+                Key={"featureId": feature_id, "runId": lock.get("holder", "")}
+            ).get("Item")
+            if holder and _reconcile(holder).get("status") in ACTIVE:
+                raise Conflict(
+                    f"A {holder.get('action')} run of {feature_id} started by "
+                    f"{holder.get('startedBy')} at {holder.get('startedAt')} has not "
+                    f"finished (run {holder.get('runId')})."
+                )
+            condition = "holder = :old"
+            values: Dict[str, Any] = {":old": lock.get("holder", "")}
+        else:
+            condition = "attribute_not_exists(featureId)"
+            values = {}
+        try:
+            table.put_item(
+                Item={
+                    "featureId": feature_id,
+                    "runId": LOCK,
+                    "holder": run_id,
+                    "expiresAt": int(time.time()) + RUN_RETENTION_SECONDS,
+                },
+                ConditionExpression=condition,
+                **({"ExpressionAttributeValues": values} if values else {}),
+            )
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+    raise Conflict(f"Another run of {feature_id} is starting; try again.")
+
+
+def _network() -> Dict[str, Any]:
+    if _RUNNER_SUBNETS:
+        config: Dict[str, Any] = {
+            "subnets": [s for s in _RUNNER_SUBNETS.split(",") if s],
+            "assignPublicIp": "DISABLED",
+        }
+        if _RUNNER_SECURITY_GROUP:
+            config["securityGroups"] = [_RUNNER_SECURITY_GROUP]
+        return {"awsvpcConfiguration": config}
+    # A host not in a VPC: its functions run in the AWS-owned network, which a
+    # task cannot use, so the task runs in the default VPC with a public IP and
+    # the VPC's default security group (outbound only, nothing inbound from
+    # outside the group).
+    vpcs = _ec2.describe_vpcs(Filters=[{"Name": "isDefault", "Values": ["true"]}])
+    vpc_ids = [v["VpcId"] for v in vpcs.get("Vpcs") or []]
+    if not vpc_ids:
+        raise ValueError(
+            "This host is not deployed in a VPC and the account has no default VPC "
+            f"in {_REGION}, so the runner has no network to run in. Redeploy the host "
+            "with DeployInVPC=true, or use the Terraform configuration instead."
+        )
+    subnets = _ec2.describe_subnets(
+        Filters=[
+            {"Name": "vpc-id", "Values": vpc_ids[:1]},
+            {"Name": "default-for-az", "Values": ["true"]},
+        ]
+    )
+    ids = sorted(s["SubnetId"] for s in subnets.get("Subnets") or [])
+    if not ids:
+        raise ValueError(f"The default VPC {vpc_ids[0]} has no default subnets.")
+    return {"awsvpcConfiguration": {"subnets": ids, "assignPublicIp": "ENABLED"}}
+
+
+# --------------------------------------------------------------------- fields
+def get_configuration(args: Dict[str, Any]) -> Dict[str, Any]:
+    feature_id = args.get("featureId")
+    _terraform.host_extension_names(_MAIN_STACK_NAME, feature_id)
+    action = _terraform.check_host_extension_action(args.get("action"))
+    module = _module(feature_id)
+    generated = _terraform.host_extension_configuration(
+        module,
+        action=action,
+        host=_MAIN_STACK_NAME,
+        permissions_boundary_arn=_PERMISSIONS_BOUNDARY_ARN or None,
+    )
+    active = None
+    if _RUNNER_ENABLED:
+        latest = _latest_run(feature_id)
+        if latest:
+            latest = _reconcile(latest)
+            if latest.get("status") in ACTIVE:
+                active = _shape(latest)
+    return {
+        "featureId": feature_id,
+        "action": action,
+        "deploymentTool": _HOST_DEPLOYMENT_TOOL,
+        "runnerEnabled": _RUNNER_ENABLED,
+        "version": module.version,
+        "stackName": generated["stackName"],
+        "moduleUrl": module.module_url,
+        "moduleSha256": module.sha256,
+        "files": generated["files"],
+        "commands": generated["commands"],
+        "backendNote": generated["backendNote"],
+        "cliCommand": generated["cliCommand"],
+        "activeRun": active,
+    }
+
+
+def _check_action_against_install(
+    feature_id: str, action: str, names: Dict[str, str]
+) -> None:
+    stack_name = names["stackName"]
+    installed = _installed(feature_id)
+    if action == "install":
+        # With runner state, an install applies the module again: it finishes
+        # an install that failed part way (Terraform resumes from the state),
+        # registered or not, and changes nothing that is already in place.
+        if installed and not _state_exists(names["stateKey"]):
+            raise ValueError(
+                f"{feature_id} is already installed ({installed.get('installedVersion')}) "
+                f"and the runner holds no state for {stack_name}, so it was installed "
+                "another way; update or uninstall it the way it was installed."
+            )
+        return
+    if not _state_exists(names["stateKey"]):
+        where = (
+            "with CloudFormation"
+            if installed
+            and (installed.get("artifact") or {}).get("deployer") != "terraform"
+            else "outside this host's runner"
+        )
+        raise ValueError(
+            f"{feature_id} was not installed by this host's extension Terraform runner "
+            f"(it has no runner state), so the runner cannot {action} it. It was "
+            f"installed {where}; {action} it the way it was installed."
+        )
+
+
+def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
+    if not _RUNNER_ENABLED:
+        raise ValueError(
+            "The extension Terraform runner is off on this host "
+            "(EnableExtensionTerraformRunner=false); use the Terraform configuration."
+        )
+    feature_id = args.get("featureId")
+    names = _terraform.host_extension_names(_MAIN_STACK_NAME, feature_id)
+    action = _terraform.check_host_extension_action(args.get("action"))
+    # Fail before starting anything when the module cannot be used; the task
+    # checks it again for itself.
+    module = _module(feature_id) if action != "uninstall" else None
+    _check_action_against_install(feature_id, action, names)
+    run_id = f"r{int(time.time() * 1000):013d}-{secrets.token_hex(4)}"
+    _acquire_lock(feature_id, run_id)
+    item = {
+        "featureId": feature_id,
+        "runId": run_id,
+        "action": action,
+        "status": "PENDING",
+        "version": module.version if module else None,
+        "startedAt": _now(),
+        "startedBy": started_by,
+        "expiresAt": int(time.time()) + RUN_RETENTION_SECONDS,
+    }
+    _runs().put_item(Item={k: v for k, v in item.items() if v is not None})
+    try:
+        response = _ecs.run_task(
+            cluster=_RUNNER_CLUSTER,
+            taskDefinition=_RUNNER_TASK_DEFINITION,
+            launchType="FARGATE",
+            count=1,
+            networkConfiguration=_network(),
+            startedBy=run_id[:36],
+            overrides={
+                "containerOverrides": [
+                    {
+                        "name": CONTAINER,
+                        "environment": [
+                            {"name": "RUN_ID", "value": run_id},
+                            {"name": "FEATURE_ID", "value": feature_id},
+                            {"name": "ACTION", "value": action},
+                        ],
+                    }
+                ]
+            },
+        )
+        tasks = response.get("tasks") or []
+        if not tasks:
+            failures = response.get("failures") or []
+            raise ReportedServerError(
+                "ECS did not start the runner task: "
+                + "; ".join(
+                    f"{f.get('arn', '')} {f.get('reason', '')}" for f in failures
+                )
+            )
+    except Exception as exc:
+        _runs().update_item(
+            Key={"featureId": feature_id, "runId": run_id},
+            UpdateExpression="SET #s = :f, finishedAt = :t, message = :m",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":f": "FAILED", ":t": _now(), ":m": str(exc)},
+        )
+        _release_lock(feature_id, run_id)
+        if isinstance(exc, (ValueError, ReportedServerError)):
+            raise
+        raise ReportedServerError(f"Could not start the runner task: {exc}") from None
+    task_arn = tasks[0]["taskArn"]
+    _runs().update_item(
+        Key={"featureId": feature_id, "runId": run_id},
+        UpdateExpression="SET taskArn = :a",
+        ExpressionAttributeValues={":a": task_arn},
+    )
+    logger.info("Started %s of %s as run %s (%s)", action, feature_id, run_id, task_arn)
+    return {**_shape(item), "logLines": [], "nextLogToken": None}
+
+
+def _log_page(
+    task_arn: Optional[str], token: Optional[str]
+) -> Tuple[List[str], Optional[str]]:
+    if not task_arn:
+        return [], token
+    stream = f"run/{CONTAINER}/{task_arn.rsplit('/', 1)[-1]}"
+    request: Dict[str, Any] = {
+        "logGroupName": _RUNNER_LOG_GROUP,
+        "logStreamName": stream,
+        "startFromHead": True,
+        "limit": LOG_PAGE,
+    }
+    if token:
+        request["nextToken"] = token
+    try:
+        response = _logs.get_log_events(**request)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+            return [], token  # the task has not written yet
+        raise
+    lines = [str(e.get("message", "")) for e in response.get("events") or []]
+    return lines, response.get("nextForwardToken") or token
+
+
+def get_run(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not _RUNNER_ENABLED:
+        return None
+    feature_id = args.get("featureId")
+    _terraform.host_extension_names(_MAIN_STACK_NAME, feature_id)
+    run_id = args.get("runId")
+    if run_id is not None and (
+        not isinstance(run_id, str) or not run_id.startswith("r")
+    ):
+        raise ValueError(f"runId {run_id!r} is not a run id")
+    token = args.get("logToken")
+    if token is not None and not isinstance(token, str):
+        raise ValueError("logToken must be a string")
+    if run_id:
+        item = (
+            _runs().get_item(Key={"featureId": feature_id, "runId": run_id}).get("Item")
+        )
+    else:
+        item = _latest_run(feature_id)
+    if not item:
+        return None
+    item = _reconcile(item)
+    lines, next_token = _log_page(item.get("taskArn"), token)
+    return {**_shape(item), "logLines": lines, "nextLogToken": next_token}
+
+
+def handler(event: Dict[str, Any], context: Any) -> Any:
+    logger.info("extension terraform event: %s", sanitize_event_for_logging(event))
+    if not _MAIN_STACK_NAME:
+        raise RuntimeError("MAIN_STACK_NAME env var is not configured")
+    started_by = _assert_admin(event)
+    field = (event.get("info") or {}).get("fieldName")
+    args = event.get("arguments") or {}
+    if _HOST_DEPLOYMENT_TOOL != "terraform":
+        raise ValueError(
+            "This host was deployed with CloudFormation; install extensions with "
+            "getFeatureLaunchUrl."
+        )
+    if field == "getExtensionTerraformConfiguration":
+        return get_configuration(args)
+    if field == "startExtensionTerraformRun":
+        return start_run(args, started_by)
+    if field == "getExtensionTerraformRun":
+        return get_run(args)
+    raise ValueError(f"unknown field {field!r}")

@@ -51,6 +51,7 @@ import ast
 import copy
 import fnmatch
 import itertools
+import json
 import os
 import re
 from functools import lru_cache
@@ -395,6 +396,39 @@ def _template_paths(root: Path | None = None) -> list[Path]:
     return [path for path, _ in _templates(root)]
 
 
+#: Runtime roles, ``<template>#<logical id>``, whose function is to create the IAM
+#: roles of what they install, exempted one resource at a time (never the
+#: template), and only while the premise :func:`_boundary_capped_problems` computes
+#: holds: every statement granting a permission write is confined to roles named
+#: ``<MainStackName>-feature-*`` and to roles carrying the extension role boundary,
+#: the role itself denies removing a boundary, and the boundary it falls back to
+#: denies every permission write. So a role the runner creates holds no more than
+#: the boundary, and none can grant permissions on.
+RUNTIME_ROLE_EXEMPT: dict[str, str] = {
+    "feature-platform/main-stack-extensions/template.yaml#ExtensionTerraformRunnerTaskRole": (
+        "The extension Terraform runner's ECS task role (Terraform host, "
+        "EnableExtensionTerraformRunner=true). It applies an extension's published, "
+        "checksum-verified Terraform module, which creates the extension's IAM roles, "
+        "so it must create and attach their policies; started only through the "
+        "Admin-only startExtensionTerraformRun. Every role it creates must carry the "
+        "extension role boundary, which denies IAM permission writes."
+    ),
+}
+
+#: The boundary the runner falls back to without a host boundary.
+EXTENSION_ROLE_BOUNDARY = "ExtensionRoleBoundaryPolicy"
+
+
+def _without_exempt_resources(rel: str, doc: Any) -> Any:
+    names = [k.split("#", 1)[1] for k in RUNTIME_ROLE_EXEMPT if k.startswith(f"{rel}#")]
+    if not names or not isinstance(doc, dict):
+        return doc
+    resources = {
+        k: v for k, v in (doc.get("Resources") or {}).items() if k not in names
+    }
+    return {**doc, "Resources": resources}
+
+
 def _scan(root: Path | None = None) -> dict[str, list[str]]:
     """``{relative path: offending actions}`` for every non-exempt template."""
     root = root or REPO_ROOT
@@ -403,7 +437,7 @@ def _scan(root: Path | None = None) -> dict[str, list[str]]:
         rel = str(path.relative_to(root))
         if rel in DEPLOYMENT_ROLE_TEMPLATES:
             continue
-        offending = _offending_actions(doc)
+        offending = _offending_actions(_without_exempt_resources(rel, doc))
         if offending:
             problems[rel] = offending
     return problems
@@ -1667,3 +1701,153 @@ def test_exemptions_are_not_stale() -> None:
         f"permission-mutation action: {unnecessary}. Remove the exemption so the "
         f"rule protects them."
     )
+
+
+def _sub_text(value: Any) -> str:
+    """The text of a ``!Sub`` (or a plain string), for resource patterns."""
+    if isinstance(value, dict) and "Fn::Sub" in value:
+        inner = value["Fn::Sub"]
+        return inner if isinstance(inner, str) else str(inner[0])
+    return value if isinstance(value, str) else repr(value)
+
+
+_FEATURE_IAM = re.compile(
+    r"^arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:(role|policy)/"
+    r"\$\{MainStackName\}-feature-\*$"
+)
+
+
+#: The permission writes IAM can condition on the role's boundary
+#: (``iam:PermissionsBoundary``): a member grants them only under the extension
+#: role boundary. The other writes it grants (trust and description, managed
+#: policies) are confined to ``<MainStackName>-feature-*`` resources.
+_BOUNDARY_KEYED_WRITES = frozenset(
+    {
+        "iam:createrole",
+        "iam:putrolepolicy",
+        "iam:deleterolepolicy",
+        "iam:putrolepermissionsboundary",
+        "iam:attachrolepolicy",
+        "iam:detachrolepolicy",
+    }
+)
+_BOUNDARY_CONDITION_VALUE = {
+    "Fn::If": [
+        "HasPermissionsBoundary",
+        {"Ref": "PermissionsBoundaryArn"},
+        {"Ref": EXTENSION_ROLE_BOUNDARY},
+    ]
+}
+
+
+def _denies(role: Any, action: str) -> bool:
+    return any(
+        not _may_allow(s)
+        and s.get("Resource") == "*"
+        and any(_iam_pattern_matches(p, action) for p in _actions(s))
+        for s in _statements(role)
+    )
+
+
+def _boundary_capped_problems(member: str) -> list[str]:
+    """Why ``member`` (``<template>#<logical id>``) does not satisfy the premise of
+    ``RUNTIME_ROLE_EXEMPT``; empty when it does."""
+    rel, logical_id = member.split("#", 1)
+    doc = _load_text((REPO_ROOT / rel).read_text())
+    resources = doc.get("Resources") or {}
+    role = resources.get(logical_id)
+    if not isinstance(role, dict):
+        return [f"{member} does not exist"]
+    problems: list[str] = []
+    names = _mutation_names()
+    for statement in _statements(role):
+        if not _may_allow(statement):
+            continue
+        granted = sorted(
+            {
+                n
+                for p in _actions(statement)
+                for n in names
+                if _iam_pattern_matches(p, n)
+            }
+        )
+        if not granted:
+            continue
+        resource = statement.get("Resource")
+        for pattern in resource if isinstance(resource, list) else [resource]:
+            if not _FEATURE_IAM.match(_sub_text(pattern)):
+                problems.append(
+                    f"{granted} on {pattern!r}, not <MainStackName>-feature-*"
+                )
+        keyed = [n for n in granted if n in _BOUNDARY_KEYED_WRITES]
+        boundary = ((statement.get("Condition") or {}).get("StringEquals") or {}).get(
+            "iam:PermissionsBoundary"
+        )
+        if keyed and json.dumps(boundary).replace("Fn::Ref", "Ref") != json.dumps(
+            _BOUNDARY_CONDITION_VALUE
+        ):
+            problems.append(f"{keyed} without the extension role boundary condition")
+    if not _denies(role, "iam:deleterolepermissionsboundary"):
+        problems.append("no Deny of iam:DeleteRolePermissionsBoundary on '*'")
+    if not _denies(role, "sts:assumerole"):
+        problems.append(
+            "no Deny of sts:AssumeRole on '*' (a changed trust would hand it a role)"
+        )
+    fallback = resources.get(EXTENSION_ROLE_BOUNDARY)
+    if not isinstance(fallback, dict):
+        problems.append(f"no {EXTENSION_ROLE_BOUNDARY} in {rel}")
+    elif _offending_actions(fallback):
+        problems.append(
+            f"{EXTENSION_ROLE_BOUNDARY} allows {_offending_actions(fallback)}, so a role "
+            "under it could grant permissions on"
+        )
+    return problems
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("member", sorted(RUNTIME_ROLE_EXEMPT))
+def test_an_exempt_runtime_role_is_capped_by_the_extension_role_boundary(member):
+    """The computed premise of ``RUNTIME_ROLE_EXEMPT``, member by member."""
+    assert not _boundary_capped_problems(member)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("member", sorted(RUNTIME_ROLE_EXEMPT))
+def test_an_exempt_runtime_role_still_needs_its_exemption(member):
+    """Non-vacuity: a member that grants no permission write shields nothing and
+    is removed instead (it would pre-exempt whatever next took the name)."""
+    rel, logical_id = member.split("#", 1)
+    doc = _load_text((REPO_ROOT / rel).read_text())
+    assert _offending_actions((doc.get("Resources") or {}).get(logical_id)), (
+        f"{member} hides nothing; remove it from RUNTIME_ROLE_EXEMPT"
+    )
+
+
+@pytest.mark.unit
+def test_the_premise_check_refuses_an_unbounded_role():
+    """The premise check can fail: a role granting CreateRole with no boundary
+    condition, on any role, is refused."""
+    unbounded = {
+        "Resources": {
+            "R": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "Policies": [
+                        {
+                            "PolicyDocument": {
+                                "Statement": [
+                                    {
+                                        "Effect": "Allow",
+                                        "Action": "iam:CreateRole",
+                                        "Resource": "*",
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            }
+        }
+    }
+    role = unbounded["Resources"]["R"]
+    assert _offending_actions(role) == ["iam:CreateRole"]

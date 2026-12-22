@@ -31,7 +31,10 @@ A resource that is not a function can pull an image too: the Test Set Generator'
 AgentCore Runtime custom resource names its container in ``ContainerUri``. Such a
 resource carries ``Metadata.IdpImage`` like a function, must use the digest form, and
 is recorded in ``Inventory.containers`` and as a user of its image, so the build
-produces that image and the gate sees it.
+produces that image and the gate sees it. An ``AWS::ECS::TaskDefinition`` is read the
+same way through ``ContainerDefinitions[*].Image``: exactly one of its container
+definitions may carry a digest token (the one the build produces), and the others
+pull images the build does not touch.
 
 The template universe is the root ``template.yaml``, every stack it deploys as an
 ``AWS::CloudFormation::Stack`` (followed transitively), and every tracked
@@ -90,6 +93,10 @@ REPOSITORY_TYPE = "AWS::ECR::Repository"
 #: AgentCore Runtime custom resource's container. Such a resource carries
 #: ``Metadata.IdpImage`` like a function and is a user of the image it names.
 CONTAINER_URI_PROPERTIES = ("ContainerUri",)
+#: A resource type that pulls an image through one of a list of container
+#: definitions, each naming its image in ``Image``: the ECS task definition, whose
+#: one built container is the Terraform runner's.
+TASK_DEFINITION_TYPE = "AWS::ECS::TaskDefinition"
 _LEGACY_URI = re.compile(r"^\$\{[A-Za-z0-9_]+\.RepositoryUri\}:(?P<tag>.+)$")
 _NESTED_URL = re.compile(r"^\./(?P<dir>.+?)/\.aws-sam/packaged\.ya?ml$")
 
@@ -141,7 +148,8 @@ class Inventory:
     functions: tuple[FunctionRecord, ...]
     images: tuple[ImageRecord, ...]
     #: Resources other than functions that pull an image through a
-    #: ``CONTAINER_URI_PROPERTIES`` property, recorded as image users.
+    #: ``CONTAINER_URI_PROPERTIES`` property or a task definition's container
+    #: definition, recorded as image users.
     containers: tuple[FunctionRecord, ...] = ()
 
     def non_image_functions(self) -> tuple[FunctionRecord, ...]:
@@ -351,13 +359,16 @@ def read_image(
     resource: dict,
     globals_fn: dict,
     uri_property: str | None = None,
+    uri_value: Any = None,
 ) -> tuple[str, str, str | None, str | None, str | None]:
     """``(key, form, source, recipe, repository)`` for one image function.
 
     ``repository`` is the substituted repository variable of the digest form. Raises
     InventoryError for anything it cannot read. ``uri_property`` reads the image
     reference from that property instead of a function's ``ImageUri`` (for a
-    container resource, which must use the digest form).
+    container resource, which must use the digest form); ``uri_value``, when given,
+    is that reference already read, and ``uri_property`` then only names where it
+    was found (``ContainerDefinitions[0].Image``).
     """
     properties = resource.get("Properties") or {}
     resource_type = resource.get("Type", "")
@@ -365,12 +376,13 @@ def read_image(
     if uri_property is None:
         text = _uri_text(_image_uri(resource_type, properties, globals_fn), template)
     else:
-        text = _uri_text(properties.get(uri_property), template)
+        value = properties.get(uri_property) if uri_value is None else uri_value
+        text = _uri_text(value, template)
         if text is None or not _DIGEST_URI.match(text.strip()):
             raise InventoryError(
                 f"{where} carries Metadata.IdpImage, so its {uri_property} must be "
                 "exactly '${<the stack's repository>}@<IMAGE_DIGEST:<key>>', and it is "
-                f"{properties.get(uri_property)!r}"
+                f"{value!r}"
             )
     if text is None:
         raise InventoryError(
@@ -568,6 +580,8 @@ def containers_in(template: str, document: Mapping[str, Any]) -> list[FunctionRe
     A resource is one when it carries ``Metadata.IdpImage``, or when one of its
     ``CONTAINER_URI_PROPERTIES`` holds a digest token; either way the property must
     be the digest form, so an image the build would not produce cannot be named.
+    An ``AWS::ECS::TaskDefinition`` is read through its container definitions
+    (:func:`_task_definition_image`).
     """
     records: list[FunctionRecord] = []
     for logical_id, resource in (document.get("Resources") or {}).items():
@@ -577,23 +591,31 @@ def containers_in(template: str, document: Mapping[str, Any]) -> list[FunctionRe
             continue
         properties = resource.get("Properties") or {}
         metadata = (resource.get("Metadata") or {}).get("IdpImage")
-        named = [
-            p
-            for p in CONTAINER_URI_PROPERTIES
-            if p in properties
-            and "<IMAGE_DIGEST:" in json.dumps(properties[p], default=str)
-        ]
-        if metadata is None and not named:
-            continue
-        present = [p for p in CONTAINER_URI_PROPERTIES if p in properties]
-        if len(present) != 1:
-            raise InventoryError(
-                f"{template}: {logical_id} carries Metadata.IdpImage, so it must pull "
-                f"its image through exactly one of {list(CONTAINER_URI_PROPERTIES)}, "
-                f"and it has {present}"
+        if resource.get("Type") == TASK_DEFINITION_TYPE:
+            found = _task_definition_image(
+                template, logical_id, properties, metadata is not None
             )
+            if found is None:
+                continue
+            label, value = found
+        else:
+            named = [
+                p
+                for p in CONTAINER_URI_PROPERTIES
+                if p in properties and _has_digest_token(properties[p])
+            ]
+            if metadata is None and not named:
+                continue
+            present = [p for p in CONTAINER_URI_PROPERTIES if p in properties]
+            if len(present) != 1:
+                raise InventoryError(
+                    f"{template}: {logical_id} carries Metadata.IdpImage, so it must "
+                    "pull its image through exactly one of "
+                    f"{list(CONTAINER_URI_PROPERTIES)}, and it has {present}"
+                )
+            label, value = present[0], properties[present[0]]
         key, form, source, recipe, repository = read_image(
-            template, logical_id, resource, {}, uri_property=present[0]
+            template, logical_id, resource, {}, uri_property=label, uri_value=value
         )
         condition = resource.get("Condition")
         records.append(
@@ -612,6 +634,49 @@ def containers_in(template: str, document: Mapping[str, Any]) -> list[FunctionRe
             )
         )
     return records
+
+
+def _has_digest_token(value: Any) -> bool:
+    return "<IMAGE_DIGEST:" in json.dumps(value, default=str)
+
+
+def _task_definition_image(
+    template: str, logical_id: str, properties: Mapping[str, Any], declared: bool
+) -> tuple[str, Any] | None:
+    """``(where, Image value)`` of the one built container of a task definition.
+
+    None when the task definition neither carries ``Metadata.IdpImage``
+    (``declared``) nor names a digest token in any container's ``Image``: it pulls
+    only images the build does not produce. Otherwise exactly one container
+    definition's ``Image`` must carry a token, because ``Metadata.IdpImage``
+    describes one image; a second would be an image nothing says how to build.
+    """
+    where = f"{template}: {logical_id}"
+    definitions = properties.get("ContainerDefinitions")
+    if not isinstance(definitions, list):
+        if declared or _has_digest_token(definitions):
+            raise InventoryError(
+                f"{where} carries Metadata.IdpImage, so its ContainerDefinitions must "
+                "be a list the inventory can read, and it is "
+                f"{type(definitions).__name__}"
+            )
+        return None
+    tokened = [
+        (index, definition.get("Image"))
+        for index, definition in enumerate(definitions)
+        if isinstance(definition, dict) and _has_digest_token(definition.get("Image"))
+    ]
+    if not declared and not tokened:
+        return None
+    if len(tokened) != 1:
+        raise InventoryError(
+            f"{where}: exactly one container definition's Image may name the image "
+            "Metadata.IdpImage describes, by digest token, and "
+            f"{len(tokened)} do"
+            + (f" (ContainerDefinitions {[i for i, _ in tokened]})" if tokened else "")
+        )
+    index, value = tokened[0]
+    return f"ContainerDefinitions[{index}].Image", value
 
 
 def repositories_in(document: Mapping[str, Any]) -> list[str]:

@@ -694,3 +694,59 @@ def test_a_default_parameter_cannot_point_the_source_back(
         catalog_entry={"hostValueSources": ["exports", "ssm"]},
     )
     assert params["HostValueSource"] == "ssm"
+
+
+def test_a_terraform_host_builds_no_console_link_and_calls_no_cloudformation(
+    monkeypatch, mock_stack, load_lambda
+):
+    """On a Terraform host the extension installs as a Terraform module: the
+    resolver says so and returns no CloudFormation console URL, and it does not
+    call DescribeStacks even for an installed extension (the account may deny
+    cloudformation:*)."""
+    import boto3 as _boto3
+
+    bucket = mock_stack["bucket"]
+    _put_catalog(bucket, [_oss_entry("docs-by-status", "2.0.0", bucket)])
+    _boto3.resource("dynamodb", region_name="us-east-1").Table(
+        mock_stack["table_name"]
+    ).put_item(
+        Item={
+            "featureId": "docs-by-status",
+            "installedVersion": "1.0.0",
+            "stackName": "idp-main-feature-docs-by-status",
+        }
+    )
+    monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    monkeypatch.setenv("TERRAFORM_RUNNER_ENABLED", "true")
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+
+    def _no_cloudformation(**_kwargs):
+        raise AssertionError("a Terraform host must not call CloudFormation")
+
+    monkeypatch.setattr(mod._cfn, "describe_stacks", _no_cloudformation)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    assert result["deploymentTool"] == "terraform"
+    assert result["terraformRunnerEnabled"] is True
+    assert result["launchUrl"] == ""
+    assert result["stackName"] == "idp-main-feature-docs-by-status"
+
+
+def test_a_cloudformation_host_says_so(monkeypatch, mock_stack, load_lambda):
+    bucket = mock_stack["bucket"]
+    _put_catalog(bucket, [_oss_entry("docs-by-status", "2.0.0", bucket)])
+    monkeypatch.delenv("HOST_DEPLOYMENT_TOOL", raising=False)
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    result = mod.handler(
+        make_appsync_event(
+            "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+        ),
+        None,
+    )
+    assert result["deploymentTool"] == "cloudformation"
+    assert result["terraformRunnerEnabled"] is False
+    assert "quickcreate" in result["launchUrl"]

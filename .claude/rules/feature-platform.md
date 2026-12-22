@@ -54,6 +54,14 @@ General template rules are in [infrastructure.md](infrastructure.md).
   - Make mutations idempotent.
   - Make whole-document changes at `postClassification` or `postRuleValidation`.
   - Register any gating `onError: fail` hook at `preprocessing`.
+- On a Terraform host (`/idp/<host>/HostDeploymentTool = terraform`), install,
+  update and uninstall extensions from the web UI as Terraform modules only:
+  the generated configuration, or the opt-in extension Terraform runner. Build
+  both from `IDPClient.terraform.host_extension_*`, which reads only modules the
+  host's catalog names and checks them against their `.sha256`, and renders the
+  same root configuration as `idp-feature-cli deploy --terraform`.
+- Keep the runner's caller input to the extension id and the action, and its task
+  role scoped to `<MainStackName>-feature-*` wherever the ARN carries the name.
 - Bump the `version` in `feature.yaml` whenever a feature changes.
 - For a paid extension, enforce entitlement in the extension's own runtime or on
   the seller side. Use `entitlementVerified` only to decide whether to warn.
@@ -76,6 +84,8 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Publish a feature with raw `sam deploy`, `aws cloudformation deploy` or a
   custom publish wrapper.
 - Hand-edit the vendored `pii-anonymizer` tree. Re-sync it through its skill.
+- Call CloudFormation from a feature-platform function on a Terraform host, or
+  add a CodeBuild project to run the extension Terraform runner.
 
 ## Verify with
 - `idp-feature-cli validate ./<feature>` (which checks the host-value contract) and
@@ -86,12 +96,17 @@ General template rules are in [infrastructure.md](infrastructure.md).
   `scripts/tests/test_image_inventory.py`
 - `terraform/translator/tests/test_extension.py` and `make terraform-check`, which
   translate every feature with `--extension` and validate and mock-plan it
+- `feature-platform/main-stack-extensions/tests/test_extension_terraform.py`,
+  `test_terraform_runner.py` and
+  `lib/idp_sdk/tests/unit/test_extension_terraform_host.py`
 
 ## Sources
 - [docs/feature-platform-developer-guide.md](../../docs/feature-platform-developer-guide.md):
   scaffolding, the host contract, entitlement, hooks, the catalog and publishing
 - [docs/feature-platform-developer-guide.md#terraform-hosts---terraform](../../docs/feature-platform-developer-guide.md#terraform-hosts---terraform):
   publishing and installing a feature as a Terraform module, and what translates
+- [docs/feature-platform.md#extensions-on-a-terraform-host](../../docs/feature-platform.md#extensions-on-a-terraform-host):
+  the web UI on a Terraform host, the runner and its role's scope
 - [docs/feature-platform.md](../../docs/feature-platform.md): architecture,
   deployment modes, pipeline hook semantics and config presets
 - [docs/architecture.md](../../docs/architecture.md): how hooks, features and

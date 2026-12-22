@@ -1,0 +1,429 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""An extension's Terraform module as a Terraform host serves it.
+
+``idp_sdk/_core/extension_terraform_host.py``, reached through
+``IDPClient.terraform.host_extension_*``: which catalog entries a host accepts,
+the checks a published module must pass before the web UI shows or the runner
+applies it, and the configuration generated for a customer's own pipeline.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import zipfile
+from pathlib import Path
+from typing import Dict, Tuple
+
+import pytest
+
+from idp_sdk import IDPClient
+from idp_sdk._core import extension_terraform as ext
+from idp_sdk._core import extension_terraform_host as host
+from idp_sdk._core import terraform_deploy as tf
+
+pytestmark = pytest.mark.unit
+
+REGION = "us-west-2"
+BUCKET = "artifacts-bucket-us-west-2"
+PREFIX = "idp"
+BASE = f"{PREFIX}/extensions/sample-feature"
+
+MANIFEST = {
+    "formatVersion": 3,
+    "extension": True,
+    "parameters": {
+        "MainStackName": {
+            "variable": "main_stack_name",
+            "type": "String",
+            "required": True,
+            "sensitive": False,
+        },
+        "FeatureBucket": {
+            "variable": "feature_bucket",
+            "type": "String",
+            "required": True,
+            "sensitive": False,
+        },
+        "PermissionsBoundaryArn": {
+            "variable": "permissions_boundary_arn",
+            "type": "String",
+            "required": False,
+            "sensitive": False,
+        },
+    },
+    "retainedAddresses": ["aws_s3_bucket.kept"],
+    "outputs": ["FeatureApiEndpoint"],
+}
+
+
+def _zip(manifest: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("idp-terraform.json", json.dumps(manifest))
+        zf.writestr("main.tf", "")
+    return buf.getvalue()
+
+
+def _entry(**extra) -> dict:
+    return {
+        "featureId": "sample-feature",
+        "source": "oss",
+        "artifactBucket": BUCKET,
+        "artifactPrefix": BASE,
+        **extra,
+    }
+
+
+def _published(
+    version: str = "1.2.3", manifest: dict = MANIFEST
+) -> Tuple[Dict[Tuple[str, str], bytes], str]:
+    data = _zip(manifest)
+    sha = hashlib.sha256(data).hexdigest()
+    key = ext.module_zip_key(BASE, "sample-feature", version)
+    objects = {
+        (BUCKET, f"{BASE}/latest.json"): json.dumps({"version": version}).encode(),
+        (BUCKET, f"{BASE}/terraform/latest.json"): json.dumps(
+            {
+                "version": version,
+                "moduleUrl": tf.s3_https_url(REGION, BUCKET, key),
+                "sha256": sha,
+            }
+        ).encode(),
+        (BUCKET, key): data,
+        (BUCKET, f"{key}.sha256"): tf.sha256_file_body(
+            sha, key.rsplit("/", 1)[1]
+        ).encode(),
+    }
+    return objects, key
+
+
+def _reader(objects):
+    def read(bucket, key):
+        if (bucket, key) not in objects:
+            raise KeyError(f"s3://{bucket}/{key}")
+        return objects[(bucket, key)]
+
+    return read
+
+
+def _location():
+    return host.module_location(
+        _entry(), region=REGION, artifact_bucket=BUCKET, artifact_prefix=PREFIX
+    )
+
+
+# ------------------------------------------------------------ where from
+def test_an_oss_entry_must_be_where_this_host_publishes():
+    location = _location()
+    assert (location.bucket, location.base, location.public) == (BUCKET, BASE, False)
+    assert location.feature_bucket == BUCKET
+    assert location.template_url.endswith(f"/{BUCKET}/{BASE}/template.yaml")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _entry(artifactBucket="someone-elses-bucket"),
+        _entry(artifactPrefix="idp/extensions/other-feature"),
+        _entry(artifactPrefix="evil/extensions/sample-feature"),
+        _entry(featureId="../etc"),
+        _entry(featureId="Sample"),
+    ],
+)
+def test_an_entry_elsewhere_is_refused(entry):
+    with pytest.raises((host.ExtensionModuleError, ValueError)):
+        host.module_location(
+            entry, region=REGION, artifact_bucket=BUCKET, artifact_prefix=PREFIX
+        )
+
+
+def test_a_host_with_no_artifacts_bucket_accepts_no_oss_entry():
+    with pytest.raises(host.ExtensionModuleError):
+        host.module_location(
+            _entry(artifactBucket=""),
+            region=REGION,
+            artifact_bucket="",
+            artifact_prefix="",
+        )
+
+
+def test_a_marketplace_entry_is_read_from_its_regions_seller_bucket():
+    entry = {
+        "featureId": "paid",
+        "source": "marketplace",
+        "regions": {
+            REGION: {"sellerBucket": "seller", "templateKey": "x/paid/template.yaml"}
+        },
+    }
+    location = host.module_location(
+        entry, region=REGION, artifact_bucket=BUCKET, artifact_prefix=PREFIX
+    )
+    assert (location.bucket, location.base, location.public) == (
+        "seller",
+        "x/paid",
+        True,
+    )
+    with pytest.raises(host.ExtensionModuleError, match="no artifacts in eu-west-1"):
+        host.module_location(
+            entry, region="eu-west-1", artifact_bucket=BUCKET, artifact_prefix=PREFIX
+        )
+
+
+# ------------------------------------------------------------ the checks
+def test_a_published_module_is_read_and_checked():
+    objects, key = _published()
+    module = host.load_verified_module(_location(), _reader(objects))
+    assert module.version == "1.2.3"
+    assert module.sha256 == hashlib.sha256(objects[(BUCKET, key)]).hexdigest()
+    assert module.manifest["extension"] is True
+
+
+def test_a_zip_that_does_not_match_its_pointer_is_refused():
+    objects, key = _published()
+    objects[(BUCKET, key)] = _zip({**MANIFEST, "tampered": True})
+    with pytest.raises(host.ExtensionModuleError, match="has sha256"):
+        host.load_verified_module(_location(), _reader(objects))
+
+
+def test_a_zip_that_does_not_match_its_sidecar_is_refused():
+    objects, key = _published()
+    objects[(BUCKET, f"{key}.sha256")] = b"0" * 64 + b"  x.zip\n"
+    with pytest.raises(host.ExtensionModuleError, match=r"\.sha256 says"):
+        host.load_verified_module(_location(), _reader(objects))
+
+
+def test_a_pointer_naming_a_zip_elsewhere_is_refused():
+    objects, _ = _published()
+    pointer = json.loads(objects[(BUCKET, f"{BASE}/terraform/latest.json")])
+    pointer["moduleUrl"] = "https://evil.example.com/module.zip"
+    objects[(BUCKET, f"{BASE}/terraform/latest.json")] = json.dumps(pointer).encode()
+    with pytest.raises(
+        host.ExtensionModuleError, match="not the module this extension"
+    ):
+        host.load_verified_module(_location(), _reader(objects))
+
+
+def test_a_pointer_behind_the_published_release_is_refused():
+    objects, _ = _published()
+    objects[(BUCKET, f"{BASE}/latest.json")] = json.dumps({"version": "1.3.0"}).encode()
+    with pytest.raises(
+        host.ExtensionModuleError, match="published without --terraform"
+    ):
+        host.load_verified_module(_location(), _reader(objects))
+
+
+def test_a_module_that_is_not_an_extension_is_refused():
+    objects, _ = _published(manifest={**MANIFEST, "extension": False})
+    with pytest.raises(host.ExtensionModuleError, match="not an extension module"):
+        host.load_verified_module(_location(), _reader(objects))
+
+
+def test_the_client_reads_only_inside_the_extensions_artifacts():
+    objects, _ = _published()
+    calls = []
+
+    class _S3:
+        def get_object(self, Bucket, Key):
+            calls.append((Bucket, Key))
+            return {"Body": io.BytesIO(_reader(objects)(Bucket, Key))}
+
+    module = IDPClient(region=REGION).terraform.host_extension_module(
+        _entry(), artifact_bucket=BUCKET, artifact_prefix=PREFIX, s3_client=_S3()
+    )
+    assert module.version == "1.2.3"
+    assert all(b == BUCKET and k.startswith(f"{BASE}/") for b, k in calls)
+
+
+# ------------------------------------------------------------ generation
+def _module():
+    objects, _ = _published()
+    return host.load_verified_module(_location(), _reader(objects))
+
+
+def test_the_generated_module_block_is_the_published_zip_with_its_checksum():
+    module = _module()
+    out = host.generate_configuration(module, action="install", host="xc-host")
+    files = {f["name"]: f["content"] for f in out["files"]}
+    assert set(files) == {"main.tf", "terraform.tfvars", "backend.tf"}
+    source = re.search(r'module "idp" {\n  source = "([^"]+)"', files["main.tf"]).group(
+        1
+    )
+    assert source == (
+        f"s3::https://s3-{REGION}.amazonaws.com/{BUCKET}/"
+        f"{BASE}/1.2.3/terraform/sample-feature-terraform-1.2.3.zip"
+        f"?checksum=sha256:{module.sha256}"
+    )
+    assert f"{module.module_url}.sha256" in files["main.tf"]
+    assert out["stackName"] == "xc-host-feature-sample-feature"
+    assert (
+        'stack_name      = "xc-host-feature-sample-feature"'
+        in files["terraform.tfvars"]
+    )
+    assert f'feature_bucket  = "{BUCKET}"' in files["terraform.tfvars"]
+    assert 'main_stack_name = "xc-host"' in files["terraform.tfvars"]
+
+
+def test_the_generated_main_tf_matches_what_the_cli_writes_but_for_the_source(tmp_path):
+    """The web UI's configuration and ``idp-feature-cli deploy --terraform``'s
+    are the same renderer: only the header and the module source differ."""
+    module = _module()
+    out = host.generate_configuration(module, action="install", host="xc-host")
+    generated = {f["name"]: f["content"] for f in out["files"]}["main.tf"]
+    deployment = ext.ExtensionDeployment(
+        directory=tmp_path, region=REGION, stack_name="xc-host-feature-sample-feature"
+    )
+    deployment.write(
+        module.data,
+        module.module_url,
+        {"MainStackName": "xc-host", "FeatureBucket": BUCKET},
+    )
+    written = (tmp_path / "main.tf").read_text()
+
+    def body(text: str) -> str:
+        lines = [line for line in text.splitlines() if not line.startswith("#")]
+        return "\n".join(re.sub(r'source = ".*"', "source = X", line) for line in lines)
+
+    assert body(generated) == body(written)
+    assert (tmp_path / "terraform.tfvars").read_text() == {
+        f["name"]: f["content"] for f in out["files"]
+    }["terraform.tfvars"]
+
+
+def test_the_backend_uses_s3_native_locking():
+    out = host.generate_configuration(_module(), action="update", host="xc-host")
+    backend = {f["name"]: f["content"] for f in out["files"]}["backend.tf"]
+    assert "use_lockfile = true" in backend
+    assert host.STATE_BUCKET_PLACEHOLDER in backend
+    assert "encrypt = true" in backend
+    assert out["commands"].startswith("terraform init -upgrade\n")
+    assert "--terraform-use-lockfile" in out["cliCommand"]
+    assert "--destroy" not in out["cliCommand"]
+
+
+def test_an_uninstall_keeps_what_the_template_retains_then_destroys():
+    out = host.generate_configuration(_module(), action="uninstall", host="xc-host")
+    lines = out["commands"].splitlines()
+    assert lines[-1] == "terraform destroy"
+    assert any("module\\.idp\\.aws_s3_bucket\\.kept" in line for line in lines)
+    assert "--destroy" in out["cliCommand"]
+
+
+def test_the_permissions_boundary_is_passed_only_where_the_module_takes_one():
+    with_boundary = host.module_parameters(
+        _module(), "xc-host", "arn:aws:iam::1:policy/b"
+    )
+    assert with_boundary["PermissionsBoundaryArn"] == "arn:aws:iam::1:policy/b"
+    manifest = {
+        **MANIFEST,
+        "parameters": {
+            k: v
+            for k, v in MANIFEST["parameters"].items()
+            if k != "PermissionsBoundaryArn"
+        },
+    }
+    objects, _ = _published(manifest=manifest)
+    module = host.load_verified_module(_location(), _reader(objects))
+    assert "PermissionsBoundaryArn" not in host.module_parameters(
+        module, "xc-host", "arn:aws:iam::1:policy/b"
+    )
+
+
+@pytest.mark.parametrize("action", ["", "apply", "destroy", None, "INSTALL"])
+def test_only_the_three_actions_are_accepted(action):
+    with pytest.raises(ValueError):
+        host.check_action(action)
+
+
+def test_a_remote_source_needs_a_real_digest():
+    with pytest.raises(ext.ExtensionTerraformError):
+        ext.remote_module_source("https://s3.us-west-2.amazonaws.com/b/k.zip", "abc")
+
+
+def test_the_names_are_derived_from_the_host_and_the_id():
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    assert TerraformOperation.host_extension_names("h", "x-y") == {
+        "stackName": "h-feature-x-y",
+        "stateKey": "extensions/h-feature-x-y/terraform.tfstate",
+        "installedModuleKey": "extensions/h-feature-x-y/installed-module.zip",
+    }
+    with pytest.raises(ValueError):
+        TerraformOperation.host_extension_names("h", "x/../y")
+
+
+def test_the_runner_apply_writes_state_to_the_bucket_with_lockfile(
+    tmp_path, monkeypatch
+):
+    calls = []
+
+    def apply(self, manifest, allow_replace_stateful=False):
+        calls.append(("apply", allow_replace_stateful))
+
+    monkeypatch.setattr(ext.ExtensionDeployment, "apply", apply)
+    module = _module()
+    values = IDPClient(region=REGION).terraform.host_extension_apply(
+        module,
+        host="xc-host",
+        terraform_dir=str(tmp_path / "root"),
+        state_bucket="state-bucket",
+        state_kms_key_id="arn:aws:kms:us-west-2:1:key/k",
+        permissions_boundary_arn="arn:aws:iam::1:policy/b",
+    )
+    backend = (tmp_path / "root" / "backend.tf").read_text()
+    assert 'bucket  = "state-bucket"' in backend
+    assert (
+        'key     = "extensions/xc-host-feature-sample-feature/terraform.tfstate"'
+        in backend
+    )
+    assert "use_lockfile = true" in backend
+    assert 'kms_key_id = "arn:aws:kms:us-west-2:1:key/k"' in backend
+    assert calls == [("apply", False)]
+    assert values["PermissionsBoundaryArn"] == "arn:aws:iam::1:policy/b"
+    assert Path(tmp_path / "root" / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME).is_file()
+
+
+def test_the_runner_destroy_uses_the_installed_module_and_its_values(
+    tmp_path, monkeypatch
+):
+    """In a fresh directory, as the runner's task has: destroy reads the module
+    the write installed (there is no earlier init), removes what it retains
+    from state and destroys the rest."""
+    calls = []
+
+    class _Recorder:
+        def __init__(self, binary, directory):
+            self.directory = directory
+
+        def init(self, upgrade=False):
+            calls.append("init")
+
+        def state_list(self):
+            return ["module.idp.aws_s3_bucket.kept", "module.idp.aws_lambda_function.f"]
+
+        def state_rm(self, addresses):
+            calls.append(("state rm", tuple(addresses)))
+
+        def destroy(self):
+            calls.append("destroy")
+
+    monkeypatch.setattr(tf, "TerraformRunner", _Recorder)
+    kept = IDPClient(region=REGION).terraform.host_extension_destroy(
+        _zip(MANIFEST),
+        host="xc-host",
+        feature_id="sample-feature",
+        feature_bucket=BUCKET,
+        terraform_dir=str(tmp_path / "root"),
+        state_bucket="state-bucket",
+    )
+    assert kept == ["module.idp.aws_s3_bucket.kept"]
+    assert calls == [
+        "init",
+        ("state rm", ("module.idp.aws_s3_bucket.kept",)),
+        "destroy",
+    ]
+    tfvars = (tmp_path / "root" / "terraform.tfvars").read_text()
+    assert f'feature_bucket  = "{BUCKET}"' in tfvars

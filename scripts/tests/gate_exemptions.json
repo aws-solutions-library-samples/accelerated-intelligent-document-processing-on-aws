@@ -2414,7 +2414,8 @@
       "ratchet": "staleness",
       "reason": "Creating roles is these templates' function; they are assumed by CloudFormation or a human deployer, never by stack runtime code. Found by this registry via its COMMENT, not its name -- it is exempted in the same boolean expression as PASS_ROLE_WILDCARD_ALLOWED, and two name-based surveys found the empty list beside it and missed this one.",
       "crossReferences": [
-        "scripts/tests/test_iam_privilege_escalation.py::PASS_ROLE_WILDCARD_ALLOWED"
+        "scripts/tests/test_iam_privilege_escalation.py::PASS_ROLE_WILDCARD_ALLOWED",
+        "scripts/tests/test_iam_privilege_escalation.py::RUNTIME_ROLE_EXEMPT"
       ],
       "memberKind": "deployable path",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py",
@@ -3770,6 +3771,20 @@
       "reason": "Each member is a path that needs the product's own createUser, and so an emailed Cognito invitation, for a reason stated beside it in the constant: the RBAC matrix cell that tests createUser itself (and makes the real create only on the nightly primary run), the tenancy command that exercises the API's tenant validation, the Terraform migration and upgrade seeds whose verify phase checks a row the previous release's own code wrote, and the UX persona setup that needs the product's row. Why JUDGEMENT: whether a path needs the product's create rather than a suppressed AdminCreateUser is a reading of what the step tests, which no predicate can compute. Each member's count is pinned, so a new site in a listed file fails until it is recorded, and a listed file with fewer sites fails until its count comes down.",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_harness_user_invites.py"
+    },
+    "scripts/tests/test_iam_privilege_escalation.py::RUNTIME_ROLE_EXEMPT": {
+      "kind": "exemption",
+      "turnsOff": "the IAM permission-mutation finding for one named runtime role resource",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "reason": "One member, the extension Terraform runner's ECS task role. Applying an extension's Terraform module creates that extension's IAM roles, so the role must create roles and put and attach their policies. Exempted as a resource rather than its template, and only while test_an_exempt_runtime_role_is_capped_by_the_extension_role_boundary holds: every permission write is on <MainStackName>-feature-* roles or policies, the boundary-keyed writes require the extension role boundary, the role denies removing a boundary and assuming any role, and the fallback boundary grants no permission write. The structure is computed in that test; whether the runner should exist at all is the judgement (an Admin-only, opt-in Terraform-host feature).",
+      "crossReferences": [
+        "scripts/tests/test_iam_privilege_escalation.py::DEPLOYMENT_ROLE_TEMPLATES"
+      ],
+      "memberKind": "template resource",
+      "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py"
     }
   }
 }

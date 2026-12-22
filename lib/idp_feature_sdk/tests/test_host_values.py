@@ -362,6 +362,22 @@ def test_the_contract_version_is_read_from_its_parameter():
     assert ssm.names == ["/idp/my-host/ContractVersion"]
 
 
+@pytest.mark.parametrize(
+    "outcome, tool",
+    [
+        ("terraform", "terraform"),
+        ("cloudformation", "cloudformation"),
+        ("pulumi", None),
+        (_Error("ParameterNotFound"), None),
+        (_Error("AccessDeniedException"), None),
+    ],
+)
+def test_the_deployment_tool_is_read_and_anything_else_is_unknown(outcome, tool):
+    ssm = _Ssm(outcome)
+    assert hv.published_deployment_tool(ssm, "my-host") == tool
+    assert ssm.names == ["/idp/my-host/HostDeploymentTool"]
+
+
 def test_an_absent_contract_version_is_none():
     assert hv.published_contract_version(_Ssm(_Error("ParameterNotFound")), "h") is None
 

@@ -58,6 +58,13 @@ export interface CatalogFeature {
    * ship with the host, so they aren't region-scoped).
    */
   availableRegions: string[] | null;
+  /**
+   * How this host installs the extension: `cloudformation` (a stack, through the
+   * CloudFormation console) or `terraform` (a Terraform module). Used only to label
+   * the Install and Update actions; the action itself follows `getFeatureLaunchUrl`.
+   * Null or absent from an older host, which installs with CloudFormation.
+   */
+  installTool?: FeatureDeploymentTool | null;
 }
 
 export interface InstalledFeature {
@@ -75,7 +82,16 @@ export interface InstalledFeature {
   iconUrl: string | null;
   installedAt: string;
   installedBy: string | null;
+  /**
+   * The tool that deployed the extension, from its registration: `cloudformation`
+   * (a stack) or `terraform` (a module on a Terraform host). Null or absent for a
+   * registration written before the field existed, which is a CloudFormation stack.
+   */
+  deployer?: FeatureDeploymentTool | null;
 }
+
+/** The tool a host, or one of its extensions, is deployed with. */
+export type FeatureDeploymentTool = 'cloudformation' | 'terraform';
 
 /**
  * Which authority must confirm an extension's subscription. Declared per
@@ -138,6 +154,69 @@ export interface FeatureLaunchUrl {
   stackName: string;
   /** JSON-encoded parameters map. */
   parameters: string;
+  /**
+   * The tool the host is deployed with. On a Terraform host `launchUrl` is empty and
+   * must not be opened: the extension is installed through
+   * `getExtensionTerraformConfiguration` instead. Null or absent from an older host,
+   * which is a CloudFormation host.
+   */
+  deploymentTool?: FeatureDeploymentTool | null;
+  /** True on a Terraform host whose extension Terraform runner is on. */
+  terraformRunnerEnabled?: boolean | null;
+}
+
+/** What an extension Terraform configuration or run does to the extension. */
+export type ExtensionTerraformAction = 'install' | 'update' | 'uninstall';
+
+/** The state of one run of the extension Terraform runner. */
+export type ExtensionTerraformRunStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+
+/** One file of an extension's Terraform root configuration. */
+export interface ExtensionTerraformFile {
+  name: string;
+  content: string;
+}
+
+/**
+ * One run of the extension Terraform runner (an ECS task in the host's account),
+ * as `startExtensionTerraformRun` and `getExtensionTerraformRun` return it.
+ */
+export interface ExtensionTerraformRun {
+  featureId: string;
+  runId: string;
+  action: ExtensionTerraformAction | string;
+  status: ExtensionTerraformRunStatus | string;
+  version: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  startedBy: string | null;
+  message: string | null;
+  /** The page of log lines after the `logToken` the call was given. */
+  logLines: string[] | null;
+  /** The token that reads the next page of the log. */
+  nextLogToken: string | null;
+}
+
+/**
+ * The Terraform root configuration and commands for one extension action on a
+ * Terraform host (`getExtensionTerraformConfiguration`). Nothing is applied by
+ * reading it.
+ */
+export interface ExtensionTerraformConfiguration {
+  featureId: string;
+  action: ExtensionTerraformAction | string;
+  deploymentTool: FeatureDeploymentTool | string;
+  runnerEnabled: boolean;
+  version: string | null;
+  stackName: string;
+  moduleUrl: string | null;
+  moduleSha256: string | null;
+  files: ExtensionTerraformFile[];
+  commands: string;
+  backendNote: string;
+  cliCommand: string;
+  /** A run for this extension that has not finished, if there is one. */
+  activeRun: ExtensionTerraformRun | null;
 }
 
 /**

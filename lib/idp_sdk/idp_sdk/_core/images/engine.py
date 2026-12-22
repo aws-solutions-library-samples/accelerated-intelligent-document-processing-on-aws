@@ -53,7 +53,14 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Callable, Iterable, Mapping, Sequence
 
-from . import dockerfile_build, java_build, python_build, recipes, remote
+from . import (
+    dockerfile_build,
+    java_build,
+    python_build,
+    recipes,
+    remote,
+    terraform_tools,
+)
 from .requirements import (
     RequirementSet,
     extension_distributions,
@@ -116,6 +123,9 @@ class BuildOptions:
         "in the publishing account; python -m idp_sdk._core.images build takes "
         "--remote-bucket)"
     )
+    #: Downloads one URL to a file: the python-terraform recipe's Terraform and
+    #: provider archives (``terraform_tools.py``), checked against the lock after.
+    fetch: Callable[[str, Path], None] = terraform_tools.fetch_url
     #: Lines of a remote build's log as they arrive; ``None`` sends them to ``log``.
     progress: Callable[[str], None] | None = None
     #: The accelerator checkout, when it is not ``source_dir``: an extension
@@ -395,6 +405,15 @@ def _validate(
             raise BuildError(
                 f"image {spec.key}: the python-lwa recipe starts {recipes.LWA_ENTRYPOINT}, "
                 f"and {spec.source}/run.sh does not exist"
+            )
+        if (
+            spec.recipe == "python-terraform"
+            and not (source_dir / spec.source / recipes.TERRAFORM_RUNNER).is_file()
+        ):
+            raise BuildError(
+                f"image {spec.key}: the python-terraform recipe runs "
+                f"{recipes.TERRAFORM_ENTRYPOINT[1]}, and "
+                f"{spec.source}/{recipes.TERRAFORM_RUNNER} does not exist"
             )
         if spec.recipe in recipes.DOCKERFILE_RECIPES:
             try:
@@ -751,6 +770,21 @@ def _build_image(
         if spec.recipe == "python-lwa":
             build_args["LAMBDA_ADAPTER_IMAGE"] = images["lambda-adapter"].pinned
             inputs.append(("adapter", images["lambda-adapter"].digest))
+        if spec.recipe == "python-terraform":
+            # The bundled Terraform and providers, pinned by the checkout's lock;
+            # the context's content hash keys the image, so no other recipe's key
+            # moves and a changed pin rebuilds only this image.
+            contexts[recipes.TERRAFORM_CONTEXT], terraform_hash = (
+                terraform_tools.stage_terraform_context(
+                    source_dir
+                    if options.platform_dir is None
+                    else Path(options.platform_dir).resolve(),
+                    cache,
+                    options.settings.terraform_releases_url,
+                    options.fetch,
+                )
+            )
+            inputs.append(("terraform", terraform_hash))
     else:
         maven = images["maven"]
         with locks(f"jar:{spec.source}"):

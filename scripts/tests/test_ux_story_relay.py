@@ -2225,6 +2225,28 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             "\U0001f50d Start Discovery",
         ),
     ),
+    # The confirm button of the extension Terraform dialog's run tab, on a
+    # Terraform host; its label is one branch of an ICU select on the action.
+    "StartExtensionTerraformRun": (
+        Shipped(
+            "components/feature-page/ExtensionTerraformModal.tsx",
+            "Start the installation",
+            source="install {Start the installation}",
+            inside_dialog=True,
+        ),
+        Shipped(
+            "components/feature-page/ExtensionTerraformModal.tsx",
+            "Start the update",
+            source="update {Start the update}",
+            inside_dialog=True,
+        ),
+        Shipped(
+            "components/feature-page/ExtensionTerraformModal.tsx",
+            "Uninstall",
+            source="other {Uninstall}}",
+            inside_dialog=True,
+        ),
+    ),
     "StartTestRun": (
         Shipped("components/test-studio/TestRunner.tsx", "Run Test"),
         Shipped("components/test-studio/TestResults.tsx", "Re-Run Test"),

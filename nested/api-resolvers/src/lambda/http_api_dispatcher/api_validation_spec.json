@@ -1339,6 +1339,49 @@
         }
       ]
     },
+    "getExtensionTerraformConfiguration": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "action",
+          "non_null": true,
+          "type": "String"
+        }
+      ]
+    },
+    "getExtensionTerraformRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "runId",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "logToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
     "getFeatureLaunchUrl": {
       "args": [
         {
@@ -3736,6 +3779,24 @@
           "name": "input",
           "non_null": false,
           "type": "AWSJSON"
+        }
+      ]
+    },
+    "startExtensionTerraformRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "action",
+          "non_null": true,
+          "type": "String"
         }
       ]
     },

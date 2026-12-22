@@ -500,6 +500,24 @@ entries:
       - nested/bedrockkb/src/opensearch_index_custom_resource
     not_offered: OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one.
 
+  - name: ecs
+    endpoint: ecs
+    type: Interface
+    boto3: [ecs]
+    purpose: Starting and reading the extension Terraform runner's task (Terraform host, EnableExtensionTerraformRunner=true)
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/extension_terraform
+    not_offered: Only ExtensionTerraformFunction calls it, and the egress subnets carry that function (see the iam entry), because the task it starts needs a route to IAM anyway.
+
+  - name: ec2
+    endpoint: ec2
+    type: Interface
+    boto3: [ec2]
+    purpose: Finding the default VPC's subnets for the extension Terraform runner on a host not in a VPC
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/extension_terraform
+    not_offered: Called only when the host is not in a VPC (with DeployInVPC=true the runner uses the host's subnets and makes no EC2 call), so no VPC endpoint is involved.
+
   # ── Retired: neither tool creates these ───────────────────────────────────
   - name: codebuild
     endpoint: codebuild
@@ -516,7 +534,7 @@ entries:
     boto3: []
     purpose: Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC
     used_by: []
-    not_offered: Nothing in the VPC pulls or pushes images through the registry endpoint.
+    not_offered: Nothing in the VPC pulls or pushes images through the registry endpoint except the extension Terraform runner's task, which runs on the egress subnets (see the iam entry).
 
   # ── Retired (kept so an older parameter file keeps deploying) ─────────────
   - name: appsync-api
@@ -560,6 +578,14 @@ entries:
       - src/lambda/get_domain
     used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. src/lambda/webui_client_oauth_urls (WebUIClientOAuthUrlsFunction) runs at deploy time when the Web UI is hosted on API Gateway, and src/lambda/get_domain on every stack create and update, to adopt the user pool's existing domain prefix.
     needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
+
+  - name: iam
+    boto3: []
+    purpose: Creating, changing and deleting an extension's IAM roles when the extension Terraform runner applies its module (Terraform host, EnableExtensionTerraformRunner=true)
+    used_by:
+      - feature-platform/main-stack-extensions/lambdas/extension_terraform
+    used_by_note: The calls are Terraform's, from the runner's ECS task (feature-platform/main-stack-extensions/terraform_runner), which ExtensionTerraformFunction starts on the same subnets as itself; the function itself only starts the task. The task also pulls its image from ECR and calls the services of the extension's resources.
+    needs_egress: IAM is a global service whose API endpoint is not reachable through a VPC endpoint in most Regions, and an extension module creates IAM roles.
 
   - name: cloudfront
     boto3: [cloudfront]

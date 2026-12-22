@@ -2272,6 +2272,41 @@ operations:
     args: { featureId: "__nope__" }
     note: schema directive switched from the silently-ignored @aws_auth to
       @aws_cognito_user_pools(cognito_groups:[Admin]). Formerly GAP-06.
+  # The three extension Terraform fields are served by one Lambda,
+  # ExtensionTerraformFunction, created only on a Terraform host; on a
+  # CloudFormation stack their map entry is empty and they answer 404 for
+  # everyone, which the dynamic test reads as the feature being absent.
+  getExtensionTerraformConfiguration:
+    groups: [Admin]
+    kind: read
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__", action: "install" }
+    note: >-
+      Admin only, like getFeatureLaunchUrl, which it replaces on a Terraform host:
+      it returns the root configuration that installs, updates or uninstalls an
+      extension, which names the host's buckets and the published module. It
+      applies nothing.
+  startExtensionTerraformRun:
+    groups: [Admin]
+    kind: mutation
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__", action: "install" }
+    note: >-
+      Admin only: it starts an ECS task that creates, changes or deletes an
+      extension's resources in this account with the runner's role. The caller
+      names only the extension and the action; the module comes from the catalog
+      and is checked against its sha256.
+  getExtensionTerraformRun:
+    groups: [Admin]
+    kind: read
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__" }
+    note: >-
+      Admin only: a run's status and its Terraform log, which names the
+      extension's resources and the host values it read.
   # ==========================================================================
   # Workflows (optional; EnableWorkflows=true) — docs/workflows-api.md
   # ==========================================================================
