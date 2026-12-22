@@ -841,6 +841,13 @@ def terraform_deploy_options(command):
             help="With an S3 --terraform-state: a DynamoDB table to lock it with.",
         ),
         click.option(
+            "--terraform-use-lockfile",
+            is_flag=True,
+            default=False,
+            help="With an S3 --terraform-state: lock it with S3-native locking "
+            "(use_lockfile, Terraform or OpenTofu 1.10 or later), with no table.",
+        ),
+        click.option(
             "--terraform-bin",
             default="terraform",
             show_default=True,
@@ -979,6 +986,7 @@ def deploy_cmd(
     terraform_dir: Optional[Path],
     terraform_state: Optional[str],
     terraform_lock_table: Optional[str],
+    terraform_use_lockfile: bool,
     terraform_bin: str,
     terraform_allow_replace_stateful: bool,
     destroy: bool,
@@ -1021,6 +1029,7 @@ def deploy_cmd(
                 ("--terraform-dir", terraform_dir),
                 ("--terraform-state", terraform_state),
                 ("--terraform-lock-table", terraform_lock_table),
+                ("--terraform-use-lockfile", terraform_use_lockfile),
                 (
                     "--terraform-allow-replace-stateful",
                     terraform_allow_replace_stateful,
@@ -1089,6 +1098,7 @@ def deploy_cmd(
             terraform_dir=terraform_dir,
             terraform_state=terraform_state,
             terraform_lock_table=terraform_lock_table,
+            terraform_use_lockfile=terraform_use_lockfile,
             terraform_bin=terraform_bin,
             allow_replace_stateful=terraform_allow_replace_stateful,
             destroy=destroy,
@@ -1112,6 +1122,17 @@ def deploy_cmd(
     except host_values.HostValueSourceError as exc:
         console.print(f"[red]✗ {exc}[/red]")
         sys.exit(1)
+    if contract_version is not None and (
+        host_values.published_deployment_tool(
+            boto3.client("ssm", region_name=region), host_stack_name
+        )
+        == "terraform"
+    ):
+        console.print(
+            f"[yellow]Note: {host_stack_name} was deployed with Terraform. This "
+            "installs the extension as a CloudFormation stack; add --terraform to "
+            "install it as a Terraform module, as the host's web UI does.[/yellow]"
+        )
     try:
         host = _describe_one(cfn, host_stack_name)
     except Exception as exc:  # botocore ClientError other than not-found
@@ -1320,6 +1341,7 @@ def _deploy_terraform(
     terraform_dir: Optional[Path],
     terraform_state: Optional[str],
     terraform_lock_table: Optional[str],
+    terraform_use_lockfile: bool,
     terraform_bin: str,
     allow_replace_stateful: bool,
     destroy: bool,
@@ -1364,6 +1386,7 @@ def _deploy_terraform(
                 terraform_dir=str(directory),
                 terraform_state=terraform_state,
                 terraform_lock_table=terraform_lock_table,
+                terraform_use_lockfile=terraform_use_lockfile,
                 terraform_bin=terraform_bin,
             )
         except IDPError as exc:
@@ -1451,6 +1474,7 @@ def _deploy_terraform(
             module_sha256=module_sha256,
             terraform_state=terraform_state,
             terraform_lock_table=terraform_lock_table,
+            terraform_use_lockfile=terraform_use_lockfile,
             terraform_bin=terraform_bin,
             allow_replace_stateful=allow_replace_stateful,
         )
@@ -1581,6 +1605,7 @@ def _deploy_pack_terraform(
         terraform_dir=root / "extension",
         terraform_state=None,
         terraform_lock_table=None,
+        terraform_use_lockfile=False,
         terraform_bin=terraform_bin,
         allow_replace_stateful=False,
         destroy=False,

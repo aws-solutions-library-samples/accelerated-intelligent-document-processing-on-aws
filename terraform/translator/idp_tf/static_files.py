@@ -128,7 +128,9 @@ resource "aws_s3_bucket_logging" "cfn_bridge" {{
         if access_log_bucket
         else ""
     )
-    function_deps = ["aws_iam_role_policy.cfn_bridge"]
+    # The function waits for its role too, not only its permissions do: Lambda
+    # refuses CreateFunction while the role cannot be passed yet.
+    function_deps = ["aws_iam_role_policy.cfn_bridge", "time_sleep.cfn_bridge_iam"]
     if vpc:
         vpc_blocks, guard = vpc
         vpc_config = "\n" + "\n".join(f"  {line}" for line in vpc_blocks.splitlines())
@@ -254,9 +256,13 @@ resource "aws_iam_role_policy" "cfn_bridge" {{
 }}
 
 # IAM is eventually consistent: Lambda refuses a permission naming a role it
-# cannot see yet ("The provided principal was invalid").
+# cannot see yet ("The provided principal was invalid"), and a principal whose
+# iam:PassRole is conditioned on the role's tags is refused CreateFunction until
+# the tags propagate, which the provider does not retry. That took 9 to 14 s in
+# us-west-2, for a new role and for a name created again; the function and the
+# permissions wait twice that.
 resource "time_sleep" "cfn_bridge_iam" {{
-  create_duration = "15s"
+  create_duration = "30s"
   depends_on      = [aws_iam_role.cfn_bridge, aws_iam_role_policy.cfn_bridge]
 }}
 

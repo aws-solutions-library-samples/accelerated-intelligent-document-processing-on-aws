@@ -913,7 +913,199 @@ EC2_INSTANCE = ComputeMapper(
 )
 
 
+# ------------------------------------------------------------------- ECS
+# Neither ECS type is in the vendored awscc schema, so no release ever wrote one
+# as awscc and no deployment holds one to adopt: ``needs_adoption`` is false for
+# both, and neither mapper declares an import id.
+
+#: ``aws_ecs_cluster``. ``name`` forces a new cluster, as ``ClusterName`` is
+#: create-only; unset in the template, the translator generates one
+#: (``<stack>-<LogicalId>-<hash>``) as CloudFormation generates one.
+ECS_CLUSTER = ComputeMapper(
+    tf_type="aws_ecs_cluster",
+    # CloudFormation's Ref is the cluster name; GetAtt Arn is its ARN.
+    ref_attr="name",
+    attrs={"Arn": "arn"},
+    required_name=("ClusterName", "name", 255),
+    spec={
+        "ClusterName": ("attr", "name"),
+        "ClusterSettings": (
+            "blocks",
+            "setting",
+            {"Name": ("attr", "name"), "Value": ("attr", "value")},
+        ),
+        "Tags": ("tags", "tags"),
+    },
+)
+
+
+#: A container definition's CloudFormation keys, the ECS API's JSON names for
+#: them, and how the value is read: ``value`` is any value (an intrinsic
+#: included), ``bool`` and ``int`` are coerced from a literal string the way
+#: CloudFormation coerces them (the API's JSON types them, and the provider
+#: decodes them strictly), ``environment`` is a list of ``{Name, Value}``, and
+#: ``log`` is a ``LogConfiguration``.
+CONTAINER_KEYS: dict[str, tuple[str, str]] = {
+    "Name": ("name", "value"),
+    "Image": ("image", "value"),
+    "Essential": ("essential", "bool"),
+    "ReadonlyRootFilesystem": ("readonlyRootFilesystem", "bool"),
+    "StopTimeout": ("stopTimeout", "int"),
+    "Command": ("command", "value"),
+    "EntryPoint": ("entryPoint", "value"),
+    "WorkingDirectory": ("workingDirectory", "value"),
+    "User": ("user", "value"),
+    "Environment": ("environment", "environment"),
+    "LogConfiguration": ("logConfiguration", "log"),
+}
+#: ``LogConfiguration``'s keys. ``Options`` is a map whose keys are the log
+#: driver's own (``awslogs-group``) and are kept verbatim.
+LOG_CONFIGURATION_KEYS = {"LogDriver": "logDriver", "Options": "options"}
+
+
+def _branches(value: Any, convert: Callable[[Any], Any]) -> Any:
+    """``convert`` applied to a value, or to each branch of an ``Fn::If`` on one;
+    ``AWS::NoValue`` is kept, so the translator leaves the entry out."""
+    if value == NO_VALUE:
+        return value
+    if isinstance(value, dict) and set(value) == {"Fn::If"}:
+        args = value["Fn::If"]
+        if isinstance(args, list) and len(args) == 3:
+            cond, a, b = args
+            return {"Fn::If": [cond, _branches(a, convert), _branches(b, convert)]}
+    return convert(value)
+
+
+def _coerce(value: Any, kind: str, where: str) -> Any:
+    if not isinstance(value, str):
+        return value
+    if kind == "bool" and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    if kind == "int" and re.fullmatch(r"-?[0-9]+", value):
+        return int(value)
+    raise TranslationError(f"{where}: {value!r} is not a {kind}")
+
+
+def container_definitions(containers: Any, where: str) -> list[dict[str, Any]]:
+    """``ContainerDefinitions`` with CloudFormation's keys renamed to the ECS
+    API's (``Name`` -> ``name``, ``LogConfiguration.LogDriver`` ->
+    ``logConfiguration.logDriver``), values left as they are so intrinsics still
+    translate. A key not in :data:`CONTAINER_KEYS` fails the translation."""
+    if is_intrinsic(containers) or not isinstance(containers, list) or not containers:
+        raise TranslationError(f"{where}: must be a literal, non-empty list")
+    out = []
+    for i, container in enumerate(containers):
+        here = f"{where}[{i}]"
+        container = _literal_object(container, set(CONTAINER_KEYS), here)
+        missing = {"Name", "Image"} - set(container)
+        if missing:
+            raise TranslationError(f"{here}: {sorted(missing)} required")
+        converted: dict[str, Any] = {}
+        for key, value in container.items():
+            api_key, kind = CONTAINER_KEYS[key]
+            at = f"{here}.{key}"
+            if kind in ("bool", "int"):
+                converted[api_key] = _branches(
+                    value, lambda v, k=kind, a=at: _coerce(v, k, a)
+                )
+            elif kind == "environment":
+                converted[api_key] = _environment(value, at)
+            elif kind == "log":
+                converted[api_key] = _branches(value, lambda v, a=at: _log(v, a))
+            else:
+                converted[api_key] = value
+        out.append(converted)
+    return out
+
+
+def _environment(value: Any, where: str) -> list[Any]:
+    if is_intrinsic(value) or not isinstance(value, list):
+        raise TranslationError(f"{where}: must be a literal list")
+
+    def item(v: Any, at: str) -> dict[str, Any]:
+        v = _literal_object(v, {"Name", "Value"}, at)
+        if "Name" not in v:
+            raise TranslationError(f"{at}: Name required")
+        return {("name" if k == "Name" else "value"): x for k, x in v.items()}
+
+    return [
+        _branches(v, lambda x, at=f"{where}[{i}]": item(x, at))
+        for i, v in enumerate(value)
+    ]
+
+
+def _log(value: Any, where: str) -> dict[str, Any]:
+    value = _literal_object(value, set(LOG_CONFIGURATION_KEYS), where)
+    if "LogDriver" not in value:
+        raise TranslationError(f"{where}: LogDriver required")
+    return {LOG_CONFIGURATION_KEYS[k]: v for k, v in value.items()}
+
+
+class TaskDefinitionMapper(ComputeMapper):
+    """``aws_ecs_task_definition``, with ``ContainerDefinitions`` written as the
+    ECS API's JSON (``container_definitions = jsonencode([...])``; see
+    :func:`container_definitions`).
+
+    A task definition is an immutable revision: every property but ``Tags`` is
+    create-only (``schemas/create_only.json``), and the provider replaces the
+    resource on any change, registering a new revision of the family and
+    deregistering the old one, which is what CloudFormation does.
+    ``create_before_destroy`` orders it as CloudFormation does, new revision
+    first, so nothing that runs the task is left naming a deregistered one. A
+    revision holds no state, so the type is not in ``safety.STATEFUL_TYPES``.
+    """
+
+    create_before_destroy = True
+
+    def extra_lines(
+        self, tr: Translator, plan: Plan, props: dict[str, Any]
+    ) -> tuple[list[str], dict[str, Any]]:
+        props = dict(props)
+        containers = props.pop("ContainerDefinitions", None)
+        if containers is None:
+            raise TranslationError(f"{plan.logical_id}: ContainerDefinitions required")
+        converted = container_definitions(
+            containers, f"{plan.logical_id}.ContainerDefinitions"
+        )
+        body = tr.expr(converted, json_ctx=True)
+        return [f"container_definitions = jsonencode({body})"], props
+
+
+ECS_TASK_DEFINITION = TaskDefinitionMapper(
+    tf_type="aws_ecs_task_definition",
+    # CloudFormation's Ref and GetAtt TaskDefinitionArn are the revision's ARN.
+    ref_attr="arn",
+    attrs={"TaskDefinitionArn": "arn"},
+    required_name=("Family", "family", 255),
+    spec={
+        "Family": ("attr", "family"),
+        "RequiresCompatibilities": ("attr", "requires_compatibilities"),
+        "NetworkMode": ("attr", "network_mode"),
+        "Cpu": ("attr", "cpu"),
+        "Memory": ("attr", "memory"),
+        "RuntimePlatform": (
+            "block",
+            "runtime_platform",
+            {
+                "CpuArchitecture": ("attr", "cpu_architecture"),
+                "OperatingSystemFamily": ("attr", "operating_system_family"),
+            },
+        ),
+        "ExecutionRoleArn": ("role_arn", "execution_role_arn"),
+        "TaskRoleArn": ("role_arn", "task_role_arn"),
+        "EphemeralStorage": (
+            "block",
+            "ephemeral_storage",
+            {"SizeInGiB": ("attr", "size_in_gib")},
+        ),
+        "Tags": ("tags", "tags"),
+    },
+)
+
+
 MAPPERS: dict[str, Any] = {
+    "AWS::ECS::Cluster": ECS_CLUSTER,
+    "AWS::ECS::TaskDefinition": ECS_TASK_DEFINITION,
     "AWS::Lambda::Alias": LAMBDA_ALIAS,
     "AWS::Lambda::EventInvokeConfig": LAMBDA_EVENT_INVOKE_CONFIG,
     "AWS::Lambda::LayerVersion": LAMBDA_LAYER_VERSION,

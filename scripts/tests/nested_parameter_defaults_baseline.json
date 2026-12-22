@@ -97,6 +97,11 @@
       "referenced": true,
       "reason": "Empty is the working configuration for the simulator path the parent wires, where the simulator mints a default public offer. It is recorded as agreed rather than as a defect with a caveat worth reading: an extension whose licenseMode is 'marketplace-live' needs a real offerId per feature for the subscribeFeature redirect, and no parent parameter supplies one. Nothing in this tree has exercised that path, so whether the redirect is reachable at all there is undetermined -- unlike the two knownDefects entries, which were verified by reading the condition that is permanently false."
     },
+    "FeaturePlatformStack::HostDeploymentTool": {
+      "template": "feature-platform/main-stack-extensions/template.yaml",
+      "referenced": true,
+      "reason": "HostDeploymentTool is never passed on purpose: a CloudFormation stack always has the default, cloudformation, and the Terraform translator fixes it to terraform (expand.TERRAFORM_FIXED_PARAMETERS); passing it from template.yaml would let a CloudFormation deployer claim terraform"
+    },
     "FeaturePlatformStack::MarketplaceAgreementRegion": {
       "template": "feature-platform/main-stack-extensions/template.yaml",
       "referenced": true,
@@ -120,6 +125,7 @@
   },
   "knownDefects": {},
   "newEntryJustifications": [
-    "The workflows stack's agent model has one sensible default, the solution's default extraction model (us.anthropic.claude-sonnet-5, asserted by test_actions_agents.py); a main-stack parameter is not added for a preview feature, and the cost is that a stack outside the US geography cannot run agent steps until one is, which docs/workflows-design.md records as an open item"
+    "The workflows stack's agent model has one sensible default, the solution's default extraction model (us.anthropic.claude-sonnet-5, asserted by test_actions_agents.py); a main-stack parameter is not added for a preview feature, and the cost is that a stack outside the US geography cannot run agent steps until one is, which docs/workflows-design.md records as an open item",
+    "HostDeploymentTool is never passed on purpose: a CloudFormation stack always has the default, cloudformation, and the Terraform translator fixes it to terraform (expand.TERRAFORM_FIXED_PARAMETERS); passing it from template.yaml would let a CloudFormation deployer claim terraform"
   ]
 }

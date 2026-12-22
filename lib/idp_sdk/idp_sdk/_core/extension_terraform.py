@@ -31,9 +31,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import shutil
+import subprocess  # nosec B404 - runs the translator with a fixed argv
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from idp_sdk._core import terraform_deploy as tf
 from idp_sdk.exceptions import IDPStackError
@@ -48,6 +53,59 @@ PLAN_FILE = "extension.tfplan"
 
 class ExtensionTerraformError(IDPStackError):
     """Publishing or deploying an extension's module failed (message says why)."""
+
+
+#: The translator, relative to an accelerator checkout's root.
+TRANSLATOR_DIR = Path("terraform") / "translator"
+
+
+def translate_template(
+    checkout: Path,
+    template: Path,
+    out: Path,
+    *,
+    offline: bool = False,
+    log: Optional[Callable[[str], None]] = None,
+) -> Path:
+    """Translate an extension template into the module directory ``out``.
+
+    Runs the checkout's translator (``python -m idp_tf.cli --extension``).
+    ``offline`` translates a source template (local code paths); a published
+    module is translated from the baked, packaged template. Any failure raises
+    with the translator's own message, which names the resource and what it
+    does not support.
+    """
+    if out.exists():
+        shutil.rmtree(out)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        p
+        for p in (str(Path(checkout) / TRANSLATOR_DIR), env.get("PYTHONPATH", ""))
+        if p
+    )
+    cmd = [sys.executable, "-m", "idp_tf.cli", str(template), "--extension"]
+    cmd += ["--out", str(out)]
+    if offline:
+        cmd.append("--offline")
+    proc = subprocess.run(  # nosec B603 - fixed argv, no shell
+        cmd, env=env, capture_output=True, text=True, check=False
+    )
+    if log:
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("warning: "):
+                log(line)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        lines = [
+            line for line in detail.splitlines() if "unpublished metrics" not in line
+        ]
+        raise ExtensionTerraformError(
+            "this extension cannot be published as a Terraform module: "
+            + "\n".join(lines[-20:])
+        )
+    if not (out / tf.MANIFEST_NAME).is_file():
+        raise ExtensionTerraformError(f"the translator wrote no {tf.MANIFEST_NAME}")
+    return out
 
 
 def module_zip_key(extension_base: str, feature_id: str, version: str) -> str:
@@ -184,16 +242,25 @@ class StateLocation:
     key: Optional[str] = None
     region: Optional[str] = None
     lock_table: Optional[str] = None
+    #: S3-native locking (``use_lockfile``, Terraform and OpenTofu 1.10 or later).
+    use_lockfile: bool = False
+    #: The KMS key the backend encrypts the state with (``kms_key_id``).
+    kms_key_id: Optional[str] = None
 
     @classmethod
     def parse(
-        cls, value: Optional[str], region: str, lock_table: Optional[str] = None
+        cls,
+        value: Optional[str],
+        region: str,
+        lock_table: Optional[str] = None,
+        use_lockfile: bool = False,
     ) -> "StateLocation":
         """``None``/``local``, or ``s3://<bucket>/<key>``."""
         if not value or value == "local":
-            if lock_table:
+            if lock_table or use_lockfile:
                 raise ExtensionTerraformError(
-                    "--terraform-lock-table needs an S3 state location"
+                    "--terraform-lock-table or --terraform-use-lockfile needs an "
+                    "S3 state location"
                 )
             return cls()
         if not value.startswith("s3://"):
@@ -205,14 +272,28 @@ class StateLocation:
             raise ExtensionTerraformError(
                 f"--terraform-state {value!r} names no object key"
             )
-        return cls(bucket=bucket, key=key, region=region, lock_table=lock_table)
+        return cls(
+            bucket=bucket,
+            key=key,
+            region=region,
+            lock_table=lock_table,
+            use_lockfile=use_lockfile,
+        )
 
-    def backend_tf(self) -> Optional[str]:
+    def backend_tf(self, header: Optional[List[str]] = None) -> Optional[str]:
+        """``backend.tf`` for an S3 state, or None for a local one. ``header``
+        replaces the marker comment lines (the generated configuration's)."""
         if self.bucket is None:
             return None
-        lines = [
-            ROOT_MARKER,
-            "# Rewritten on every deploy with --terraform-state s3://...",
+        lines = list(
+            header
+            if header is not None
+            else [
+                ROOT_MARKER,
+                "# Rewritten on every deploy with --terraform-state s3://...",
+            ]
+        )
+        lines += [
             "",
             "terraform {",
             '  backend "s3" {',
@@ -221,6 +302,10 @@ class StateLocation:
             f"    region  = {json.dumps(self.region)}",
             "    encrypt = true",
         ]
+        if self.kms_key_id:
+            lines.append(f"    kms_key_id = {json.dumps(self.kms_key_id)}")
+        if self.use_lockfile:
+            lines.append("    use_lockfile = true")
         if self.lock_table:
             lines.append(f"    dynamodb_table = {json.dumps(self.lock_table)}")
         lines += ["  }", "}", ""]
@@ -233,23 +318,37 @@ def render_main_tf(
     module_url: str,
     sha256: str,
     names: List[str],
+    module_source: Optional[str] = None,
+    header: Optional[List[str]] = None,
+    default_tags: Optional[Dict[str, str]] = None,
 ) -> str:
     """``main.tf`` passing exactly the variables in ``names`` (those with a value
     in ``terraform.tfvars``). Every other module variable keeps its default:
     passing ``null`` into a module variable sets it to null rather than to its
-    default, so a variable without a value is not declared at all."""
+    default, so a variable without a value is not declared at all.
+
+    ``module_source`` is the module block's ``source``: by default the local copy
+    ``idp-feature-cli`` checked and extracted, or the published zip itself (see
+    :func:`remote_module_source`) for a configuration run elsewhere. ``header``
+    replaces the comment lines that open the file."""
     all_specs = tf.variable_specs(manifest)
     unknown = sorted(n for n in names if n not in all_specs)
     if unknown:
         raise ExtensionTerraformError(f"the module has no variable(s) {unknown}")
     specs = {n: all_specs[n] for n in names}
-    lines = [
-        ROOT_MARKER,
-        "# Rewritten on every deploy; put your own configuration in another .tf",
-        "# file in this directory.",
-        f"# The extension module is {module_url},",
-        "# checked and extracted into ./.idp-module by idp-feature-cli.",
-        f"# module sha256: {sha256}",
+    lines = list(
+        header
+        if header is not None
+        else [
+            ROOT_MARKER,
+            "# Rewritten on every deploy; put your own configuration in another .tf",
+            "# file in this directory.",
+            f"# The extension module is {module_url},",
+            "# checked and extracted into ./.idp-module by idp-feature-cli.",
+            f"# module sha256: {sha256}",
+        ]
+    )
+    lines += [
         "",
         "terraform {",
         "  required_providers {",
@@ -259,6 +358,20 @@ def render_main_tf(
         "",
         'provider "aws" {',
         f"  region = {json.dumps(region)}",
+        *(
+            [
+                "  default_tags {",
+                "    tags = {",
+                *(
+                    f"      {json.dumps(k)} = {json.dumps(v)}"
+                    for k, v in sorted(default_tags.items())
+                ),
+                "    }",
+                "  }",
+            ]
+            if default_tags
+            else []
+        ),
         "}",
         "",
     ]
@@ -268,7 +381,8 @@ def render_main_tf(
         if spec["sensitive"]:
             body.append("  sensitive = true")
         lines += [f'variable "{name}" {{', *body, "}", ""]
-    lines += [f'module "{MODULE_NAME}" {{', '  source = "./.idp-module"']
+    source = module_source or tf.LOCAL_MODULE_SOURCE
+    lines += [f'module "{MODULE_NAME}" {{', f"  source = {json.dumps(source)}"]
     for name in sorted(specs):
         lines.append(f"  {name} = var.{name}")
     lines += ["}", ""]
@@ -283,6 +397,54 @@ def render_main_tf(
     return "\n".join(lines)
 
 
+def remote_module_source(module_url: str, sha256: str) -> str:
+    """A module ``source`` that Terraform downloads itself and checks.
+
+    Terraform's module installer honours go-getter's ``checksum`` argument: a
+    download whose SHA-256 differs from ``sha256`` fails ``terraform init``
+    before anything is planned. An S3 URL is written with the ``s3::`` getter,
+    which signs with the caller's credentials (``tf.terraform_module_source``)."""
+    if not _SHA256_HEX.match(sha256 or ""):
+        raise ExtensionTerraformError(f"{sha256!r} is not a SHA-256 hex digest")
+    return f"{tf.terraform_module_source(module_url)}?checksum=sha256:{sha256}"
+
+
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def root_values(
+    manifest: Dict[str, Any], parameters: Dict[str, str], stack_name: str
+) -> Dict[str, Any]:
+    """The ``terraform.tfvars`` values of a root configuration: ``parameters``
+    (CloudFormation parameter names) mapped onto the module's variables, plus
+    ``stack_name``. Refuses a module that is not an extension module or that
+    needs a value not given. Shared by :meth:`ExtensionDeployment.write` and the
+    configuration the web UI shows, so the two cannot differ."""
+    if manifest.get("usesAwscc"):
+        raise ExtensionTerraformError(
+            "the module creates resources through the awscc provider, which this "
+            "root configuration does not configure; translate the extension in "
+            "the default aws mode"
+        )
+    if not manifest.get("extension"):
+        raise ExtensionTerraformError(
+            f"the module is not an extension module (its {tf.MANIFEST_NAME} does "
+            "not say extension: true); deploy the accelerator itself with "
+            "idp-cli deploy --terraform"
+        )
+    try:
+        values = tf.map_parameters(parameters, manifest)
+    except Exception as exc:  # noqa: BLE001 - IDPConfigurationError
+        raise ExtensionTerraformError(str(exc)) from None
+    values["stack_name"] = stack_name
+    missing = tf.missing_required(values, manifest)
+    if missing:
+        raise ExtensionTerraformError(
+            f"the extension module needs {', '.join(missing)}"
+        )
+    return values
+
+
 @dataclass
 class ExtensionDeployment:
     """One extension's root configuration (module docstring)."""
@@ -292,6 +454,9 @@ class ExtensionDeployment:
     stack_name: str
     terraform_bin: str = "terraform"
     state: StateLocation = field(default_factory=StateLocation)
+    #: Tags the provider puts on every resource (the runner's
+    #: idp:extension-runner tag, which its role's writes require).
+    default_tags: Dict[str, str] = field(default_factory=dict)
     _module_sha: Optional[str] = None
     _previous_manifest: Optional[Dict[str, Any]] = None
 
@@ -327,28 +492,12 @@ class ExtensionDeployment:
         """Install the module and write ``main.tf``, ``terraform.tfvars`` and
         ``backend.tf``; returns the module's manifest."""
         manifest = tf.manifest_from_zip(module_data)
-        if manifest.get("usesAwscc"):
-            raise ExtensionTerraformError(
-                f"{module_url} creates resources through the awscc provider, which "
-                "this root configuration does not configure; translate the "
-                "extension in the default aws mode"
-            )
-        if not manifest.get("extension"):
-            raise ExtensionTerraformError(
-                f"{module_url} is not an extension module (its {tf.MANIFEST_NAME} "
-                "does not say extension: true); deploy the accelerator itself with "
-                "idp-cli deploy --terraform"
-            )
         try:
-            values = tf.map_parameters(parameters, manifest)
-        except Exception as exc:  # noqa: BLE001 - IDPConfigurationError
-            raise ExtensionTerraformError(str(exc)) from None
-        values["stack_name"] = self.stack_name
-        missing = tf.missing_required(values, manifest)
-        if missing:
+            values = root_values(manifest, parameters, self.stack_name)
+        except ExtensionTerraformError as exc:
             raise ExtensionTerraformError(
-                f"the extension module needs {', '.join(missing)}"
-            )
+                str(exc).replace("the module ", f"{module_url} ", 1)
+            ) from None
         self.directory.mkdir(parents=True, exist_ok=True)
         sha = hashlib.sha256(module_data).hexdigest()
         # The installed module's manifest, read before it is replaced: an
@@ -357,7 +506,14 @@ class ExtensionDeployment:
         self._previous_manifest = self._installed_manifest()
         tf.install_module(self.directory, module_data)
         (self.directory / "main.tf").write_text(
-            render_main_tf(self.region, manifest, module_url, sha, sorted(values))
+            render_main_tf(
+                self.region,
+                manifest,
+                module_url,
+                sha,
+                sorted(values),
+                default_tags=self.default_tags or None,
+            )
         )
         tf.write_private(self.directory / "terraform.tfvars", tf.render_tfvars(values))
         backend = self.state.backend_tf()
@@ -398,7 +554,11 @@ class ExtensionDeployment:
         """Remove what the template retains from state, then ``terraform destroy``.
         Returns the addresses left in the account (the retained ones)."""
         try:
-            manifest = tf.read_manifest_from_dir(self.directory)
+            # The module write() installed, which a fresh directory has before
+            # any init; else the one an earlier init recorded.
+            manifest = self._installed_manifest() or tf.read_manifest_from_dir(
+                self.directory
+            )
         except Exception as exc:  # noqa: BLE001
             raise ExtensionTerraformError(
                 f"{self.directory} holds no installed extension module: {exc}"

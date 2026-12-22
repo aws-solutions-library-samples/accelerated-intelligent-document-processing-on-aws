@@ -1,0 +1,4 @@
+# idp_common: the shared log sanitizer. idp_sdk: the extension module checks and
+# the root configuration idp-feature-cli deploy --terraform writes.
+../../../../lib/idp_common_pkg
+../../../../lib/idp_sdk

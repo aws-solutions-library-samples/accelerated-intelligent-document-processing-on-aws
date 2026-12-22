@@ -80,6 +80,8 @@ error message,message d’erreur,Noun phrase.
 evaluation baseline,référence d’évaluation,"Noun phrase; alternative: base de référence d’évaluation, ligne de base."
 evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
+extension,extension,"Noun, feminine; an add-on installed into the IDP stack from the extension catalog."
+extension Terraform runner,exécuteur Terraform des extensions,"Noun phrase; the host's container task that applies an extension's Terraform module in the account."
 extracted data,données extraites,"Noun phrase, plural; feminine. Also the name of a queue setting (Edit, View only, Hidden)."
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
@@ -182,6 +184,8 @@ tags,étiquettes,"Noun, plural; alternative: balises."
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
 task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
+Terraform module,module Terraform,Noun phrase; the published package an extension is deployed from on a Terraform host.
+Terraform state,état Terraform,Noun phrase; where Terraform records what it deployed.
 test execution,exécution de test,Noun phrase; alternative: exécution d’essai.
 test executions,exécutions de test,"Noun phrase, plural."
 test run,exécution de test,Noun phrase; alternative: série d’essais. Duplicate target with test execution intended.

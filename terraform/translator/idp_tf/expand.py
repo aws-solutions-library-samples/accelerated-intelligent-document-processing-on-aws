@@ -214,13 +214,69 @@ CLOUDFORMATION_UPDATE_RESOURCES = (
 )
 
 
+#: Parameters whose value on a Terraform host is fixed, and that value.
+#:
+#: ``HostDeploymentTool`` says which tool deployed the host, and the host's
+#: CloudFormation template keeps ``cloudformation`` as its default, because that is
+#: the only value a CloudFormation stack ever has: no parent passes it, and nothing
+#: a user deploys through CloudFormation should be able to claim otherwise. A
+#: Terraform module generated from the same template is a Terraform host by
+#: construction, so the value is not a choice there either: the module publishes
+#: ``/idp/<host>/HostDeploymentTool = terraform`` and its feature-platform
+#: functions read ``terraform`` from it, which is how they know to offer
+#: Terraform rather than CloudFormation for an extension. Fixing it here, rather
+#: than exposing a variable, keeps the resources that exist only on a Terraform
+#: host (conditioned on the parameter) out of every CloudFormation stack and in
+#: every module, with no setting that could disagree with how the host was
+#: actually deployed.
+TERRAFORM_FIXED_PARAMETERS = {"HostDeploymentTool": "terraform"}
+
+
+def fix_parameters(
+    template: dict[str, Any], fixed: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """``template`` with each of ``fixed`` (default
+    :data:`TERRAFORM_FIXED_PARAMETERS`) that it declares fixed to its value.
+
+    The parameter is removed, every ``Ref`` to it and every ``${name}`` in an
+    ``Fn::Sub`` becomes the literal, and every condition whose value is then
+    known is folded (``idp_tf.fold``). A nested stack is passed none of these
+    parameters: its template, loaded the same way, no longer declares them.
+    """
+    from . import fold
+
+    fixed = TERRAFORM_FIXED_PARAMETERS if fixed is None else fixed
+    out = copy.deepcopy(template)
+    for res in (out.get("Resources") or {}).values():
+        if not isinstance(res, dict) or res.get("Type") != "AWS::CloudFormation::Stack":
+            continue
+        passed = (res.get("Properties") or {}).get("Parameters")
+        if isinstance(passed, dict):
+            for name in fixed:
+                passed.pop(name, None)
+    parameters = out.get("Parameters")
+    declared = [n for n in fixed if isinstance(parameters, dict) and n in parameters]
+    if not declared:
+        return out
+    for name in declared:
+        del parameters[name]
+    for name in declared:
+        out = fold.replace_refs(out, name, fixed[name])
+        out = fold.replace_in_subs(out, name, fixed[name])
+    known = fold.known_conditions(dict(out.get("Conditions") or {}))
+    fold.apply_known(out, known)
+    return out
+
+
 def load_template(path: Path) -> dict[str, Any]:
     template = _normalise(yaml_parse(path.read_text()))
-    resources = template.get("Resources") if isinstance(template, dict) else None
+    if not isinstance(template, dict):
+        return template
+    resources = template.get("Resources")
     if isinstance(resources, dict):
         for logical_id in CLOUDFORMATION_UPDATE_RESOURCES:
             resources.pop(logical_id, None)
-    return template
+    return fix_parameters(template)
 
 
 #: The region SAM's session is given; see :func:`expand`.

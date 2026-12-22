@@ -399,6 +399,21 @@ def _update_available(installed: str, latest: Optional[str]) -> bool:
     return lv > iv
 
 
+def _deployer(row: Dict[str, Any]) -> Optional[str]:
+    """What installed the extension: the registration's ``artifact.deployer``, or,
+    for a registration that predates the field, the stack id a Terraform install
+    records (``.../stack/<name>/terraform``, which names no stack). None when
+    neither says."""
+    artifact = row.get("artifact")
+    deployer = artifact.get("deployer") if isinstance(artifact, dict) else None
+    if deployer in ("cloudformation", "terraform"):
+        return deployer
+    stack_id = str(row.get("stackId") or "")
+    if stack_id.endswith("/terraform"):
+        return "terraform"
+    return "cloudformation" if stack_id else None
+
+
 def _host_values(row: Dict[str, Any]) -> Optional[List[str]]:
     """The host values the extension reads (register_feature's `hostValues`), or
     None for a row that does not say, such as one an extension published before
@@ -442,6 +457,7 @@ def _row_to_feature(
         "iconUrl": row.get("iconUrl"),
         "installedAt": row.get("installedAt", ""),
         "installedBy": row.get("installedBy"),
+        "deployer": _deployer(row),
         "hostValues": _host_values(row),
         "hostValueSource": _host_value_source(row),
     }

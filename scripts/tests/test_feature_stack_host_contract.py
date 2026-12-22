@@ -1137,7 +1137,7 @@ def tagged_host_values(release: str) -> Optional[Set[str]]:
         return image_inventory.load_text(text)
 
     try:
-        return set(host_value_parameters(read)) - {host_values.CONTRACT_VERSION_NAME}
+        return set(host_value_parameters(read)) - set(host_values.CONTRACT_NAMES)
     except subprocess.CalledProcessError:
         return None
 
@@ -1150,7 +1150,7 @@ def previous_host_values() -> Set[str]:
 
 def test_the_host_publishes_exactly_the_contract():
     published = set(current_host_values())
-    expected = set(host_values.HOST_VALUE_NAMES) | {host_values.CONTRACT_VERSION_NAME}
+    expected = set(host_values.HOST_VALUE_NAMES) | set(host_values.CONTRACT_NAMES)
     assert published == expected, (
         f"missing {sorted(expected - published)}, not in the contract "
         f"{sorted(published - expected)}; the contract is "
@@ -1164,6 +1164,38 @@ def test_the_host_publishes_the_contract_version_the_sdk_reads():
     # Unconditional within the Feature Platform stack: an installer reads its
     # presence as "this host publishes the set".
     assert "Condition" not in body
+
+
+def test_the_host_publishes_what_deployed_it():
+    """``HostDeploymentTool`` is the template parameter the translator fixes to
+    ``terraform`` (``TERRAFORM_FIXED_PARAMETERS``), so a CloudFormation stack
+    publishes ``cloudformation`` and the Terraform module ``terraform``."""
+    entry = current_host_values()[host_values.DEPLOYMENT_TOOL_NAME]
+    assert entry["template"] == HOST_TEMPLATE
+    assert "Condition" not in entry["body"]
+    assert entry["body"]["Properties"]["Value"] in (
+        {"Ref": "HostDeploymentTool"},
+        {"!Ref": "HostDeploymentTool"},
+    )
+    parameter = image_inventory.load_template(HOST_TEMPLATE, REPO)["Parameters"][
+        "HostDeploymentTool"
+    ]
+    assert parameter["Default"] == "cloudformation"
+    assert sorted(parameter["AllowedValues"]) == sorted(host_values.DEPLOYMENT_TOOLS)
+
+
+def test_the_extension_pages_read_modules_where_the_catalog_publishes_them():
+    """The catalog's OSS entries are under ``<prefix>/extensions/<id>`` with the
+    version-free publish prefix (``publish.py``'s ``artifactPrefix``), so that is
+    the prefix the feature platform stack checks a module's location against;
+    the versioned ``<ARTIFACT_PREFIX_TOKEN>`` would refuse every extension."""
+    root = image_inventory.load_template("template.yaml", REPO)
+    parameters = root["Resources"]["FeaturePlatformStack"]["Properties"]["Parameters"]
+    assert parameters["ArtifactBucketName"] == "<ARTIFACT_BUCKET_TOKEN>"
+    assert parameters["ArtifactPrefix"] == "<PUBLIC_ARTIFACTS_PREFIX_TOKEN>"
+    publish = (REPO / "lib/idp_sdk/idp_sdk/_core/publish.py").read_text()
+    assert '"<PUBLIC_ARTIFACTS_PREFIX_TOKEN>": self.prefix,' in publish
+    assert '"artifactPrefix": f"{self.prefix}/extensions/' in publish
 
 
 @pytest.mark.parametrize("name", sorted(host_values.HOST_VALUE_NAMES))

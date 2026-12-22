@@ -1306,6 +1306,19 @@ Parameters:
       straight to the Install prompt. Set to 'false' to remove the platform
       entirely (no platform resources are created).
 
+  EnableExtensionTerraformRunner:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Terraform deployments only (ignored by CloudFormation). Set to 'true' to
+      create the extension Terraform runner: an ECS Fargate task that the web
+      UI's Admins can start to install, update or uninstall an extension's
+      published Terraform module in this account, with its state in a bucket
+      this deployment creates. With 'false' (default) the web UI shows the
+      Terraform configuration and commands for your own pipeline instead.
+      Needs EnableFeaturePlatform=true.
+
   EnableWorkflows:
     Type: String
     Default: 'false'
@@ -4542,6 +4555,12 @@ Resources:
           - IsFeaturePlatformEnabled
           - !GetAtt FeaturePlatformStack.Outputs.UnsubscribeFeatureFunctionArn
           - ""
+        # Empty on a CloudFormation stack (the output is), so the three
+        # extension Terraform fields stay unroutable there.
+        ExtensionTerraformFunctionArn: !If
+          - IsFeaturePlatformEnabled
+          - !GetAtt FeaturePlatformStack.Outputs.ExtensionTerraformFunctionArn
+          - ""
         # Workflow API Lambda (EnableWorkflows). Empty when workflows are off,
         # which leaves the workflow operations unroutable (404 NotFound). Built
         # from the function's fixed name rather than WORKFLOWSSTACK's output, so
@@ -4701,6 +4720,15 @@ Resources:
           - UseEgressSecurityGroup
           - !Ref EgressSecurityGroupId
           - !Ref AWS::NoValue
+        # A Terraform host's extension pages read extension modules only from
+        # where this release published them, and may start the runner.
+        ArtifactBucketName: "<ARTIFACT_BUCKET_TOKEN>"
+        LoggingBucketName: !Ref LoggingBucket
+        # The version-free prefix: the catalog publishes extensions under
+        # <prefix>/extensions/<id> (publish.py, artifactPrefix), not under the
+        # release version.
+        ArtifactPrefix: "<PUBLIC_ARTIFACTS_PREFIX_TOKEN>"
+        EnableExtensionTerraformRunner: !Ref EnableExtensionTerraformRunner
 
   # Host values for extensions that only this template can write: the Feature
   # Platform stack cannot take the web endpoint, which APIRESOLVERSTACK serves and

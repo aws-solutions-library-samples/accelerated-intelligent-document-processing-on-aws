@@ -9087,6 +9087,278 @@
     "message": "Mise à jour disponible : v{version}",
     "sourceHash": "72a02a8c458a40f4"
   },
+  "featurePage.landing.updateWithTerraform": {
+    "message": "Mettre à jour avec Terraform",
+    "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.terraform.actionLabel": {
+    "message": "Action",
+    "sourceHash": "64cff1319d2fd2cb"
+  },
+  "featurePage.terraform.actionName": {
+    "message": "{action, select, install {Installation} update {Mise à jour} other {Désinstallation}}",
+    "sourceHash": "7ebb339410649d58"
+  },
+  "featurePage.terraform.backendHeader": {
+    "message": "État Terraform",
+    "sourceHash": "86f1c102b88577b8"
+  },
+  "featurePage.terraform.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "featurePage.terraform.cliDescription": {
+    "message": "La même action depuis un terminal, avec idp-feature-cli, qui écrit ces fichiers et exécute Terraform pour vous.",
+    "sourceHash": "b40243432ae64e25"
+  },
+  "featurePage.terraform.cliHeader": {
+    "message": "Équivalent en ligne de commande",
+    "sourceHash": "8a2d209b5800d2e5"
+  },
+  "featurePage.terraform.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "featurePage.terraform.commandsDescription": {
+    "message": "Exécutez-les dans le répertoire qui contient les fichiers.",
+    "sourceHash": "a04f37b9428922b1"
+  },
+  "featurePage.terraform.commandsHeader": {
+    "message": "Commandes",
+    "sourceHash": "b269dc4e81a528a4"
+  },
+  "featurePage.terraform.configIntro": {
+    "message": "{action, select, install {Cet hôte est déployé avec Terraform : l’extension {name} est donc installée comme module Terraform.} update {Cet hôte est déployé avec Terraform : l’extension {name} est donc mise à jour comme module Terraform.} other {Cet hôte est déployé avec Terraform : l’extension {name} est donc désinstallée par la destruction de son module Terraform.}} Rien dans cet onglet ne modifie votre compte AWS : appliquez la configuration ci-dessous à partir de votre propre pipeline Terraform.",
+    "sourceHash": "42cc5b2740dc482c"
+  },
+  "featurePage.terraform.configTab": {
+    "message": "Configuration Terraform",
+    "sourceHash": "2abd6860367afc52"
+  },
+  "featurePage.terraform.confirmApply": {
+    "message": "Le lancement de l’exécution applique des modifications aux ressources de ce compte AWS.",
+    "sourceHash": "e93ba2cbe173f4ca"
+  },
+  "featurePage.terraform.confirmButton": {
+    "message": "{action, select, install {Lancer l’installation} update {Lancer la mise à jour} other {Désinstaller}}",
+    "sourceHash": "13fe36a49ac5c412"
+  },
+  "featurePage.terraform.confirmDestroy": {
+    "message": "Le lancement de l’exécution détruit les ressources de cette extension dans ce compte AWS, et tout ce qui y est stocké peut être perdu. Cette opération est irréversible.",
+    "sourceHash": "926e3c2ff6618ede"
+  },
+  "featurePage.terraform.confirmHeader": {
+    "message": "{action, select, install {Installer {name} dans ce compte?} update {Mettre à jour {name} dans ce compte?} other {Désinstaller {name} de ce compte?}}",
+    "sourceHash": "bd624e986bc5e286"
+  },
+  "featurePage.terraform.confirmTypeLabel": {
+    "message": "Pour confirmer, saisissez l’identifiant de l’extension, {featureId}.",
+    "sourceHash": "3e8fe8a010c78621"
+  },
+  "featurePage.terraform.confirmTypeMismatch": {
+    "message": "Le texte ne correspond pas à l’identifiant de l’extension.",
+    "sourceHash": "4ff0c9e829ec7ac4"
+  },
+  "featurePage.terraform.conflictBody": {
+    "message": "Aucune nouvelle exécution n’a été lancée, car une autre exécution de cette extension n’est pas terminée. Sa progression est affichée ci-dessous.",
+    "sourceHash": "25f04094712b5e04"
+  },
+  "featurePage.terraform.conflictHeader": {
+    "message": "Une exécution est déjà en cours",
+    "sourceHash": "cd96c5b33e42063d"
+  },
+  "featurePage.terraform.copied": {
+    "message": "Copié",
+    "sourceHash": "8d525e5f158b9afe"
+  },
+  "featurePage.terraform.copy": {
+    "message": "Copier",
+    "sourceHash": "e21f935f11d7e966"
+  },
+  "featurePage.terraform.copyCliCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "5a677843ab5290b9"
+  },
+  "featurePage.terraform.copyCommands": {
+    "message": "Copier les commandes",
+    "sourceHash": "c474bcaac0adb3d6"
+  },
+  "featurePage.terraform.copyFailed": {
+    "message": "Impossible de copier",
+    "sourceHash": "d5cb934f8035e733"
+  },
+  "featurePage.terraform.copyFile": {
+    "message": "Copier {file}",
+    "sourceHash": "d1c4eddecd3b36d3"
+  },
+  "featurePage.terraform.deploymentName": {
+    "message": "Nom du déploiement",
+    "sourceHash": "e01636273fd0e5f5"
+  },
+  "featurePage.terraform.detailsHeader": {
+    "message": "Module",
+    "sourceHash": "f148224ae44fb843"
+  },
+  "featurePage.terraform.download": {
+    "message": "Télécharger",
+    "sourceHash": "d6eafe8235910042"
+  },
+  "featurePage.terraform.downloadAll": {
+    "message": "Télécharger tous les fichiers",
+    "sourceHash": "21bcf9c7d4f1b5ee"
+  },
+  "featurePage.terraform.downloadFile": {
+    "message": "Télécharger {file}",
+    "sourceHash": "e34a9798b5c342ef"
+  },
+  "featurePage.terraform.extensionLabel": {
+    "message": "Extension",
+    "sourceHash": "395aeb955e2ed7fc"
+  },
+  "featurePage.terraform.failedBody": {
+    "message": "Le journal ci-dessus en donne la raison. Vous pouvez aussi appliquer la configuration à partir de votre propre pipeline.",
+    "sourceHash": "e120f19a082830c8"
+  },
+  "featurePage.terraform.failedHeader": {
+    "message": "L’exécution a échoué",
+    "sourceHash": "8bf8a07ead651105"
+  },
+  "featurePage.terraform.filesDescription": {
+    "message": "Enregistrez ces fichiers dans un répertoire distinct : ensemble, ils forment la configuration racine Terraform de cette action.",
+    "sourceHash": "b9dd5719400dbc65"
+  },
+  "featurePage.terraform.filesHeader": {
+    "message": "Fichiers",
+    "sourceHash": "abc7e9892806b047"
+  },
+  "featurePage.terraform.finishedAt": {
+    "message": "Fin",
+    "sourceHash": "7804f7a79a9eee32"
+  },
+  "featurePage.terraform.installButton": {
+    "message": "Installer avec Terraform",
+    "sourceHash": "d0e8f9cca5f22963"
+  },
+  "featurePage.terraform.installError": {
+    "message": "Impossible de préparer l’installation",
+    "sourceHash": "a39d76ca64b53069"
+  },
+  "featurePage.terraform.installHelp": {
+    "message": "Le bouton affiche la configuration Terraform qui installe l’extension, que vous appliquez à partir de votre propre pipeline. Lorsque cet hôte exécute lui-même Terraform, vous pouvez aussi y lancer l’installation. L’extension s’inscrit auprès de cette interface Web une fois déployée.",
+    "sourceHash": "d46176c5a32ed06d"
+  },
+  "featurePage.terraform.loadError": {
+    "message": "Impossible de charger la configuration Terraform",
+    "sourceHash": "6578fe4f8bb32567"
+  },
+  "featurePage.terraform.loading": {
+    "message": "Chargement de la configuration Terraform",
+    "sourceHash": "7188eefafa40a0c3"
+  },
+  "featurePage.terraform.logAriaLabel": {
+    "message": "Journal d’exécution",
+    "sourceHash": "22ae6e9aa73ddd8e"
+  },
+  "featurePage.terraform.logEmpty": {
+    "message": "Aucune sortie de journal pour l’instant.",
+    "sourceHash": "f164850854d0d838"
+  },
+  "featurePage.terraform.logHeader": {
+    "message": "Journal",
+    "sourceHash": "21e49eb2b299c9f7"
+  },
+  "featurePage.terraform.moduleSha256": {
+    "message": "SHA-256 du module",
+    "sourceHash": "d5f8cb09b725f6ac"
+  },
+  "featurePage.terraform.moduleSource": {
+    "message": "Source du module",
+    "sourceHash": "18bac6bc92bca249"
+  },
+  "featurePage.terraform.noFiles": {
+    "message": "Le serveur n’a renvoyé aucun fichier pour cette action. Utilisez les commandes et l’équivalent en ligne de commande ci-dessous.",
+    "sourceHash": "f5738b8bc07a2ccf"
+  },
+  "featurePage.terraform.readError": {
+    "message": "Impossible de lire la progression de l’exécution : {error}. Nouvelle tentative en cours.",
+    "sourceHash": "905232ac95018177"
+  },
+  "featurePage.terraform.readErrorHeader": {
+    "message": "Progression non mise à jour",
+    "sourceHash": "1f1d955dd35f6d52"
+  },
+  "featurePage.terraform.retry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "featurePage.terraform.runId": {
+    "message": "Identifiant de l’exécution",
+    "sourceHash": "26d3e7aaace43436"
+  },
+  "featurePage.terraform.runIntro": {
+    "message": "{action, select, install {Installez {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.} update {Mettez à jour {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.} other {Désinstallez {name} d’ici : cet hôte exécute Terraform avec la configuration de l’autre onglet.}}",
+    "sourceHash": "769cd6682541d185"
+  },
+  "featurePage.terraform.runTab": {
+    "message": "Exécuter dans ce compte",
+    "sourceHash": "4eada516225a1301"
+  },
+  "featurePage.terraform.runnerOff": {
+    "message": "L’exécuteur Terraform des extensions est désactivé sur cet hôte : la configuration ne peut donc être appliquée qu’à partir de votre propre pipeline.",
+    "sourceHash": "b26167103aa6214f"
+  },
+  "featurePage.terraform.runningNote": {
+    "message": "La fermeture de cette fenêtre n’arrête pas l’exécution. Rouvrez-la pour suivre l’exécution.",
+    "sourceHash": "161f49c61f9f6a68"
+  },
+  "featurePage.terraform.startAnother": {
+    "message": "Lancer une autre exécution",
+    "sourceHash": "a3dbfd9d6e85f1b7"
+  },
+  "featurePage.terraform.startButton": {
+    "message": "{action, select, install {Installer dans ce compte} update {Mettre à jour dans ce compte} other {Désinstaller de ce compte}}",
+    "sourceHash": "71db7a97375a4cde"
+  },
+  "featurePage.terraform.startError": {
+    "message": "Impossible de lancer l’exécution",
+    "sourceHash": "dd9cac14d44bc1ad"
+  },
+  "featurePage.terraform.startedAt": {
+    "message": "Début",
+    "sourceHash": "ecbc89cd37a03734"
+  },
+  "featurePage.terraform.startedBy": {
+    "message": "Lancée par",
+    "sourceHash": "0eb0a4c8e7d79d1d"
+  },
+  "featurePage.terraform.status": {
+    "message": "{status, select, PENDING {En attente} RUNNING {En cours} SUCCEEDED {Réussie} FAILED {Échouée} other {{status}}}",
+    "sourceHash": "03c47ddceafd139f"
+  },
+  "featurePage.terraform.statusLabel": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "featurePage.terraform.succeeded": {
+    "message": "{action, select, install {L’extension {name} est installée.} update {L’extension {name} est mise à jour.} other {L’extension {name} est désinstallée.}} La liste des extensions a été actualisée.",
+    "sourceHash": "30d539b0b564e921"
+  },
+  "featurePage.terraform.title": {
+    "message": "{action, select, install {Installer {name} avec Terraform} update {Mettre à jour {name} avec Terraform} other {Désinstaller {name} avec Terraform}}",
+    "sourceHash": "7a5d2f68ef8c28de"
+  },
+  "featurePage.terraform.uninstall": {
+    "message": "Désinstaller",
+    "sourceHash": "fe199528850a4e24"
+  },
+  "featurePage.terraform.updateButton": {
+    "message": "Mettre à jour avec Terraform",
+    "sourceHash": "022a13d8c3f63966"
+  },
+  "featurePage.terraform.version": {
+    "message": "Version",
+    "sourceHash": "dd167905de0defca"
+  },
   "guidedTour.i18n.closeAnnotation": {
     "message": "Fermer l’annotation",
     "sourceHash": "ee47eefab9ca5fc8"

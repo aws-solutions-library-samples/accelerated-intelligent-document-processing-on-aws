@@ -1,8 +1,19 @@
 {
-  "_comment": "Everything scripts/terraform_check.py downloads, pinned. `binaries`: the SHA256 of each Terraform/OpenTofu release archive, per platform, recorded with `python3 scripts/terraform_check.py --update-lock <tool>@<version>` from the vendor's published SHA256SUMS; review a new entry against the vendor's signed release before committing it. An archive is installed only when its hash equals both the published entry and the entry here. `providers`: the exact provider versions the gate validates against (awscc is pinned to the vendored schema's version and is not listed). Both CI caches are keyed on this file.",
+  "_comment": "Everything scripts/terraform_check.py downloads, and what the publish's Terraform runner image (the python-terraform recipe, lib/idp_sdk/idp_sdk/_core/images/terraform_tools.py) bundles, pinned. `binaries`: the SHA256 of each Terraform/OpenTofu release archive, per platform, recorded with `python3 scripts/terraform_check.py --update-lock <tool>@<version>` from the vendor's published SHA256SUMS; review a new entry against the vendor's signed release before committing it. An archive is installed only when its hash equals both the published entry and the entry here. `providers`: the exact provider versions the gate validates against (awscc is pinned to the vendored schema's version and is not listed), and the versions the runner image bundles. `runner`: the Terraform release the runner image bundles, which must be a `binaries` entry with a linux_arm64 hash. `providerArchives`: the SHA256 of each provider release archive the runner image bundles, keyed `<namespace>/<name>@<version>` at the `providers` versions, per platform, copied from the vendor's published terraform-provider-<name>_<version>_SHA256SUMS; the image build checks each archive against both. Both CI caches are keyed on this file.",
   "providers": {
     "hashicorp/aws": "6.72.0",
     "hashicorp/time": "0.14.2"
+  },
+  "runner": {
+    "terraform": "1.17.1"
+  },
+  "providerArchives": {
+    "hashicorp/aws@6.72.0": {
+      "linux_arm64": "f67a7f2d76347698874caab82da856cfd6b99c418b0401768be06c5cc10a488d"
+    },
+    "hashicorp/time@0.14.2": {
+      "linux_arm64": "32bee9f2b2678e2a0789ad86e716d09ca1d5450180b3cd8033ee7a251bfd352e"
+    }
   },
   "binaries": {
     "terraform@1.17.1": {

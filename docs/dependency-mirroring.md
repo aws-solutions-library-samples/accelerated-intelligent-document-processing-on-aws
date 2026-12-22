@@ -61,6 +61,19 @@ per publishing host and reused until its requirements file, the first-party code
 the index changes, or until `idp-cli publish --clean-build`; every pin an image was
 built from is listed in its `images.json` record (`lock.pins`).
 
+The Terraform runner image (the `python-terraform` recipe) bundles a Terraform
+release and the `hashicorp/aws` and `hashicorp/time` provider archives, pinned in
+`scripts/terraform_binaries.lock.json` (`runner`, `providers` and
+`providerArchives`). The publish downloads them from `https://releases.hashicorp.com`,
+or from a mirror of that site with the same layout named by the
+`IDP_TERRAFORM_RELEASES_URL` environment variable. That setting has no publish
+flag. Each archive is used only when its SHA-256 equals the lock's entry and the
+lock's entry equals the vendor's published `SHA256SUMS` line for it, so a mirror
+can serve only the pinned bytes. A verified archive is cached on the publishing host
+and checked against the lock again when it is reused, so a second publish downloads
+nothing. The mirror is not part of any cache key: an image built from a mirror is
+the same image.
+
 One image is pulled from Docker Hub by default, the BuildKit daemon of the
 `idp-publish` builder (`docker.io/moby/buildkit`); the others are on Amazon ECR
 Public (`public.ecr.aws`). Where Docker Hub is unreachable or rate-limited, as on many CI

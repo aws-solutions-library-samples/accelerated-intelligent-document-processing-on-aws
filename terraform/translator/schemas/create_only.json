@@ -145,6 +145,28 @@
    "EncryptionConfiguration/KmsKey",
    "RepositoryName"
   ],
+  "AWS::ECS::Cluster": [
+   "ClusterName"
+  ],
+  "AWS::ECS::TaskDefinition": [
+   "ContainerDefinitions",
+   "Cpu",
+   "EnableFaultInjection",
+   "EphemeralStorage",
+   "ExecutionRoleArn",
+   "Family",
+   "InferenceAccelerators",
+   "IpcMode",
+   "Memory",
+   "NetworkMode",
+   "PidMode",
+   "PlacementConstraints",
+   "ProxyConfiguration",
+   "RequiresCompatibilities",
+   "RuntimePlatform",
+   "TaskRoleArn",
+   "Volumes"
+  ],
   "AWS::Events::Rule": [
    "Name"
   ],

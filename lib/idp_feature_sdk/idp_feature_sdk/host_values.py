@@ -89,6 +89,14 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
 #: Store refuses as a name's first segment) still has a valid path.
 ROOT = "/idp"
 CONTRACT_VERSION_NAME = "ContractVersion"
+#: ``/idp/<host>/HostDeploymentTool``: what deployed the host, ``cloudformation`` or
+#: ``terraform``. A contract value like ContractVersion (it has no export), added
+#: within contract version 1, so a host of an earlier 0.7.0 build may not publish
+#: it; read its absence as "unknown", not as either value.
+DEPLOYMENT_TOOL_NAME = "HostDeploymentTool"
+DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
+#: Every name under ``/idp/<host>/`` that is not a host value.
+CONTRACT_NAMES = (CONTRACT_VERSION_NAME, DEPLOYMENT_TOOL_NAME)
 
 #: The extension template parameter that selects the source, and its values.
 SOURCE_PARAMETER = "HostValueSource"
@@ -633,6 +641,19 @@ def published_contract_version(
             "unreadable set is not read as an absent one"
         ) from exc
     return str((response.get("Parameter") or {}).get("Value") or "")
+
+
+def published_deployment_tool(ssm: Any, host: str) -> Optional[str]:
+    """``/idp/<host>/HostDeploymentTool`` (``cloudformation`` or ``terraform``), or
+    None when the host does not publish it (or publishes another value). Read with
+    ``ssm:GetParameter`` alone; an unreadable parameter is reported as None too,
+    because the answer is advisory and every caller has a fallback."""
+    try:
+        response = ssm.get_parameter(Name=parameter_name(host, DEPLOYMENT_TOOL_NAME))
+    except Exception:  # noqa: BLE001 - absent or unreadable: unknown
+        return None
+    value = str((response.get("Parameter") or {}).get("Value") or "")
+    return value if value in DEPLOYMENT_TOOLS else None
 
 
 def is_terraform_label(stack: Optional[Dict[str, Any]]) -> bool:

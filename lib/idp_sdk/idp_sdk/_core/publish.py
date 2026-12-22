@@ -328,6 +328,11 @@ class IDPPublisher:
         self.image_push = None
         # Extensions left out of the catalog because an image of theirs was.
         self.extensions_left_out = []
+        # Each bundled extension's template as uploaded, for the Terraform module
+        # `publish --terraform` translates from it (operations/publish.py):
+        # {"featureId", "version", "extensionBase", "templateKey",
+        #  "workflowServiceRoles"}.
+        self.published_extension_templates = []
 
     def clean_checksums(self):
         """Delete every .checksum file and the image build caches, for a full rebuild"""
@@ -3172,6 +3177,17 @@ STDERR:
             baked_text.encode("utf-8"),
             "template.yaml",
             "application/x-yaml",
+        )
+        self.published_extension_templates.append(
+            {
+                "featureId": feature_id,
+                "version": version,
+                "extensionBase": extension_root,
+                "templateKey": f"{extension_root}/template.yaml",
+                "workflowServiceRoles": bool(
+                    getattr(manifest, "workflowServiceRoles", None)
+                ),
+            }
         )
 
         _upload(

@@ -29,6 +29,7 @@ export const LIST_CATALOG_FEATURES = /* GraphQL */ `
       marketplaceListingUrl
       availableInRegion
       availableRegions
+      installTool
     }
   }
 `;
@@ -49,6 +50,7 @@ export const LIST_INSTALLED_FEATURES = /* GraphQL */ `
       iconUrl
       installedAt
       installedBy
+      deployer
       hostValues
       hostValueSource
     }
@@ -81,6 +83,79 @@ export const GET_FEATURE_LAUNCH_URL = /* GraphQL */ `
       templateUrl
       stackName
       parameters
+      deploymentTool
+      terraformRunnerEnabled
+    }
+  }
+`;
+
+export const GET_EXTENSION_TERRAFORM_CONFIGURATION = /* GraphQL */ `
+  query GetExtensionTerraformConfiguration($featureId: String!, $action: String!) {
+    getExtensionTerraformConfiguration(featureId: $featureId, action: $action) {
+      featureId
+      action
+      deploymentTool
+      runnerEnabled
+      version
+      stackName
+      moduleUrl
+      moduleSha256
+      files {
+        name
+        content
+      }
+      commands
+      backendNote
+      cliCommand
+      activeRun {
+        featureId
+        runId
+        action
+        status
+        version
+        startedAt
+        finishedAt
+        startedBy
+        message
+        logLines
+        nextLogToken
+      }
+    }
+  }
+`;
+
+export const START_EXTENSION_TERRAFORM_RUN = /* GraphQL */ `
+  mutation StartExtensionTerraformRun($featureId: String!, $action: String!) {
+    startExtensionTerraformRun(featureId: $featureId, action: $action) {
+      featureId
+      runId
+      action
+      status
+      version
+      startedAt
+      finishedAt
+      startedBy
+      message
+      logLines
+      nextLogToken
+    }
+  }
+`;
+
+export const GET_EXTENSION_TERRAFORM_RUN = /* GraphQL */ `
+  query GetExtensionTerraformRun($featureId: String!, $runId: String, $logToken: String) {
+    getExtensionTerraformRun(featureId: $featureId, runId: $runId, logToken: $logToken) {
+      featureId
+      runId
+      action
+      status
+      version
+      startedAt
+      finishedAt
+      startedBy
+      message
+      logLines
+      nextLogToken
     }
   }
 `;

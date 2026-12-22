@@ -183,7 +183,7 @@ def test_the_translator_runs_in_extension_mode(tmp_path, monkeypatch):
         (out / "idp-terraform.json").write_text("{}")
         return subprocess.CompletedProcess(cmd, 0, "warning: w\nwrote m\n", "")
 
-    monkeypatch.setattr(ext_tf.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     logged: list[str] = []
     out = ext_tf.translate(
         tmp_path, tmp_path / "t.yaml", tmp_path / "m", offline=True, log=logged.append
@@ -199,7 +199,7 @@ def test_the_translator_runs_in_extension_mode(tmp_path, monkeypatch):
 
 def test_a_translator_failure_carries_its_message(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        ext_tf.subprocess,
+        subprocess,
         "run",
         lambda cmd, env, **kw: subprocess.CompletedProcess(
             cmd,
@@ -219,7 +219,7 @@ def test_a_translator_that_writes_no_manifest_is_a_failure(tmp_path, monkeypatch
         Path(cmd[cmd.index("--out") + 1]).mkdir(parents=True)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(ext_tf.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     (tmp_path / "m").mkdir()  # an earlier run's output is replaced
     with pytest.raises(ext_tf.ExtensionTerraformError, match="no idp-terraform.json"):
         ext_tf.translate(tmp_path, tmp_path / "t.yaml", tmp_path / "m")

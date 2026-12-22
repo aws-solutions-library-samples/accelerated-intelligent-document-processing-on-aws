@@ -699,8 +699,283 @@ def test_launch_template_refuses_unmapped_data(schema):
         translate(schema, t)
 
 
+# ------------------------------------------------------------------- ECS
+def runner(
+    cluster_props: dict[str, Any] | None = None,
+    task_props: dict[str, Any] | None = None,
+    container: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A cluster and a Fargate task definition shaped like the extension
+    Terraform runner's, both under a condition."""
+    base_container: dict[str, Any] = {
+        "Name": "runner",
+        "Essential": True,
+        "Image": {"Fn::Sub": "${RoleArn}@sha256:abc"},
+        "Environment": [
+            {"Name": "STATE_BUCKET", "Value": {"Ref": "SubnetId"}},
+            {"Name": "MODE", "Value": "apply"},
+        ],
+        "LogConfiguration": {
+            "LogDriver": "awslogs",
+            "Options": {
+                "awslogs-group": {"Ref": "LogGroupArn"},
+                "awslogs-region": {"Ref": "AWS::Region"},
+                "awslogs-stream-prefix": "run",
+            },
+        },
+        "ReadonlyRootFilesystem": False,
+        "StopTimeout": 120,
+        **(container or {}),
+    }
+    return template(
+        {
+            "Role": {
+                "Type": "AWS::IAM::Role",
+                "Condition": "DoDeploy",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {
+                        "Version": "2012-10-17",
+                        "Statement": [
+                            {
+                                "Effect": "Allow",
+                                "Principal": {"Service": "ecs-tasks.amazonaws.com"},
+                                "Action": "sts:AssumeRole",
+                            }
+                        ],
+                    }
+                },
+            },
+            "Cluster": {
+                "Type": "AWS::ECS::Cluster",
+                "Condition": "DoDeploy",
+                "Properties": {
+                    "ClusterSettings": [
+                        {"Name": "containerInsights", "Value": "disabled"}
+                    ],
+                    "Tags": [{"Key": "Name", "Value": "runner"}],
+                    **(cluster_props or {}),
+                },
+            },
+            "Task": {
+                "Type": "AWS::ECS::TaskDefinition",
+                "Condition": "DoDeploy",
+                "Properties": {
+                    "RequiresCompatibilities": ["FARGATE"],
+                    "NetworkMode": "awsvpc",
+                    "Cpu": "1024",
+                    "Memory": "4096",
+                    "RuntimePlatform": {
+                        "CpuArchitecture": "ARM64",
+                        "OperatingSystemFamily": "LINUX",
+                    },
+                    "ExecutionRoleArn": {"Fn::GetAtt": ["Role", "Arn"]},
+                    "TaskRoleArn": {"Ref": "Role"},
+                    "EphemeralStorage": {"SizeInGiB": 30},
+                    "ContainerDefinitions": [base_container],
+                    "Tags": [{"Key": "Name", "Value": "runner"}],
+                    **(task_props or {}),
+                },
+            },
+        },
+        outputs={
+            "ClusterName": {"Ref": "Cluster"},
+            "ClusterArn": {"Fn::GetAtt": ["Cluster", "Arn"]},
+            "TaskArn": {"Ref": "Task"},
+            "TaskArnAttr": {"Fn::GetAtt": ["Task", "TaskDefinitionArn"]},
+        },
+    )
+
+
+def test_ecs_cluster_and_task_definition(schema):
+    tr, files = translate(schema, runner())
+    main = files["main.tf"]
+    cluster = block(main, 'resource "aws_ecs_cluster" "cluster"')
+    for line in (
+        "count = local.c_do_deploy ? 1 : 0",
+        'name = "${substr("${var.stack_name}-Cluster", 0, 246)}-'
+        '${substr(md5("${var.stack_name}-Cluster"), 0, 8)}"',
+        'name = "containerInsights"',
+        'value = "disabled"',
+        '"Name" = "runner"',
+    ):
+        assert line in cluster, line
+    # Not adopted (no awscc release had it), so the generated name is not kept
+    # with ignore_changes.
+    assert "lifecycle" not in cluster
+
+    task = block(main, 'resource "aws_ecs_task_definition" "task"')
+    for line in (
+        "count = local.c_do_deploy ? 1 : 0",
+        'family = "${substr("${var.stack_name}-Task", 0, 246)}-',
+        'requires_compatibilities = ["FARGATE"]',
+        'network_mode = "awsvpc"',
+        'cpu = "1024"',
+        'memory = "4096"',
+        'cpu_architecture = "ARM64"',
+        'operating_system_family = "LINUX"',
+        "execution_role_arn = one(aws_iam_role.role[*].arn)",
+        "task_role_arn = one(aws_iam_role.role[*].arn)",
+        "size_in_gib = 30",
+        "container_definitions = jsonencode([",
+        '"name" = "runner"',
+        '"essential" = true',
+        '"image" = "${var.role_arn}@sha256:abc"',
+        '"environment" = [',
+        '"value" = var.subnet_id',
+        '"value" = "apply"',
+        '"logConfiguration" = {',
+        '"logDriver" = "awslogs"',
+        '"options" = {',
+        '"awslogs-group" = var.log_group_arn',
+        '"awslogs-region" = local.pseudo.region',
+        '"awslogs-stream-prefix" = "run"',
+        '"readonlyRootFilesystem" = false',
+        '"stopTimeout" = 120',
+        "create_before_destroy = true",
+    ):
+        assert line in task, line
+    # No CloudFormation key survives into the API's JSON.
+    containers = task.split("container_definitions", 1)[1].split("tags", 1)[0]
+    for key in ("Name", "Image", "Essential", "LogDriver", "Options", "Value"):
+        assert f'"{key}" =' not in containers, key
+
+    outputs = files["outputs.tf"]
+    for name, value in (
+        ("ClusterName", "one(aws_ecs_cluster.cluster[*].name)"),
+        ("ClusterArn", "one(aws_ecs_cluster.cluster[*].arn)"),
+        ("TaskArn", "one(aws_ecs_task_definition.task[*].arn)"),
+        ("TaskArnAttr", "one(aws_ecs_task_definition.task[*].arn)"),
+    ):
+        assert f'output "{name}" {{\n  value = {value}\n}}' in outputs, name
+
+    for lid in ("Cluster", "Task"):
+        assert not mapper_registry.needs_adoption(tr, tr.plans[lid])
+    assert_complete(tr)
+
+
+def test_ecs_names_given_in_the_template_are_used(schema):
+    _, files = translate(
+        schema,
+        runner(
+            cluster_props={"ClusterName": {"Fn::Sub": "${AWS::StackName}-runner"}},
+            task_props={"Family": "runner"},
+        ),
+    )
+    main = files["main.tf"]
+    assert 'name = "${var.stack_name}-runner"' in block(
+        main, 'resource "aws_ecs_cluster" "cluster"'
+    )
+    assert 'family = "runner"' in block(
+        main, 'resource "aws_ecs_task_definition" "task"'
+    )
+
+
+def test_container_definitions_coerce_strings_and_keep_conditional_entries(schema):
+    _, files = translate(
+        schema,
+        runner(
+            container={
+                "Essential": "true",
+                "StopTimeout": "60",
+                "Command": ["apply", {"Ref": "Deploy"}],
+                "EntryPoint": ["/bin/run"],
+                "WorkingDirectory": "/tmp",
+                "User": "1000",
+                "Environment": [
+                    {"Name": "A", "Value": "1"},
+                    {
+                        "Fn::If": [
+                            "DoDeploy",
+                            {"Name": "B", "Value": "2"},
+                            {"Ref": "AWS::NoValue"},
+                        ]
+                    },
+                ],
+            }
+        ),
+    )
+    task = block(files["main.tf"], 'resource "aws_ecs_task_definition" "task"')
+    for line in (
+        '"essential" = true',
+        '"stopTimeout" = 60',
+        '"command" = ["apply", var.deploy]',
+        '"entryPoint" = ["/bin/run"]',
+        '"workingDirectory" = "/tmp"',
+        '"user" = "1000"',
+        "concat(",
+        "local.c_do_deploy ?",
+        '"name" = "B"',
+    ):
+        assert line in task, line
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"task_props": {"Volumes": []}}, "Volumes"),
+        ({"cluster_props": {"CapacityProviders": ["FARGATE"]}}, "CapacityProviders"),
+        ({"container": {"PortMappings": []}}, "PortMappings"),
+        ({"container": {"Essential": "yes"}}, "not a bool"),
+        (
+            {
+                "container": {
+                    "LogConfiguration": {"LogDriver": "x", "SecretOptions": []}
+                }
+            },
+            "SecretOptions",
+        ),
+        ({"container": {"Environment": [{"Name": "A", "Val": "1"}]}}, "Val"),
+        ({"task_props": {"ContainerDefinitions": {"Ref": "Deploy"}}}, "literal"),
+    ],
+)
+def test_ecs_refuses_what_it_does_not_map(schema, change, match):
+    with pytest.raises(TranslationError, match=match):
+        translate(schema, runner(**change))
+
+
+def test_ecs_refuses_a_container_without_an_image(schema):
+    t = runner()
+    del t["Resources"]["Task"]["Properties"]["ContainerDefinitions"][0]["Image"]
+    with pytest.raises(TranslationError, match="Image"):
+        translate(schema, t)
+
+
+def test_container_keys_are_the_ecs_apis_names():
+    """Every JSON key the mapper writes is a member of the ECS API's
+    ContainerDefinition shape, with the type it is coerced to; a misspelt key
+    would be dropped by the provider's decoder without a word."""
+    import botocore.session
+
+    shape = (
+        botocore.session.get_session()
+        .get_service_model("ecs")
+        .shape_for("ContainerDefinition")
+    )
+    types = {"bool": "boolean", "int": "integer"}
+    for cfn_key, (api_key, kind) in compute.CONTAINER_KEYS.items():
+        assert api_key in shape.members, cfn_key
+        if kind in types:
+            assert shape.members[api_key].type_name == types[kind], cfn_key
+    log = shape.members["logConfiguration"]
+    assert set(compute.LOG_CONFIGURATION_KEYS.values()) <= set(log.members)
+    assert set(shape.members["environment"].member.members) == {"name", "value"}
+
+
+def test_a_task_definition_replacement_is_not_data_loss():
+    """A task definition is replaced on every change (an immutable revision);
+    the upgrade guard must not refuse that as a stateful replacement."""
+    from idp_tf import create_only, safety
+
+    for cfn_type in ("AWS::ECS::Cluster", "AWS::ECS::TaskDefinition"):
+        assert cfn_type not in safety.STATEFUL_TYPES
+        assert create_only.known(cfn_type)
+    assert ("ContainerDefinitions",) in create_only.paths("AWS::ECS::TaskDefinition")
+
+
 def test_every_type_is_registered():
     assert set(compute.MAPPERS) == {
+        "AWS::ECS::Cluster",
+        "AWS::ECS::TaskDefinition",
         "AWS::Lambda::Alias",
         "AWS::Lambda::EventInvokeConfig",
         "AWS::Lambda::LayerVersion",

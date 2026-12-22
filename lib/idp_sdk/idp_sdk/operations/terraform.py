@@ -28,6 +28,10 @@ from idp_sdk.models.terraform import (
 
 logger = logging.getLogger(__name__)
 
+#: The tag every resource the extension Terraform runner creates carries
+#: (value: the host's name); the runner's role writes only what carries it.
+RUNNER_TAG = "idp:extension-runner"
+
 # The saved plan the adopt-user-pool and apply phases check; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
 MIGRATION_PLAN_FILE = "idp-cli-migrate.tfplan"
@@ -55,6 +59,28 @@ class TerraformOperation:
         from idp_sdk._core import terraform_deploy as tf
 
         return tf.default_pointer_url(template_url)
+
+    @staticmethod
+    def translate_extension_template(
+        checkout: str,
+        template: str,
+        out: str,
+        *,
+        offline: bool = False,
+        log: Optional[Callable[[str], None]] = None,
+    ) -> Path:
+        """Translate an extension template into a Terraform module at ``out``.
+
+        Runs ``checkout``'s translator (``terraform/translator``,
+        ``python -m idp_tf.cli --extension``); ``offline`` translates a source
+        template with local code paths. Raises ``IDPStackError`` with the
+        translator's message when the template cannot be expressed.
+        """
+        from idp_sdk._core import extension_terraform as ext
+
+        return ext.translate_template(
+            Path(checkout), Path(template), Path(out), offline=offline, log=log
+        )
 
     def publish_extension_module(
         self,
@@ -112,6 +138,7 @@ class TerraformOperation:
         optional_parameters: Optional[Dict[str, Optional[str]]] = None,
         terraform_state: Optional[str] = None,
         terraform_lock_table: Optional[str] = None,
+        terraform_use_lockfile: bool = False,
         terraform_bin: str = "terraform",
         allow_replace_stateful: bool = False,
     ) -> Dict[str, Any]:
@@ -133,6 +160,8 @@ class TerraformOperation:
                 parameter; ``None`` values are skipped.
             terraform_state: ``local`` (default) or ``s3://<bucket>/<key>``.
             terraform_lock_table: A DynamoDB lock table for an S3 state.
+            terraform_use_lockfile: Lock an S3 state with S3-native locking
+                (``use_lockfile``; Terraform or OpenTofu 1.10 or later).
             terraform_bin: ``terraform`` or ``tofu``.
             allow_replace_stateful: Apply a plan that deletes or replaces a
                 resource holding data.
@@ -163,7 +192,7 @@ class TerraformOperation:
             stack_name=stack_name,
             terraform_bin=terraform_bin,
             state=ext.StateLocation.parse(
-                terraform_state, region, terraform_lock_table
+                terraform_state, region, terraform_lock_table, terraform_use_lockfile
             ),
         )
         manifest = deployment.write(data, url, values)
@@ -182,6 +211,7 @@ class TerraformOperation:
         terraform_dir: str,
         terraform_state: Optional[str] = None,
         terraform_lock_table: Optional[str] = None,
+        terraform_use_lockfile: bool = False,
         terraform_bin: str = "terraform",
     ) -> List[str]:
         """Uninstall an extension deployed by :meth:`deploy_extension`:
@@ -196,10 +226,196 @@ class TerraformOperation:
             stack_name=stack_name,
             terraform_bin=terraform_bin,
             state=ext.StateLocation.parse(
-                terraform_state, region, terraform_lock_table
+                terraform_state, region, terraform_lock_table, terraform_use_lockfile
             ),
         )
         return deployment.destroy()
+
+    # -- extensions as a Terraform host serves them (web UI and runner) --------
+
+    @staticmethod
+    def host_extension_names(host: str, feature_id: str) -> Dict[str, str]:
+        """``{"stackName", "stateKey", "installedModuleKey"}`` of an extension the
+        host's extension Terraform runner manages; refuses a malformed id with
+        ``ValueError``."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        stack = eth.feature_stack_name(host, eth.check_feature_id(feature_id))
+        return {
+            "stackName": stack,
+            "stateKey": eth.state_key(stack),
+            "installedModuleKey": eth.installed_module_key(stack),
+        }
+
+    @staticmethod
+    def check_host_extension_action(action: Any) -> str:
+        """``install``, ``update`` or ``uninstall``; anything else is ``ValueError``."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.check_action(action)
+
+    def host_extension_module(
+        self,
+        catalog_entry: Dict[str, Any],
+        *,
+        artifact_bucket: str,
+        artifact_prefix: str,
+        s3_client: Any = None,
+    ) -> Any:
+        """The extension's current published module, read and checked as a host
+        serves it (``idp_sdk/_core/extension_terraform_host.py``): only from this
+        host's artifacts (or a marketplace extension's public seller bucket),
+        and only when it matches its pointer's sha256 and its ``.sha256``.
+
+        Returns a ``VerifiedModule`` (``location``, ``version``, ``module_url``,
+        ``sha256``, ``data``, ``manifest``). Raises ``ExtensionModuleError``."""
+        import boto3
+        from botocore import UNSIGNED
+        from botocore.config import Config
+
+        from idp_sdk._core import extension_terraform_host as eth
+
+        region = self._extension_region()
+        location = eth.module_location(
+            catalog_entry,
+            region=region,
+            artifact_bucket=artifact_bucket,
+            artifact_prefix=artifact_prefix,
+        )
+        if location.public:
+            client = boto3.client(
+                "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+            )
+        else:
+            client = s3_client or boto3.client("s3", region_name=region)
+
+        def read(bucket: str, key: str) -> bytes:
+            if bucket != location.bucket or not key.startswith(f"{location.base}/"):
+                raise eth.ExtensionModuleError(
+                    f"s3://{bucket}/{key} is outside the extension's artifacts"
+                )
+            return client.get_object(Bucket=bucket, Key=key)["Body"].read()
+
+        return eth.load_verified_module(location, read)
+
+    @staticmethod
+    def host_extension_configuration(
+        module: Any,
+        *,
+        action: str,
+        host: str,
+        permissions_boundary_arn: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """The root configuration and commands that install, update or uninstall
+        ``module`` from a pipeline of the customer's own (the same files
+        :meth:`deploy_extension` writes, with the published zip as the module
+        source and its sha256 checked by ``terraform init``)."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.generate_configuration(
+            module,
+            action=action,
+            host=host,
+            permissions_boundary_arn=permissions_boundary_arn,
+        )
+
+    def host_extension_apply(
+        self,
+        module: Any,
+        *,
+        host: str,
+        terraform_dir: str,
+        state_bucket: str,
+        state_kms_key_id: Optional[str] = None,
+        previous_module: Optional[bytes] = None,
+        permissions_boundary_arn: Optional[str] = None,
+        terraform_bin: str = "terraform",
+    ) -> Dict[str, str]:
+        """Install or update ``module`` (a ``VerifiedModule``) in a fresh root
+        configuration with its state in ``state_bucket`` (S3-native locking):
+        the extension Terraform runner's apply. ``previous_module`` is the zip
+        the last apply installed, so the plan guard protects what that release
+        holds. Returns the parameter values applied."""
+        from idp_sdk._core import extension_terraform_host as eth
+        from idp_sdk._core import terraform_deploy as tf
+
+        deployment = self._host_deployment(
+            module.location.feature_id,
+            host,
+            terraform_dir,
+            state_bucket,
+            state_kms_key_id,
+            terraform_bin,
+        )
+        if previous_module is not None:
+            tf.install_module(deployment.directory, previous_module)
+        values = eth.module_parameters(module, host, permissions_boundary_arn)
+        manifest = deployment.write(module.data, module.module_url, values)
+        deployment.apply(manifest, allow_replace_stateful=False)
+        return values
+
+    def host_extension_destroy(
+        self,
+        module_data: bytes,
+        *,
+        host: str,
+        feature_id: str,
+        feature_bucket: Optional[str],
+        terraform_dir: str,
+        state_bucket: str,
+        state_kms_key_id: Optional[str] = None,
+        permissions_boundary_arn: Optional[str] = None,
+        terraform_bin: str = "terraform",
+    ) -> List[str]:
+        """Uninstall an extension the runner installed, with the module zip and
+        the ``FeatureBucket`` its install applied. Returns the retained addresses
+        removed from state (left in the account)."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        deployment = self._host_deployment(
+            feature_id,
+            host,
+            terraform_dir,
+            state_bucket,
+            state_kms_key_id,
+            terraform_bin,
+        )
+        values = {"MainStackName": host}
+        if feature_bucket:
+            values["FeatureBucket"] = feature_bucket
+        declared = (tf.manifest_from_zip(module_data).get("parameters") or {}).keys()
+        if permissions_boundary_arn and "PermissionsBoundaryArn" in declared:
+            values["PermissionsBoundaryArn"] = permissions_boundary_arn
+        deployment.write(module_data, "the installed module", values)
+        return deployment.destroy()
+
+    def _host_deployment(
+        self,
+        feature_id: str,
+        host: str,
+        terraform_dir: str,
+        state_bucket: str,
+        state_kms_key_id: Optional[str],
+        terraform_bin: str,
+    ) -> Any:
+        from idp_sdk._core import extension_terraform as ext
+
+        region = self._extension_region()
+        names = self.host_extension_names(host, feature_id)
+        return ext.ExtensionDeployment(
+            directory=Path(terraform_dir).resolve(),
+            region=region,
+            stack_name=names["stackName"],
+            terraform_bin=terraform_bin,
+            state=ext.StateLocation(
+                bucket=state_bucket,
+                key=names["stateKey"],
+                region=region,
+                use_lockfile=True,
+                kms_key_id=state_kms_key_id or None,
+            ),
+            default_tags={RUNNER_TAG: host},
+        )
 
     def adopt_awscc(
         self,
