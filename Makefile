@@ -2198,6 +2198,22 @@ PREMERGE_ARGS ?=
 premerge: ## Run the full CI gate set (SHARED_GATES) locally, before merging
 	@python3 scripts/premerge.py $(PREMERGE_ARGS)
 
+# The same gates, or one target, on the remote gate runner (a CodeBuild project in
+# a development account) instead of this machine: the working tree is uploaded, the
+# log streams here, result files land in test-reports/remote/<run id>/, and the exit
+# code is the gate's. A developer tool, not a CI gate. Configure once with
+# `python3 scripts/remote_gate.py configure --account <id> --region <region>`; see
+# scripts/sdlc/docs/REMOTE_GATE_RUNNER.md. REMOTE_GATE_ARGS passes client options
+# (--compute-type, --timeout-minutes, --env KEY=VALUE).
+REMOTE_GATE_ARGS ?=
+.PHONY: premerge-remote remote-gate
+premerge-remote: ## Run `make premerge` on the remote gate runner instead of this host
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target premerge
+
+remote-gate: ## Run one make target remotely: make remote-gate TARGET="test-packages-cicd"
+	@test -n "$(TARGET)" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target '$(TARGET)'
+
 commit: lint test ## Lint, test, auto-generate commit message, commit, and push
 	@echo "Generating commit message via Bedrock..."
 	@git add . && \

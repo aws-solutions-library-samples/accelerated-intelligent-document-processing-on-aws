@@ -931,6 +931,24 @@ pytest -m "unit"
 pytest -m "integration"
 ```
 
+#### Running the heavy gates remotely — `make premerge-remote`
+
+When the shared development host is loaded, run `make premerge` (or one heavy
+target) on the **remote gate runner** instead: `make premerge-remote`, or
+`make remote-gate TARGET="test-packages-cicd"`. It uploads the working tree
+(`git ls-files` plus untracked files git does not ignore, never `.venv`,
+`.aws-sam` or `node_modules`) to a CodeBuild project in the development account,
+streams the log here, puts the result files under `test-reports/remote/<run id>/`,
+and exits with the gate's exit code (`make` itself reports any failure as 2; call
+`python3 scripts/remote_gate.py run` directly for the exact code). The gates run in
+the image both CIs use, with no AWS credentials in their environment, so a
+host-specific result such as a foreign editable install does not reach them. Runs
+share nothing, so several sessions can use it at once. It is a developer tool, not
+a CI gate, and is in neither CI. Configure it once per host with
+`python3 scripts/remote_gate.py configure --account <dev account id> --region us-west-2`;
+the stack is `scripts/sdlc/cfn/remote-gate-runner.yml`, and the design, cost and
+measured differences are in `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
+
 #### A run measures the checkout you started it from — through `make`
 
 `import idp_common` follows the editable-install pointer in the interpreter's

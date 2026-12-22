@@ -116,6 +116,18 @@ Reference for `work-the-backlog.md`. Split out of it because the coordinator rea
   not a path inside the checkout. Say this in the brief, because the failure
   signature is indistinguishable from a PR defect and the agent that hit it was
   following its instructions literally.
+- **Run the heavy gates remotely when the host is loaded: `make premerge-remote`,
+  or `make remote-gate TARGET="<target>"` for one suite.** The shared host is the
+  binding constraint on a batch, and a fixer's `make premerge` or `make
+  test-packages-cicd` is the load. The remote gate runner uploads your worktree as it
+  stands (tracked plus untracked-and-not-ignored files, with your unpushed commits),
+  runs the command on a CodeBuild project in the development account in the image both
+  CIs use, streams the log, and exits with the gate's exit code, so it works from a
+  fixer worktree with no setup beyond the one-time `configure`. Runs share nothing, so
+  every fixer can use it at once. Two things to carry into a report: the result is the
+  remote instance of the gate, not CI's, so name it as such; and an exit of 125 means
+  the remote environment failed to build, which is not a verdict about the fix. See
+  `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
 
 ---
 
