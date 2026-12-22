@@ -605,6 +605,20 @@ def test_a_template_with_neither_gives_a_bridge_without_either(vendored):
     assert "aws_s3_bucket_logging" not in bridge
 
 
+@pytest.mark.parametrize("vpc", [None, ("vpc_config {}", "true")])
+def test_the_bridge_function_waits_for_its_role_to_be_passable(vpc):
+    """A principal whose iam:PassRole reads the role's tags is refused CreateFunction
+    for some seconds after the role is created, and the provider does not retry it."""
+    from idp_tf.static_files import bridge_tf
+
+    bridge = bridge_tf(None, vpc=vpc)
+    function = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert "time_sleep.cfn_bridge_iam" in function.split("depends_on", 1)[1]
+    sleep = _block(bridge, 'resource "time_sleep" "cfn_bridge_iam"')
+    assert 'create_duration = "30s"' in sleep
+    assert "aws_lambda_function" not in sleep
+
+
 _VPC = {
     "Fn::If": [
         "DeployInVPC",
