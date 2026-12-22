@@ -4,9 +4,10 @@
 """The routing decision: where a document goes after policy rule validation.
 
 ``decide`` evaluates the profile's routing table against the document and answers
-one of three things: hold the document in a review queue, let the run continue,
-or end it as rejected. It is the routing step of the state machine, for both
-processing modes.
+one of four things: hold the document in a review queue, let the run continue,
+end it as rejected, or end it so the document runs again from a step under
+another profile (``rerun``, a ``run_from`` outcome). It is the routing step of the
+state machine, for both processing modes.
 
 The table is a decision table (``idp_common.decision_tables``) whose inputs come
 from the document (``routing_inputs``). The built-in rules hold a document
@@ -29,17 +30,19 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Mapping, Optional
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from idp_common.config.feature_flags import review_routing_enabled
 from idp_common.config.routing_models import (
     STAGE_AFTER_POLICY_RULE_VALIDATION,
     RoutingCondition,
     RoutingConfig,
+    RoutingDefaultOutcome,
     RoutingRule,
     RoutingTable,
+    run_from_of,
 )
 from idp_common.config.routing_reason import (
     CONFIDENCE_THRESHOLD,
@@ -75,9 +78,12 @@ from .routing import (
 )
 from .routing_dmn import (
     KIND_QUEUE,
+    KIND_RUN_FROM,
     OUTPUT_OUTCOME,
+    OUTPUT_PROFILE,
     OUTPUT_QUEUE,
     OUTPUT_REASON,
+    OUTPUT_START_AT,
     expression_for,
     to_decision_table,
 )
@@ -90,7 +96,10 @@ __all__ = [
     "CONTINUE",
     "HOLD",
     "REJECTED",
+    "RERUN",
+    "RerunCheck",
     "RoutingDecision",
+    "skips_run_from",
     "decide",
     "evaluate_table",
     "fallback_text",
@@ -101,6 +110,13 @@ __all__ = [
 HOLD: Literal["hold"] = "hold"
 CONTINUE: Literal["continue"] = "continue"
 REJECTED: Literal["rejected"] = "rejected"
+RERUN: Literal["rerun"] = "rerun"
+
+#: ``check(start_at, profile)``: why the document cannot run again from
+#: ``start_at`` under ``profile``, or ``""`` when it can. The routing Lambda
+#: builds it on the reprocess eligibility rules
+#: (``idp_common.run_plan.routing_rerun.rerun_check``).
+RerunCheck = Callable[[str, str], str]
 
 # Why a decision was made (``RoutingDecision.reason``).
 REASON_RULE = "rule"
@@ -114,6 +130,7 @@ REASON_REVIEW_REJECTED = "review_rejected"
 REASON_UNPLANNED_FINALIZE = "unplanned_finalize"
 REASON_PLACEMENT_LIMIT = "placement_limit"
 REASON_EVALUATION_ERROR = "evaluation_error"
+REASON_RERUN_UNAVAILABLE = "rerun_unavailable"
 
 # Why a document was placed in the Default queue instead of the queue a rule named
 # (``RoutedBy.fallback_reason``). This is a different field from
@@ -123,6 +140,13 @@ REASON_EVALUATION_ERROR = "evaluation_error"
 FALLBACK_QUEUE_MISSING = "queue_missing"
 FALLBACK_QUEUE_DISABLED = "queue_disabled"
 FALLBACK_EVALUATION_ERROR = "evaluation_error"
+#: A ``run_from`` outcome named a profile the document cannot run again under now
+#: (it was deleted, changed mode or gained a preprocessing hook since the save).
+FALLBACK_RERUN_UNAVAILABLE = "rerun_unavailable"
+
+#: The withdrawal reason of a live review a run left behind, when this run's
+#: outcome runs the document again (the run that follows routes it again).
+_WITHDRAW_RERUN = "superseded_rerun"
 
 #: ``RoutedBy.inputs`` holds at most this many values, each cut to this many bytes.
 MAX_ROUTED_INPUTS = 20
@@ -152,7 +176,7 @@ class RoutingDecision(BaseModel):
     placement is on the review item (``RoutedBy.reason``).
     """
 
-    decision: Literal["hold", "continue", "rejected"]
+    decision: Literal["hold", "continue", "rejected", "rerun"]
     #: Why: a ``REASON_*`` value.
     reason: str
     #: The queue the document was placed in, when held.
@@ -161,6 +185,13 @@ class RoutingDecision(BaseModel):
     cycle_id: str = ""
     #: The rule that matched; empty when none did.
     rule_id: str = ""
+    #: For ``rerun``: the step the document runs again from, and the profile.
+    start_at: str = ""
+    profile: str = ""
+    #: For ``rerun``: the routing decision, for the run left behind to record.
+    #: Its ``inputs`` can hold extracted values, so it is left out of a dump of
+    #: the decision and the handler does not log it.
+    routed_by: Optional[RoutedBy] = Field(default=None, exclude=True)
 
 
 def routing_table(config: Any) -> RoutingTable:
@@ -176,6 +207,38 @@ def routing_table(config: Any) -> RoutingTable:
         ):
             return table
     return RoutingTable()
+
+
+def skips_run_from(run_plan: Optional[Mapping[str, Any]], *, finalizing: bool) -> bool:
+    """Whether this run evaluates its tables with their ``run_from`` outcomes skipped.
+
+    A document runs again once per chain. The run a ``run_from`` outcome asked
+    for (kind ``routing_rerun``) skips them, and so does the run after a
+    completed review (kind ``review_completed``, or the review item's finalize
+    execution with no plan), so a reviewed document is not extracted again under
+    another profile. A send-back and a reprocess start a new chain, and
+    evaluate them. Every decider asks this, so they agree.
+    """
+    kind = (run_plan or {}).get("kind")
+    return finalizing or kind in _CHAIN_CONTINUES
+
+
+def without_run_from(table: RoutingTable) -> RoutingTable:
+    """``table`` with its ``run_from`` outcomes skipped.
+
+    A routing rule whose action is ``run_from`` is left out, so evaluation goes on
+    to the next rule, and a default outcome whose action is ``run_from`` becomes
+    no review. The run a ``run_from`` outcome asked for evaluates this table, and
+    so does the run after a review: one run again per chain, and a reviewed
+    document is not extracted again under another profile.
+    """
+    rules = [rule for rule in table.rules if run_from_of(rule.actions) is None]
+    default = table.default_outcome
+    if run_from_of(default.actions) is not None:
+        default = RoutingDefaultOutcome()
+    if len(rules) == len(table.rules) and default is table.default_outcome:
+        return table
+    return table.model_copy(update={"rules": rules, "default_outcome": default})
 
 
 def _max_placements(config: Any) -> int:
@@ -285,6 +348,7 @@ def fallback_text(
     values: Mapping[str, Any],
     *,
     evaluation_error: bool = False,
+    rerun_unavailable: str = "",
 ) -> str:
     """The reason a reviewer reads when the routing rule has none of its own.
 
@@ -297,6 +361,8 @@ def fallback_text(
     - A routing rule with no condition: that it applies to every document.
     - The default outcome: that no routing rule matched.
     - ``evaluation_error``: that the routing rules could not be evaluated.
+    - ``rerun_unavailable``: why the document could not run again under the
+      profile the outcome names, which is why it is in the Default queue.
 
     At most ``MAX_RENDERED_REASON_BYTES`` bytes. Never raises.
     """
@@ -304,6 +370,17 @@ def fallback_text(
         return (
             "The routing rules could not be evaluated, so the document is in the "
             "Default queue."
+        )
+    if rerun_unavailable:
+        named = (
+            f"The routing rule '{rule.label or rule.id}'"
+            if rule is not None
+            else "The default outcome"
+        )
+        return cut_bytes(
+            f"{named} runs the document again, and it cannot: "
+            f"{rerun_unavailable} The document is in the Default queue.",
+            MAX_RENDERED_REASON_BYTES,
         )
     if rule is None:
         return "No routing rule matched."
@@ -361,6 +438,7 @@ def _reason_for(
     *,
     fallback_reason: str,
     count_fallback: bool = True,
+    rerun_unavailable: str = "",
 ) -> tuple[str, str]:
     """The reason a reviewer reads, and where it came from.
 
@@ -395,6 +473,7 @@ def _reason_for(
             rule,
             values,
             evaluation_error=fallback_reason == FALLBACK_EVALUATION_ERROR,
+            rerun_unavailable=rerun_unavailable,
         )
     except Exception as error:  # noqa: BLE001 — a placement is never lost to its text
         logger.warning(
@@ -528,6 +607,7 @@ def test_table(
     )
     outcome_kind = str(result.outputs.get(OUTPUT_OUTCOME) or "")
     holds = outcome_kind == KIND_QUEUE
+    reruns = outcome_kind == KIND_RUN_FROM
     outcome_queue = str(result.outputs.get(OUTPUT_QUEUE) or "")
     placed, fallback_reason = None, ""
     reason: Optional[str] = None
@@ -548,10 +628,12 @@ def test_table(
             count_fallback=False,
         )
     return RoutingTestResult(
-        decision=HOLD if holds else CONTINUE,
+        decision=HOLD if holds else RERUN if reruns else CONTINUE,
         matched_rule_id=rule.id if rule is not None else None,
         rule_label=rule.label if rule is not None else None,
         outcome_kind=outcome_kind,
+        start_at=str(result.outputs.get(OUTPUT_START_AT) or "") if reruns else None,
+        profile=str(result.outputs.get(OUTPUT_PROFILE) or "") if reruns else None,
         outcome_queue=(outcome_queue or DEFAULT_QUEUE_ID) if holds else None,
         placed_queue=placed,
         fallback_reason=fallback_reason,
@@ -577,25 +659,31 @@ def _just_finished(item: Optional[ReviewItemRecord]) -> Optional[ReviewResultEnt
 
 
 def _done(
-    decision: Literal["hold", "continue", "rejected"],
+    decision: Literal["hold", "continue", "rejected", "rerun"],
     reason: str,
     *,
     queue: str = "",
     cycle_id: str = "",
     rule_id: str = "",
     reason_source: str = "",
+    start_at: str = "",
+    profile: str = "",
+    routed_by: Optional[RoutedBy] = None,
 ) -> RoutingDecision:
     # ``reason`` is why the decision was made (a ``REASON_*`` value) and
     # ``reason_source`` where the reviewer's reason came from. The reviewer's
     # reason itself is not logged: it can hold extracted values.
+    # A rerun also names where and under which profile the document runs again.
+    rerun = f" start_at={start_at} profile={profile}" if decision == RERUN else ""
     logger.info(
         "event=routing_decision decision=%s reason=%s rule=%s queue=%s "
-        "reason_source=%s",
+        "reason_source=%s%s",
         decision,
         reason,
         rule_id or "-",
         queue or "-",
         reason_source or "-",
+        rerun,
     )
     _metric("RoutingDecisions", [{"Name": "Decision", "Value": decision}])
     return RoutingDecision(
@@ -604,6 +692,9 @@ def _done(
         queue=queue,
         cycle_id=cycle_id,
         rule_id=rule_id,
+        start_at=start_at,
+        profile=profile,
+        routed_by=routed_by,
     )
 
 
@@ -619,11 +710,14 @@ def decide(
     document_service: Any = None,
     output_bucket: Optional[str] = None,
     now: Optional[datetime] = None,
+    rerun_check: Optional[RerunCheck] = None,
 ) -> RoutingDecision:
     """Decide what the run does after policy rule validation.
 
     ``run_plan`` is the ``runPlan`` block of the execution input, or ``None``
-    for a run that has none.
+    for a run that has none. ``rerun_check`` says whether the document can run
+    again from a step under a profile (``RerunCheck``); without one a ``run_from``
+    outcome is not checked here.
 
     In this order:
 
@@ -642,6 +736,13 @@ def decide(
        retries.
     6. The routing table is evaluated. ``no_review`` continues, withdrawing a
        live review a run of the same document left behind.
+    6a. A ``run_from`` outcome answers ``rerun`` with the step and the profile,
+       and the record of the decision (``RoutedBy``), withdrawing a live review
+       the same way: the run ends, and the run that follows routes the document
+       again. On that run (kind ``routing_rerun``) and on the run after a review,
+       ``run_from`` outcomes are skipped (``without_run_from``). An outcome
+       ``rerun_check`` refuses places the document in the Default queue, with
+       the refusal in its reason (``rerun_unavailable``).
     7. A queue outcome places the document: in the named queue, or in the Default
        queue when that one is missing or disabled. A document whose review was
        just completed can be placed again, up to
@@ -688,6 +789,8 @@ def decide(
         return _done(CONTINUE, REASON_DEFAULT_QUEUE_OFF)
 
     table = routing_table(config)
+    if skips_run_from(run_plan, finalizing=finalizing):
+        table = without_run_from(table)
     # One reader for the whole decision: what the table reads also serves the
     # reason's placeholders and the failed policy rules. On the run after a
     # completed review it also reads that review's result (accepted or rerouted).
@@ -703,6 +806,7 @@ def decide(
     rule: Optional[RoutingRule] = None
     fallback_reason = ""
     reason_template = ""
+    start_at = target = unavailable = ""
     try:
         values = build_inputs(document, config, table, mode=mode, reader=reader).values
         result = evaluate_table(table, values)
@@ -710,6 +814,8 @@ def decide(
         outcome_kind = result.outputs.get(OUTPUT_OUTCOME)
         outcome_queue = str(result.outputs.get(OUTPUT_QUEUE) or "")
         reason_template = str(result.outputs.get(OUTPUT_REASON) or "")
+        start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
+        target = str(result.outputs.get(OUTPUT_PROFILE) or "")
     except Exception as error:  # noqa: BLE001 — a table or a document it cannot read
         logger.error(
             "event=routing_evaluation_failed table=%s error=%s",
@@ -734,6 +840,54 @@ def decide(
     rule_id = rule.id if rule is not None else ""
     reason = REASON_RULE if rule is not None else REASON_DEFAULT_OUTCOME
     live = item is not None and item.state in {s.value for s in LIVE_ITEM_STATES}
+
+    if outcome_kind == KIND_RUN_FROM:
+        unavailable = _rerun_refusal(rerun_check, start_at, target)
+        if unavailable:
+            # The safe side, as for a table that cannot be evaluated: a person
+            # looks at the document. The reason says why it is there. The table
+            # was evaluated: its outcome was refused, which the log says apart
+            # from an evaluation that failed. The refusal names profiles and
+            # steps only, never a value the table read.
+            logger.warning(
+                "event=routing_rerun_refused table=%s rule=%s start_at=%s "
+                "profile=%s; placing the document in the Default queue",
+                table.id,
+                rule_id or "-",
+                start_at or "-",
+                target or "-",
+            )
+            outcome_kind, outcome_queue = KIND_QUEUE, DEFAULT_QUEUE_ID
+            fallback_reason = FALLBACK_RERUN_UNAVAILABLE
+        else:
+            if live and item is not None:
+                _withdraw(
+                    item, store, s3, out_bucket, document_service, _WITHDRAW_RERUN, now
+                )
+            used = (
+                _expressions([rule])
+                if rule is not None
+                else _expressions([r for r in table.rules if r.enabled])
+            )
+            routed_by = RoutedBy(
+                table_id=table.id,
+                rule_id=rule_id,
+                rule_label=rule.label if rule is not None else "",
+                profile=getattr(document, "config_version", None) or "default",
+                config_revision=getattr(document, "config_revision", None),
+                inputs=_bounded_inputs(values, used),
+                evaluated_at=_iso(now),
+                start_at=start_at,
+                to_profile=target,
+            )
+            return _done(
+                RERUN,
+                reason,
+                rule_id=rule_id,
+                start_at=start_at,
+                profile=target,
+                routed_by=routed_by,
+            )
 
     if outcome_kind != KIND_QUEUE:
         if live and not finalizing and item is not None:
@@ -798,6 +952,7 @@ def decide(
         reader,
         config,
         fallback_reason=fallback_reason,
+        rerun_unavailable=unavailable,
     )
     failures, failure_count = _policy_failures(reader)
 
@@ -822,6 +977,8 @@ def decide(
         reason_source=reason_source,
         policy_failures=failures,
         policy_failure_count=failure_count,
+        start_at=start_at if unavailable else None,
+        to_profile=target if unavailable else None,
     )
     placed = place_for_review(
         document,
@@ -847,9 +1004,32 @@ def decide(
         HOLD,
         REASON_EVALUATION_ERROR
         if fallback_reason == FALLBACK_EVALUATION_ERROR
+        else REASON_RERUN_UNAVAILABLE
+        if unavailable
         else reason,
         queue=queue.id,
         cycle_id=placed.cycle_id or "",
         rule_id=rule_id,
         reason_source=reason_source,
     )
+
+
+#: The run kinds that continue a chain, so skip ``run_from`` outcomes:
+#: ``RunKind.ROUTING_RERUN`` and ``RunKind.REVIEW_COMPLETED``
+#: (``idp_common.run_plan.models``, not imported: the run plan block carries the
+#: value).
+_CHAIN_CONTINUES = frozenset({"routing_rerun", "review_completed"})
+
+
+def _rerun_refusal(check: Optional[RerunCheck], start_at: str, profile: str) -> str:
+    """Why the document cannot run again from ``start_at`` under ``profile``.
+
+    ``""`` when it can, or when there is no check. A check that raises is
+    re-raised: a refusal is a decision, and a read that failed for a moment is
+    retried by the state.
+    """
+    if not start_at or not profile:
+        return "the outcome names no step or no profile."
+    if check is None:
+        return ""
+    return check(start_at, profile)

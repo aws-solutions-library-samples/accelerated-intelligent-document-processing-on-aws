@@ -24,7 +24,10 @@ from typing import Any, Callable, List, NamedTuple, NoReturn, Optional, Sequence
 
 from idp_common.config.routing_models import (
     ACTION_REVIEW_QUEUE,
+    ACTION_RUN_FROM,
+    ACTION_TYPES,
     HIT_POLICY_FIRST,
+    RUN_FROM_STARTS,
     STAGE_AFTER_POLICY_RULE_VALIDATION,
     RoutingAction,
     RoutingCondition,
@@ -224,6 +227,32 @@ class QueueInfo(NamedTuple):
 #: Returns the production queue with that id, or ``None`` when there is none
 #: (the queue does not exist, or it is a Test Studio queue).
 QueueLookup = Callable[[str], Optional[QueueInfo]]
+
+
+class ProfileInfo(NamedTuple):
+    """What validation needs to know about the profile a run_from action names."""
+
+    name: str
+    #: The mode the profile's documents run in, decided as a run decides it
+    #: (``run_plan.mode.runs_in_blueprint_mode``): True for Blueprint mode, False
+    #: for Pipeline mode, ``None`` when it could not be read. A profile that
+    #: selects Blueprint mode with no blueprint project linked runs in Pipeline
+    #: mode.
+    blueprint_mode: Optional[bool]
+    #: The profile runs an enabled preprocessing hook, which a later start skips.
+    has_preprocessing_hook: bool
+    #: A blueprint project is linked to the profile. With ``use_aws_blueprints``
+    #: in the configuration being saved, it decides that profile's own mode.
+    project_linked: bool = False
+
+
+#: Returns the profile with that name, or ``None`` when the saving caller cannot
+#: use it (it does not exist, or it is outside the caller's configuration scope).
+ProfileLookup = Callable[[str], Optional[ProfileInfo]]
+
+#: A profile name, as the configuration API accepts one.
+PROFILE_NAME_PATTERN = r"^[A-Za-z0-9._-]{1,50}$"
+_PROFILE_NAME_RE = re.compile(PROFILE_NAME_PATTERN)
 
 
 def _refuse(
@@ -480,34 +509,55 @@ def refuse_single_outcome_shape(raw: Any) -> None:
 
 
 def _check_actions(
+    config: Any,
     table: RoutingTable,
     actions: Sequence[RoutingAction],
     *,
     rule: str,
     queue_lookup: Optional[QueueLookup],
+    profile: Optional[str] = None,
+    profile_lookup: Optional[ProfileLookup] = None,
 ) -> None:
     """Refuse actions a run could not carry out. ``rule`` is empty for the
     default outcome."""
     scope = "" if rule else "default outcome"
     for number, action in enumerate(actions, start=1):
-        if action.type != ACTION_REVIEW_QUEUE:
+        if action.type not in ACTION_TYPES:
             _refuse(
                 table.id,
-                f"the action type '{action.type}' is not supported; the only "
-                f"action type is '{ACTION_REVIEW_QUEUE}'",
+                f"the action type '{action.type}' is not supported; the action "
+                f"types are {', '.join(repr(kind) for kind in ACTION_TYPES)}",
                 rule=rule,
                 where=", ".join(part for part in (scope, f"action {number}") if part),
             )
     if len(actions) > 1:
         _refuse(
             table.id,
-            f"a document goes to one review queue; this outcome has "
-            f"{len(actions)} {ACTION_REVIEW_QUEUE} actions",
+            f"an outcome holds one action; this outcome has {len(actions)}",
             rule=rule,
             where=scope,
         )
     if not actions:
         return
+    if actions[0].type == ACTION_RUN_FROM:
+        _check_run_from(
+            config,
+            table,
+            actions[0],
+            rule=rule,
+            scope=scope,
+            profile=profile,
+            profile_lookup=profile_lookup,
+        )
+        return
+    if actions[0].start_at or actions[0].profile or actions[0].overrides:
+        _refuse(
+            table.id,
+            f"start_at, profile and overrides belong to a {ACTION_RUN_FROM} "
+            f"action; a {ACTION_REVIEW_QUEUE} action takes a queue only",
+            rule=rule,
+            where=scope,
+        )
     from idp_common.review_queues.queue_defs import QUEUE_ID_PATTERN
 
     queue = actions[0].queue
@@ -532,6 +582,103 @@ def _check_actions(
             f"production queue",
             rule=rule,
             where=scope,
+        )
+
+
+def _mode_name(blueprint_mode: bool) -> str:
+    return "Blueprint" if blueprint_mode else "Pipeline"
+
+
+def _check_run_from(
+    config: Any,
+    table: RoutingTable,
+    action: RoutingAction,
+    *,
+    rule: str,
+    scope: str,
+    profile: Optional[str],
+    profile_lookup: Optional[ProfileLookup],
+) -> None:
+    """Refuse a run_from action a run could not carry out.
+
+    Checked: no queue and no overrides (they come in a later release); a profile,
+    named in the form the configuration API accepts, that is not the profile
+    being saved; a start step a run can start again at, in this profile's
+    processing mode; and, with ``profile_lookup``, that the saving caller can use
+    the profile, that it has this profile's processing mode and that it runs no
+    preprocessing hook, which a later start would skip.
+
+    Both modes are decided as a run decides them
+    (``run_plan.mode.runs_in_blueprint_mode``): a profile that selects Blueprint
+    mode runs in it only with a blueprint project linked. Without
+    ``profile_lookup`` this profile's mode is its ``use_aws_blueprints`` flag.
+    """
+    from idp_common.run_plan.steps import (
+        BDA,
+        PIPELINE,
+        POLICY_RULE_VALIDATION,
+        RunPlanError,
+        resolve_start,
+    )
+
+    def refuse(problem: str) -> NoReturn:
+        _refuse(table.id, problem, rule=rule, where=scope)
+
+    if action.queue:
+        refuse(f"a {ACTION_RUN_FROM} action takes no queue")
+    if action.overrides:
+        refuse(
+            f"overrides on a {ACTION_RUN_FROM} action are not supported yet; "
+            f"name a profile and remove the overrides"
+        )
+    if not action.profile:
+        refuse(f"the {ACTION_RUN_FROM} action names no profile")
+    if not _PROFILE_NAME_RE.match(action.profile):
+        refuse(f"'{action.profile}' is not a configuration profile name")
+    if profile and action.profile == profile:
+        refuse(
+            f"the {ACTION_RUN_FROM} action names the profile it is saved in; "
+            f"name another profile"
+        )
+    if action.start_at not in RUN_FROM_STARTS:
+        refuse(
+            f"'{action.start_at}' is not a step a document can run again from; "
+            f"use one of {', '.join(RUN_FROM_STARTS)}"
+        )
+    blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    if blueprint_mode and profile_lookup is not None and profile:
+        # This configuration selects Blueprint mode; its documents run in it
+        # only with a project linked to the profile, as at run time.
+        own = profile_lookup(profile)
+        blueprint_mode = own is not None and own.project_linked
+    try:
+        resolved = resolve_start(action.start_at, BDA if blueprint_mode else PIPELINE)
+    except RunPlanError:
+        resolved = ""
+    if resolved != action.start_at:
+        # In Blueprint mode one call does OCR, classification and extraction, so
+        # those starts mean the beginning, and there is no assessment step.
+        refuse(
+            f"this profile processes in Blueprint mode, which has no "
+            f"'{action.start_at}' step to start again at; use "
+            f"{POLICY_RULE_VALIDATION}"
+        )
+    if profile_lookup is None:
+        return
+    target = profile_lookup(action.profile)
+    if target is None:
+        refuse(f"the profile '{action.profile}' does not exist, or you cannot use it")
+    if target.blueprint_mode is not None and target.blueprint_mode != blueprint_mode:
+        refuse(
+            f"the profile '{action.profile}' processes in "
+            f"{_mode_name(target.blueprint_mode)} mode and this profile in "
+            f"{_mode_name(blueprint_mode)} mode; a document runs again under a "
+            f"profile of the same mode"
+        )
+    if target.has_preprocessing_hook:
+        refuse(
+            f"the profile '{action.profile}' has a preprocessing hook, which a "
+            f"run starting at {action.start_at} would skip"
         )
 
 
@@ -739,7 +886,11 @@ def _check_condition(
 
 
 def validate_routing(
-    config: Any, *, queue_lookup: Optional[QueueLookup] = None
+    config: Any,
+    *,
+    queue_lookup: Optional[QueueLookup] = None,
+    profile: Optional[str] = None,
+    profile_lookup: Optional[ProfileLookup] = None,
 ) -> None:
     """Refuse a configuration whose ``routing`` section could not be evaluated.
 
@@ -750,12 +901,18 @@ def validate_routing(
     when ``queue_lookup`` is given, that every queue exists and is a production
     queue. A disabled queue is accepted: the runtime falls back to the Default
     queue. A reason is checked for its size, its placeholders, and that its
-    outcome names a review queue for a reviewer to read it in.
+    outcome names a review queue for a reviewer to read it in. A ``run_from``
+    action is checked as ``_check_run_from`` says.
 
     Args:
         config: The full ``IDPConfig`` about to be saved.
         queue_lookup: Returns a production queue by id, or ``None``. Without one,
             queue ids are checked for their form only.
+        profile: The name of the profile ``config`` is saved as. A ``run_from``
+            action must name another one. Without it that is not checked.
+        profile_lookup: Returns the profile a ``run_from`` action names, or
+            ``None`` when the saving caller cannot use it. Without one, profile
+            names are checked for their form only.
 
     Raises:
         ConfigurationValidationError: naming the table, the rule, and the input
@@ -842,17 +999,44 @@ def validate_routing(
             f"{', '.join(sorted(ENGINES))}",
         )
 
+    # One answer per profile name, however many outcomes name it.
+    lookup = _memoized(profile_lookup) if profile_lookup is not None else None
     _check_actions(
-        table, table.default_outcome.actions, rule="", queue_lookup=queue_lookup
+        config,
+        table,
+        table.default_outcome.actions,
+        rule="",
+        queue_lookup=queue_lookup,
+        profile=profile,
+        profile_lookup=lookup,
     )
     _check_reason(config, table, table.default_outcome.reason, rule=None)
     for rule in table.rules:
-        _check_actions(table, rule.actions, rule=rule.id, queue_lookup=queue_lookup)
+        _check_actions(
+            config,
+            table,
+            rule.actions,
+            rule=rule.id,
+            queue_lookup=queue_lookup,
+            profile=profile,
+            profile_lookup=lookup,
+        )
         _check_reason(config, table, rule.reason, rule=rule)
         for condition in rule.conditions:
             check_routing_condition(
                 config, condition, table_id=table_id, rule_id=rule.id
             )
+
+
+def _memoized(lookup: ProfileLookup) -> ProfileLookup:
+    answers: dict[str, Optional[ProfileInfo]] = {}
+
+    def memo(name: str) -> Optional[ProfileInfo]:
+        if name not in answers:
+            answers[name] = lookup(name)
+        return answers[name]
+
+    return memo
 
 
 def _policy_placeholders(reason: str) -> List[str]:

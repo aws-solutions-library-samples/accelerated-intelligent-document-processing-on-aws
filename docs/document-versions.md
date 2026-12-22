@@ -115,8 +115,8 @@ tool, you choose the step the run starts at:
   skipped step keeps the output it has.
 - **A failed document** can be restarted with **Resume from the failed step**
   (`--step resume`): the run starts at the first step whose output is missing.
-- **Another configuration.** A different profile, and a revision with a preprocessing
-  hook or another processing mode, start at the beginning only (see
+- **Another configuration.** A profile or a revision with a preprocessing hook or
+  another processing mode starts at the beginning only (see
   [Reprocessing from a later step](./configuration-profiles.md#reprocessing-from-a-later-step)).
 - **Several documents.** Each document gets its own result: queued, or not queued with
   the reason. One document that cannot be reprocessed does not stop the others.

@@ -953,7 +953,8 @@ the document's scope.
 
 `IDPConfig.routing` (`routing_models.RoutingConfig`) holds a profile's review routing
 table: the routing rules the Review Routing step evaluates after policy rule
-validation to decide whether a document is held in a review queue. The user-facing
+validation to decide whether a document is held in a review queue or runs again
+under another profile. The user-facing
 description is
 [docs/review-routing.md](../../../../docs/review-routing.md); the evaluation is in
 [`review_queues`](../review_queues/README.md#routing-both-processing-modes) and
@@ -964,9 +965,17 @@ description is
 (`RoutingCondition`: `input`, `path`, `aggregate`, `test`), `actions` and `reason`.
 The default outcome has `actions` and `reason`.
 
-- `actions` is a list of `RoutingAction` (`type`, `queue`). `ACTION_REVIEW_QUEUE`
-  (`"review_queue"`) is the one action type: it sends the document to the review
-  queue that `queue` names. An empty list means the document is not reviewed.
+- `actions` is a list of `RoutingAction` (`type`, `queue`, `start_at`, `profile`,
+  `overrides`). `ACTION_REVIEW_QUEUE` (`"review_queue"`) sends the document to the
+  review queue that `queue` names. `ACTION_RUN_FROM` (`"run_from"`) ends the run and
+  runs the document again from `start_at` (one of `RUN_FROM_STARTS`:
+  `classification`, `extraction`, `assessment`, `policy_rule_validation`) under the
+  profile `profile`; `overrides` is reserved for settings changed for that run and
+  is refused by a save. An empty list means the document is not reviewed. A dump
+  leaves out the fields an action's type does not use, so a `review_queue` action
+  is stored as `{type, queue}`.
+- `run_from_of(actions)` is the first `run_from` action, `None` when there is
+  none.
 - `review_queue_of(actions)` is the one reader of "which queue": the queue of the
   first `review_queue` action, `""` when there is none. `queue_actions(queue)` is
   its inverse, `[RoutingAction(queue=queue)]` for a queue id and `[]` for `""`. The
@@ -1020,8 +1029,13 @@ in this order:
    2. `stage`, `hit_policy` (`FIRST`) and that `engine` is registered in
       `decision_tables.ENGINES`;
    3. the actions of the default outcome and of every routing rule: each action's
-      `type` is `review_queue`, an outcome holds at most one action, and that
-      action names a queue whose id has the queue-id form;
+      `type` is `review_queue` or `run_from`, and an outcome holds at most one
+      action. A `review_queue` action names a queue whose id has the queue-id form
+      and no `run_from` field. A `run_from` action names no queue and no overrides
+      (not supported yet), a `profile` in the configuration API's name form that is
+      not the profile being saved (`profile=`), and a `start_at` in
+      `RUN_FROM_STARTS` that is not the beginning in this profile's mode (Blueprint
+      mode starts again at `policy_rule_validation` only);
    4. the reason of the default outcome and of every routing rule (below);
    5. each condition: the input is in the catalogue, it has a path exactly where the
       catalogue needs one, the aggregate fits the input, and the test parses
@@ -1034,7 +1048,23 @@ in this order:
       queue. A disabled queue is accepted; the routing step falls back to the
       Default queue. The configuration resolver passes a lookup, and so does an SDK
       or CLI upload to a stack that has a review table. Without one, queue ids are
-      checked for their form only.
+      checked for their form only;
+   8. with a `profile_lookup` (`ProfileLookup`, returning a `ProfileInfo`), the
+      profile a `run_from` action names is one the saving caller can use, runs in
+      the same processing mode as this profile when that can be read, and runs no
+      preprocessing hook. Both modes are decided as a run decides them
+      (`run_plan.mode.runs_in_blueprint_mode`): `use_aws_blueprints` with a
+      blueprint project linked is Blueprint mode, and without a project it is
+      Pipeline mode. `ProfileInfo.project_linked` says whether a project is linked,
+      and this profile's own mode is read from it too, so the start step is
+      checked in the mode its documents run in.
+      `ConfigurationManager.routing_profile_lookup(allowed)`
+      builds it from the profile head, inside the caller's configuration scope:
+      `handle_update_custom_configuration` passes it, with the
+      `routing_allowed_profiles` the configuration resolver gives (the caller's
+      `allowedConfigVersions`), so a scoped caller cannot name a profile outside
+      the scope for a run that has no caller. Each profile is looked up once per
+      save.
 
 It raises `ConfigurationValidationError` naming the table, the routing rule, and the
 input, the action or the reason placeholder. A refusal of a condition's test also sets

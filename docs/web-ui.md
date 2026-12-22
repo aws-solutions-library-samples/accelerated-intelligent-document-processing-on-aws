@@ -459,8 +459,8 @@ selected in the Document List, open the **Reprocess** dialog.
   first step whose output is missing.
 - With several documents selected, a step is offered when every one of them can start
   at it; otherwise it says for how many it is not available.
-- You can choose another configuration profile or revision. Another profile starts at
-  the beginning (see
+- You can choose another configuration profile or revision. One with a preprocessing
+  hook or another processing mode starts at the beginning (see
   [Reprocessing from a later step](configuration-profiles.md#reprocessing-from-a-later-step)).
 - After you confirm, the dialog closes when every document was queued. When some were
   not, it stays open with a result for each document: **Queued**, or **Not queued** with

@@ -583,6 +583,10 @@ def handler(event, context):
                 created_by=caller["email"],
                 write_guard=_routing_write_guard(caller["is_admin"]),
                 routing_queue_lookup=_routing_queue_lookup(),
+                # A routing rule's run_from action names a profile the run that
+                # follows uses with no caller, so it is checked against the
+                # scope of the caller who saves the rule.
+                routing_allowed_profiles=allowed_versions,
                 warnings=collected,
                 must_exist=not caller["is_admin"],
             )

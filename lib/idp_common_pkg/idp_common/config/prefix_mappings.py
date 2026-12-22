@@ -319,6 +319,9 @@ SOURCE_INTERNAL_PRODUCER = "internal-producer"
 # idp_common.config.attribute_mappings for how that claim is weighed.
 SOURCE_ATTRIBUTE_MAPPING = "attribute-mapping"
 SOURCE_REJECTED = "rejected"
+# A routing rule's run_from action named the profile, and the document runs again
+# under it (idp_common.run_plan.routing_rerun).
+SOURCE_ROUTING_RULE = "routing-rule"
 
 # The exact ``submission-source`` values this repository's own producers write. Only
 # these exempt an object from mappings: see "Internal producers are exempt" above.

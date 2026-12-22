@@ -278,6 +278,52 @@ def convert_floats_to_decimal(obj):
         return obj
 
 
+#: One ``SET`` clause of the whole-document update: ``#Name = :Name``.
+_SET_CLAUSE_RE = re.compile(r"^(#\w+) = (:\w+)$")
+_PLACEHOLDER_RE = re.compile(r"[#:]\w+")
+
+
+def _restrict_update(
+    update_expression: str,
+    names: Dict[str, str],
+    values: Dict[str, Any],
+    only: Sequence[str],
+) -> tuple[str, Dict[str, str], Dict[str, Any]]:
+    """The whole-document update cut down to the attributes in ``only``.
+
+    The clauses that set or remove any other attribute are dropped, and so are
+    the names and values only they used: DynamoDB refuses an update that
+    declares a placeholder it does not use.
+
+    Raises:
+        ValueError: a ``SET`` clause is not ``#Name = :Name``, so which attribute
+            it writes cannot be told; or nothing in ``only`` is written.
+    """
+    wanted = set(only)
+    set_part, _, remove_part = update_expression.partition(" REMOVE ")
+    sets = [c for c in set_part.removeprefix("SET ").split(", ") if c]
+    removes = [r for r in remove_part.split(", ") if r]
+    kept_sets = []
+    for clause in sets:
+        match = _SET_CLAUSE_RE.match(clause)
+        if match is None:
+            raise ValueError(f"cannot tell which attribute {clause!r} writes")
+        if names.get(match.group(1)) in wanted:
+            kept_sets.append(clause)
+    kept_removes = [r for r in removes if names.get(r, r) in wanted]
+    if not kept_sets:
+        raise ValueError("the update writes none of the attributes named")
+    expression = "SET " + ", ".join(kept_sets)
+    if kept_removes:
+        expression += " REMOVE " + ", ".join(kept_removes)
+    used = set(_PLACEHOLDER_RE.findall(expression))
+    return (
+        expression,
+        {k: v for k, v in names.items() if k in used},
+        {k: v for k, v in values.items() if k in used},
+    )
+
+
 def convert_decimals_to_native(obj):
     """
     Recursively convert Decimal values to int or float for JSON serialization.
@@ -1711,6 +1757,8 @@ class DocumentDynamoDBService:
         *,
         expected_status: Optional[Status] = None,
         unless_status: Optional[Status] = None,
+        same_execution: Optional[str] = None,
+        only: Optional[Sequence[str]] = None,
     ) -> Document:
         """
         Update an existing document in DynamoDB.
@@ -1735,6 +1783,15 @@ class DocumentDynamoDBService:
                 ``DynamoDBError`` with error_code
                 ``ConditionalCheckFailedException`` when the stored status is
                 this value. Cannot be combined with ``expected_status``.
+            same_execution: When given, the write lands only while the stored
+                ``WorkflowExecutionArn`` is absent or is this execution, so a
+                writer acting for one run cannot overwrite the row once another
+                run has started on it. Raises ``DynamoDBError`` with error_code
+                ``ConditionalCheckFailedException`` otherwise. Combines with
+                either status condition.
+            only: When given, only these attributes are written: the update
+                sets and removes no other attribute, so a writer that owns part
+                of the row leaves the rest as other writers left it.
 
         Returns:
             Updated Document object with any data returned from DynamoDB
@@ -1751,9 +1808,15 @@ class DocumentDynamoDBService:
         update_expression, expression_names, expression_values = (
             self._document_to_update_expressions(document)
         )
-
+        if only is not None:
+            update_expression, expression_names, expression_values = _restrict_update(
+                update_expression, expression_names, expression_values, only
+            )
         if expected_status is not None and unless_status is not None:
             raise ValueError("expected_status and unless_status are exclusive")
+        if expected_status is not None or unless_status is not None:
+            # Named by the condition, whether or not the update sets it.
+            expression_names["#ObjectStatus"] = "ObjectStatus"
         condition_expression = None
         if unless_status is not None:
             # A missing attribute is allowed explicitly rather than left to how
@@ -1765,9 +1828,18 @@ class DocumentDynamoDBService:
             )
             expression_values[":UnlessObjectStatus"] = unless_status.value
         if expected_status is not None:
-            # ``#ObjectStatus`` is always registered by the SET clause above.
             condition_expression = "#ObjectStatus = :ExpectedObjectStatus"
             expression_values[":ExpectedObjectStatus"] = expected_status.value
+        if same_execution is not None:
+            expression_names["#WorkflowExecutionArn"] = "WorkflowExecutionArn"
+            expression_values[":SameExecution"] = same_execution
+            same = (
+                "(attribute_not_exists(#WorkflowExecutionArn) "
+                "OR #WorkflowExecutionArn = :SameExecution)"
+            )
+            condition_expression = (
+                f"({condition_expression}) AND {same}" if condition_expression else same
+            )
 
         response = self.client.update_item(
             key=key,
@@ -2763,6 +2835,7 @@ class DocumentDynamoDBService:
         expires_after: Optional[int] = None,
         *,
         run_kind: Optional[str] = None,
+        run_outcome: Optional[str] = None,
     ) -> str:
         """
         Record an immutable run (version) item for a completed document and
@@ -2774,8 +2847,11 @@ class DocumentDynamoDBService:
             manifest_uri: S3 URI of the run's output-version manifest
             file_count: Number of output objects pinned by the manifest
             expires_after: Optional TTL timestamp (should match the doc item's)
-            run_kind: Optional ``RunKind`` (``review_phase1`` / ``review_final``
-                for the two runs of a review-queue document)
+            run_kind: Optional ``RunKind``: ``review_phase1`` / ``review_final``
+                for the two runs of a review-queue document, else
+                ``routing_rerun`` for the run a routing rule asked for
+            run_outcome: Optional ``RunOutcome``: ``rerun_by_routing`` for a run
+                a routing rule replaced with another one
 
         Returns:
             The run_id of the created run item
@@ -2791,6 +2867,8 @@ class DocumentDynamoDBService:
         }
         if run_kind:
             item["RunKind"] = run_kind
+        if run_outcome:
+            item["RunOutcome"] = run_outcome
 
         # Snapshot of the run's metadata (mirrors the doc item's attributes so
         # the UI can render a prior version with the same code paths).

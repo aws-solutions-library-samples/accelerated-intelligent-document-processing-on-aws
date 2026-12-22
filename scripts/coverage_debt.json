@@ -378,6 +378,7 @@
         "idp_common/run_plan/reprocess.py": 92.31,
         "idp_common/run_plan/resolver_requests.py": 100.0,
         "idp_common/run_plan/restart.py": 100.0,
+        "idp_common/run_plan/routing_rerun.py": 97.08,
         "idp_common/run_plan/sender.py": 100.0,
         "idp_common/run_plan/steps.py": 100.0,
         "idp_common/s3/__init__.py": 62.45,

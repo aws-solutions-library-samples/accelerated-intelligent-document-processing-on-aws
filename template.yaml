@@ -10196,7 +10196,39 @@ Resources:
           # Document history entries (run_finished, review finalize) are written
           # to the tracking table (Crud grant below).
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
+          # A routing rule's run_from outcome ends a run so the document runs
+          # again: the tracker queues that run once the old one has ended
+          # (idp_common.run_plan.routing_rerun).
+          QUEUE_URL: !Ref DocumentQueue
+          # The profile that run names is checked at the revision it will be
+          # pinned to, whose body is in the Configuration bucket.
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucket
+          # When that run is not queued (a refusal, an abort), the tracker
+          # finishes a /Jobs API file itself, and hands a job it completed to
+          # JobTracker, the one function sized to build its results zip.
+          # Conditional because JobTracker is: with no Jobs API there are no
+          # jobs/ documents.
+          JOB_TRACKER_FUNCTION_NAME:
+            !If [DeployApiGateway, !Ref JobTracker, ""]
       Policies:
+        # The run a routing rule's run_from outcome asks for, on the document
+        # queue (QUEUE_URL above). The queue's key is in the KMS grant below.
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt DocumentQueue.QueueName
+        # Pinned revision bodies, for the check of that profile. Same grant the
+        # queue processor carries.
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}/config_revisions/*"
+            # ListBucket scoped to the revisions prefix. Without it S3 answers a
+            # missing body with 403 AccessDenied instead of 404 (#878).
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: config_revisions/*
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
             - Effect: Allow
@@ -10322,6 +10354,16 @@ Resources:
                 Action:
                   - lambda:InvokeFunction
                 Resource: !GetAtt CircuitBreakerManagerFunction.Arn
+          - !Ref AWS::NoValue
+        # Hand a /Jobs batch this function completed to JobTracker for zipping
+        # (JOB_TRACKER_FUNCTION_NAME above). One function, one action: the job
+        # file itself is in the tracking table, which the Crud grant covers.
+        - !If
+          - DeployApiGateway
+          - Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt JobTracker.Arn
           - !Ref AWS::NoValue
 
   WorkflowTrackerLogGroup:

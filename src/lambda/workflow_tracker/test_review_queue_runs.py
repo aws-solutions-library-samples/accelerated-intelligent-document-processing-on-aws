@@ -45,6 +45,11 @@ class _Status(str, Enum):
     REDACTED_SUPERSEDED = "REDACTED_SUPERSEDED"
 
 
+#: ``idp_common.run_plan.routing_rerun``: no request in any output here.
+_ROUTING_RERUN = MagicMock()
+_ROUTING_RERUN.rerun_of.return_value = None
+
+
 @pytest.fixture
 def stubs(monkeypatch):
     """The stubbed library modules, so a test can reach the ones it configures."""
@@ -71,6 +76,9 @@ def stubs(monkeypatch):
         "idp_common.review_queues.notify": review_queues.notify,
         # The finished-run history entry (record_run_finished).
         "idp_common.document_history": MagicMock(),
+        # The routing rerun hand-off: no run here ends for a routing rule.
+        "idp_common.run_plan": MagicMock(routing_rerun=_ROUTING_RERUN),
+        "idp_common.run_plan.routing_rerun": _ROUTING_RERUN,
     }
     for name, mod in modules.items():
         monkeypatch.setitem(sys.modules, name, mod)
@@ -205,10 +213,15 @@ def test_an_ordinary_run_takes_the_existing_path(index_module, stubs, handler_mo
         None,
         execution_arn=EXEC_ARN,
         input_data={"document": {"document_id": "claim.pdf"}},
+        # The output carries no request from a routing rule's run_from outcome.
+        rerun=False,
     )
     # The run is recorded as an ordinary run, with the stable stopDate timestamp.
     assert mocks.order.record_document_run.call_args == call(
-        mocks.doc, run_timestamp="2023-11-14T22:13:20+00:00", run_kind=None
+        mocks.doc,
+        run_timestamp="2023-11-14T22:13:20+00:00",
+        run_kind=None,
+        run_outcome=None,
     )
     assert mocks.doc.workflow_execution_arn == EXEC_ARN
     assert mocks.order.decrement_counter.call_args_list == [call(EXEC_ARN)]

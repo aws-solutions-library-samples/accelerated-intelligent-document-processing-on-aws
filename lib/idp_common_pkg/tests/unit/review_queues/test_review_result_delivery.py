@@ -216,7 +216,9 @@ class TestAReprocessStartsANewList:
         service._documents = MagicMock()
         document = _document([{"queue": "a", "cycle_id": CYCLE}])
         answer = SimpleNamespace(start="policy_rule_validation", sections=())
-        pins = SimpleNamespace(revision=4)
+        pins = rp._Pins(
+            version="lending", revision=4, source="metadata", mapping_prefix=None
+        )
         service._start_later(document, answer, pins)
         written = service._documents.update_document.call_args.args[0]
         assert written.review_results == []

@@ -1824,7 +1824,7 @@
     },
     "RoutingStep": {
       "Type": "Task",
-      "Comment": "Review routing (idp_common.review_queues.routing_step). It runs after policy rule validation and its hook, so a routing rule can read the policy outcome. It answers hold (the document was placed in a review queue), continue, or rejected. No Catch: a document whose routing cannot be decided must not go on to final output unreviewed, so a failure here fails the run, which can be started again. A legacy-HITL or Test Studio document always continues.",
+      "Comment": "Review routing (idp_common.review_queues.routing_step). It runs after policy rule validation and its hook, so a routing rule can read the policy outcome. It answers hold (the document was placed in a review queue), continue, rejected, or rerun (a routing rule's run_from action runs the document again from a step under another profile). No Catch: a document whose routing cannot be decided must not go on to final output unreviewed, so a failure here fails the run, which can be started again. A legacy-HITL or Test Studio document always continues.",
       "Resource": "${RoutingLambdaArn}",
       "Parameters": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1875,7 +1875,7 @@
     },
     "CheckRoutingDecision": {
       "Type": "Choice",
-      "Comment": "Reads RoutingStep's decision. hold ends the run as HITL_IN_PROGRESS and rejected ends it as REJECTED; anything else continues to summarization.",
+      "Comment": "Reads RoutingStep's decision. hold ends the run as HITL_IN_PROGRESS, rejected ends it as REJECTED and rerun ends it as QUEUED for the run a routing rule asked for; anything else continues to summarization.",
       "Choices": [
         {
           "Variable": "$.RoutingResult.decision",
@@ -1886,6 +1886,11 @@
           "Variable": "$.RoutingResult.decision",
           "StringEquals": "rejected",
           "Next": "MarkReviewRejected"
+        },
+        {
+          "Variable": "$.RoutingResult.decision",
+          "StringEquals": "rerun",
+          "Next": "MarkRoutingRerun"
         }
       ],
       "Default": "CheckSummarizationSkipped"
@@ -1902,6 +1907,23 @@
     "SetReviewHoldStatus": {
       "Type": "Pass",
       "Result": "HITL_IN_PROGRESS",
+      "ResultPath": "$.document.status",
+      "Next": "WorkflowComplete"
+    },
+    "MarkRoutingRerun": {
+      "Type": "Pass",
+      "Comment": "A routing rule's run_from action (idp_common.run_plan.routing_rerun): the run ends here, the way a review hold ends it, so nothing that produces final output runs (summarization, evaluation, the postprocessing hook, the post-processing Lambda) and the execution frees its concurrency slot. The output carries RoutingStep's rerun block (the start step, the profile and the routing decision). The workflow tracker reads it when the execution has ended and queues the run that follows, after its own write of the tracking row, so that write cannot overwrite the queued document.",
+      "Parameters": {
+        "document.$": "$.RoutingResult.document",
+        "rerun.$": "$.RoutingResult.rerun"
+      },
+      "ResultPath": "$",
+      "Next": "SetRoutingRerunStatus"
+    },
+    "SetRoutingRerunStatus": {
+      "Type": "Pass",
+      "Comment": "Sets status QUEUED: the document waits for the run that follows. The workflow tracker keeps it rather than forcing COMPLETED, and the post-processing Lambda skips a document in that status.",
+      "Result": "QUEUED",
       "ResultPath": "$.document.status",
       "Next": "WorkflowComplete"
     },

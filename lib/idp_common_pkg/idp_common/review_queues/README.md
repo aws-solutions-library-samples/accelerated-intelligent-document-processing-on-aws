@@ -257,8 +257,10 @@ written by `ReviewStore.history_txn_item(s)` inside the action's transaction (or
 After policy rule validation, the state machine's routing step calls
 `routing_step.decide(document, config, mode=..., execution_arn=..., run_plan=..., store=...)`.
 It answers `hold` (the document is placed in a review queue and the run ends
-`HITL_IN_PROGRESS`), `continue` (the run goes on to summarization and evaluation)
-or `rejected`.
+`HITL_IN_PROGRESS`), `continue` (the run goes on to summarization and evaluation),
+`rejected`, or `rerun` (a `run_from` outcome: the run ends `QUEUED`, and the
+workflow tracker queues the document again from a step under another profile, see
+[The run a routing rule asks for](../run_plan/README.md#the-run-a-routing-rule-asks-for)).
 
 ### Review mode
 
@@ -411,7 +413,23 @@ log line (`reason=`):
    failure is logged and reads as no queue.
 6. The table is evaluated. `no_review` continues (`rule` or `default_outcome`), and
    withdraws a live review that an earlier run of the document left
-   (`superseded_no_review`).
+   (`superseded_no_review`). On a run whose plan kind is `routing_rerun` or
+   `review_completed`, and on the item's finalize run, the table is evaluated with
+   its `run_from` outcomes skipped (`without_run_from`): a routing rule with one is
+   left out and evaluation goes on to the next, and a default outcome with one is
+   no review. So a document runs again once per chain, and a reviewed document is
+   not extracted again. `skips_run_from(run_plan, finalizing=...)` is that test;
+   every decider asks it, so they agree. A send-back and a reprocess start a new
+   chain.
+   A `run_from` outcome asks `rerun_check(start_at, profile)` (the handler builds it
+   with `run_plan.routing_rerun.rerun_check`). With no refusal the answer is
+   `rerun`, with `start_at`, `profile` and the routed-by record (`start_at` and
+   `to_profile` set, no queue), and a live review of an earlier run is withdrawn
+   (`superseded_rerun`). With one, the document goes to the Default queue with
+   `fallback_reason = rerun_unavailable`, a generated reason that says why, and the
+   decision reason `rerun_unavailable`, and the refusal is logged at WARNING as
+   `event=routing_rerun_refused`, apart from a table that could not be evaluated.
+   A check that raises is re-raised, so the state retries.
 7. A queue outcome places the document (`place_for_review`): a `HOLDING` item in
    the named queue, with the queue's priority. When that queue is missing or
    disabled the document goes to the Default queue and the item records why
@@ -462,12 +480,13 @@ stored on the item as the map `RoutedBy`, with PascalCase keys.
 | `table_id`, `rule_id`, `rule_label` | The table and the routing rule that matched. `rule_id` is empty when the default outcome applied |
 | `profile`, `config_revision` | The configuration the document was routed with |
 | `outcome_queue`, `placed_queue` | The queue the outcome named, and the queue the document is in. They differ when the named queue is missing or disabled |
-| `fallback_reason` | Empty, or `queue_missing`, `queue_disabled`, `evaluation_error` |
+| `fallback_reason` | Empty, or `queue_missing`, `queue_disabled`, `evaluation_error`, `rerun_unavailable` (a routing rule's `run_from` outcome named a profile the document could not run again under) |
 | `inputs` | The input values the decision read, by expression text: at most 20, each cut to 200 bytes |
 | `evaluated_at` | When the decision was made |
 | `reason` | What the reviewer reads: the reason with the document's values in it, at most `MAX_RENDERED_REASON_BYTES` (1000) bytes |
 | `reason_template` | The reason as written, placeholders unfilled; empty when the outcome has none. Kept also when it could not be rendered |
 | `reason_source` | `admin` (the reason as written, rendered) or `fallback` (generated). Empty on an item stored before routing rules had a reason |
+| `start_at`, `to_profile` | For a `run_from` outcome: the step and the profile it names. Absent for any other outcome, so a placement is stored as before. For a `rerun` decision the routing handler keeps the record on the document's tracking row (`RoutingRerun`), never in the execution, and the run left behind moves it into its `rerun_by_routing` history entry; a `rerun_unavailable` placement keeps them on the item |
 | `policy_failures` | The first `MAX_POLICY_FAILURES` (10) policy rules the document failed, each a `PolicyFailure` |
 | `policy_failure_count` | How many policy rules the document failed in all |
 
@@ -1354,7 +1373,7 @@ This is the interface for consumers that act on a reviewed document.
   |---|---|
   | `table_id`, `rule_id`, `rule_label` | The table and the routing rule; `rule_id` is empty when the table's default outcome applied |
   | `placed_queue` | The queue the document is in |
-  | `fallback_reason` | Empty, or `queue_missing`, `queue_disabled`, `evaluation_error` |
+  | `fallback_reason` | Empty, or `queue_missing`, `queue_disabled`, `evaluation_error`, `rerun_unavailable` (a routing rule's `run_from` outcome named a profile the document could not run again under) |
   | `reason` | What the reviewer reads: the routing rule's reason with the document's values in it. It can hold extracted values |
   | `reason_source` | `admin` for the reason as written, `fallback` for the generated one. Empty, with an empty `reason`, for a placement stored before routing rules had a reason |
   | `policy_failures` | The first policy rules the document failed, whichever routing rule placed it. Each entry has `rule_id`, `policy`, `name`, `reason` (the explanation policy rule validation gave) and `pages` (integers) |

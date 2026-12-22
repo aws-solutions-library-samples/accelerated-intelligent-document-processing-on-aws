@@ -42,6 +42,11 @@ class _Status:
     REDACTED_SUPERSEDED = "REDACTED_SUPERSEDED"
 
 
+#: ``idp_common.run_plan.routing_rerun``: no request in any output here.
+_ROUTING_RERUN = MagicMock()
+_ROUTING_RERUN.rerun_of.return_value = None
+
+
 @pytest.fixture
 def index_module(monkeypatch):
     env_vars = {
@@ -62,6 +67,9 @@ def index_module(monkeypatch):
         "idp_common.docs_service": fake_docs_service,
         "idp_common.document_versions": MagicMock(),
         "idp_common.delete_documents": MagicMock(),
+        # The routing rerun hand-off: no run here ends for a routing rule.
+        "idp_common.run_plan": MagicMock(routing_rerun=_ROUTING_RERUN),
+        "idp_common.run_plan.routing_rerun": _ROUTING_RERUN,
     }
     for name, mod in patches.items():
         monkeypatch.setitem(sys.modules, name, mod)

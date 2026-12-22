@@ -31,6 +31,7 @@ from .steps import (
     APPLY_REVIEW_CHANGES,
     ASSESSMENT,
     BEGINNING,
+    CLASSIFICATION,
     EVALUATION,
     EXTRACTION,
     INTERNAL_STARTS,
@@ -52,6 +53,7 @@ __all__ = [
     "MAX_SECTION_ID_LENGTH",
     "RUN_PLAN_ATTRIBUTE",
     "REVIEW_KINDS",
+    "ROUTING_RERUN_STARTS",
     "RunKind",
     "RunPlan",
     "RunPlanError",
@@ -81,6 +83,9 @@ class RunKind(str, Enum):
     SENT_BACK = "sent_back"
     RESTART_FAILED = "restart_failed"
     LEGACY_REVIEW = "legacy_review"
+    #: A routing rule's ``run_from`` action ended the run before it and asked for
+    #: this one, under another profile.
+    ROUTING_RERUN = "routing_rerun"
 
 
 #: The kinds that follow a review cycle, and so may name it.
@@ -104,6 +109,9 @@ _FIXED_START = {
 #: Where the run after a completed review starts: at applying the reviewer's
 #: corrections, or at extraction when sections have to be extracted first.
 _REVIEW_COMPLETED_STARTS = (APPLY_REVIEW_CHANGES, EXTRACTION)
+
+#: Where the run a routing rule asks for can start: after OCR, which it keeps.
+ROUTING_RERUN_STARTS = (CLASSIFICATION, EXTRACTION, ASSESSMENT, POLICY_RULE_VALIDATION)
 
 #: A run that starts at one of these does not extract or assess again, so a
 #: completed review still stands.
@@ -188,6 +196,14 @@ class RunPlan(BaseModel):
                 f"a {self.kind.value} run starts at "
                 f"{' or '.join(repr(start) for start in _REVIEW_COMPLETED_STARTS)}, "
                 f"not '{self.start}'"
+            )
+        if (
+            self.kind == RunKind.ROUTING_RERUN
+            and self.start not in ROUTING_RERUN_STARTS
+        ):
+            raise ValueError(
+                f"a {self.kind.value} run starts at one of "
+                f"{', '.join(ROUTING_RERUN_STARTS)}, not '{self.start}'"
             )
         if self.start in INTERNAL_STARTS and fixed is None and not review_completed:
             raise ValueError(
