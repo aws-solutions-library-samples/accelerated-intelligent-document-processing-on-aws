@@ -129,6 +129,14 @@ DEPLOYMENT_ROLE_TEMPLATES: dict[str, str] = {
         "test stack's IAM roles and policies. Product runtime roles cannot "
         "assume it."
     ),
+    "scripts/test_pool/baseline.yml": (
+        "Baseline of a developer's personal test-account pool, deployed by "
+        "scripts/test_pool/create_accounts.py into a disposable account. Its CI "
+        "deploy role is assumed only by that developer's own principal to deploy "
+        "and delete whole IDP stacks, and its Action:* document is the harness's "
+        "shared permissions boundary, which bounds roles rather than granting "
+        "anything. No product template references it."
+    ),
 }
 
 # `scratch/` and `.claude/` are the repo's gitignored local-work directories, and both

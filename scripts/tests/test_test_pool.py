@@ -489,6 +489,25 @@ def test_the_existing_provider_maps_numbers_to_ids() -> None:
 # -- baseline template rendering ---------------------------------------------------
 
 
+def test_the_baseline_stack_is_sent_exactly_its_declared_parameters() -> None:
+    import re
+
+    text = pc.BASELINE_TEMPLATE.read_text(encoding="utf-8")
+    block = text.split("\nParameters:\n", 1)[1].split("\n\n", 1)[0]
+    declared = set(re.findall(r"^  ([A-Za-z0-9]+):\s*$", block, re.M))
+    args = create_accounts.parse_args(
+        [
+            "--email",
+            "j@example.com",
+            "--alias",
+            "jane",
+            "--trusted-principal-arn",
+            ROLE_ARN,
+        ]
+    )
+    assert declared and set(create_accounts.baseline_parameters(args)) == declared
+
+
 def test_the_baseline_renders_every_parameter_and_refuses_a_mismatch() -> None:
     text = pc.BASELINE_TEMPLATE.read_text(encoding="utf-8")
     values = {

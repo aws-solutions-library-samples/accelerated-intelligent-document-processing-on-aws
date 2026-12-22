@@ -1500,5 +1500,20 @@
     "assessmentCount": 1,
     "suppressionReason": "Accepted: the bucket logs to the host's logging bucket (LoggingConfiguration DestinationBucketName !Ref LoggingBucketName, under HasLoggingBucket); the parent template always passes its LoggingBucket, and the check does not read the condition. TLS-only policy, versioning, KMS with the host key and public access blocks are set.",
     "suppressedAt": "2026-12-22T08:05:00.000000Z"
+  },
+  {
+    "source": "security-matrix",
+    "path": "scripts/test_pool/lease_table.yml",
+    "resourceType": "AWS::DynamoDB::Table",
+    "resourceName": "LeaseTable",
+    "issue": "DynamoDB data plane events are not captured by CloudTrail logging",
+    "fix": "Enable CloudTrail logging for DynamoDB data plane events for this table. Create a CloudTrail Trail if none exists. Add this table's ARN to an EventSelector with DataResources type 'AWS::DynamoDB::Table' — append to existing values array if one exists, otherwise create a new EventSelector. For CDK: use the L1 escape hatch (trail.node.defaultChild as CfnTrail).eventSelectors as DataResourceType.DYNAMODB_TABLE does not exist.\n\nIMPORTANT - S3 Bucket Logging Requirements:\nIf creating a new S3 bucket for CloudTrail logs:\n1. First check if the template already has an S3 bucket configured as a logging destination (look for buckets referenced in other buckets' LoggingConfiguration.DestinationBucketName)\n2. If a logging bucket exists, configure the new CloudTrail bucket's LoggingConfiguration to use it with LoggingPrefix 'cloudtrail-logs/'\n3. If no logging bucket exists, create a dedicated server access logging bucket first, then configure the CloudTrail bucket to log to it with LoggingPrefix 'cloudtrail-logs/'",
+    "priority": "HIGH",
+    "check_id": "DDB-002",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-22T21:03:19.798Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: developer tooling, not part of the solution. LeaseTable holds only pool-account leases (account id, holder, purpose, expiry) in the developer's own dev account; CloudTrail data-plane logging is an account-level trail that account's owner decides on, and this template must not create an account-wide trail."
   }
 ]
