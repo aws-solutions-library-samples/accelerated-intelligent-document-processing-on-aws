@@ -1094,10 +1094,13 @@ already been processed. A table that is off is tested as if it were on, so you c
 try a table before you switch it on. A table at a hook point has no test.
 Enter the document's key and choose **Test**. The result shows:
 
-- the decision (**Held for review** or **No review: processing continues**);
+- the decision (**Held for review** or **No review: processing continues**). For
+  a `run_from` outcome it is shown as the table's **Outcome** column shows it: the
+  step, the profile, and the keys of the settings it overrides;
 - the matched routing rule, or that the default outcome applied;
 - the review queue, and why the Default queue would be used instead when the
-  routing rule's queue is missing or disabled;
+  routing rule's queue is missing or disabled. A `run_from` outcome names no
+  queue, as the document goes to none;
 - the values of the inputs the table read;
 - anything the table refers to that the document does not have (a class, a
   policy rule result).

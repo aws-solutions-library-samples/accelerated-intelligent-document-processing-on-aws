@@ -3440,11 +3440,14 @@ export type RoutingTestResult = {
   matchedRuleId?: Maybe<Scalars['String']['output']>;
   outcomeKind: Scalars['String']['output'];
   outcomeQueue?: Maybe<Scalars['String']['output']>;
+  overrides?: Maybe<Scalars['AWSJSON']['output']>;
   placedQueue?: Maybe<Scalars['String']['output']>;
+  profile?: Maybe<Scalars['String']['output']>;
   reason?: Maybe<Scalars['String']['output']>;
   reasonSource?: Maybe<Scalars['String']['output']>;
   ruleLabel?: Maybe<Scalars['String']['output']>;
   staleReferences?: Maybe<Array<Scalars['String']['output']>>;
+  startAt?: Maybe<Scalars['String']['output']>;
 };
 
 export type SampleDocument = {

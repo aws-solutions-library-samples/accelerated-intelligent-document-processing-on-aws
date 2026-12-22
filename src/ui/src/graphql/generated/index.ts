@@ -4022,6 +4022,9 @@ export const testRoutingTable = /* GraphQL */ `
       matchedRuleId
       ruleLabel
       outcomeKind
+      startAt
+      profile
+      overrides
       outcomeQueue
       placedQueue
       fallbackReason

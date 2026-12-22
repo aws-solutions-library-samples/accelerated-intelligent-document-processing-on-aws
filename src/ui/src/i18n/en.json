@@ -15901,15 +15901,15 @@
   },
   "routing.table.outcomeOverride": {
     "defaultMessage": "Override {settings}",
-    "description": "Outcome of a routing rule in the table, or a second line of a Run again outcome: the settings it changes. {settings} is the list of their keys."
+    "description": "Outcome of a routing rule in the table or of a routing test, or a second line of a Run again outcome: the settings it changes. {settings} is the list of their keys."
   },
   "routing.table.outcomeRunFrom": {
     "defaultMessage": "Run again from {step}",
-    "description": "Outcome of a routing rule in the table: the document runs again from a step. {step} is the name of the step."
+    "description": "Outcome of a routing rule in the table, and the decision of a routing test: the document runs again from a step. {step} is the name of the step."
   },
   "routing.table.outcomeRunFromProfile": {
     "defaultMessage": "Run again from {step} under {profile}",
-    "description": "Outcome of a routing rule in the table: the document runs again from a step under another profile. {step} is the name of the step, {profile} the name of the profile."
+    "description": "Outcome of a routing rule in the table, and the decision of a routing test: the document runs again from a step under another profile. {step} is the name of the step, {profile} the name of the profile."
   },
   "routing.table.reviewRoutingTaken": {
     "defaultMessage": "The Review Routing step runs one table, and another table already runs there. Turn this table off, or choose another step.",
@@ -15953,7 +15953,7 @@
   },
   "routing.testPanel.decisionLabel": {
     "defaultMessage": "Decision",
-    "description": "Label of the result of a routing test: whether the document would be held for review."
+    "description": "Label of the result of a routing test: whether the document would be held for review, go on or run again."
   },
   "routing.testPanel.errorHeader": {
     "defaultMessage": "The table could not be tested",
