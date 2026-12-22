@@ -73,11 +73,12 @@ import base64
 import json
 import logging
 import os
-import re
 import uuid
 from decimal import Decimal
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional
+
+from idp_common.cognito_groups import groups_from_claim
 
 logger = logging.getLogger(__name__)
 
@@ -340,45 +341,12 @@ class _DecimalEncoder(json.JSONEncoder):
 def _coerce_groups(groups: Any) -> List[str]:
     """Normalize a ``cognito:groups`` claim into a list of group names.
 
-    Handles every shape we have observed across authorizer types:
-    - ``None`` / missing                          -> ``[]``
-    - list (AppSync)                               -> unchanged (stringified)
-    - ``"Admin"`` (single group)                   -> ``["Admin"]``
-    - ``"Admin,Author"`` (REST API Cognito authorizer, comma-joined) -> ``["Admin", "Author"]``
-    - ``"[Admin Author]"`` (HTTP API JWT authorizer flattened array) -> ``["Admin", "Author"]``
-    - ``"[]"`` (empty bracketed)                   -> ``[]``
-    - ``'["Admin","Author"]'`` (JSON-encoded list) -> ``["Admin", "Author"]``
+    The parser is :func:`idp_common.cognito_groups.groups_from_claim`, shared with
+    :mod:`idp_common.document_scope`; its docstring lists every shape accepted
+    (list, REST comma-joined, HTTP API bracketed, JSON-encoded list, empty) and
+    what a malformed value yields.
     """
-    if groups is None:
-        return []
-    if isinstance(groups, list):
-        return [str(g) for g in groups]
-    if isinstance(groups, str):
-        s = groups.strip()
-        if not s:
-            return []
-        # Bracket-wrapped form from the HTTP API JWT authorizer.
-        if s.startswith("[") and s.endswith("]"):
-            inner = s[1:-1].strip()
-            if not inner:
-                return []
-            # Try JSON first (handles '["Admin","Author"]'), then fall back to
-            # the authorizer's space-separated, unquoted form ('[Admin Author]').
-            try:
-                parsed = json.loads(s)
-                if isinstance(parsed, list):
-                    return [str(g) for g in parsed]
-            except (ValueError, TypeError):
-                pass
-            return [g.strip().strip('"') for g in inner.split() if g.strip()]
-        # REST API Cognito User Pools authorizer joins groups with commas (and
-        # may use newlines/spaces). Split on any of those.
-        if any(sep in s for sep in (",", "\n", " ")):
-            return [g.strip().strip('"') for g in re.split(r"[,\n ]+", s) if g.strip()]
-        # Bare single group name.
-        return [s]
-    # Unknown type — best effort.
-    return [str(groups)]
+    return groups_from_claim(groups)
 
 
 def _is_appsync_event(event: Dict[str, Any]) -> bool:

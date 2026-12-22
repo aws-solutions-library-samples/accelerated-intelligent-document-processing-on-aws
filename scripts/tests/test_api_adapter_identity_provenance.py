@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import sys
 from pathlib import Path
 
@@ -46,6 +47,7 @@ from repo_files import tracked_paths
 pytestmark = pytest.mark.unit
 
 _ADAPTER_REL = Path("lib/idp_common_pkg/idp_common/api_adapter.py")
+_PARSER_REL = Path("lib/idp_common_pkg/idp_common/cognito_groups.py")
 
 # Exception names that, caught around a normalize_event call, mean the refusal is
 # turned into an authorization denial rather than escaping. CallerIdentityRefused
@@ -108,6 +110,16 @@ def adapter():
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    # The adapter's group parse lives in ``idp_common.cognito_groups``, which the
+    # by-path module reaches through an ordinary import. Assert that import is this
+    # checkout's too, or the behaviour below would be checked against another
+    # tree's parser.
+    parser_file = Path(inspect.getfile(module.groups_from_claim)).resolve()
+    expected = (_REPO / _PARSER_REL).resolve()
+    assert parser_file == expected, (
+        f"api_adapter imported groups_from_claim from {parser_file}, not this "
+        f"checkout's {expected}; pin PYTHONPATH to this checkout's lib/* roots"
+    )
     return module
 
 

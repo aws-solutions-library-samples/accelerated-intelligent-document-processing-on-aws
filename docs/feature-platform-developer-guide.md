@@ -1296,6 +1296,67 @@ described under [Host values](#2-implement-the-host-contract):
 | `WorkingBucketName`   | Loading the compressed document payload a pipeline hook receives |
 | `DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
 
+### Features that check the caller or use the analytics tools
+
+A backend behind your own HTTP API receives the caller's verified claims from the
+JWT authorizer at `event["requestContext"]["authorizer"]["jwt"]["claims"]`. That
+authorizer delivers `cognito:groups` as one bracketed, space-separated string,
+`"[Admin Reviewer]"` (`"[]"` for no groups), rather than as a list. Read the groups
+with `idp_common.document_scope.caller_groups(claims)`, which accepts that form, a
+list and the REST API's comma-joined form, and matches names exactly. A string that
+opens or closes a bracket without being well formed yields no groups.
+
+The agent tools in `idp_common.agents` that read documents, log lines or reporting
+rows on a user's behalf apply that user's limits themselves, and refuse every call
+when no caller is recorded. Those are the analytics agent's `run_athena_query` and
+every Error Analyzer tool except `analyze_system_performance`, which returns only
+aggregate figures and applies no caller check. Record the caller around the agent
+run with `caller_scope(claims)` from `idp_common.agents.common.caller_context`,
+passing the verified claims:
+
+```python
+from idp_common.agents.common.caller_context import caller_scope
+
+
+def handler(event, context):
+    claims = event["requestContext"]["authorizer"]["jwt"]["claims"]
+    with caller_scope(claims):
+        return run_my_agent(event)
+```
+
+Work with no request behind it, such as a scheduled job or a queue consumer, has no
+claims of its own. It must resolve the claims of the user who owns the work (stored
+with the job when that user created it, for example their `email`, `sub` and
+`cognito:groups`) and record them the same way. Passing empty claims does not make
+the tools unrestricted: with no `email` or `sub` claim the caller's scope cannot be
+looked up, so every call is refused.
+
+The function that runs the tools needs, in addition to the Athena, log and trace
+access of the tools you use:
+
+- **The host's encryption key**: `kms:Decrypt` on the host value
+  `CustomerManagedEncryptionKeyArn`, because the tables below are encrypted with
+  it. Without it every read below fails, and every non-Admin call is refused.
+- **Users table read** (host values `UsersTableName` and `UsersTableArn`):
+  `dynamodb:GetItem` on the table and `dynamodb:Query` on its `EmailIndex`, with
+  `USERS_TABLE_NAME` set. This is the lookup of a non-Admin caller's
+  configuration-profile scope; without it every non-Admin call is refused.
+- **Configuration table read** (`ConfigurationTableName`, `ConfigurationTableArn`):
+  `dynamodb:GetItem` and `dynamodb:Scan` on the table, with
+  `CONFIGURATION_TABLE_NAME` set. The scan is `list_config_versions`, which
+  resolving the active configuration profile falls back to when the stack's
+  active-profile pointer is absent (a stack deployed before the pointer existed)
+  or cannot be read.
+- **For callers without Test Studio** (any role other than Admin, Author and
+  Annotator), `run_athena_query` also leaves out the rows of Test Studio runs,
+  which needs `dynamodb:Query` on the tracking table's `TypeDateIndex`
+  (`TRACKING_TABLE_NAME`) and `states:ListExecutions` on the host's tracking-index
+  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, which is not
+  a host value). Without them those callers' queries are refused.
+
+See [Agent tools answer as the caller](../lib/idp_common_pkg/idp_common/agents/README.md#agent-tools-answer-as-the-caller)
+for what each check applies.
+
 ### Host values and registration for features that call the Workflow API
 
 A feature whose backend calls the [Workflow API](workflows-api.md) reads these host
