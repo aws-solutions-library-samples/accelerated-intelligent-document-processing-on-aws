@@ -101,7 +101,9 @@ Authorization is enforced at multiple layers:
 > is `AWS::ApiGateway::RestApi`. The REST authorizer places claims at
 > `requestContext.authorizer.claims` (not `.authorizer.jwt.claims`) and flattens
 > `cognito:groups` into a **comma-joined string**;
-> `idp_common.api_adapter._coerce_groups` restores the list. That coercion is
+> `idp_common.api_adapter._coerce_groups` restores the list, with the parser in
+> `idp_common.cognito_groups` that `document_scope.caller_groups` also uses.
+> That coercion is
 > load-bearing for every group check in the system: getting it wrong either
 > locks every user out or admits everyone.
 
@@ -412,7 +414,7 @@ only and are not narrowed by `allowedConfigVersions`. See
 | **An assigned group required for document content** | 13 of the 16 document reads (all but the two raw index reads, which are for Admin, Author and Annotator, and `lookupDocumentsByAttribute`, which is for Admin, Author and Viewer), the indexed attribute key list, the chat transcript read, the processing-breaker badge, 4 mutations and the eight Inbox operations are declared `ANY_GROUP`, resolved at build time to every `AWS::Cognito::UserPoolGroup` the stack creates unless it is marked `idp:group-kind: capability`, which grants a permission rather than a role (the PiiRevealer group), so a self-registered user whose `cognito:groups` claim is empty is refused them. The document reads include the ones returning keys, URIs, attribute names and page descriptions rather than values, because those compose into one chain. Bounds what domain-scoped self-signup (AUTH.T04) reaches. It **is** the floor on the object bytes, since the three object-read operations are in this set and the browser's Identity Pool role grants no S3 — but it is not a per-document control (UI.T06). The chat Function URL applies the same floor on `/chat/document` from the verified ID token | AUTH.T03, AUTH.T04, AUTH.T14 |
 | **Resolver auth** | Per-operation `cognito:groups` checks inside every resolver Lambda, on top of the dispatcher floor (the API Gateway authorizer only authenticates) | AUTH.T03, AUTH.T08, AUTH.T16 |
 | **Dispatcher-side group check** | `ddb_direct._REQUIRED_GROUPS` enforces groups for the 11 in-process handlers before dispatch | AUTH.T16 |
-| **Claim normalization** | `api_adapter._coerce_groups` turns the REST authorizer's comma-joined `cognito:groups` string back into a list before any check reads it | AUTH.T03, AUTH.T16 |
+| **Claim normalization** | `api_adapter._coerce_groups` (parser: `cognito_groups.groups_from_claim`) turns the REST authorizer's comma-joined `cognito:groups` string back into a list before any check reads it | AUTH.T03, AUTH.T16 |
 | **Identity provenance** | `api_adapter.normalize_event` builds `identity` from the authorizer's verified claims only; an invocation that asserts its own `identity` is refused (403) rather than believed, so the group list on the event cannot be chosen by the caller who sent it (issue #978). An explicitly null `identity` — the IAM-gated service-to-service marker, which asserts no groups — still passes through | AUTH.T03, AUTH.T16 |
 | **Log redaction** | `idp_common.utils.log_sanitizer` denylist applied to logged payloads by every resolver, the layer-less ones through byte-identical copies a test holds to the canonical module (issue #921 closed) | AUTH.T15 |
 | **Object-level authorization** | Owner-scoped keys on agent jobs and the session list; `ChatSessionOwnersTable` owner checks on every chat read and write, on both chat paths; requester checks on bulk review jobs | AUTH.T09 |

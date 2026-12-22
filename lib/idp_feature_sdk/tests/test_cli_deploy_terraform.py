@@ -157,6 +157,45 @@ def test_a_host_without_the_contract_is_refused_before_anything_runs(
 
 
 @mock_aws
+def test_a_denied_host_read_is_refused_with_the_terraform_advice(
+    aws_env, recorder, no_cloudformation, monkeypatch
+):
+    """The host read is refused as AccessDenied (moto enforces no IAM): the install
+    stops before the SDK runs, naming the permission, the ARN and the identity, and
+    says nothing about a CloudFormation service role, which --terraform refuses."""
+    from botocore.exceptions import ClientError
+
+    inner = boto3.client
+
+    def client(name, *args, **kwargs):
+        made = inner(name, *args, **kwargs)
+        if name == "ssm":
+
+            def denied(**_):
+                raise ClientError(
+                    {"Error": {"Code": "AccessDeniedException", "Message": "no"}},
+                    "GetParameter",
+                )
+
+            made.get_parameter = denied  # type: ignore[method-assign]
+        return made
+
+    monkeypatch.setattr(boto3, "client", client)
+    _contract()
+    result = _deploy("--template-url", TEMPLATE_URL)
+    assert result.exit_code == 1, result.output
+    assert recorder.calls == []
+    text = " ".join(result.output.split())
+    assert (
+        f"ssm:GetParameter on arn:aws:ssm:us-east-1:123456789012:parameter/idp/{HOST}/*"
+        in text
+    )
+    assert "arn:aws:sts::123456789012:user/moto" in text
+    assert "Terraform then reads each value as this identity" in text
+    assert "--role-arn" not in text
+
+
+@mock_aws
 def test_an_explicit_module_and_state_location_are_passed(
     aws_env, recorder, no_cloudformation
 ):

@@ -2036,6 +2036,7 @@ class TestTheCommandSurface:
             "terraform_allow_replace_retained",
             "terraform_state",
             "terraform_label",
+            "allow_stale_extensions",
         }
 
     def test_only_stack_name_is_required(self):

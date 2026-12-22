@@ -517,13 +517,103 @@ class HostValueSourceError(RuntimeError):
     """The installer cannot choose a source the extension would install with."""
 
 
-def published_contract_version(ssm: Any, host: str) -> Optional[str]:
+def host_values_arn(*, partition: str, region: str, account: str, host: str) -> str:
+    """The ARN pattern that covers every host value of ``host``."""
+    return f"arn:{partition}:ssm:{region}:{account}:parameter{ROOT}/{host}/*"
+
+
+#: The principal an AccessDenied message names ("User: <arn> is not authorized").
+_DENIED_PRINCIPAL = re.compile(r"User: (arn:[^\s]+) is not authorized")
+_ARN_ACCOUNT = re.compile(r"^arn:[^:]+:[^:]+:[^:]*:(\d{12}):")
+
+
+def _denied_identity(exc: Exception, sts: Any) -> Tuple[str, str]:
+    """``(identity ARN, account)`` of the principal a read was refused for.
+
+    STS first, because it names the caller whatever the error text says; then the
+    principal the AccessDenied message names. Either may be unavailable (STS
+    unreachable, a message without the principal), and the parts that are unknown
+    are returned as placeholders rather than guessed.
+    """
+    arn = ""
+    if sts is not None:
+        try:
+            caller = sts.get_caller_identity()
+            arn = str(caller.get("Arn") or "")
+            if arn and caller.get("Account"):
+                return arn, str(caller["Account"])
+        except Exception:  # the message falls back to the error text
+            arn = ""
+    if not arn:
+        message = str(getattr(exc, "response", {}).get("Error", {}).get("Message", ""))
+        found = _DENIED_PRINCIPAL.search(message or str(exc))
+        arn = found.group(1) if found else ""
+    account = _ARN_ACCOUNT.match(arn)
+    return arn, account.group(1) if account else "<account>"
+
+
+#: The installers :func:`access_denied_message` words its last sentence for.
+INSTALLER_CLOUDFORMATION = "cloudformation"
+INSTALLER_TERRAFORM = "terraform"
+
+
+def access_denied_message(
+    *,
+    host: str,
+    code: str,
+    partition: str,
+    region: str,
+    identity: str,
+    account: str,
+    installer: str = INSTALLER_CLOUDFORMATION,
+) -> str:
+    """The refusal for a host-value read the deploying identity may not make.
+
+    It names the action, the ARN it must cover and the identity that lacked it,
+    and says why the install stops rather than reading exports: falling back would
+    install an extension on a Terraform host that it could not read values from.
+    """
+    who = identity or "The identity running the install (STS did not name it)"
+    arn = host_values_arn(
+        partition=partition, region=region, account=account, host=host
+    )
+    if installer == INSTALLER_TERRAFORM:
+        tail = (
+            "Terraform then reads each value as this identity, with the same "
+            "permission."
+        )
+    else:
+        tail = (
+            "A CloudFormation service role passed with --role-arn does not make "
+            "this read. Without one, CloudFormation also resolves the values as "
+            "this identity, which then also needs ssm:GetParameters on the same ARN."
+        )
+    return (
+        f"cannot read {contract_version_parameter(host)} ({code}). {who} needs "
+        f"ssm:GetParameter on {arn} to choose where the extension reads the host's "
+        "values. Grant it and run the command again. The install does not fall back "
+        "to the host's exports, because a Terraform host has none and the extension "
+        f"would install unable to read its values. {tail}"
+    )
+
+
+def published_contract_version(
+    ssm: Any,
+    host: str,
+    *,
+    sts: Any = None,
+    installer: str = INSTALLER_CLOUDFORMATION,
+) -> Optional[str]:
     """``/idp/<host>/ContractVersion``, or None when the host publishes no set.
 
     Read with ``ssm:GetParameter`` alone, so it answers in an account that denies
     CloudFormation. Any error other than the parameter being absent is raised as
     :class:`HostValueSourceError`: an unreadable set is not an absent one, and
-    reading it as absent would install the extension against exports.
+    reading it as absent would install the extension against exports. An
+    AccessDenied names the permission, the ARN it must cover (partition and Region
+    from the ``ssm`` client) and the identity that lacked it, which ``sts`` (an STS
+    client, optional) is asked for; ``installer`` words the advice for the
+    CloudFormation or the Terraform install.
     """
     name = contract_version_parameter(host)
     try:
@@ -533,14 +623,22 @@ def published_contract_version(ssm: Any, host: str) -> Optional[str]:
         if code == "ParameterNotFound":
             return None
         if code.startswith("AccessDenied"):
-            hint = (
-                f"; the installing principal needs ssm:GetParameter on "
-                f"parameter{ROOT}/{host}/*"
-            )
-        else:
-            hint = "; retry, since an unreadable set is not read as an absent one"
+            meta = getattr(ssm, "meta", None)
+            identity, account = _denied_identity(exc, sts)
+            raise HostValueSourceError(
+                access_denied_message(
+                    host=host,
+                    code=code,
+                    partition=str(getattr(meta, "partition", "") or "<partition>"),
+                    region=str(getattr(meta, "region_name", "") or "<region>"),
+                    identity=identity,
+                    account=account,
+                    installer=installer,
+                )
+            ) from exc
         raise HostValueSourceError(
-            f"cannot read {name} ({code or type(exc).__name__}){hint}"
+            f"cannot read {name} ({code or type(exc).__name__}); retry, since an "
+            "unreadable set is not read as an absent one"
         ) from exc
     return str((response.get("Parameter") or {}).get("Value") or "")
 

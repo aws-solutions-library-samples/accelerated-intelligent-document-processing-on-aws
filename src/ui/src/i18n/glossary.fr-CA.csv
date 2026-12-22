@@ -92,6 +92,7 @@ field metrics,mesures des champs,Noun phrase; alternative: métriques des champs
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
+host value,valeur de l’hôte,"Noun phrase; a value the IDP stack publishes for its installed extensions to read, such as a bucket name or the user pool. Plural: valeurs de l’hôte."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.

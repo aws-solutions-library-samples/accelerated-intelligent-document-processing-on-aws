@@ -88,6 +88,18 @@ export interface InstalledFeature {
    * registration written before the field existed, which is a CloudFormation stack.
    */
   deployer?: FeatureDeploymentTool | null;
+  /**
+   * Names of the host values the extension reads (`UserPoolId`, ...). Null for an
+   * extension that did not say (published before 0.7.0). Optional because a mocked
+   * or older response may omit it.
+   */
+  hostValues?: string[] | null;
+  /**
+   * How it reads them: `ssm` (Parameter Store, resolved when its stack is deployed,
+   * so a host update reaches it only when the extension is applied again) or
+   * `exports`. Null when the extension does not declare it.
+   */
+  hostValueSource?: string | null;
 }
 
 /** The tool a host, or one of its extensions, is deployed with. */

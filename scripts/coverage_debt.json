@@ -145,6 +145,7 @@
         "idp_common/classification/models.py": 88.46,
         "idp_common/classification/page_order.py": 100.0,
         "idp_common/classification/service.py": 72.14,
+        "idp_common/cognito_groups.py": 100.0,
         "idp_common/cognito_id_token.py": 100.0,
         "idp_common/cognito_user_pool_client.py": 100.0,
         "idp_common/config/__init__.py": 62.5,
@@ -769,6 +770,7 @@
         "idp_sdk/_core/fit_check/refs.py": 100.0,
         "idp_sdk/_core/fit_check/report.py": 96.57,
         "idp_sdk/_core/fit_check/scripts.py": 100.0,
+        "idp_sdk/_core/host_value_drift.py": 87.49,
         "idp_sdk/_core/ids.py": 100.0,
         "idp_sdk/_core/image_bootstrap_handler.py": 88.25,
         "idp_sdk/_core/image_bootstrap_inline.py": 96.08,
@@ -891,22 +893,26 @@
       }
     },
     "idp_cli": {
-      "total": 99.68,
+      "total": 96.51,
+      "conditions": {
+        "collected": 1950,
+        "skipped": 0
+      },
       "files": {
         "idp_cli/__init__.py": 100.0,
         "idp_cli/attributes.py": 77.88,
         "idp_cli/chat.py": 100.0,
-        "idp_cli/cli.py": 98.76,
+        "idp_cli/cli.py": 99.19,
         "idp_cli/display.py": 100.0,
         "idp_cli/document_history.py": 96.67,
         "idp_cli/fit_check.py": 100.0,
         "idp_cli/mcp.py": 82.47,
         "idp_cli/parameters.py": 100.0,
-        "idp_cli/review_queues.py": 96.97,
+        "idp_cli/review_queues.py": 96.98,
         "idp_cli/search_tracking_table.py": 100.0,
-        "idp_cli/tenancy.py": 72.07,
-        "idp_cli/terraform.py": 83.04,
-        "idp_cli/upgrade.py": 94.52
+        "idp_cli/tenancy.py": 75.43,
+        "idp_cli/terraform.py": 83.64,
+        "idp_cli/upgrade.py": 97.44
       }
     },
     "idp_feature_sdk": {

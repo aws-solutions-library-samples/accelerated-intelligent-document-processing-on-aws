@@ -40,6 +40,13 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Add a host value only by appending it to `HOST_VALUE_NAMES` and publishing it from
   the host as an `AWS::SSM::Parameter` at `/idp/<host>/<Name>`, with the same value
   and condition as its export where it has one.
+- Update a host that has extensions with `idp-cli deploy --wait` (or
+  `--terraform`). It names each extension reading a host value the update changes,
+  from a change set or plan, refuses when one cannot be applied again, and afterwards
+  applies each affected one again with the template its stack runs now. After an
+  update made in the console, run `idp-cli upgrade reapply-extensions`. Treat a
+  `may change` or "new value unknown until deploy" report as unresolved, never as no
+  change.
 - Authorize a feature API against the host's Cognito User Pool.
 - Make every feature function an arm64 container image. The feature stack carries
   its own image repository, `ImageBootstrap` and `UpgradeNeutraliser`; regenerate
@@ -75,6 +82,12 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Import a host export outside the host-value pair, or reference a host value's
   parameter outside it.
 - Remove or rename a host value. They are append-only within a contract version.
+- Uninstall and reinstall an extension to pick up a changed host value, or re-apply
+  it from its version-free published template, with **Use current template**, or by
+  resubmitting its template unchanged. The first deletes its data, the second may
+  install a newer release, and the last two resolve nothing again: CloudFormation
+  resolves a `!Sub` reference again only when its text changes, which is why the
+  re-apply pins each reference to its parameter's current version.
 - Register a feature anywhere except through the host's `InstalledFeatures`
   registration, or write to the host's Web UI bucket directly.
 - Construct a `Document` from scratch in a hook. Doing so drops metering, errors
@@ -94,6 +107,8 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - `scripts/tests/test_lambda_log_groups.py` and `make cfn-lint`
 - `scripts/tests/test_feature_stack_host_contract.py` and
   `scripts/tests/test_image_inventory.py`
+- `lib/idp_sdk/tests/unit/test_host_value_drift.py` and
+  `idp-cli upgrade check --stack-name <host> --template-url <url>`
 - `terraform/translator/tests/test_extension.py` and `make terraform-check`, which
   translate every feature with `--extension` and validate and mock-plan it
 - `feature-platform/main-stack-extensions/tests/test_extension_terraform.py`,

@@ -51,6 +51,8 @@ export const LIST_INSTALLED_FEATURES = /* GraphQL */ `
       installedAt
       installedBy
       deployer
+      hostValues
+      hostValueSource
     }
   }
 `;

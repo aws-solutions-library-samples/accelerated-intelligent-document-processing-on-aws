@@ -1283,6 +1283,13 @@ Resources:
 
   UpgradeNeutraliser:
     Type: Custom::IdpUpgradeNeutraliser
+    Metadata:
+      IdpUpgradeNeutraliser:
+        # The custom resources the neutraliser itself needs (through its
+        # function, role or log group), so they are created before it and
+        # cannot wait for it, even when they are new since a release.
+        CreatedBeforeIt:
+          - ImageBootstrap
     DependsOn:
       - FailFunction
       - FailFunctionLogGroup

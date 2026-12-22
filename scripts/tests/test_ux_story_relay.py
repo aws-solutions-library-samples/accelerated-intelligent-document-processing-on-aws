@@ -2368,6 +2368,9 @@ SIDE_NAVIGATION_HANDLERS: tuple[str, ...] = (
     "onFollowHandler = defaultOnFollowHandler,",
     "onFollow={onFollowHandler}",
     "onClick={() => window.dispatchEvent(new CustomEvent('openQuickStart'))}",
+    # The update popover's acknowledgement checkbox: it sets the popover's own state,
+    # which reveals the CloudFormation console link, and sends nothing.
+    "onChange={({ detail }) => setAcknowledged(detail.checked)}",
 )
 #: What the module's own follow handler may call: it cancels a link to an item that
 #: is not a page, such as the stack's name, and logs every other.

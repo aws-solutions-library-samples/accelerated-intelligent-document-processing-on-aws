@@ -233,6 +233,17 @@ RUNTIME_TEMPLATE_DEPLOYERS = [
         (),
         id="tenancy.deploy_policies→generated-access-points",
     ),
+    pytest.param(
+        "lib/idp_sdk/idp_sdk/_core/host_value_drift.py",
+        # Target: the template an installed extension's stack runs now
+        # (GetTemplate, Original stage), applied again after a host update; and the
+        # host update's own change set, whose parameters the caller has already
+        # checked with validate_template. Every parameter is the stack's own at its
+        # previous value, limited to the ones validate_template reads from that
+        # template; HostValueSource is set only when the template declares it.
+        (),
+        id="host_value_drift.reapply→running-extension-template",
+    ),
 ]
 
 

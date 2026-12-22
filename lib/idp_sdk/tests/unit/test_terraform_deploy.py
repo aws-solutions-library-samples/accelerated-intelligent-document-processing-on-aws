@@ -1323,6 +1323,53 @@ class TestDeployOperation:
             in (tmp_path / "terraform.tfvars").read_text()
         )
 
+    def test_an_update_checks_host_values_and_reapplies_extensions_after_the_apply(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """deploy_terraform runs the host-value pre-flight on its saved plan and the
+        re-apply after the apply, and puts both into its result."""
+        from idp_sdk._core import host_value_drift as drift
+
+        data = _module_zip()
+        pointer = tf.build_pointer("1", MODULE_URL, hashlib.sha256(data).hexdigest())
+        monkeypatch.setattr(
+            tf,
+            "fetch_url",
+            lambda url, s3_factory=None: (
+                json.dumps(pointer).encode() if url.endswith(".json") else data
+            ),
+        )
+        monkeypatch.setattr(tf.shutil, "which", lambda b: f"/usr/bin/{b}")
+        monkeypatch.setattr(
+            tf.subprocess,
+            "run",
+            _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})}),
+        )
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        client = IDPClient(stack_name="tfidp", region=REGION)
+        plan = drift.HostValuePlan(host="tfidp", before={"UserPoolId": "p"})
+        seen = []
+        monkeypatch.setattr(
+            client.upgrade,
+            "host_values_from_terraform_plan",
+            lambda plan_json, stack_name: seen.append("pre-flight") or plan,
+        )
+        reapplied = [drift.ReapplyResult("x", "tfidp-feature-x", "updated")]
+        monkeypatch.setattr(
+            client.upgrade,
+            "reapply_extensions",
+            lambda stack_name, plan: seen.append("re-apply") or reapplied,
+        )
+        result = client.stack.deploy_terraform(
+            admin_email="a@example.com",
+            pointer_url="https://s3.us-west-2.amazonaws.com/b/p/terraform/ptr.json",
+            terraform_dir=str(tmp_path),
+        )
+        assert result.operation == "UPDATE"
+        assert seen == ["pre-flight", "re-apply"]
+        assert result.extension_reapply == reapplied
+        assert result.host_value_lines
+
     def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes, stateful=False):
         """Deploy a module whose manifest adopts one awscc queue, over a state
         that holds it, with ``plan_changes`` as the plan's resource changes. With

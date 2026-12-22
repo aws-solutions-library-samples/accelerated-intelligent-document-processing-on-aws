@@ -35,6 +35,13 @@ type InstalledFeature @aws_iam @aws_cognito_user_pools {
   installedAt: AWSDateTime!
   installedBy: String
   deployer: String            # cloudformation | terraform
+  # Names of the host values the extension reads (UserPoolId, ...), as it
+  # registered them. Null for an extension that did not say (published before 0.7.0).
+  hostValues: [String!]
+  # How the extension reads them: its HostValueSource stack parameter, "ssm"
+  # (Parameter Store, resolved at deploy time only) or "exports". Null when the
+  # extension does not declare it.
+  hostValueSource: String
 }
 
 """A feature published to the feature bucket (available in the catalog), whether
