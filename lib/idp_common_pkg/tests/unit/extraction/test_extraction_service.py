@@ -1316,13 +1316,28 @@ class TestProcessingFlow:
         assert counted["stages"][0]["detail"] == "no markdown tables"
 
     def test_advanced_flow_shards_tabletool_confidence_geometry(self):
+        from pydantic import BaseModel
+
+        from idp_common.extraction.runtime import merge_shard_results
+
+        class _Rows(BaseModel):
+            rows: list | None = None
+
+        # The trace a five-shard merge writes (#2801), not a hand-built one.
+        _merged, merged_metering, _c = merge_shard_results(
+            [
+                (_Rows(rows=[]), {"_shard_page_range": [i * 5, i * 5 + 4]})
+                for i in range(5)
+            ],
+            _Rows,
+        )
         svc = self._svc()
         md = {
             "extraction_method": "agentic",
             "extraction_model": "us.anthropic.claude-sonnet-5",
             "ocr_analysis": {"tables_detected": 8},
             "sizing_plan": {"geometry_mode": "ocr_only"},
-            "shard_trace": {"num_shards": 5},
+            "shard_trace": merged_metering["_shard_process_trace"],
             "tool_usage_decision": {
                 "expected": True,
                 "actual": False,

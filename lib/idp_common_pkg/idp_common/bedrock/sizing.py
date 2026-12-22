@@ -152,6 +152,15 @@ _MODEL_LIST_BATCH_CEILINGS: tuple[tuple[str, int], ...] = (
 # scalar-only document from ever being budgeted below what a verbose answer needs.
 _CONFIDENCE_OUTPUT_OVERHEAD_TOKENS = 1_500
 _MIN_CONFIDENCE_OUTPUT_BUDGET = 2_000
+# What :func:`confidence_rows_for_per_row_tokens` returns when the part of the
+# call that rides EVERY batch (the scalars, groups and other lists) leaves no
+# room for even one row under the output cap. No batch size can fix that: every
+# call would carry the same fixed part and truncate. Callers must score the
+# fixed part separately (``partition_confidence_fields``) instead of slicing the
+# list into one-row calls bound to truncate (#2805). Falsy on purpose, so a
+# caller that forgets to check fails loudly at ``range(0, n, 0)`` rather than
+# silently planning truncating calls.
+CONFIDENCE_DOES_NOT_FIT = 0
 
 
 @dataclass
@@ -263,6 +272,72 @@ def confidence_leaf_count(node: Any) -> int:
     return 1
 
 
+def _resolved_confidence_cap(output_cap: int | None) -> int:
+    return (
+        int(output_cap)
+        if (output_cap and output_cap > 0)
+        else _FALLBACK_CONFIDENCE_OUTPUT_CAP
+    )
+
+
+def confidence_fixed_part_fits(
+    output_cap: int | None,
+    per_row_tokens: float,
+    fixed_tokens: float | None,
+) -> bool:
+    """Whether a call carrying the fixed part and ONE row fits the output cap.
+
+    The estimate of such a call is ``fixed_tokens + per_row_tokens +``
+    :data:`_CONFIDENCE_OUTPUT_OVERHEAD_TOKENS`, the same terms
+    :func:`confidence_rows_for_per_row_tokens` subtracts from the cap. True when
+    there is no fixed part (``None`` or not positive): the list alone is then the
+    whole call, and a row too large for the cap on its own is a different
+    condition with a different remedy.
+    """
+    if fixed_tokens is None or fixed_tokens <= 0:
+        return True
+    cap = _resolved_confidence_cap(output_cap)
+    one_row = max(0.0, float(per_row_tokens))
+    return float(fixed_tokens) + one_row + _CONFIDENCE_OUTPUT_OVERHEAD_TOKENS <= cap
+
+
+def partition_confidence_fields(
+    fields: dict[str, Any],
+    output_cap: int | None,
+    geometry_mode: str | None,
+) -> list[list[str]]:
+    """Group ``fields`` into confidence calls whose estimated output fits the cap.
+
+    Used when the fixed part of a section does not fit beside its sliced list
+    (:data:`CONFIDENCE_DOES_NOT_FIT`). Each field is estimated as its confidence
+    leaves (:func:`confidence_leaf_count`) at the per-cell cost, and fields are
+    packed greedily, in their extraction order, into groups whose estimate plus
+    :data:`_CONFIDENCE_OUTPUT_OVERHEAD_TOKENS` stays within the cap. Every key
+    lands in exactly one group, so every field is scored exactly once.
+
+    A field too large for a call on its own gets a group to itself. For a list
+    that is what lets the batcher slice it like any other list. For a group or a
+    scalar it cannot be split further at this level: its call is the one the
+    caller would have made for it anyway, and the truncation path reports it.
+    """
+    cap = _resolved_confidence_cap(output_cap)
+    per_cell = confidence_per_row_tokens(1, geometry_mode)
+    room = cap - _CONFIDENCE_OUTPUT_OVERHEAD_TOKENS
+    groups: list[list[str]] = []
+    current: list[str] = []
+    current_tokens = 0.0
+    for key, value in fields.items():
+        tokens = confidence_leaf_count(value) * per_cell
+        if current and current_tokens + tokens > room:
+            groups.append(current)
+            current, current_tokens = [], 0.0
+        current.append(key)
+        current_tokens += tokens
+    if current:
+        groups.append(current)
+    return groups
+
+
 def confidence_rows_for_per_row_tokens(
     output_cap: int | None,
     per_row_tokens: float,
@@ -287,12 +362,20 @@ def confidence_rows_for_per_row_tokens(
     fraction is the tighter bound and the result is unchanged; when it is omitted
     (no rows exist yet, as in :func:`compute_sizing_plan`) only the fraction
     applies.
+
+    When a positive ``fixed_tokens`` leaves no room for ONE row
+    (:func:`confidence_fixed_part_fits` is False), the result is
+    :data:`CONFIDENCE_DOES_NOT_FIT` rather than a clamped 1: every call would
+    carry the same fixed part, so every call would be planned to truncate, and
+    the caller has to take the fixed part out of the list's calls (#2805). That
+    is checked before any ``ceiling``, because a pinned batch of one does not
+    shrink the fixed part either. Without ``fixed_tokens`` the result is never
+    below 1: a single row too large for the cap on its own is the oversized-row
+    condition the batcher reports, not something sizing can split.
     """
-    cap = (
-        int(output_cap)
-        if (output_cap and output_cap > 0)
-        else _FALLBACK_CONFIDENCE_OUTPUT_CAP
-    )
+    cap = _resolved_confidence_cap(output_cap)
+    if not confidence_fixed_part_fits(cap, per_row_tokens, fixed_tokens):
+        return CONFIDENCE_DOES_NOT_FIT
     # _ABS_MAX_LIST_BATCH applies ONLY when auto-deriving (no explicit ceiling). An
     # explicit ceiling is a deliberate user choice and is honoured in full: clamping
     # it here would silently turn a pinned 75 into 50, which earlier releases did
@@ -352,6 +435,9 @@ def confidence_rows_per_call(
     ``model_id`` names a family with a measured degeneration ceiling
     (:func:`model_list_batch_ceiling`) the result never exceeds it — so Nova Lite
     itself gives 12, 12 and 5 for those three shapes.
+
+    :data:`CONFIDENCE_DOES_NOT_FIT` passes through unchanged: the family ceiling
+    bounds a batch that exists, it does not turn "no batch fits" into one row.
     """
     rows = confidence_rows_for_per_row_tokens(
         output_cap,
@@ -359,6 +445,8 @@ def confidence_rows_per_call(
         ceiling,
         fixed_tokens=fixed_tokens,
     )
+    if rows == CONFIDENCE_DOES_NOT_FIT:
+        return rows
     family = model_list_batch_ceiling(model_id)
     if family is not None:
         rows = max(_MIN_LIST_BATCH, min(rows, family))
