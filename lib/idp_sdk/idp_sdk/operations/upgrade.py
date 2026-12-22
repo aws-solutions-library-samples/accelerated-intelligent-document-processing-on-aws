@@ -89,17 +89,18 @@ class UpgradeOperation:
         from idp_sdk._core import host_value_drift as drift
 
         region = self._client._region or cfn.meta.region_name
-        clients: Dict[str, Any] = {region: cfn}
-
-        def cfn_for(other: str):
-            if other not in clients:
-                clients[other] = boto3.client(
-                    "cloudformation", region_name=other, config=_RETRIES
-                )
-            return clients[other]
-
+        self._cfn_clients = {region: cfn}
         rows = drift.registrations(ssm, ddb, name)
-        return drift.load_extensions(cfn_for, rows, region)
+        return drift.load_extensions(self._cfn_for, rows, region)
+
+    def _cfn_for(self, region: str):
+        """A CloudFormation client in an extension stack's own Region, one each."""
+        clients: Dict[str, Any] = self.__dict__.setdefault("_cfn_clients", {})
+        if region not in clients:
+            clients[region] = boto3.client(
+                "cloudformation", region_name=region, config=_RETRIES
+            )
+        return clients[region]
 
     def _staging_bucket(self) -> str:
         from idp_sdk._core.stack import get_or_create_config_bucket
@@ -265,13 +266,17 @@ class UpgradeOperation:
             ]
             if ready:
                 bucket = self._lazy_bucket()
-                region = self._client._region or cfn.meta.region_name
                 pins = drift.versions(ssm, plan.host)
                 with ThreadPoolExecutor(min(4, len(ready))) as pool:
                     problems = list(
                         pool.map(
                             lambda a: drift.rehearse(
-                                cfn, s3, bucket, region, a.extension, pins
+                                self._cfn_for(a.extension.region),
+                                s3,
+                                bucket,
+                                a.extension.region,
+                                a.extension,
+                                pins,
                             ),
                             ready,
                         )
@@ -386,17 +391,36 @@ class UpgradeOperation:
                 (e, sorted(set(s) | set(u)))
                 for e, s, u in drift.stale_extensions(ssm, name, extensions)
             ]
+        # The extensions the pre-flight found it cannot apply again: the update went
+        # ahead only because --allow-stale-extensions left them stale, so they are
+        # reported as left stale rather than attempted and failed.
+        left_stale = {
+            a.extension.feature_id: a.problem
+            for a in (getattr(plan, "affected", None) or [])
+            if a.problem
+        }
         results = []
         bucket = self._lazy_bucket()
-        region = self._client._region or cfn.meta.region_name
         pins = drift.versions(ssm, name) if chosen else {}
         for extension, names in chosen:
+            if extension.feature_id in left_stale and not extension_ids:
+                results.append(
+                    drift.ReapplyResult(
+                        extension.feature_id,
+                        extension.stack_name,
+                        "skipped",
+                        "left stale by --allow-stale-extensions: "
+                        + str(left_stale[extension.feature_id]),
+                        names=names,
+                    )
+                )
+                continue
             results.append(
                 drift.reapply(
-                    cfn,
+                    self._cfn_for(extension.region),
                     s3,
                     bucket,
-                    region,
+                    extension.region,
                     extension,
                     names,
                     source=host_value_source,

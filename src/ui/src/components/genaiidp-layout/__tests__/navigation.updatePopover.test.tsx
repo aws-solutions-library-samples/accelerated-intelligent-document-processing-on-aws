@@ -30,7 +30,8 @@ const state = vi.hoisted(() => ({
 
 const STACK = 'idp-stack';
 const TEMPLATE = 'https://s3.us-east-1.amazonaws.com/idp-artifacts-us-east-1/idp/0.7.1/idp-main.yaml';
-const CHECK_COMMAND = `idp-cli upgrade check --stack-name ${STACK} --template-url ${TEMPLATE}`;
+const REGION = 'us-east-1';
+const CHECK_COMMAND = `idp-cli upgrade check --stack-name ${STACK} --template-url ${TEMPLATE} --region ${REGION}`;
 
 vi.mock('../../../hooks/use-user-role', () => ({
   default: () => ({ loading: false, isAdmin: state.isAdmin, isAuthor: false, isViewerOnly: !state.isAdmin, isQueueWorker: false }),
@@ -57,7 +58,7 @@ vi.mock('@cloudscape-design/components', async (importOriginal) => ({
 }));
 
 import Navigation from '../navigation';
-import { shellWord } from '../UpdateStackPopoverContent';
+import UpdateStackPopoverContent, { shellWord } from '../UpdateStackPopoverContent';
 
 const feature = (featureId: string, displayName: string, extra: Partial<InstalledFeature> = {}): InstalledFeature => ({
   featureId,
@@ -142,8 +143,8 @@ describe('the Update available popover for an Admin', () => {
     const items = screen.getAllByRole('listitem').map((li) => li.textContent);
     expect(items).toEqual(['Alpha Pack: UserPoolClientId and UserPoolId', 'Beta Pack: KmsKeyArn', 'Gamma Pack: InputBucket']);
     expect(screen.getByText(CHECK_COMMAND)).toBeTruthy();
-    expect(screen.getByText(`idp-cli deploy --stack-name ${STACK} --template-url ${TEMPLATE} --wait`)).toBeTruthy();
-    expect(screen.getByText(`idp-cli upgrade reapply-extensions --stack-name ${STACK}`)).toBeTruthy();
+    expect(screen.getByText(`idp-cli deploy --stack-name ${STACK} --template-url ${TEMPLATE} --region ${REGION} --wait`)).toBeTruthy();
+    expect(screen.getByText(`idp-cli upgrade reapply-extensions --stack-name ${STACK} --region ${REGION}`)).toBeTruthy();
   });
 
   it('holds the console link back until the acknowledgement naming the extensions is ticked', () => {
@@ -161,10 +162,16 @@ describe('the Update available popover for an Admin', () => {
     expect(consoleLink()?.getAttribute('href')).toContain(`stackId=${STACK}`);
   });
 
-  it('offers no console link while the installed extensions are still being read', () => {
+  it('offers no console link while the installed extensions are still being read, and says it is checking them', () => {
     state.loading = true;
     openUpdatePopover();
     expect(consoleLink()).toBeNull();
+    expect(screen.getByText('Checking installed extensions')).toBeTruthy();
+  });
+
+  it('shows no loading indicator once the installed extensions are read', () => {
+    openUpdatePopover();
+    expect(screen.queryByText('Checking installed extensions')).toBeNull();
   });
 
   it('says the extensions could not be read, shows the check command, and holds the link behind the acknowledgement', () => {
@@ -194,6 +201,25 @@ describe('the Update available popover for an Admin', () => {
     expect(consoleLink()).toBeNull();
     expect(screen.queryByText(/host values/)).toBeNull();
     expect(screen.getByText('Contact your administrator to update this deployment to the latest version.')).toBeTruthy();
+  });
+});
+
+describe('the commands without a known Region', () => {
+  it('leave --region out of every command', () => {
+    render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <UpdateStackPopoverContent
+          versionSummary={null}
+          cfnUpdateStackUrl="https://example.invalid/update"
+          stackName={STACK}
+          templateUrl={TEMPLATE}
+          features={[feature('alpha', 'Alpha Pack', { hostValues: ['UserPoolId'] })]}
+        />
+      </IntlProvider>,
+    );
+    expect(screen.getByText(`idp-cli upgrade check --stack-name ${STACK} --template-url ${TEMPLATE}`)).toBeTruthy();
+    expect(screen.getByText(`idp-cli deploy --stack-name ${STACK} --template-url ${TEMPLATE} --wait`)).toBeTruthy();
+    expect(screen.getByText(`idp-cli upgrade reapply-extensions --stack-name ${STACK}`)).toBeTruthy();
   });
 });
 

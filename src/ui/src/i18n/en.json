@@ -10979,6 +10979,10 @@
     "defaultMessage": "Names the extensions this update affects:",
     "description": "Label above a command line (idp-cli upgrade check) in the warning of the Update available popover."
   },
+  "navigation.updateStack.checkingExtensions": {
+    "defaultMessage": "Checking installed extensions",
+    "description": "Loading indicator in the Update available popover, for Admin users, while the list of installed extensions is read; the link to the CloudFormation console appears once it is."
+  },
   "navigation.updateStack.commandCopied": {
     "defaultMessage": "Command copied",
     "description": "Confirmation shown after a command line of the Update available popover is copied to the clipboard."

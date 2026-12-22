@@ -173,8 +173,10 @@ def print_reapply_results(
         emit("[green]✓ No host value an installed extension reads changed.[/green]")
         return True
     for result in results:
-        colour = "green" if result.ok else "red"
-        mark = "✓" if result.ok else "✗"
+        if result.outcome == "skipped":
+            colour, mark = "yellow", "⚠"
+        else:
+            colour, mark = ("green", "✓") if result.ok else ("red", "✗")
         emit(f"[{colour}]{mark} {escape(result.text())}[/{colour}]")
     failed = [r for r in results if not r.ok]
     if failed:
@@ -299,10 +301,12 @@ def _print_stale(client: Any, stack_name: str) -> bool:
             )
         if unknown:
             console.print(
-                f"[yellow]⚠ {escape(extension.feature_id)}: the value of "
-                f"{escape(', '.join(unknown))} when its stack was last applied is no "
-                "longer in Parameter Store's history, so whether it is current is "
-                "not known.[/yellow]"
+                f"[yellow]⚠ {escape(extension.feature_id)}: whether its value of "
+                f"{escape(', '.join(unknown))} is current is not known: its stack's "
+                "last update rolled back, or Parameter Store's history no longer "
+                "holds the value it read. Apply it again to be sure: `idp-cli upgrade "
+                f"reapply-extensions --stack-name {escape(stack_name)} --extension "
+                f"{escape(extension.feature_id)}`.[/yellow]"
             )
     return not any(names for _, names, _ in stale)
 

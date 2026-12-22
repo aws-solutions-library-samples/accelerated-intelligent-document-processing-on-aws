@@ -381,7 +381,9 @@ that those may keep old values. Afterwards, `idp-cli upgrade check --stack-name
 <host>` (with no template) reports each extension holding a value other than the one
 the host publishes now, and `idp-cli upgrade reapply-extensions --stack-name <host>`
 re-applies them. A reference the extension's template pins (every re-apply pins
-them) is stale exactly when its version is not the parameter's current one. For one
+them) is stale when the value its pinned version holds differs from the current
+value (a newer version can hold the same value, after a rolled-back update or an edit
+to the description), and unknown when the history no longer holds that version. For one
 that is not pinned, the value the parameter held when the extension's stack was last
 updated is read from its history and compared with the value now. Parameter Store
 keeps a parameter's last 100 versions, so a value whose history no longer reaches

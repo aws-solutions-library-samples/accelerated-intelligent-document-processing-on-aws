@@ -637,22 +637,9 @@ class StackOperation:
         )
         if stack is not None:
             outputs = deployer._get_stack_outputs(stack)
-        reapplied = None
-        reapply_error: Optional[str] = None
-        lines: List[str] = []
-        if host_value_plan is not None:
-            lines = host_value_plan.lines(allow_stale=allow_stale_extensions)
-            if host_value_plan.before is not None:
-                try:
-                    reapplied = self._client.upgrade.reapply_extensions(
-                        stack_name=name, plan=host_value_plan
-                    )
-                except Exception as error:  # noqa: BLE001 - the apply succeeded
-                    reapply_error = (
-                        f"the re-apply of the extensions could not run ({error}); run "
-                        f"`idp-cli upgrade reapply-extensions --stack-name {name}`"
-                    )
-            lines.extend(f"Still stale: {s}" for s in host_value_plan.stale_lines())
+        lines, reapplied, reapply_error = self._terraform_reapply(
+            host_value_plan, name, allow_stale_extensions
+        )
         return StackDeploymentResult(
             success=True,
             operation=operation,
@@ -664,6 +651,28 @@ class StackOperation:
             extension_reapply=reapplied,
             extension_reapply_error=reapply_error,
         )
+
+    def _terraform_reapply(self, plan: Any, name: str, allow_stale: bool):
+        """After a Terraform apply, re-apply the extensions a changed host value
+        affects. Returns ``(report lines, results or None, error or None)``; the
+        error is set when the re-apply could not run at all."""
+        if plan is None:
+            return [], None, None
+        lines: List[str] = plan.lines(allow_stale=allow_stale)
+        reapplied = None
+        error_text: Optional[str] = None
+        if plan.before is not None:
+            try:
+                reapplied = self._client.upgrade.reapply_extensions(
+                    stack_name=name, plan=plan
+                )
+            except Exception as error:  # noqa: BLE001 - the apply succeeded
+                error_text = (
+                    f"the re-apply of the extensions could not run ({error}); run "
+                    f"`idp-cli upgrade reapply-extensions --stack-name {name}`"
+                )
+        lines.extend(f"Still stale: {s}" for s in plan.stale_lines())
+        return lines, reapplied, error_text
 
     def _terraform_host_value_check(
         self, plan_json: Dict[str, Any], name: str, allow_stale: bool

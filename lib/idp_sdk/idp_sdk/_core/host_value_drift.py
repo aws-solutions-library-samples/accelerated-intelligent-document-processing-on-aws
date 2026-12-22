@@ -38,7 +38,8 @@ whose stack was last updated while a value it reads held something else.
 
 A Terraform-deployed extension is recognised by its registration's stack id, which
 ends ``/terraform`` under the Terraform bridge, or by ``artifact.deployer ==
-"terraform"``, which a Terraform install path records. Nothing in this release
+"terraform"``, a field nothing in this release writes yet (it is where a Terraform
+install path can record it). Nothing in this release
 re-applies one: it is refused, with the command to run, unless a function has been
 registered with :func:`register_reapplier`.
 """
@@ -356,6 +357,8 @@ class _Context:
     conditions: Dict[str, Any] = field(default_factory=dict)
     #: The Mappings whose content differs between the running and the new template.
     changed_mappings: Set[str] = field(default_factory=set)
+    #: The Conditions whose expression differs between the two templates.
+    changed_conditions: Set[str] = field(default_factory=set)
 
 
 def _cause(
@@ -370,6 +373,10 @@ def _cause(
     built from changes, and a mapping read may return another value when its content
     changes."""
     causes: List[Cause] = []
+    if "condition" in kinds and name in context.changed_conditions:
+        causes.append(
+            (MAY_CHANGE, f"the condition {name}, which chooses it, is changed")
+        )
     if "condition" in kinds and name not in seen:
         inner = _value_cause(context.conditions.get(name), context, seen | {name})
         if inner is not None:
@@ -423,11 +430,17 @@ def _value_cause(
     )
 
 
-def _changed_mappings(old: Dict[str, Any], new: Dict[str, Any]) -> Set[str]:
-    old_maps = (old or {}).get("Mappings") or {}
-    new_maps = (new or {}).get("Mappings") or {}
+def _changed_sections(
+    old: Dict[str, Any], new: Dict[str, Any], section: str
+) -> Set[str]:
+    """The names in a template section (Mappings, Conditions) whose content
+    differs between the running template and the one the update deploys."""
+    old_items = (old or {}).get(section) or {}
+    new_items = (new or {}).get(section) or {}
     return {
-        n for n in set(old_maps) | set(new_maps) if old_maps.get(n) != new_maps.get(n)
+        n
+        for n in set(old_items) | set(new_items)
+        if old_items.get(n) != new_items.get(n)
     }
 
 
@@ -512,7 +525,12 @@ def changes_from_change_set(
         },
         incoming=dict(incoming or {}),
         conditions=dict((document or {}).get("Conditions") or {}),
-        changed_mappings=_changed_mappings(current or {}, document or {})
+        changed_mappings=_changed_sections(current or {}, document or {}, "Mappings")
+        if current is not None
+        else set(),
+        changed_conditions=_changed_sections(
+            current or {}, document or {}, "Conditions"
+        )
         if current is not None
         else set(),
     )
@@ -1163,7 +1181,8 @@ def _s3_url(s3: Any, region: str, bucket: str, key: str) -> str:
     client's own endpoint so that it is right in every partition."""
     endpoint = str(getattr(getattr(s3, "meta", None), "endpoint_url", "") or "")
     if not endpoint.startswith("https://"):
-        endpoint = f"https://s3.{region}.amazonaws.com"
+        suffix = "amazonaws.com.cn" if region.startswith("cn-") else "amazonaws.com"
+        endpoint = f"https://s3.{region}.{suffix}"
     return f"{endpoint.rstrip('/')}/{bucket}/{key}"
 
 
@@ -1540,6 +1559,16 @@ def value_at(ssm: Any, name: str, when: datetime) -> Tuple[bool, Optional[str]]:
     return known, value
 
 
+def value_of_version(ssm: Any, name: str, version: int) -> Optional[str]:
+    """The value a parameter held at a version, from its history; None when the
+    history no longer holds that version (SSM keeps the last 100)."""
+    for page in ssm.get_paginator("get_parameter_history").paginate(Name=name):
+        for entry in page.get("Parameters") or []:
+            if entry.get("Version") == version:
+                return str(entry.get("Value") or "")
+    return None
+
+
 def stale_extensions(
     ssm: Any, host: str, extensions: List[Extension]
 ) -> List[Tuple[Extension, List[str], List[str]]]:
@@ -1568,7 +1597,15 @@ def stale_extensions(
                 continue
             if name in pinned:
                 if pinned[name] != current_versions.get(name):
-                    stale.append(name)
+                    # A new version need not hold a new value (a rolled-back
+                    # update, or a change to the description, adds one).
+                    held = value_of_version(
+                        ssm, parameter_name(host, name), pinned[name]
+                    )
+                    if held is None:
+                        unknown.append(name)
+                    elif held != current[name]:
+                        stale.append(name)
                 continue
             # A last update that rolled back moved the moment the history is read at
             # without changing the value the stack holds.

@@ -390,3 +390,33 @@ def test_reapply_extensions_command(client):
         ],
     )
     assert refused.exit_code == 1
+
+
+def test_an_extension_left_stale_by_the_override_is_a_warning_and_exit_zero():
+    patcher, client = _deploy_client(_plan())
+    client.upgrade.host_values.return_value = _host_plan(problem="its stack is gone")
+    client.upgrade.reapply_extensions.return_value = [
+        ReapplyResult(
+            "sample",
+            "S-feature-sample",
+            "skipped",
+            "left stale by --allow-stale-extensions: its stack is gone",
+        )
+    ]
+    try:
+        result = _deploy("--wait", "--allow-stale-extensions")
+    finally:
+        patcher.stop()
+    assert result.exit_code == 0, result.output
+    assert "⚠ sample (S-feature-sample): skipped" in result.output
+    assert "still hold the old values" not in result.output
+
+
+def test_an_unknown_staleness_names_the_command_to_be_sure(client):
+    client.upgrade.check.return_value = _plan()
+    client.upgrade.stale_extensions.return_value = [(_ext(), [], ["UserPoolClientId"])]
+    result = CliRunner().invoke(cli, ["upgrade", "check", "--stack-name", "S"])
+    flat = " ".join(result.output.split())
+    assert result.exit_code == 0
+    assert "last update rolled back" in flat
+    assert "reapply-extensions --stack-name S --extension sample" in flat

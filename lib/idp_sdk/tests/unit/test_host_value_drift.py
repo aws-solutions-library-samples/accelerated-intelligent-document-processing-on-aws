@@ -1154,6 +1154,12 @@ def test_a_pinned_reference_is_stale_exactly_when_its_version_is_not_the_current
     applied = datetime(2026, 12, 1, tzinfo=timezone.utc)
     ssm = FakeSsm({"UserPoolClientId": "new", "UserPoolId": "p"})
     ssm.versions = {"UserPoolClientId": 2, "UserPoolId": 1}
+    ssm.history = {
+        f"/idp/{HOST}/UserPoolClientId": [
+            {"Version": 1, "Value": "old"},
+            {"Version": 2, "Value": "new"},
+        ]
+    }
     body = (
         "A: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId:1}}'\n"
         "B: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolId:1}}'\n"
@@ -1290,12 +1296,13 @@ def test_a_small_template_needs_no_staging_bucket(monkeypatch):
 
 
 def test_the_staged_url_uses_the_s3_clients_endpoint():
+    """An endpoint no fallback would produce, so the test sees the client's own."""
     s3 = FakeS3()
-    s3.meta = type(
-        "M", (), {"endpoint_url": "https://s3.cn-north-1.amazonaws.com.cn"}
-    )()  # type: ignore[attr-defined]
-    _, url = drift.stage_template(s3, "b", "cn-north-1", _extension(), "{}")
-    assert url.startswith("https://s3.cn-north-1.amazonaws.com.cn/b/idp-cli/")
+    s3.meta = type(  # type: ignore[attr-defined]
+        "M", (), {"endpoint_url": "https://s3.custom-endpoint.example"}
+    )()
+    _, url = drift.stage_template(s3, "b", "us-west-2", _extension(), "{}")
+    assert url.startswith("https://s3.custom-endpoint.example/b/idp-cli/")
 
 
 def test_an_unpinned_stack_whose_last_update_rolled_back_is_unknown_not_current():
@@ -1323,3 +1330,54 @@ def test_the_override_prints_left_stale_rather_than_refused():
     lines = plan.lines(allow_stale=True)
     assert not any(line.startswith("Refused: ") for line in lines)
     assert any(line.startswith("Left stale: ") for line in lines)
+
+
+# --------------------------------------------------------------------------- #
+# Second review round
+# --------------------------------------------------------------------------- #
+
+
+def test_an_edited_condition_makes_the_value_it_chooses_may_change():
+    new_fp = json.loads(json.dumps(FP_TEMPLATE))
+    new_fp["Conditions"] = {"UseA": {"Fn::Equals": [{"Ref": "Mode"}, "b"]}}
+    new_fp["Resources"]["HostValueUserPoolIdParameter"]["Properties"]["Value"] = {
+        "Fn::If": ["UseA", {"Ref": "PoolA"}, {"Ref": "PoolB"}]
+    }
+    running = json.loads(json.dumps(new_fp))
+    running["Conditions"] = {"UseA": {"Fn::Equals": [{"Ref": "Mode"}, "a"]}}
+    cfn = _cfn_with(_root_change_set([]), [], fp_template=new_fp)
+    cfn.templates[FP_ID] = running
+    prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
+    change = prediction.changes["UserPoolId"]
+    assert change.certainty == drift.MAY_CHANGE and "is changed" in change.reason
+
+
+def test_a_pinned_version_that_holds_the_current_value_is_not_stale():
+    """A rolled-back host update, or an edit to a parameter's description, adds a
+    version without changing the value."""
+    ssm = FakeSsm({"UserPoolClientId": "c1"})
+    ssm.versions = {"UserPoolClientId": 3}
+    ssm.history = {
+        f"/idp/{HOST}/UserPoolClientId": [
+            {"Version": 1, "Value": "c1"},
+            {"Version": 2, "Value": "c2"},
+            {"Version": 3, "Value": "c1"},
+        ]
+    }
+    ext = _extension(last_applied=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    ext.template_body = (
+        "A: '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId:1}}'\n"
+    )
+    assert drift.stale_extensions(ssm, HOST, [ext]) == []
+    ssm.history = {}
+    ((_, stale, unknown),) = drift.stale_extensions(ssm, HOST, [ext])
+    assert stale == [] and unknown == ["UserPoolClientId"]
+
+
+def test_the_url_fallback_uses_the_china_suffix():
+    assert drift._s3_url(object(), "cn-north-1", "b", "k").startswith(
+        "https://s3.cn-north-1.amazonaws.com.cn/"
+    )
+    assert drift._s3_url(object(), "us-west-2", "b", "k") == (
+        "https://s3.us-west-2.amazonaws.com/b/k"
+    )

@@ -10979,6 +10979,10 @@
     "message": "Indique les extensions que cette mise à jour touche :",
     "sourceHash": "1a20a15d3ae05d1e"
   },
+  "navigation.updateStack.checkingExtensions": {
+    "message": "Vérification des extensions installées",
+    "sourceHash": "d4c3f1c170ca17a7"
+  },
   "navigation.updateStack.commandCopied": {
     "message": "Commande copiée",
     "sourceHash": "e5c02424e511e1ef"

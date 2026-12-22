@@ -42,6 +42,7 @@ def client(monkeypatch):
         c.upgrade, "_host_value_clients", lambda: (cfn, "ssm", "ddb", "s3")
     )
     monkeypatch.setattr(c.upgrade, "_staging_bucket", lambda: "bucket")
+    monkeypatch.setattr(c.upgrade, "_cfn_for", lambda region: cfn)
     monkeypatch.setattr(drift, "versions", lambda ssm, host: {"UserPoolClientId": 2})
     return c
 
@@ -284,3 +285,63 @@ def test_an_extension_that_records_no_host_values_is_not_reapplied(client, monke
     plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "old"})
     client.upgrade.reapply_extensions(stack_name="H", plan=plan)
     assert seen == ["unknown"]
+
+
+def test_an_extension_the_override_left_stale_is_skipped_not_attempted(
+    client, monkeypatch
+):
+    """--allow-stale-extensions promised to leave it stale; attempting it anyway
+    fails and turns a successful host update into an error."""
+    ghost = _ext("ghost")
+    live = _ext("live")
+    monkeypatch.setattr(client.upgrade, "_extensions", lambda *a: [ghost, live])
+    monkeypatch.setattr(
+        drift, "snapshot", lambda ssm, host: {"UserPoolClientId": "new"}
+    )
+    attempted = []
+    monkeypatch.setattr(
+        drift,
+        "reapply",
+        lambda cfn, s3, bucket, region, extension, names, source=None, pins=None: (
+            attempted.append(extension.feature_id)
+            or drift.ReapplyResult(extension.feature_id, "s", "updated")
+        ),
+    )
+    plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "old"})
+    plan.affected = [
+        drift.Affected(ghost, ["UserPoolClientId"], "its stack does not exist"),
+        drift.Affected(live, ["UserPoolClientId"], None),
+    ]
+    results = client.upgrade.reapply_extensions(stack_name="H", plan=plan)
+    assert attempted == ["live"]
+    skipped = next(r for r in results if r.feature_id == "ghost")
+    assert skipped.outcome == "skipped" and skipped.ok
+    assert "its stack does not exist" in skipped.detail
+
+
+def test_the_terraform_pre_flight_keeps_its_snapshot_when_a_later_step_fails(
+    client, monkeypatch
+):
+    monkeypatch.setattr(drift, "snapshot", lambda ssm, host: {"UserPoolId": "p"})
+    monkeypatch.setattr(
+        drift, "registrations", lambda ssm, ddb, host: [{"featureId": "a"}]
+    )
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("scan denied")
+
+    monkeypatch.setattr(client.upgrade, "_assess", broken)
+    plan = client.upgrade.host_values_from_terraform_plan({}, stack_name="H")
+    assert plan.before == {"UserPoolId": "p"}
+    assert any("could not finish" in g for g in plan.prediction.gaps)
+
+
+def test_the_terraform_reapply_reports_an_error_when_it_cannot_run(client, monkeypatch):
+    def broken(**kwargs):
+        raise RuntimeError("denied")
+
+    monkeypatch.setattr(client.upgrade, "reapply_extensions", broken)
+    plan = drift.HostValuePlan(host="H", before={"UserPoolId": "p"})
+    lines, results, error = client.stack._terraform_reapply(plan, "H", False)
+    assert results is None and error and "could not run (denied)" in error
+    assert client.stack._terraform_reapply(None, "H", False) == ([], None, None)

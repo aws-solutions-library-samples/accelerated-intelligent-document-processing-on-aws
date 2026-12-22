@@ -87,6 +87,24 @@ class TestDeployTerraformHostValues:
         assert out.exit_code == 1, out.output
         assert "the re-apply could not run (denied)" in out.output
 
+    def test_a_failed_reapply_result_exits_one(self, runner):
+        from idp_sdk._core.host_value_drift import ReapplyResult
+
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                extension_reapply=[
+                    ReapplyResult("x", "tfidp-feature-x", "failed", "AccessDenied")
+                ],
+            ),
+        )
+        assert out.exit_code == 1, out.output
+        assert "still hold the old values" in out.output
+
     def test_left_stale_lines_print_as_warnings_not_refusals(self, runner):
         out = self._run(
             runner,

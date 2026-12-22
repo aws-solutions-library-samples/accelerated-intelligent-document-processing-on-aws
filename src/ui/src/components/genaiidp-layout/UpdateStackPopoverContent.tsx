@@ -28,7 +28,7 @@
 
 import React, { useState } from 'react';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
-import { Alert, Box, Checkbox, CopyToClipboard, Link, SpaceBetween } from '@cloudscape-design/components';
+import { Alert, Box, Checkbox, CopyToClipboard, Link, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 import type { InstalledFeature } from '../../types/feature-platform';
 
 const messages = defineMessages<{
@@ -47,6 +47,7 @@ const messages = defineMessages<{
   unknownHeader: NoMessageValues;
   unknownBody: NoMessageValues;
   acknowledgeUnknown: NoMessageValues;
+  checkingExtensions: NoMessageValues;
 }>({
   updateStackLink: {
     id: 'navigation.deploymentInfo.updateStackLink',
@@ -133,6 +134,12 @@ const messages = defineMessages<{
     description:
       'Checkbox in the Update available popover, shown when the list of installed extensions failed to load, that shows the link to the CloudFormation console once ticked.',
   },
+  checkingExtensions: {
+    id: 'navigation.updateStack.checkingExtensions',
+    defaultMessage: 'Checking installed extensions',
+    description:
+      'Loading indicator in the Update available popover, for Admin users, while the list of installed extensions is read; the link to the CloudFormation console appears once it is.',
+  },
 });
 
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
@@ -159,6 +166,12 @@ export interface UpdateStackPopoverContentProps {
   cfnUpdateStackUrl: string;
   stackName: string;
   templateUrl: string;
+  /**
+   * The deployed AWS Region, the one the console link names. Every command carries it as
+   * `--region`, so a command run with another default Region still reaches this stack;
+   * omitted from them when unknown.
+   */
+  region?: string;
   /** The installed extensions, from useInstalledFeatures. */
   features: readonly InstalledFeature[];
   /**
@@ -197,6 +210,7 @@ const UpdateStackPopoverContent = ({
   cfnUpdateStackUrl,
   stackName,
   templateUrl,
+  region,
   features,
   featuresLoading = false,
   featuresUnknown = false,
@@ -208,11 +222,17 @@ const UpdateStackPopoverContent = ({
   const linkShown = !featuresLoading && (!needsAcknowledgement || acknowledged);
   const stack = shellWord(stackName);
   const template = shellWord(templateUrl);
-  const checkCommand = ['idp-cli', 'upgrade', 'check', '--stack-name', stack, '--template-url', template];
+  const regionArgs = region ? ['--region', shellWord(region)] : [];
+  const checkCommand = ['idp-cli', 'upgrade', 'check', '--stack-name', stack, '--template-url', template, ...regionArgs];
 
   return (
     <SpaceBetween size="xs">
       {versionSummary}
+      {featuresLoading && (
+        <StatusIndicator type="loading">
+          <FormattedMessage {...messages.checkingExtensions} />
+        </StatusIndicator>
+      )}
       {featuresUnknown && (
         <Alert type="warning" header={intl.formatMessage(messages.unknownHeader)}>
           <SpaceBetween size="xs">
@@ -246,11 +266,11 @@ const UpdateStackPopoverContent = ({
             <Box variant="small">
               <FormattedMessage {...messages.deployCommandLabel} />
             </Box>
-            <Command argv={['idp-cli', 'deploy', '--stack-name', stack, '--template-url', template, '--wait']} />
+            <Command argv={['idp-cli', 'deploy', '--stack-name', stack, '--template-url', template, ...regionArgs, '--wait']} />
             <Box variant="small">
               <FormattedMessage {...messages.reapplyCommandLabel} />
             </Box>
-            <Command argv={['idp-cli', 'upgrade', 'reapply-extensions', '--stack-name', stack]} />
+            <Command argv={['idp-cli', 'upgrade', 'reapply-extensions', '--stack-name', stack, ...regionArgs]} />
           </SpaceBetween>
         </Alert>
       )}

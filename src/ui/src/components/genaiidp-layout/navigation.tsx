@@ -709,6 +709,7 @@ const useDeploymentInfoNavSection = (installed?: {
         cfnUpdateStackUrl={cfnUpdateStackUrl}
         stackName={stackName}
         templateUrl={templateUrl}
+        region={deployedRegion}
         features={installedFeatures}
         featuresLoading={installed?.loading ?? false}
         featuresUnknown={featuresUnknown}
