@@ -79,12 +79,25 @@ def artifact(
     version: str,
     cloudformation: Any = None,
 ) -> Dict[str, Any]:
-    """The ``artifact`` field of a registration."""
+    """The ``artifact`` field of a registration.
+
+    Under the Terraform bridge (a ``StackId`` ending ``/terraform``) the stack id
+    names no CloudFormation stack, so nothing is read from CloudFormation: the
+    record says ``"deployer": "terraform"`` and carries no parameters, which live
+    in the extension's Terraform root configuration instead. A CloudFormation
+    install records ``"deployer": "cloudformation"``.
+    """
+    from idp_common.cfn.custom_resource import TERRAFORM_STACK_ID_SUFFIX
+
+    terraform = stack_id.endswith(TERRAFORM_STACK_ID_SUFFIX)
     record: Dict[str, Any] = {
         "bucket": bucket,
         "prefix": prefix.rstrip("/"),
         "version": version,
+        "deployer": "terraform" if terraform else "cloudformation",
     }
+    if terraform:
+        return record
     parameters = stack_parameters(stack_id, cloudformation)
     if parameters is not None:
         record["parameters"] = parameters

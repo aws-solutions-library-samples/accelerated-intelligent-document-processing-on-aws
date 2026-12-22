@@ -574,4 +574,5 @@ def test_from_code_hands_the_image_flags_and_the_platform_checkout_to_the_publis
         "mirror_flags": {},
         "remote_arm64_builder": "never",
         "platform_checkout": "/checkouts/idp",
+        "extension_root": None,
     }

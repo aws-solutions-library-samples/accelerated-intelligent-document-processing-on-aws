@@ -803,6 +803,106 @@ GATEWAY_RESPONSE = TemplatesSpecMapper(
 )
 
 
+# ----------------------------------------------------------- HTTP API (v2)
+#: ``x-amazon-apigateway-cors`` keys -> ``cors_configuration`` arguments.
+HTTP_API_CORS = {
+    "allowCredentials": "allow_credentials",
+    "allowHeaders": "allow_headers",
+    "allowMethods": "allow_methods",
+    "allowOrigins": "allow_origins",
+    "exposeHeaders": "expose_headers",
+    "maxAge": "max_age",
+}
+
+
+@dataclass
+class HttpApiMapper(SpecMapper):
+    """``aws_apigatewayv2_api`` for an HTTP API defined by an OpenAPI ``Body``,
+    the shape SAM writes for ``AWS::Serverless::HttpApi`` (the extensions'
+    feature APIs). No template here sets anything but ``Body``; any other
+    property is refused by the spec.
+
+    CloudFormation imports the body and names the API after its ``info.title``;
+    the provider requires ``name`` and ``protocol_type`` and imports the body the
+    same way, so the title is the name and the protocol is ``HTTP``. Importing a
+    body also applies its ``x-amazon-apigateway-cors`` and its tags
+    (``x-amazon-apigateway-tag-value``), and the provider reads both back, so
+    both are also written as arguments: written only in the body, every plan
+    would remove them and every apply re-import them."""
+
+    def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
+        where = plan.logical_id
+        props = dict(plan.props)
+        body = props.get("Body")
+        if not isinstance(body, dict) or is_intrinsic(body):
+            raise TranslationError(f"{where}: an HTTP API needs a literal Body")
+        if "openapi" not in body:
+            raise TranslationError(f"{where}: Body is not an OpenAPI 3 document")
+        title = (body.get("info") or {}).get("title")
+        if title is None:
+            raise TranslationError(f"{where}: Body has no info.title to name it")
+        lines = render_spec(tr, self.spec, props, where)
+        lines.insert(0, f"name = {tr.expr(title)}")
+        lines.insert(1, 'protocol_type = "HTTP"')
+        version = (body.get("info") or {}).get("version")
+        if version is not None:
+            # The import sets the API's version from info.version, and the
+            # provider reads it back (measured: a re-plan wanted it removed).
+            lines.insert(2, f"version = {tr.expr(version)}")
+        cors = body.get("x-amazon-apigateway-cors")
+        if cors is not None:
+            if not isinstance(cors, dict) or is_intrinsic(cors):
+                raise TranslationError(f"{where}: x-amazon-apigateway-cors is literal")
+            unknown = sorted(set(cors) - set(HTTP_API_CORS))
+            if unknown:
+                raise TranslationError(
+                    f"{where}: x-amazon-apigateway-cors keys {unknown} not supported"
+                )
+            lines.append(
+                hcl.block(
+                    "cors_configuration",
+                    [f"{HTTP_API_CORS[k]} = {tr.expr(v)}" for k, v in cors.items()],
+                ).rstrip()
+            )
+        tags = []
+        for tag in body.get("tags") or []:
+            if not isinstance(tag, dict) or not isinstance(tag.get("name"), str):
+                raise TranslationError(f"{where}: Body tags must be literal")
+            if "x-amazon-apigateway-tag-value" in tag:
+                tags.append(
+                    (tag["name"], tr.expr(tag["x-amazon-apigateway-tag-value"]))
+                )
+        if tags:
+            lines.append(f"tags = {hcl.obj(tags, quote_keys=True)}")
+        head, tail = tr.meta_lines(plan, res)
+        return hcl.block(
+            f'resource "{self.tf_type}" "{plan.name}"', head + lines + tail
+        )
+
+
+HTTP_API = HttpApiMapper(
+    tf_type="aws_apigatewayv2_api",
+    # Ref is the API id; GetAtt ApiEndpoint the default endpoint URL.
+    ref_attr="id",
+    attrs={"ApiEndpoint": "api_endpoint", "ApiId": "id"},
+    spec={"Body": ("json", "body")},
+)
+
+HTTP_API_STAGE = SpecMapper(
+    tf_type="aws_apigatewayv2_stage",
+    # Ref is the stage name, which is the provider's id.
+    ref_attr="id",
+    attrs={},
+    spec={
+        "ApiId": ("attr", "api_id"),
+        "StageName": ("attr", "name"),
+        "AutoDeploy": ("attr", "auto_deploy"),
+        "Description": ("attr", "description"),
+        "Tags": ("map", "tags"),
+    },
+)
+
+
 MAPPERS: dict[str, Any] = {
     "AWS::ApiGateway::Account": ACCOUNT,
     "AWS::ApiGateway::Authorizer": AUTHORIZER,
@@ -812,4 +912,6 @@ MAPPERS: dict[str, Any] = {
     "AWS::ApiGateway::Resource": RESOURCE,
     "AWS::ApiGateway::RestApi": REST_API,
     "AWS::ApiGateway::Stage": StageMapper(),
+    "AWS::ApiGatewayV2::Api": HTTP_API,
+    "AWS::ApiGatewayV2::Stage": HTTP_API_STAGE,
 }

@@ -795,7 +795,7 @@ classifications:
    > **`temperature=0` is not universal.** `idp_common` strips
    > `temperature`/`top_p`/`top_k` before the request for every model in
    > `_CLAUDE_4_7_BASE_NAMES` in `idp_common/bedrock/client.py` (Claude Opus
-   > 4.7/4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5 and Haiku 5.5), because the
+   > 4.7/4.8, Opus 5, Opus 5.5, Opus 5.6, Sonnet 5, Sonnet 5.5, Sonnet 5.6 and Haiku 5.5), because the
    > models in it that were probed reject sampling parameters with an HTTP 400.
    > Not every rejection is on record for every parameter: none is recorded for
    > Opus 4.8, and for Opus 5.5 only `temperature` and `top_p` are (see the
@@ -2099,7 +2099,7 @@ Few-shot examples make the cacheable prefix larger. The `<<CACHEPOINT>>` delimit
 - **Static portion** (before CACHEPOINT): Class definitions, few-shot examples, instructions
 - **Dynamic portion** (after CACHEPOINT): The specific document being processed
 
-This approach allows the static portion to be cached and reused across multiple document processing requests, while only the dynamic portion varies per document. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
+This approach allows the static portion to be cached and reused across multiple document processing requests, while only the dynamic portion varies per document. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
 
 Example task prompt with CachePoint for few-shot examples:
 

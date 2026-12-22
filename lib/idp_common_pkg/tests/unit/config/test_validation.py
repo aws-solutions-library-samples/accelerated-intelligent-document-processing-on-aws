@@ -1165,6 +1165,12 @@ class TestValidateMultiDocDiscoveryForcedTool:
             "us-gov.anthropic.claude-opus-5-5",
             "arn:aws:bedrock:us-west-2:123456789012:inference-profile/"
             "us.anthropic.claude-opus-5-5",
+            # Claude Sonnet 5.6 and Opus 5.6 reject forcing as well (measured live,
+            # us-east-1, 2026-12-21).
+            "us.anthropic.claude-sonnet-5-6",
+            "global.anthropic.claude-sonnet-5-6",
+            "us.anthropic.claude-opus-5-6",
+            "global.anthropic.claude-opus-5-6",
         ],
     )
     def test_a_model_that_rejects_forcing_is_refused(self, model_id):
@@ -1259,6 +1265,12 @@ class TestValidateMultiDocDiscoveryForcedTool:
             "analysis_model_id picklist, but the validator refuses it — the UI would "
             "offer a model the backend rejects."
         )
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6"):
+            assert model in text, f"{model} is not in this template at all"
+            assert model not in enum_block, (
+                f"{model} is offered in the analysis_model_id picklist, but the "
+                "validator refuses it."
+            )
 
 
 def _split_then_classify(**overrides):

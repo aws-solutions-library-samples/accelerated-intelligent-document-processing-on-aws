@@ -25,7 +25,11 @@ HERE = Path(__file__).resolve().parents[1]
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-from idp_tf.cli import TEMPLATE_VARIANTS, cfn_types_in_tree  # noqa: E402
+from idp_tf.cli import (  # noqa: E402
+    TEMPLATE_VARIANTS,
+    cfn_types_in_tree,
+    extension_templates,
+)
 from idp_tf.create_only import CREATE_ONLY_FILE  # noqa: E402
 
 REGION = "us-east-1"
@@ -38,8 +42,11 @@ def main() -> int:
     from cfnlint.schema import PROVIDER_SCHEMA_MANAGER
 
     wanted: set[str] = set()
-    for template, variant in TEMPLATE_VARIANTS:
-        for cfn_type in cfn_types_in_tree(REPO / template, variant):
+    trees = [(REPO / t, v, False) for t, v in TEMPLATE_VARIANTS] + [
+        (REPO / t, None, True) for t in extension_templates(REPO)
+    ]
+    for template, variant, is_extension in trees:
+        for cfn_type in cfn_types_in_tree(template, variant, is_extension):
             if (
                 cfn_type.startswith("AWS::")
                 and cfn_type != "AWS::CloudFormation::Stack"

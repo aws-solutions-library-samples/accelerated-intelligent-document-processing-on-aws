@@ -31,6 +31,7 @@ regenerates; with the tag present the test fails when the two differ.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -42,6 +43,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 
+import git_revisions  # noqa: E402
 import image_inventory  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -225,7 +227,108 @@ def _repository(resources: Dict[str, Any]) -> str:
     return names[0]
 
 
-FEATURES = feature_templates()
+#: Extension templates kept outside this checkout, held to the same contract:
+#: absolute paths, separated by os.pathsep (an extension repository runs
+#: ``IDP_EXTENSION_CONTRACT_TEMPLATES=<its templates> pytest <checkout>/scripts/tests/
+#: test_feature_stack_host_contract.py``). Their paths follow the out-of-tree rules
+#: (``Stacks`` names the project-relative template, the neutraliser's source is
+#: ``${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser``), and their released
+#: versions are read from ``IDP_EXTENSION_CONTRACT_RELEASED_REFS``, comma-separated
+#: git refs of their own repository, as ``feature_upgrade_neutraliser.py
+#: --released-ref`` reads them.
+OUT_OF_TREE_VARIABLE = "IDP_EXTENSION_CONTRACT_TEMPLATES"
+RELEASED_REFS_VARIABLE = "IDP_EXTENSION_CONTRACT_RELEASED_REFS"
+OUT_OF_TREE = [
+    str(Path(p).expanduser().resolve())
+    for p in os.environ.get(OUT_OF_TREE_VARIABLE, "").split(os.pathsep)
+    if p.strip()
+]
+
+
+def is_out_of_tree(template: str) -> bool:
+    return Path(template).is_absolute()
+
+
+def project_dir(template: str) -> Path:
+    """The directory holding ``feature.yaml`` above an out-of-tree template."""
+    path = Path(template)
+    for parent in path.parents:
+        if (parent / "feature.yaml").is_file():
+            return parent
+    return path.parent
+
+
+def stacks_entry(template: str) -> str:
+    """How the template's ``ImageBootstrap`` ``Stacks`` names it."""
+    if not is_out_of_tree(template):
+        return template
+    return Path(template).relative_to(project_dir(template)).as_posix()
+
+
+def custom_resources(document: Dict[str, Any]) -> Set[str]:
+    return {
+        name
+        for name, body in (document.get("Resources") or {}).items()
+        if str((body or {}).get("Type") or "").startswith("Custom::")
+        or (body or {}).get("Type") == "AWS::CloudFormation::CustomResource"
+    }
+
+
+def renamed_custom_resources(template: str) -> Set[str]:
+    """The custom resources that must wait for the neutraliser.
+
+    In this checkout, those ``terraform/translator/renames.yaml`` renames. Outside
+    it, those the template declares that a released version of it (each ref of
+    ``IDP_EXTENSION_CONTRACT_RELEASED_REFS`` holding it) did not: a renamed or new
+    custom resource, whose Create must not run before the neutraliser has.
+    """
+    if not is_out_of_tree(template):
+        return {e["to"] for e in _neutralise_entries() if e["template"] == template}
+    refs = [r.strip() for r in os.environ.get(RELEASED_REFS_VARIABLE, "").split(",")]
+    current = custom_resources(image_inventory.load_template(template, REPO))
+    path = Path(template)
+    top = git_revisions.git(path.parent, "rev-parse", "--show-toplevel").strip()
+    relative = path.relative_to(Path(top).resolve()).as_posix()
+    released: Set[str] = set()
+    for ref in [r for r in refs if r]:
+        old = git_revisions.show_at(Path(top), ref, relative)
+        if old is not None:
+            released |= custom_resources(image_inventory.load_text(old))
+    return (current - released) - set(fun.NEUTRALISER_RESOURCES) if released else set()
+
+
+#: ``host_functions`` names -> the logical id an older host gave the function.
+HOST_FUNCTION_LOGICAL_IDS = {
+    "register-feature": "RegisterFeatureFunction",
+    "register-feature-hooks": "RegisterFeatureHooksFunction",
+    "apply-feature-config-preset": "ApplyFeatureConfigPresetFunction",
+}
+
+
+def called_host_functions(template: str, resources: Dict[str, Any]) -> Set[str]:
+    """The host functions the UI deployer's code names, which it is granted."""
+    import ast
+
+    root = project_dir(template) if is_out_of_tree(template) else REPO
+    label = stacks_entry(template)
+    code = image_inventory.function_code_dir(
+        label, resources["UiDeployerFunction"], root
+    )
+    assert code is not None, f"{template}: UiDeployerFunction names no code directory"
+    called: Set[str] = set()
+    for module in sorted(code.rglob("*.py")):
+        if {"tests", "test"} & set(module.relative_to(code).parts):
+            continue
+        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Constant)
+                and node.value in HOST_FUNCTION_LOGICAL_IDS
+            ):
+                called.add(node.value)
+    return called
+
+
+FEATURES = feature_templates() + OUT_OF_TREE
 WITH_FUNCTIONS = [
     t
     for t in FEATURES
@@ -328,7 +431,7 @@ def test_the_extension_copies_its_own_images_before_anything_pulls_one(template)
     assert props["ServiceToken"] == {"!GetAtt": f"{BOOTSTRAP_FUNCTION}.Arn"}
     assert props["Mode"] == "copy"
     assert props["RepositoryUri"] == {"!GetAtt": f"{repository}.RepositoryUri"}
-    assert props["Stacks"] == [template], (
+    assert props["Stacks"] == [stacks_entry(template)], (
         "the bootstrap must copy exactly this template's images"
     )
     assert props["SourceBucket"] == "<ARTIFACT_BUCKET_TOKEN>"
@@ -415,22 +518,28 @@ def test_the_ui_deployer_finds_the_host_functions_at_run_time(template):
         and "lambda:InvokeFunction" in _as_list(s["Action"])
     ]
     assert len(invokes) == 2, invokes
+    # Least privilege: exactly the host functions the deployer's code calls.
+    called = called_host_functions(template, resources)
+    assert "register-feature" in called, (
+        f"{template}: the UI deployer names no host function it registers with"
+    )
     fixed = sorted(_sub_text(r) for r in _as_list(invokes[0]["Resource"]))
-    assert [r.rsplit(":function:", 1)[1] for r in fixed] == [
-        "${MainStackName}-fp-apply-feature-config-preset",
-        "${MainStackName}-fp-register-feature",
-        "${MainStackName}-fp-register-feature-hooks",
-    ], fixed
+    assert [r.rsplit(":function:", 1)[1] for r in fixed] == sorted(
+        f"${{MainStackName}}-fp-{name}" for name in called
+    ), (
+        f"{template}: the deployer calls {sorted(called)}, and is granted {fixed}; "
+        "grant exactly the functions it calls"
+    )
     # An older host's generated names, only the three functions' by their tag.
     older = invokes[1]
     assert _sub_text(older["Resource"]).endswith(":function:${MainStackName}-*")
-    assert older["Condition"]["StringEquals"][
-        "aws:ResourceTag/aws:cloudformation:logical-id"
-    ] == [
-        "RegisterFeatureFunction",
-        "RegisterFeatureHooksFunction",
-        "ApplyFeatureConfigPresetFunction",
-    ]
+    assert sorted(
+        _as_list(
+            older["Condition"]["StringEquals"][
+                "aws:ResourceTag/aws:cloudformation:logical-id"
+            ]
+        )
+    ) == sorted(HOST_FUNCTION_LOGICAL_IDS[name] for name in called)
     # Only this host's feature platform stack: another host whose name starts with
     # this one's (IDP and IDP-WF) has functions with the same logical ids.
     assert (
@@ -469,7 +578,13 @@ def test_the_ui_deployer_finds_the_host_functions_at_run_time(template):
 
 @pytest.mark.parametrize("template", WITH_FUNCTIONS)
 def test_the_ui_deployer_code_resolves_rather_than_reading_an_arn(template):
-    handler = REPO / Path(template).parent / "ui-deployer" / "handler.py"
+    resources = _resources(template)
+    root = project_dir(template) if is_out_of_tree(template) else REPO
+    code = image_inventory.function_code_dir(
+        stacks_entry(template), resources["UiDeployerFunction"], root
+    )
+    assert code is not None, f"{template}: UiDeployerFunction names no code"
+    handler = code / "handler.py"
     text = handler.read_text(encoding="utf-8")
     assert "host_functions" in text, (
         f"{handler} does not use idp_common.cfn.host_functions"
@@ -710,9 +825,20 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
         ordered.add(_arg(branches[1], "Ref"))
     # Its own function, role and log group come first through ServiceToken; the
     # renamed custom resources come after it.
-    renamed = {e["to"] for e in _neutralise_entries() if e["template"] == template}
+    renamed = renamed_custom_resources(template)
     waiting = {n for n, b in resources.items() if fun.waits_for(b)}
-    assert renamed and waiting == renamed, (
+    if is_out_of_tree(template):
+        # Its renames are not recorded here: one new since a released version must
+        # wait, and one renamed in an earlier release may still. Only a custom
+        # resource waits, or the ordering below would close a cycle.
+        document = image_inventory.load_template(template, REPO)
+        assert renamed <= waiting <= custom_resources(document), (
+            f"{template}: the custom resources new since its released versions, "
+            f"{sorted(renamed)}, must wait for the neutraliser, and only custom "
+            f"resources may; waiting are {sorted(waiting)}"
+        )
+        renamed = waiting
+    assert (renamed or is_out_of_tree(template)) and waiting == renamed, (
         f"{template}: the renamed custom resources {sorted(renamed)} must wait for "
         f"the neutraliser, so a failure rolls back before they re-register; "
         f"waiting are {sorted(waiting)}"
@@ -727,8 +853,10 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
         f"{sorted(others - ordered)}, unknown {sorted(ordered - others)}"
     )
     function = resources["UpgradeNeutraliserFunction"]
-    assert (
-        function["Metadata"]["IdpImage"]["source"] == "src/lambda/upgrade_neutraliser"
+    assert function["Metadata"]["IdpImage"]["source"] == (
+        fun.OUT_OF_TREE_NEUTRALISER_SOURCE
+        if is_out_of_tree(template)
+        else fun.NEUTRALISER_SOURCE
     )
     assert BOOTSTRAP in _depends_on(function)
 

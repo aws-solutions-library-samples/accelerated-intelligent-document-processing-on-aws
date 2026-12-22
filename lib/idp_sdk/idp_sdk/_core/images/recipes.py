@@ -70,6 +70,9 @@ class Layers:
     first_party: int  # number of fp-<n> contexts
     deps: bool
     code: bool
+    #: ``Metadata.IdpImage.addFiles``: one more context, ``added``, copied to ``/``
+    #: last. Absent, the Dockerfile is what it was, so no other image moves.
+    added: bool = False
 
 
 def _cmd(values: tuple[str, ...]) -> str:
@@ -108,6 +111,8 @@ def dockerfile(
         lines.append("COPY --from=deps . /var/task/")
     if layers.code:
         lines.append("COPY --from=code . /var/task/")
+    if layers.added:
+        lines.append("COPY --from=added . /")
     if recipe in PYTHON_RECIPES:
         lines.append("ENV PYTHONDONTWRITEBYTECODE=1 GIT_PYTHON_REFRESH=quiet")
     if recipe == "python-lwa":

@@ -70,6 +70,7 @@ def test_the_artifact_names_where_the_stack_came_from():
         "bucket": "bkt",
         "prefix": "p/extensions/y",
         "version": "1.2.3",
+        "deployer": "cloudformation",
         "parameters": {"values": {"K": "v"}, "noEcho": []},
     }
 
@@ -82,4 +83,29 @@ def test_an_artifact_without_readable_parameters_still_names_its_source():
         version="1",
         cloudformation=_Cfn(error=RuntimeError("denied")),
     )
-    assert record == {"bucket": "bkt", "prefix": "p", "version": "1"}
+    assert record == {
+        "bucket": "bkt",
+        "prefix": "p",
+        "version": "1",
+        "deployer": "cloudformation",
+    }
+
+
+def test_a_terraform_install_reads_nothing_from_cloudformation():
+    """Under the bridge the stack id names no stack, and the account may deny
+    CloudFormation outright: the record says so and no call is made."""
+    cfn = _Cfn([{"Parameters": [{"ParameterKey": "K", "ParameterValue": "v"}]}])
+    record = registration.artifact(
+        stack_id="arn:aws:cloudformation:us-east-1:123456789012:stack/x-feature-y/terraform",
+        bucket="bkt",
+        prefix="p/",
+        version="1",
+        cloudformation=cfn,
+    )
+    assert record == {
+        "bucket": "bkt",
+        "prefix": "p",
+        "version": "1",
+        "deployer": "terraform",
+    }
+    assert cfn.asked == []

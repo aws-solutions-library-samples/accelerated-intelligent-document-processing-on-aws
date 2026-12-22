@@ -923,3 +923,368 @@ def test_a_checkout_source_that_leaves_the_checkout_is_refused(tmp_path):
     assert engine.resolve_source("${IDP_PLATFORM_CHECKOUT}/src", checkout) == str(
         (checkout / "src").resolve()
     )
+
+
+# --------------------------------------------------------------------------- #
+# The extension root: its packages, and a python image's addFiles
+# --------------------------------------------------------------------------- #
+
+
+def _extension_repo(source: Path, where: Path) -> tuple[Path, Path]:
+    """``(repository, project)``: an extension repository with a shared package,
+    a data file and a config directory, and one project using all three."""
+    repo = where / "ext-repo"
+    shared = repo / "lib" / "shared_pkg"
+    (shared / "shared_pkg").mkdir(parents=True)
+    (shared / "pyproject.toml").write_text('[project]\nname = "shared-pkg"\n')
+    (shared / "shared_pkg" / "__init__.py").write_text("S = 1\n")
+    (repo / "trust").mkdir()
+    (repo / "trust" / "bundle.json").write_text('{"keys": []}\n')
+    project = _out_of_tree(source, repo / "features")
+    (project / "api" / "requirements.txt").write_text(
+        "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[core]\n"
+        "${IDP_EXTENSION_ROOT}/lib/shared_pkg\n"
+    )
+    (project / "settings").mkdir()
+    (project / "settings" / "a.yaml").write_text("a: 1\n")
+    return repo, project
+
+
+ADDED = (
+    (
+        "/opt/trust/bundle.json",
+        "${IDP_EXTENSION_ROOT}/trust/bundle.json",
+    ),
+    ("/opt/settings", "settings"),
+)
+EXT_SPEC = ImageSpec("my-ext/api", "python", "api", add_files=ADDED)
+
+
+def test_an_extension_root_package_is_a_wheel_of_its_own(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    report = _build(
+        project,
+        tmp_path,
+        "ext",
+        specs=[EXT_SPEC],
+        platform_dir=source,
+        extension_dir=repo,
+    )
+    (record,) = report.records
+    assert sorted(record["lock"]["firstParty"]) == ["idp_common[core]", "shared-pkg"]
+    assert len(tools("uv", ["build"])) == 2  # idp_common and shared-pkg
+    # base, idp_common, shared-pkg, the dependencies, the code, the added files
+    assert len(record["layers"]) == 6
+
+
+def test_added_files_land_where_the_template_says_after_the_code(
+    tools, source, tmp_path
+):
+    repo, project = _extension_repo(source, tmp_path)
+    _build(
+        project,
+        tmp_path,
+        "ext",
+        specs=[EXT_SPEC],
+        platform_dir=source,
+        extension_dir=repo,
+    )
+    (call,) = tools("docker", ["buildx", "build"])
+    contexts = dict(
+        a.partition("=")[::2]
+        for a in [
+            call["argv"][i + 1]
+            for i, a in enumerate(call["argv"])
+            if a == "--build-context"
+        ]
+    )
+    added = Path(contexts["added"])
+    assert sorted(
+        p.relative_to(added).as_posix() for p in added.rglob("*") if p.is_file()
+    ) == [
+        "opt/settings/a.yaml",
+        "opt/trust/bundle.json",
+    ]
+    from idp_sdk._core.images import recipes
+
+    # The generated Dockerfile copies them last, over the code.
+    text = recipes.dockerfile(
+        "python", recipes.Layers(first_party=1, deps=False, code=True, added=True), None
+    )
+    assert text.index("COPY --from=code") < text.index("COPY --from=added . /")
+
+
+def test_an_image_without_added_files_is_built_exactly_as_before(
+    tools, source, tmp_path
+):
+    """No addFiles: no added context and the same Dockerfile, so its digest does
+    not move."""
+    from idp_sdk._core.images import recipes
+
+    layers = recipes.Layers(first_party=1, deps=True, code=True)
+    assert "added" not in recipes.dockerfile("python", layers, None)
+    report = _build(source, tmp_path, "plain", specs=[SPECS[0]])
+    (call,) = tools("docker", ["buildx", "build"])
+    assert not any(a.startswith("added=") for a in call["argv"])
+    assert report.records[0]["layers"]
+
+
+def test_the_extension_images_are_the_same_wherever_both_repositories_are(
+    tools, source, tmp_path
+):
+    one_repo, one = _extension_repo(source, tmp_path / "a")
+    first = _build(
+        one,
+        tmp_path,
+        "one",
+        specs=[EXT_SPEC],
+        platform_dir=source,
+        extension_dir=one_repo,
+    )
+    moved = tmp_path / "moved" / "checkout"
+    shutil.copytree(source, moved)
+    two_repo, two = _extension_repo(moved, tmp_path / "b" / "deeper")
+    second = _build(
+        two,
+        tmp_path,
+        "two",
+        specs=[EXT_SPEC],
+        platform_dir=moved,
+        extension_dir=two_repo,
+        no_cache=True,
+    )
+    assert first.images_json.read_bytes() == second.images_json.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "context, message",
+    [
+        ("${IDP_EXTENSION_ROOT}/../outside.json", "stay inside the extension root"),
+        ("${IDP_EXTENSION_ROOT}/trust/absent.json", "is not a file or directory"),
+        ("../../../escape", "stay inside the extension project"),
+        ("${IDP_OTHER}/x", "the variables a path may start with"),
+    ],
+)
+def test_an_added_file_that_escapes_or_is_missing_is_refused_before_any_build(
+    tools, source, tmp_path, context, message
+):
+    repo, project = _extension_repo(source, tmp_path)
+    spec = ImageSpec("my-ext/api", "python", "api", add_files=(("/opt/x", context),))
+    with pytest.raises(BuildError, match=message):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[spec],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+    # Refused before the wheels, the locks and the image build, not part-way.
+    assert tools("docker", ["buildx", "build"]) == []
+    assert tools("uv", ["build"]) == []
+
+
+def test_an_ignored_added_file_is_refused(tools, source, tmp_path):
+    import subprocess
+
+    repo, project = _extension_repo(source, tmp_path)
+    subprocess.run(["git", "init", "-q", "."], cwd=repo, check=True)
+    (repo / ".gitignore").write_text("trust/\n")
+    spec = ImageSpec(
+        "my-ext/api",
+        "python",
+        "api",
+        add_files=(("/opt/t.json", "${IDP_EXTENSION_ROOT}/trust/bundle.json"),),
+    )
+    with pytest.raises(BuildError, match="git ignores"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[spec],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_an_added_link_out_of_its_root_is_refused(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    outside = tmp_path / "host-secrets"
+    outside.mkdir()
+    (outside / "key").write_text("secret\n")
+    (repo / "linked").symlink_to(outside)
+    spec = ImageSpec(
+        "my-ext/api",
+        "python",
+        "api",
+        add_files=(("/opt/x", "${IDP_EXTENSION_ROOT}/linked"),),
+    )
+    with pytest.raises(BuildError, match="leads outside the extension root"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[spec],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+# --------------------------------------------------------------------------- #
+# What git ignores, links out of a root, the name guard, nested added files
+# --------------------------------------------------------------------------- #
+
+
+def _git_repo(repo: Path, ignore: str) -> None:
+    import subprocess
+
+    (repo / ".gitignore").write_text(ignore)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q", "."], cwd=repo, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], cwd=repo, check=True)
+
+
+def _added(context: str) -> ImageSpec:
+    return ImageSpec("my-ext/api", "python", "api", add_files=(("/opt/s", context),))
+
+
+def test_an_ignored_added_directory_is_refused(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    (repo / "secrets").mkdir()
+    (repo / "secrets" / "key.txt").write_text("secret\n")
+    _git_repo(repo, "secrets/\n")
+    with pytest.raises(BuildError, match="git ignores"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[_added("${IDP_EXTENSION_ROOT}/secrets")],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_an_ignored_file_reached_through_a_tracked_link_is_refused(
+    tools, source, tmp_path
+):
+    repo, project = _extension_repo(source, tmp_path)
+    (repo / "secrets").mkdir()
+    (repo / "secrets" / "key.txt").write_text("secret\n")
+    (repo / "linkdir").symlink_to("secrets")
+    _git_repo(repo, "secrets/\n")
+    with pytest.raises(BuildError, match="git ignores"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[_added("${IDP_EXTENSION_ROOT}/linkdir/key.txt")],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_added_files_may_not_nest_a_file_inside_another(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    spec = ImageSpec(
+        "my-ext/api",
+        "python",
+        "api",
+        add_files=(
+            ("/opt/a", "${IDP_EXTENSION_ROOT}/trust/bundle.json"),
+            ("/opt/a-x", "settings"),
+            ("/opt/a/b", "${IDP_EXTENSION_ROOT}/trust/bundle.json"),
+        ),
+    )
+    with pytest.raises(BuildError, match="under the file /opt/a"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[spec],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_a_link_out_of_an_extension_package_is_refused(tools, source, tmp_path):
+    repo, project = _extension_repo(source, tmp_path)
+    outside = tmp_path / "host-file.txt"
+    outside.write_text("host\n")
+    (repo / "lib" / "shared_pkg" / "shared_pkg" / "leak.txt").symlink_to(outside)
+    with pytest.raises(BuildError, match="is a link out of the package"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[ImageSpec("my-ext/api", "python", "api")],
+            platform_dir=source,
+            extension_dir=repo,
+        )
+
+
+def test_every_package_of_the_extensions_repository_is_guarded(tmp_path):
+    """A sibling package no requirements file lists is first-party too, so a
+    resolver that pins it from an index is refused."""
+    from idp_sdk._core.images.requirements import extension_distributions
+
+    repo = tmp_path / "repo"
+    for name in ("ext_a", "ext_shared"):
+        (repo / "lib" / name).mkdir(parents=True)
+        (repo / "lib" / name / "pyproject.toml").write_text(
+            f'[project]\nname = "{name.replace("_", "-")}"\n'
+        )
+    (repo / "node_modules" / "x").mkdir(parents=True)
+    (repo / "node_modules" / "x" / "pyproject.toml").write_text(
+        '[project]\nname = "x"\n'
+    )
+    assert extension_distributions(repo) == {"ext-a", "ext-shared"}
+    _git_repo(repo, "node_modules/\n")
+    names = extension_distributions(repo)
+    assert names == {"ext-a", "ext-shared"}
+    with pytest.raises(BuildError, match="ext-shared"):
+        python_build._refuse_first_party_pins("ext-shared==9.9 \\\n", names)
+
+
+def test_an_ignore_question_git_cannot_answer_counts_as_ignored(tmp_path, monkeypatch):
+    """Inside a work tree, an error from git check-ignore is not "not ignored";
+    outside one there are no ignore rules at all."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from idp_sdk._core.images import roots
+
+    answers = {}
+
+    def fake_run(argv, **_kwargs):
+        if argv[:2] == ["git", "rev-parse"]:
+            return SimpleNamespace(returncode=0, stdout=answers["inside"])
+        return SimpleNamespace(returncode=answers["check"], stdout="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    answers.update(inside="true\n", check=128)
+    assert roots.git_ignores(tmp_path, "x") is True
+    answers.update(check=1)
+    assert roots.git_ignores(tmp_path, "x") is False
+    answers.update(check=0)
+    assert roots.git_ignores(tmp_path, "x") is True
+    answers.update(inside="false\n", check=128)
+    assert roots.git_ignores(tmp_path, "x") is False
+
+
+@pytest.mark.parametrize(
+    "context", ["${IDP_EXTENSION_ROOT}/.", "${IDP_PLATFORM_CHECKOUT}/.", "."]
+)
+def test_an_added_context_that_is_a_whole_root_is_refused(
+    tools, source, tmp_path, context
+):
+    repo, project = _extension_repo(source, tmp_path)
+    with pytest.raises(BuildError, match="names the whole of a root"):
+        _build(
+            project,
+            tmp_path,
+            "r",
+            specs=[_added(context)],
+            platform_dir=source,
+            extension_dir=repo,
+        )

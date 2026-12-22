@@ -25,8 +25,8 @@ predates the fixed names. :meth:`HostFunctions.shared` keeps one resolver per ho
 Lambda client for the life of the execution environment, and an answer taken from the
 export is dropped again when its function stops being reachable (the host's upgrade
 deletes it). The
-extension's role needs ``lambda:InvokeFunction`` on the three fixed names, and on an
-older host's generated names (``function:<MainStackName>-*``, narrowed by the
+extension's role needs ``lambda:InvokeFunction`` on the fixed names of the functions
+it calls, and only those, and on an older host's generated names (``function:<MainStackName>-*``, narrowed by the
 functions' ``aws:cloudformation:logical-id`` tag and by the
 ``aws:cloudformation:stack-name`` tag of the host's ``FeaturePlatformStack``), plus
 ``cloudformation:ListExports`` (which supports no resource-level scoping).

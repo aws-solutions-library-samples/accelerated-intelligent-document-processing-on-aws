@@ -1059,7 +1059,6 @@ Resources:
                 Action: lambda:InvokeFunction
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature'
-                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature-hooks'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-apply-feature-config-preset'
               - Effect: Allow
                 Action: lambda:InvokeFunction
@@ -1068,7 +1067,6 @@ Resources:
                   StringEquals:
                     'aws:ResourceTag/aws:cloudformation:logical-id':
                       - RegisterFeatureFunction
-                      - RegisterFeatureHooksFunction
                       - ApplyFeatureConfigPresetFunction
                   # This host's own feature platform stack, not another host whose
                   # name starts with this one's.
