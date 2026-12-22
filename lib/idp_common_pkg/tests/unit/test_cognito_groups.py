@@ -33,6 +33,12 @@ WELL_FORMED = [
     pytest.param("Admin, Reviewer", ["Admin", "Reviewer"], id="rest-comma-space"),
     pytest.param("Admin\nReviewer", ["Admin", "Reviewer"], id="rest-newline"),
     pytest.param("Admin\r\nReviewer", ["Admin", "Reviewer"], id="rest-crlf"),
+    pytest.param("Admin,\r\nReviewer", ["Admin", "Reviewer"], id="rest-comma-crlf"),
+    pytest.param("Admin\r,Reviewer", ["Admin", "Reviewer"], id="rest-cr-before-comma"),
+    # A bare carriage return is not a separator: no authorizer sends one, and
+    # the previous parser read this as one name that matches nothing.
+    pytest.param("Admin\rReviewer", ["Admin\rReviewer"], id="rest-bare-cr-not-split"),
+    pytest.param("\rAdmin\rReviewer\r", ["Admin\rReviewer"], id="rest-bare-cr-padded"),
     pytest.param("Admin,x", ["Admin", "x"], id="rest-divides-name-with-comma"),
     pytest.param("[]", [], id="http-empty"),
     pytest.param("[ ]", [], id="http-empty-space"),
@@ -114,6 +120,8 @@ def test_an_http_api_admin_is_unscoped(raw):
         '["\\u0041dmin"]',
         '"Admin"',
         "[Reviewer]",
+        "Admin\rReviewer",
+        "Reviewer\rAdmin",
     ],
 )
 def test_no_malformed_or_lookalike_claim_is_unscoped(raw):

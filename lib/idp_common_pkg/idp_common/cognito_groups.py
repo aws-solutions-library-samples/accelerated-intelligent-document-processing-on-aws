@@ -27,17 +27,19 @@ exactly and case-sensitively against the names that grant access:
   closing bracket last, and no bracket in between. A string that starts with
   ``[`` or ends with ``]`` without being well formed yields **no groups**.
 * Names are never rewritten. Nothing is case-folded, Unicode-normalized or
-  stripped of quotes, and only ASCII whitespace separates or surrounds names, so
-  a look-alike character or a non-breaking space stays part of the name and
-  matches nothing.
+  stripped of quotes. Only a space separates names in the bracketed form (and a
+  comma, space or newline in the REST form), and only ASCII whitespace is
+  trimmed, so a tab or a bare carriage return between two names, a look-alike
+  character or a non-breaking space stays part of the name and matches nothing.
 * A value of an unexpected type yields no groups.
 
 Cognito group names cannot contain whitespace, so splitting on a space never
 divides a real name. They can contain commas, brackets and quotes, which the two
 string encodings above cannot always represent unambiguously:
 
-* The REST authorizer's comma-joined string divides a name containing a comma.
-  A REST string whose first name starts with ``[`` and last name ends with
+* The REST authorizer's comma-joined string divides a name containing a comma,
+  so a group named ``Admin,Reviewer`` reads as the groups ``Admin`` and
+  ``Reviewer``, and grants what both grant. A REST string whose first name starts with ``[`` and last name ends with
   ``]`` reads as the bracketed form (``[Admin]`` as one group reads as
   ``Admin``), and one with only one of the two yields no groups at all, by the
   rule that a bracket which is not well formed is never unwrapped.
@@ -58,8 +60,11 @@ from typing import Any, List, Optional
 # Only ASCII whitespace surrounds a claim value; a Unicode space is part of a name.
 _ASCII_WHITESPACE = " \t\r\n"
 
-# The REST API Cognito authorizer's separators.
-_REST_SEPARATORS = re.compile(r"[,\r\n ]+")
+# The REST API Cognito authorizer's separators. A carriage return is not one: a
+# CRLF still separates, because each name is trimmed of ASCII whitespace after the
+# split, but a bare "\r" between two names leaves them one name that matches
+# nothing, as the parser this replaced did.
+_REST_SEPARATORS = re.compile(r"[,\n ]+")
 
 # The HTTP API JWT authorizer's separator.
 _HTTP_API_SEPARATOR = re.compile(r" +")
@@ -91,7 +96,8 @@ def groups_from_claim(value: Any) -> List[str]:
         return []
     if text.startswith("[") or text.endswith("]"):
         return _bracketed_groups(text)
-    return [group for group in _REST_SEPARATORS.split(text) if group]
+    names = (group.strip(_ASCII_WHITESPACE) for group in _REST_SEPARATORS.split(text))
+    return [name for name in names if name]
 
 
 def _bracketed_groups(text: str) -> List[str]:
