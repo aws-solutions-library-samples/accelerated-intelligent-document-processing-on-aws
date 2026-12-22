@@ -281,10 +281,11 @@ def test_claude_5_6_is_offered_where_bedrock_serves_it(
 @pytest.mark.unit
 @pytest.mark.parametrize("model", _CLAUDE_5_6)
 def test_claude_5_6_has_no_mapping_row(model: str):
-    """No eu. profile exists to be a twin, and a us. -> global. row would be walked
-    backwards for a US stack (both sides share a base model), moving a stored
-    global. choice onto us. So the absence is the decision, and a stored id is
-    returned unchanged in every direction."""
+    """No eu. profile exists to be a twin, and a us. -> global. row would silently
+    move an EU stack's stored us. choice onto a profile that routes requests
+    outside the EU (data residency; see the comment in MODEL_MAPPINGS). So the
+    absence is the decision, and a stored id is returned unchanged in every
+    direction."""
     for prefix in ("us", "global"):
         model_id = f"{prefix}.anthropic.{model}"
         assert model_id not in MAPPINGS
