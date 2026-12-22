@@ -2305,6 +2305,7 @@ const ConfigBuilder = ({
                         serverError={routingServerError}
                         focusTableId={routingFocus?.tableId ?? null}
                         focusRequest={routingFocus?.request ?? 0}
+                        tabShown={activeTabId === 'routing'}
                       />
                     </ExtBox>
                   ),

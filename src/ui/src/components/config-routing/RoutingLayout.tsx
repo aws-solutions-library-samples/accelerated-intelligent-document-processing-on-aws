@@ -122,6 +122,11 @@ interface RoutingLayoutProps {
   /** A table to bring into view, by id; `focusRequest` changes each time it is asked for. */
   focusTableId?: string | null;
   focusRequest?: number;
+  /**
+   * False while another tab of the page is shown. The tab stays mounted, so its dialogs
+   * hide with it: a routing rule dialog with a change is kept for when the tab is shown again.
+   */
+  tabShown?: boolean;
 }
 
 const RoutingLayout = ({
@@ -140,6 +145,7 @@ const RoutingLayout = ({
   serverError = null,
   focusTableId = null,
   focusRequest = 0,
+  tabShown = true,
 }: RoutingLayoutProps): React.JSX.Element => {
   const intl = useIntl();
   const value = useMemo(() => readRouting(routing), [routing]);
@@ -255,6 +261,7 @@ const RoutingLayout = ({
                 blueprintMode={blueprintMode}
                 showPlacements={index === placementsAt}
                 canDelete={value.tables.length > 1}
+                tabShown={tabShown}
               />
             </div>
           ))}
