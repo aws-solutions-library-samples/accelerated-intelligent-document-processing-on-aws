@@ -424,6 +424,9 @@ def _merge_shard_results(
                                 "page_start": page_start,
                                 "page_end": page_end,
                                 "count": len(drop),
+                                # The rows themselves, so a dropped value is
+                                # still recoverable from the section metadata.
+                                "rows": [value[i] for i in sorted(drop)],
                             }
                         )
             else:
@@ -1127,6 +1130,11 @@ async def extract_one_shard(
             "_integrated_field_assessment", None
         )
         if inline:
+            # The same lockstep prune the separate-mode assess runner applies:
+            # the merge drops this shard's phantom data rows, so their inline
+            # assessment rows must go too or every later row shifts by one.
+            if isinstance(inline, dict) and isinstance(extracted_fields, dict):
+                _prune_phantom_rows_from_assessment(extracted_fields, inline)
             shard_assessment = {
                 "assessment": inline,
                 "alerts": [],
@@ -1452,11 +1460,53 @@ def collate_shard_assessments(
         )
         return None
     guided.sort(key=lambda entry: entry[0])
+    misaligned = _misaligned_list_fields([entry for _order, entry in guided])
+    if misaligned:
+        logger.warning(
+            "Discarding the per-shard confidence assessment: a shard before the "
+            "last one holds a different number of assessment rows than merged "
+            "data rows for %s (for example a shard persisted under an earlier "
+            "phantom-row rule), so every later row would be scored with another "
+            "row's confidence. The standalone Assessment step will score the "
+            "section instead.",
+            sorted(misaligned),
+        )
+        return None
     return merge_assessment_dicts(
         [entry["shard"] for _order, entry in guided],
         list_fields,
         shard_data=[entry["data"] for _order, entry in guided],
     )
+
+
+def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
+    """Top-level list fields whose assessment would shift rows after the merge.
+
+    ``entries`` are page-ordered ``{"shard": <assessment dict>, "data": <fields>}``.
+    For each list field, every shard that contributes rows except the last must
+    carry exactly one assessment row per data row the merge keeps (its rows less
+    its phantoms). A mismatch in the last such shard only lengthens or shortens
+    the tail, which reconciliation pads or truncates; a mismatch before it moves
+    every later shard's rows onto the wrong data. A shard whose assessment of the
+    field is not a list is left to the existing rules.
+    """
+    contributors: dict[str, list[tuple[int, Any]]] = {}
+    for entry in entries:
+        data = entry.get("data")
+        if not isinstance(data, dict):
+            continue
+        assessment = (entry.get("shard") or {}).get("assessment") or {}
+        for field, rows in data.items():
+            if not isinstance(rows, list) or not rows:
+                continue
+            kept = len(rows) - len(_phantom_row_indices(rows))
+            contributors.setdefault(field, []).append((kept, assessment.get(field)))
+    misaligned: set[str] = set()
+    for field, shards in contributors.items():
+        for kept, assessed in shards[:-1]:
+            if isinstance(assessed, list) and len(assessed) != kept:
+                misaligned.add(field)
+    return misaligned
 
 
 def _shard_fields(data: Any) -> dict[str, Any] | None:

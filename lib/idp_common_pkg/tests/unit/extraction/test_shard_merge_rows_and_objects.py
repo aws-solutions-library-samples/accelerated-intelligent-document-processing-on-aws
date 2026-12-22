@@ -29,9 +29,11 @@ from idp_common.config.models import IDPConfig
 from idp_common.extraction.runtime import (
     InProcessRuntime,
     _accumulate_metering,
+    _merge_value,
     _phantom_row_indices,
     _prune_phantom_rows_from_assessment,
     collate_shard_assessments,
+    extract_one_shard,
     merge_assessment_dicts,
     merge_shard_dicts,
     merge_shard_results,
@@ -192,6 +194,10 @@ class TestRealSparseRowsSurvive:
                 "page_start": 10,
                 "page_end": 14,
                 "count": 2,
+                "rows": [
+                    {"RowID": 3, "Symbol": None, "Account": None, "Qty": None},
+                    {"RowID": 4, "Symbol": None, "Account": None, "Qty": None},
+                ],
             }
         ]
 
@@ -348,12 +354,20 @@ class TestNestedObjectsMergeLeafByLeaf:
         assert [c["size"] for c in merged["well"]["casings"]] == ["13 3/8", "9 5/8"]
         assert conflicts == []
 
-    def test_the_merge_does_not_alias_a_shards_value(self):
-        s1 = WellDoc(well=WellInfo(casings=[Casing(size="a")]))
-        s2 = WellDoc(well=WellInfo(casings=[Casing(size="b")]))
-        merged, _, _ = merge_shard_results([(s1, {}), (s2, {})], WellDoc)
-        merged["well"]["casings"][0]["size"] = "changed"
-        assert s1.well.casings[0].size == "a"
+    def test_the_merge_does_not_alias_the_incoming_value(self):
+        incoming = {"casings": [{"size": "a"}], "operator": {"name": "Acme"}}
+        first = _merge_value(None, incoming, "well", [])
+        merged = _merge_value(first, {"casings": [{"size": "b"}]}, "well", [])
+        merged["casings"][0]["size"] = "changed"
+        merged["operator"]["name"] = "changed"
+        assert incoming == {"casings": [{"size": "a"}], "operator": {"name": "Acme"}}
+
+    def test_an_all_sparse_list_is_left_whole_even_with_a_counter(self):
+        rows = [
+            {"RowID": 1, "Symbol": None, "Account": None},
+            {"RowID": 2, "Symbol": None, "Account": None},
+        ]
+        assert _phantom_row_indices(rows) == []
 
     def test_the_assessment_follows_the_shard_whose_value_was_kept(self):
         """Collated with the data, a leaf's confidence comes from the shard the
@@ -550,7 +564,7 @@ SCHEMA = {
 }
 
 
-def _save(metering: dict) -> tuple[dict, Section]:
+def _save(metering: dict) -> tuple[dict, ExtractionResult]:
     cfg = IDPConfig(
         **{"extraction": {"mode": "advanced", "agentic": {"enabled": True}}}
     )
@@ -585,7 +599,7 @@ def _save(metering: dict) -> tuple[dict, Section]:
     with patch("idp_common.extraction.service.s3.write_content") as write:
         svc._save_results(doc, section, result, info, "1", 0.0)
     written = write.call_args.args[0]
-    return written["metadata"], section
+    return written["metadata"], result
 
 
 class TestTheReportShowsTheShards:
@@ -619,5 +633,177 @@ class TestTheReportShowsTheShards:
             "Extraction/bedrock/m": {"inputTokens": 1},
             "_shard_dropped_rows": [record],
         }
-        metadata, _ = _save(metering)
+        metadata, result = _save(metering)
         assert metadata["shard_dropped_rows"] == [record]
+        # ``result.metering``: ExtractionResult validation copies the dict passed in.
+        assert "_shard_dropped_rows" not in result.metering
+        assert "_shard_process_trace" not in result.metering
+
+
+class TestTheReviewRoundCases:
+    def test_integrated_inline_assessment_is_pruned_with_the_data(self):
+        """The extraction agent's inline confidence goes through the same prune."""
+        real = {"RowID": 1, "Symbol": "AAPL", "Account": "X", "Qty": "5"}
+        phantom = {"RowID": 2, "Symbol": None, "Account": None, "Qty": None}
+
+        async def runner(*, shard_index, total_shards, payload, **kwargs):
+            return Ledger(transactions=[Txn(**real), Txn(**phantom)]), {
+                "metering": {
+                    "_integrated_field_assessment": {
+                        "transactions": [{"c": 0.1}, {"c": 0.2}]
+                    }
+                }
+            }
+
+        _fields, response = asyncio.run(
+            extract_one_shard(
+                shard_index=0,
+                total_shards=1,
+                payload=_payload(0, 3),
+                model_id="m",
+                data_format=Ledger,
+                config=IDPConfig(),
+                section_id="sec",
+                shard_runner=runner,
+            )
+        )
+        assessed = response["_shard_assessment"]["assessment"]["transactions"]
+        assert assessed == [{"c": 0.1}]
+
+    def test_a_misaligned_shard_before_the_last_refuses_collation(self):
+        """A shard whose assessment rows do not match its kept data rows (for
+        example one persisted under the earlier phantom rule) would shift every
+        later row, so the section goes to the standalone Assessment step."""
+        s1 = Ledger(
+            transactions=[
+                Txn(RowID=1, Symbol="AAPL", Account="X", Qty="5"),
+                Txn(RowID=5),
+                Txn(RowID=6, Symbol="GOOG", Account="Y", Qty="1"),
+            ]
+        )
+        s2 = Ledger(transactions=[Txn(RowID=7, Symbol="S2", Account="Z", Qty="2")])
+        results = [
+            (
+                s1,
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.1}, {"c": 0.3}]},
+                        "page_start": 0,
+                    }
+                },
+            ),
+            (
+                s2,
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.9}]},
+                        "page_start": 4,
+                    }
+                },
+            ),
+        ]
+        assert collate_shard_assessments(results, Ledger) is None
+
+    def test_a_short_last_shard_is_still_collated(self):
+        """A mismatch in the last shard only moves the tail, which reconciliation
+        pads; refusing it would discard confidence that is correctly aligned."""
+        s1 = Ledger(transactions=[Txn(RowID=1, Symbol="A", Account="X")])
+        s2 = Ledger(
+            transactions=[
+                Txn(RowID=2, Symbol="B", Account="Y"),
+                Txn(RowID=3, Symbol="C", Account="Z"),
+            ]
+        )
+        results = [
+            (
+                s1,
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.1}]},
+                        "page_start": 0,
+                    }
+                },
+            ),
+            (
+                s2,
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.2}]},
+                        "page_start": 4,
+                    }
+                },
+            ),
+        ]
+        collated = collate_shard_assessments(results, Ledger)
+        assert collated is not None
+        assert collated[0]["transactions"] == [{"c": 0.1}, {"c": 0.2}]
+
+    def test_the_step_functions_merge_labels_its_runtime(self):
+        """Drive the service's Distributed Map merge over two persisted shards."""
+        from idp_common.extraction.runtime import NoopShardPersistence
+
+        svc = ExtractionService(
+            config=IDPConfig(
+                **{"extraction": {"mode": "advanced", "agentic": {"enabled": True}}}
+            )
+        )
+        shards = {
+            (0, 3): {"extracted_fields": {"days": []}, "page_start": 0, "page_end": 3},
+            (4, 7): {"extracted_fields": {"days": []}, "page_start": 4, "page_end": 7},
+        }
+
+        class _Store(NoopShardPersistence):
+            def load(self, section_id, page_start, page_end):
+                return shards.get((page_start, page_end))
+
+        captured = {}
+
+        def _capture(document, section, result, *args, **kwargs):
+            captured["metering"] = dict(result.metering)
+
+        section_info = SectionInfo(
+            class_label="Report",
+            sorted_page_ids=["1"],
+            page_indices=[0],
+            output_bucket="out",
+            output_key="k",
+            output_uri="s3://out/k",
+            start_page=1,
+            end_page=8,
+        )
+        payloads = [_payload(0, 3), _payload(4, 7)]
+        doc = Document(id="d", input_key="d.pdf", output_bucket="out")
+        with (
+            patch.object(svc, "_validate_and_find_section", return_value=object()),
+            patch.object(svc, "_prepare_section_info", return_value=section_info),
+            patch.object(svc, "_prepare_section_context", return_value=True),
+            patch.object(
+                svc,
+                "_build_agentic_shard_plan",
+                return_value=("m", DrillingReport, payloads, None),
+            ),
+            patch.object(svc, "_transport_model", return_value=DrillingReport),
+            patch.object(svc, "_persist_section_id", return_value="sec"),
+            patch.object(
+                svc,
+                "_validate_and_maybe_escalate",
+                side_effect=lambda **kw: (
+                    kw["extracted_fields"],
+                    kw["structured_data"],
+                    None,
+                    None,
+                    True,
+                ),
+            ),
+            patch.object(svc, "_check_extraction_completeness"),
+            patch(
+                "idp_common.extraction.service.required_null_paths",
+                return_value=([], 0),
+            ),
+            patch.object(svc, "_save_results", side_effect=_capture),
+        ):
+            svc._class_schema = SCHEMA
+            svc.merge_section_shards(doc, "1", persistence=_Store())
+        trace = captured["metering"]["_shard_process_trace"]
+        assert trace["runtime"] == "step_functions"
+        assert trace["num_shards"] == 2

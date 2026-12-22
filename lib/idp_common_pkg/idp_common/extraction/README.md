@@ -2203,12 +2203,23 @@ Key behaviors:
   trailing run of sparse rows, a dense row of the same shard precedes that run,
   and its one value, if any, is an integer one above the same field of the row
   before it: the made-up continuation a model appends past a table's last row.
-  Every other sparse row is real data and is kept, including a one-row list and
-  a list whose rows are all sparse. The same function prunes the shard's
-  assessment, so the two stay index-aligned. Drops are recorded in
-  `metadata.shard_dropped_rows`. A lone counter-only row in a shard of its own is
-  kept, because without a preceding row in that shard it cannot be told apart
-  from a real one-value row.
+  A row with no value at all in that tail is dropped too. Every other sparse row
+  is real data and is kept, including a one-row list, a list whose rows are all
+  sparse, and a row with no values in the middle of a list. The same function
+  prunes the shard's assessment, both the separate in-shard pass and the
+  extraction agent's inline (integrated) confidence, so the two stay
+  index-aligned. Drops are recorded in `metadata.shard_dropped_rows`, with the
+  dropped rows themselves, because a real last row whose only legible value is
+  the next counter number is indistinguishable from a continuation. A lone
+  counter-only row in a shard of its own is kept, because without a preceding
+  row in that shard it cannot be told apart from a real one-value row.
+  `collate_shard_assessments` also refuses to collate (and leaves the section to
+  the standalone Assessment step) when a shard before the last one carries a
+  different number of assessment rows than the data rows the merge keeps from
+  it, as a shard persisted under an earlier phantom rule can, because every
+  later row would be scored with another row's confidence.
+- **Lists inside an object concatenate**, so a list that several shards each
+  return in full (one repeated in a page header) appears once per shard.
 
 > If a single shard's input *still* exceeds the model context window, extraction
 > raises a clear, actionable error (enable table parsing / lower

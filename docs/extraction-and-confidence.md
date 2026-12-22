@@ -524,15 +524,18 @@ How the merge treats each kind of value:
 
 - **List rows** from every shard are kept, in page order, including a row that
   holds a single value, such as a daily row whose date was read and whose
-  measurements were not. The one row the merge drops is a made-up continuation: a
-  row at the end of a shard's list, after a fully populated row, that holds
-  nothing but the next number of a row counter. Each drop is recorded in the
-  section's `metadata.shard_dropped_rows` with the field, the shard, its pages and
-  the count.
+  measurements were not. The rows the merge drops are made-up continuations: rows
+  at the end of a shard's list, after a row with at least two values, that hold
+  nothing at all or nothing but the next number of a row counter. A real last row
+  whose only legible value happens to be that next number is dropped too, so each
+  drop is recorded in the section's `metadata.shard_dropped_rows` with the field,
+  the shard, its pages, the count and the rows themselves. A row with no values
+  anywhere else in a list is kept.
 - **Nested objects** merge field by field, with the same rule as a top-level
   scalar, so a shard that returned an object's keys with null values does not
   hide the values a later shard found. Lists inside an object are concatenated in
-  page order.
+  page order, so a list that several shards each return in full, such as one
+  repeated in a page header, appears once per shard.
 - **Conflicts.** When two shards return different non-null values for the same
   field, the value from the earlier pages is kept, because a section normally
   states its value of record where it starts. The other value is recorded in

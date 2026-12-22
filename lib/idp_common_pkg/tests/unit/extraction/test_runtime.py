@@ -108,6 +108,7 @@ class TestMergeWrappers:
                 "page_start": None,
                 "page_end": None,
                 "count": 1,
+                "rows": [phantom],
             }
         ]
 
