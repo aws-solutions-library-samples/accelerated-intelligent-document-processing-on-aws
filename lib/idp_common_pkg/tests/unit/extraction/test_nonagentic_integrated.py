@@ -282,6 +282,35 @@ def test_integrated_retry_reserves_the_fields_that_ride_every_call():
     assert [c.args[2] for c in sizer.call_args_list] == ["llm_grounded"] * 2
 
 
+def test_integrated_retry_sends_the_rows_alone_when_the_rest_does_not_fit():
+    """#2805 on the integrated path. When the rest of the section leaves no room
+    for one row under the confidence model's cap, a retry call carrying it would
+    truncate every time. The rung keeps only the target field's rows, so it sends
+    those rows on their own, and every missing row is scored by exactly one call."""
+    svc = _svc()
+    svc._document_text = "doc"
+    svc._page_images = []
+    svc.config.extraction.geometry.mode = "ocr_only"
+    svc.config.extraction.confidence.model = "us.amazon.nova-lite-v1:0"
+    section_info = SimpleNamespace(class_label="invoice")
+    # 250 scalars x 40 = 10,000 estimated tokens: the cap of Nova Lite on its own.
+    scalars = {f"F{i}": f"v{i}" for i in range(250)}
+    extracted = {"Items": [{"rate": str(i)} for i in range(5)], **scalars}
+    merged = {
+        "Items": [{"rate": {"confidence": None}} for _ in range(5)],
+        **{k: {"confidence": 0.9} for k in scalars},
+    }
+    fake = _ScoresWhateverItIsAsked()
+    with patch("idp_common.assessment.service.AssessmentService", return_value=fake):
+        out, _alerts, _stats = svc._retry_missing_integrated_rows(
+            merged_assessment=merged,
+            extracted_fields=extracted,
+            section_info=section_info,
+        )
+    assert fake.calls == [["Items"]]
+    assert all(r["rate"]["confidence"] == 0.9 for r in out["Items"])
+
+
 def test_integrated_recovers_a_scalar_only_class():
     """#1474 on the integrated path. The early return here was taken whenever no
     LIST field had missing rows, and its own comment named the consequence —

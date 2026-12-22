@@ -1597,6 +1597,15 @@ confidence model's output cap, the row's width in confidence leaves, the geometr
 only ever smaller. **Lower** it to force smaller batches than the derivation;
 raising it above the derived size has no effect.
 
+Every batch repeats the section's other fields: its scalars, groups and every
+other list. When those fields alone would leave no room for even one row under
+the confidence model's output cap, no batch size can fit, because each batch would
+carry them and truncate. The section is then scored in separate scopes instead:
+the other fields in groups that each fit the cap, then the list on its own, in
+batches. Every field and every row is still scored once. The processing report
+shows the number of scopes when it shows the batch-splitting block, and the
+section's `split_stats` records it as `separate_scopes`.
+
 ```yaml
 extraction:
   confidence:
