@@ -549,8 +549,8 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
 - ⚠️ **CloudFormation does not stop a main-stack update that changes a value an
   extension reads from Parameter Store; `idp-cli` does.** An imported export cannot
   change value, so CloudFormation refused such an update; a parameter can, and the
-  extension keeps the value it resolved until its stack is next updated with its
-  template submitted. `idp-cli deploy` (CloudFormation or `--terraform`) and
+  extension keeps the value it resolved until an update changes the text carrying the
+  reference, which resubmitting its template unchanged does not do. `idp-cli deploy` (CloudFormation or `--terraform`) and
   `idp-cli upgrade check --template-url` now name the extensions an update affects,
   from a change set or plan of the update; `idp-cli deploy --wait` refuses the update
   when one cannot be applied again afterwards (`--allow-stale-extensions` overrides

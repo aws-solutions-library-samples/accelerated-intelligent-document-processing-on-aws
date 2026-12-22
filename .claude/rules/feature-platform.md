@@ -72,9 +72,11 @@ General template rules are in [infrastructure.md](infrastructure.md).
   parameter outside it.
 - Remove or rename a host value. They are append-only within a contract version.
 - Uninstall and reinstall an extension to pick up a changed host value, or re-apply
-  it from its version-free published template or with **Use current template**. The
-  first deletes its data, the second may install a newer release, and the third
-  resolves nothing again.
+  it from its version-free published template, with **Use current template**, or by
+  resubmitting its template unchanged. The first deletes its data, the second may
+  install a newer release, and the last two resolve nothing again: CloudFormation
+  resolves a `!Sub` reference again only when its text changes, which is why the
+  re-apply pins each reference to its parameter's current version.
 - Register a feature anywhere except through the host's `InstalledFeatures`
   registration, or write to the host's Web UI bucket directly.
 - Construct a `Document` from scratch in a hook. Doing so drops metering, errors
