@@ -611,6 +611,16 @@ def test_a_registration_without_them_records_neither(
             {**_ARTIFACT, "parameters": {"values": {}, "noEcho": "K"}},
             "parameters.noEcho",
         ),
+        (
+            "artifact",
+            {**_ARTIFACT, "parameters": {"values": {}, "omitted": "K"}},
+            "parameters.omitted",
+        ),
+        (
+            "artifact",
+            {**_ARTIFACT, "parameters": {"values": {"K": "v"}, "omitted": ["K"]}},
+            "as omitted and records a value",
+        ),
     ],
 )
 def test_a_malformed_record_rejects_the_registration(
@@ -621,6 +631,52 @@ def test_a_malformed_record_rejects_the_registration(
     with pytest.raises(ValueError, match=fragment):
         mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
     assert _row(installed_features_table) is None
+
+
+def test_the_values_an_extension_omitted_are_recorded_by_key(
+    monkeypatch, installed_features_table, load_lambda
+):
+    """A value left out to keep the record within the bound is named, so a consumer
+    applying the stack again from the row can tell it has no value for it."""
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    parameters = {"values": {"MainStackName": "IDP"}, "noEcho": [], "omitted": ["Big"]}
+    payload = {**VALID_INPUT, "artifact": {**_ARTIFACT, "parameters": parameters}}
+    mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
+    assert _row(installed_features_table)["artifact"]["parameters"] == parameters
+
+
+def test_the_librarys_bounded_record_is_always_accepted(
+    monkeypatch, installed_features_table, load_lambda
+):
+    """The extension side bounds what it sends (idp_common.cfn.registration), so a
+    stack with as many long parameters as CloudFormation allows still registers."""
+    from idp_common.cfn import registration
+
+    class Cfn:
+        def describe_stacks(self, StackName):  # noqa: N803 - boto3's keyword
+            return {
+                "Stacks": [
+                    {
+                        "Parameters": [
+                            {"ParameterKey": f"P{i}", "ParameterValue": "v" * 4096}
+                            for i in range(200)
+                        ]
+                    }
+                ]
+            }
+
+    record = registration.stack_parameters(
+        "arn:aws:cloudformation:us-east-1:123456789012:stack/s/1", Cfn()
+    )
+    assert record is not None and record["omitted"]
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    payload = {**VALID_INPUT, "artifact": {**_ARTIFACT, "parameters": record}}
+    mod.handler(make_appsync_event("registerFeature", {"input": payload}), None)
+    stored = _row(installed_features_table)["artifact"]["parameters"]
+    assert set(stored["values"]) | set(stored["omitted"]) == {
+        f"P{i}" for i in range(200)
+    }
+    assert not set(stored["values"]) & set(stored["omitted"])
 
 
 def test_a_terraform_install_records_its_deployer(

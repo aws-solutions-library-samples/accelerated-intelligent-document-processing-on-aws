@@ -112,3 +112,66 @@ describe('useQuickStartUpload', () => {
     expect(onError).toHaveBeenCalledWith('Upload failed: HTTP 403');
   });
 });
+
+describe('a refused discovery start', () => {
+  const HOOK_ONLY_REFUSAL =
+    "Multi-document discovery did not run: the configuration profile 'quickstart' follows 'default', which is hook-only.";
+
+  beforeEach(() => {
+    graphqlMock.mockReset();
+    graphqlMock.mockImplementation(async (args: { query: string }) => answer(args));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, statusText: 'OK' }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // The REST client rejects with the dispatcher's body, not with an Error.
+  const refuseStartWith = (refusal: { message: string; errorType: string }) => {
+    graphqlMock.mockReset();
+    graphqlMock.mockImplementation(async (args: { query: string }) => {
+      if (operation(args) === 'StartMultiDocDiscovery') throw { errors: [refusal] };
+      return answer(args);
+    });
+  };
+
+  const start = async (files: File[]) => {
+    const onError = vi.fn();
+    const hook = renderHook(() => useQuickStartUpload({ onError }), {
+      wrapper: ({ children }) => React.createElement(IntlProvider, { locale: 'en', defaultLocale: 'en' }, children),
+    });
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await hook.result.current.startUpload(files, 'quickstart');
+    });
+    hook.unmount();
+    return { onError, outcome };
+  };
+
+  it("shows the resolver's reason rather than a bare 'Upload failed'", async () => {
+    refuseStartWith({ message: HOOK_ONLY_REFUSAL, errorType: 'ValueError' });
+    const { onError, outcome } = await start([pdf('a.pdf'), pdf('b.pdf')]);
+
+    expect(onError).toHaveBeenCalledWith(HOOK_ONLY_REFUSAL);
+    expect(outcome).toEqual({ started: false, message: HOOK_ONLY_REFUSAL, reason: HOOK_ONLY_REFUSAL, retryable: false });
+  });
+
+  it('treats an unconfirmed policy as a moment to try again', async () => {
+    refuseStartWith({
+      message: 'Multi-document discovery did not run: could not confirm the model-routing policy; retry.',
+      errorType: 'HookOnlyPolicyUnconfirmed',
+    });
+    const { onError, outcome } = await start([zip('examples.zip')]);
+
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('Try again in a moment'));
+    expect(outcome).toMatchObject({ started: false, retryable: true });
+  });
+
+  it('reports a started discovery as started', async () => {
+    const { onError, outcome } = await start([pdf('a.pdf'), pdf('b.pdf')]);
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ started: true });
+  });
+});

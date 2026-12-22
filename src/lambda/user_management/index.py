@@ -48,6 +48,7 @@ from idp_common.config.tenants import (
     TenantStore,
     scope_rejection_reason,
 )
+from idp_common.config_scope import find_scope_row as _find_scope_row
 from idp_common.config_scope import sub_pointer_key as _sub_pointer_key
 from idp_common.config_scope import user_row_key as _user_row_key
 from idp_common.user_scope import (
@@ -402,7 +403,8 @@ def create_user(args):
 
     # Check if user already exists
     existing_users = table.query(
-        IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
+        IndexName=USERS_TABLE_SCOPE_INDEX,
+        KeyConditionExpression=Key(USERS_TABLE_SCOPE_KEY).eq(email),
     )
 
     if existing_users.get("Items"):
@@ -627,43 +629,13 @@ def _row_for_caller(table, caller):
     Returns None when neither key finds a row, which the caller answers from the
     verified Cognito claims instead.
 
-    ⚠️ The ``sub`` leg cannot return an unrestricted row — a pointer resolving one is
-    treated as stale and the email join is tried instead. Every other reader of the
-    pointer enforces the same invariant: ``_row_by_sub`` in ``idp_common.config_scope``
-    (which both vendored ``config_scope`` copies inherit byte-for-byte), the
-    Chat-with-Document processor and its vendored twin, and the pii-anonymizer feature
-    API. That is what makes resolving through a pointer only ever *tighten*, and it is
-    a property of the **deployment**, so one reader that disagreed would make it untrue
-    everywhere rather than in one module. It matters less here than there — this decides
-    what the UI displays, not what the server permits — and it is held as a class by
-    rule SCOPE6 in ``scripts/tests/test_scope_lookup_fail_closed.py``, not only by the
-    per-reader tests, because four per-instance tests are what let one reader spell it
-    differently and one omit it entirely.
+    The lookup is ``find_scope_row`` in ``idp_common.config_scope``, the one every
+    scope check uses, so the profile shown here is read from the same row the
+    server enforces: a pointer at a row carrying no restriction is treated as stale,
+    and for an address held by several rows every ``EmailIndex`` page is read and
+    the row recording this caller's sub is preferred, then one recording no sub.
     """
-    caller_sub = caller.get("sub") or ""
-    if caller_sub:
-        pointer = table.get_item(Key=_sub_pointer_key(caller_sub)).get("Item")
-        user_id = str((pointer or {}).get("userId") or "").strip()
-        if user_id:
-            row = table.get_item(Key=_user_row_key(user_id)).get("Item")
-            if row and _is_scoped(row):
-                return row
-            if row:
-                logger.warning(
-                    "A UsersTable %s pointer names a row carrying no "
-                    "allowedConfigVersions; treating it as stale",
-                    USERS_TABLE_SUB_POINTER_PREFIX,
-                )
-
-    caller_email = caller.get("email") or ""
-    if not caller_email:
-        return None
-    response = table.query(
-        IndexName=USERS_TABLE_SCOPE_INDEX,
-        KeyConditionExpression=Key(USERS_TABLE_SCOPE_KEY).eq(caller_email),
-    )
-    items = response.get("Items", [])
-    return items[0] if items else None
+    return _find_scope_row(table, caller.get("email") or "", caller.get("sub") or "")
 
 
 def get_my_profile(event):
