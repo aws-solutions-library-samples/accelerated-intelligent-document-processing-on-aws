@@ -7,9 +7,10 @@ wrapper must NOT raise AlreadyExistsException), and the no-op-update success
 exit.
 
 Note: moto's ValidateTemplate returns an empty parameter list, so deploy_pack's
-its own parameters (gated on that list) are not submitted here. The wrapper
-params therefore carry Defaults so the create still succeeds; the param-build
-logic itself is unchanged by this fix and is covered against real AWS.
+own parameters (gated on that list) are not submitted here. The wrapper params
+therefore carry Defaults so the create still succeeds; which parameters are
+submitted is covered against fakes in test_pack_stack_lifecycle.py and
+test_deploy_template_parameters.py.
 """
 
 from __future__ import annotations

@@ -561,9 +561,7 @@ def _describe_one(cfn: Any, stack_name: str) -> Optional[Dict[str, Any]]:
         raise
 
 
-def _running_template_defaults(
-    cfn: Any, stack_id: str, cons: Console
-) -> Optional[Dict[str, Optional[str]]]:
+def _running_template_defaults(cfn: Any, stack_id: str) -> Dict[str, Optional[str]]:
     """The parameter defaults of the template ``stack_id`` runs now, from
     ``GetTemplateSummary``. Refused when they cannot be read: keeping every value
     instead would leave a publish-baked default (a pack's ``FeatureVersion``) at
@@ -644,7 +642,7 @@ def create_or_update_stack(
             k: v for k, v in given.items() if not (k in keep_on_update and k in current)
         }
     previous_defaults = (
-        _running_template_defaults(cfn, existing["StackId"], cons)
+        _running_template_defaults(cfn, existing["StackId"])
         if follow_changed_defaults
         and existing is not None
         and declared_parameters is not None

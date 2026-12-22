@@ -209,6 +209,19 @@ def test_an_unreadable_record_stops_the_deploy(tmp_path, module):
         _deploy(tmp_path)
 
 
+def test_an_unreadable_tfvars_line_is_not_repeated(tmp_path, module):
+    """`parse_tfvars` quotes the line it cannot read, and the line may hold a
+    sensitive value; the refusal names the file instead."""
+    _deploy(tmp_path, extra_parameters={"ApiToken": "s3cret-value"})
+    (tmp_path / tf.PARAMETERS_FILE).unlink()
+    tfvars = tmp_path / "terraform.tfvars"
+    tfvars.write_text(tfvars.read_text() + 'api_token "s3cret-value"\n')
+    with pytest.raises(ext.ExtensionTerraformError) as err:
+        _deploy(tmp_path)
+    assert "terraform.tfvars" in str(err.value)
+    assert "s3cret-value" not in str(err.value)
+
+
 def test_an_unknown_name_is_refused_with_the_names_the_module_takes(tmp_path, module):
     with pytest.raises(IDPConfigurationError) as err:
         _deploy(tmp_path, extra_parameters={"CoreWorkflowsIamApiURL": "x"})

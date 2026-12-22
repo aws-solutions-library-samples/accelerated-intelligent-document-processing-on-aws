@@ -506,11 +506,12 @@ class ExtensionDeployment:
                 spec["variable"]: name
                 for name, spec in (manifest.get("parameters") or {}).items()
             }
-            return {
-                by_variable[k]: v
-                for k, v in tf.parse_tfvars(tfvars.read_text()).items()
-                if k in by_variable
-            }
+            try:
+                previous = tf.parse_tfvars(tfvars.read_text())
+            except Exception:  # noqa: BLE001 - its message quotes the line
+                # The line may hold a sensitive value, so it is not repeated.
+                raise ValueError(f"a line of {tfvars.name} cannot be read") from None
+            return {by_variable[k]: v for k, v in previous.items() if k in by_variable}
         except Exception as exc:  # noqa: BLE001 - ValueError / IDPConfigurationError
             raise ExtensionTerraformError(
                 f"cannot read the previous deploy's parameters in {self.directory} "

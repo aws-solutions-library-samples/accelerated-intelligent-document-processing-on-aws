@@ -460,7 +460,7 @@ class _WrapperCfn:
     declared, ``deploy_pack`` submits no parameter and there is nothing left to
     be wrong. The declared set is therefore supplied explicitly here, which is
     also the only way to assert the *negative* case (a name the wrapper does not
-    declare being dropped).
+    declare being refused).
     """
 
     def __init__(self, declared: list[str], *, exists: bool = False) -> None:
