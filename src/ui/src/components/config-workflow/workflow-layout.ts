@@ -7,10 +7,14 @@
 // - the main line runs left to right, with the nodes that run for each section in a box;
 // - a routing table's rows hang under its decision, in the order they are tried;
 // - the review queues stand in a column right of the rows that send to them, each once;
-// - the review of a held document runs along the bottom, with its edges back up.
+// - the review of a held document runs along the bottom, with its edges back up;
+// - an edge that runs a document again leaves its row sideways, rises beside its table to
+//   a track of its own under the main line, where no box stands, and rises into its step.
 //
 // Boxes have fixed sizes, and a label that does not fit is cut short where it is drawn.
-// The hold conditions row is taller, so its text can wrap where French runs long.
+// The hold conditions row is taller, so its text can wrap where French runs long. The
+// label of a run-again edge sits on its track, in the first stretch of it no other edge
+// crosses that holds the label, and is cut short when no stretch does.
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode } from './workflow-graph';
 
 export interface Box {
@@ -25,8 +29,11 @@ export type Point = readonly [number, number];
 export interface EdgePath {
   id: string;
   points: Point[];
-  /** Where the edge's label goes: centred on the point, starting right of it, or ending left of it. */
-  label?: { x: number; y: number; align: 'middle' | 'start' | 'end' };
+  /**
+   * Where the edge's label goes: centred on the point, starting right of it, or ending left
+   * of it. A label wider than `maxWidth` is cut short there, with its whole text on hover.
+   */
+  label?: { x: number; y: number; align: 'middle' | 'start' | 'end'; maxWidth?: number };
 }
 
 export interface WorkflowLayout {
@@ -53,8 +60,8 @@ export const SIZES = {
   queue: { w: 160, h: 54 },
   reviewer: { w: 200, h: 56 },
   gap: 36,
-  /** Between two nodes of the main line whose edge has a label. */
-  labelGap: 100,
+  /** Between two nodes of the main line whose edge has a label: room for it in French. */
+  labelGap: 112,
   rowGap: 22,
   /** Between the main line and the first row of a routing table. */
   columnTop: 50,
@@ -67,7 +74,80 @@ export const SIZES = {
   chainInset: 28,
   /** Between parallel edges that would otherwise draw over each other. */
   lane: 10,
+  /** From the main line to the first track of the run-again edges, clear of the section box. */
+  trackTop: 24,
+  /** Between two tracks of run-again edges: room for a label on each. */
+  track: 20,
+  /** How far inside its step, from the side it comes from, a run-again edge enters it. */
+  entryInset: 14,
+  /** Between a run-again edge's label and a bend of the edge, or an edge it passes. */
+  labelInset: 6,
+  /** Room beside a table, on a run-again edge's track, for the label of the edge leaving it. */
+  jumpLabel: 110,
 } as const;
+
+/**
+ * The width a label of `text` takes at the 12px the diagram draws it in, padding included.
+ * An estimate a little wider than the text usually is, in English and in French.
+ */
+export const labelWidth = (text: string): number => text.length * 6.5 + 8;
+
+/** The edges that run from a table's row to a step of the main line, along a track under it. */
+const JUMP_KINDS: ReadonlySet<WorkflowEdge['kind']> = new Set(['rerun']);
+
+/** A run-again edge's track under the main line, its lane beside its table, and where it enters its step. */
+interface Jump {
+  decision: string;
+  target: string;
+  rightward: boolean;
+  labelled: boolean;
+  /** 0 is the track nearest the main line. */
+  track: number;
+  /** 0 is the lane nearest the table. */
+  lane: number;
+  /** 0 enters the step furthest from the side the edge comes from. */
+  entry: number;
+}
+
+/**
+ * The track, lane and entry of each run-again edge, by edge id. Going right, an edge whose
+ * table is further left takes a higher track and enters its step further left, and going
+ * left the other way round, so that where two edges run side by side, neither rises across
+ * the other's track.
+ */
+const placeJumps = (graph: WorkflowGraph, rowColumn: Map<string, { decision: string }>): Map<string, Jump> => {
+  const position = new Map(graph.main.map((id, index) => [id, index]));
+  const found = graph.edges.flatMap((edge) => {
+    const decision = rowColumn.get(edge.from)?.decision;
+    const at = decision === undefined ? undefined : position.get(decision);
+    const to = position.get(edge.to);
+    if (!JUMP_KINDS.has(edge.kind) || decision === undefined || at === undefined || to === undefined) return [];
+    return [{ id: edge.id, decision, target: edge.to, at, to, rightward: to > at, labelled: Boolean(edge.label) }];
+  });
+  const ordered = [
+    ...found.filter((jump) => jump.rightward).sort((a, b) => a.at - b.at || a.to - b.to),
+    ...found.filter((jump) => !jump.rightward).sort((a, b) => b.at - a.at || b.to - a.to),
+  ];
+  return new Map(
+    ordered.map((jump, track) => {
+      const before = ordered.slice(0, track);
+      const after = ordered.slice(track + 1);
+      const sameSide = (other: (typeof ordered)[number]): boolean => other.rightward === jump.rightward;
+      return [
+        jump.id,
+        {
+          decision: jump.decision,
+          target: jump.target,
+          rightward: jump.rightward,
+          labelled: jump.labelled,
+          track,
+          lane: before.filter((other) => sameSide(other) && other.decision === jump.decision).length,
+          entry: after.filter((other) => sameSide(other) && other.target === jump.target).length,
+        },
+      ];
+    }),
+  );
+};
 
 type Size = { readonly w: number; readonly h: number };
 
@@ -108,25 +188,55 @@ const path = (...points: Point[]): Point[] =>
 const entryFromBelow = (box: Box, hasColumn: boolean, offset = 0): Point =>
   hasColumn ? [box.x - SIZES.gap / 2 + offset, centreY(box)] : [centreX(box) + offset, bottom(box)];
 
-/** Where each node of `graph` goes, and the path of each of its edges. */
-export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
+/** The stretches of [from, to] between the points in `cuts`, each kept `margin` clear of them. */
+const stretches = (from: number, to: number, cuts: number[], margin: number): [number, number][] => {
+  const result: [number, number][] = [];
+  let start = from;
+  [...cuts.filter((cut) => cut > from - margin && cut < to + margin).sort((a, b) => a - b), to + margin].forEach((cut) => {
+    const end = Math.min(cut - margin, to);
+    if (end > start) result.push([start, end]);
+    start = Math.max(start, cut + margin);
+  });
+  return result;
+};
+
+/**
+ * Where each node of `graph` goes, and the path of each of its edges. `widthOf` estimates
+ * how wide an edge's label is drawn, for the labels placed to fit (`labelWidth` of its text);
+ * without it, such a label takes the longest stretch there is.
+ */
+export const layoutWorkflow = (graph: WorkflowGraph, widthOf?: (edge: WorkflowEdge) => number): WorkflowLayout => {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
   const boxes: Record<string, Box> = {};
   const columnOf = new Map(graph.columns.map((column) => [column.decision, column]));
   const rowColumn = new Map(graph.columns.flatMap((column) => column.rows.map((row) => [row, column] as const)));
   const labelled = new Set(graph.edges.filter((edge) => edge.kind === 'flow' && edge.label).map((edge) => edge.from));
+  const jumps = placeJumps(graph, rowColumn);
+  // The lanes beside each table, right and left of it, where run-again edges rise, and the
+  // room the gap there needs: a lane each, and room on a track for a label.
+  const beside = (decision: string, rightward: boolean): { lanes: number; room: number } => {
+    const leaving = [...jumps.values()].filter((jump) => jump.decision === decision && jump.rightward === rightward);
+    return { lanes: leaving.length, room: leaving.some((jump) => jump.labelled) ? SIZES.jumpLabel : 0 };
+  };
 
-  // The main line.
+  // The main line. The gap after a table is wide enough for the lanes beside it and beside the next.
   const lineY = SIZES.pad + SIZES.sectionLabel + SIZES.step.h / 2;
   let x = SIZES.pad;
-  graph.main.forEach((id) => {
-    const node = nodes.get(id);
-    if (!node) return;
+  const drawn = graph.main.filter((id) => nodes.has(id));
+  drawn.forEach((id, index) => {
+    const node = nodes.get(id)!;
     const size = sizeOf(node, columnOf.has(id));
     boxes[id] = { x, y: lineY - size.h / 2, w: size.w, h: size.h };
-    x += size.w + (labelled.has(id) ? SIZES.labelGap : SIZES.gap);
+    const next = drawn[index + 1];
+    const after = beside(id, true);
+    const before = next ? beside(next, false) : { lanes: 0, room: 0 };
+    const lanes = after.lanes + before.lanes;
+    const room = lanes ? (lanes + 1) * SIZES.lane + after.room + before.room : 0;
+    x += size.w + Math.max(labelled.has(id) ? SIZES.labelGap : SIZES.gap, room);
   });
   const lineBottom = lineY + SIZES.step.h / 2;
+  // Where each run-again edge runs under the main line, above the rows of the tables.
+  const trackY = (track: number): number => lineBottom + SIZES.trackTop + track * SIZES.track;
 
   const sectionBoxes = graph.section.map((id) => boxes[id]).filter(Boolean);
   const section: Box | null = sectionBoxes.length
@@ -138,8 +248,8 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
       }
     : null;
 
-  // The rows of each routing table, under its decision.
-  const columnTop = lineBottom + SIZES.columnTop;
+  // The rows of each routing table, under its decision, below the run-again tracks.
+  const columnTop = lineBottom + Math.max(SIZES.columnTop, SIZES.trackTop + jumps.size * SIZES.track);
   graph.columns.forEach((column) => {
     const decision = boxes[column.decision];
     if (!decision) return;
@@ -220,6 +330,26 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
       return { id: edge.id, points: path([right(from), centreY(from)], [lane, centreY(from)], [lane, centreY(to)], [to.x, centreY(to)]) };
     }
 
+    const jump = jumps.get(edge.id);
+    if (jump) {
+      const laneX = jump.rightward ? right(from) + (jump.lane + 1) * SIZES.lane : from.x - (jump.lane + 1) * SIZES.lane;
+      const y = trackY(jump.track);
+      // Into a table's decision on the main line just before it, else up into the step.
+      const inset = SIZES.entryInset + jump.entry * SIZES.lane;
+      const [entryX, entryY]: Point = columnOf.has(edge.to)
+        ? [to.x - (jump.entry + 1) * SIZES.lane, centreY(to)]
+        : [jump.rightward ? Math.max(to.x + 6, right(to) - inset) : Math.min(right(to) - 6, to.x + inset), bottom(to)];
+      const points = path(
+        [jump.rightward ? right(from) : from.x, centreY(from)],
+        [laneX, centreY(from)],
+        [laneX, y],
+        [entryX, y],
+        [entryX, entryY],
+      );
+      // The label is placed on the track once every edge has its path.
+      return { id: edge.id, points };
+    }
+
     if (edge.kind === 'rerun') {
       rerunLane += 1;
       const [targetX, targetY] = entryFromBelow(to, columnOf.has(edge.to), rerunLane * SIZES.lane);
@@ -264,6 +394,39 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
     return { id: edge.id, points, label: edge.label ? { x: (centreX(from) + entryX) / 2, y: drop, align: 'middle' } : undefined };
   };
   const edges = graph.edges.map(route).filter((edge): edge is EdgePath => edge !== null);
+
+  // The label of a run-again edge goes on its track, in the first stretch from the table that
+  // no other edge crosses and that holds it, else in the longest, cut short to fit there.
+  const labels = new Map(graph.edges.map((edge) => [edge.id, edge]));
+  edges.forEach((placed) => {
+    const edge = labels.get(placed.id);
+    const jump = jumps.get(placed.id);
+    if (!edge?.label || !jump) return;
+    const [, , [laneX, y], [entryX]] = placed.points;
+    const cuts = edges
+      .filter((other) => other.id !== placed.id)
+      .flatMap((other) =>
+        other.points.slice(1).flatMap((end, index) => {
+          const start = other.points[index];
+          return start[0] === end[0] && Math.min(start[1], end[1]) < y && Math.max(start[1], end[1]) > y ? [start[0]] : [];
+        }),
+      );
+    const inset = SIZES.labelInset;
+    const free = stretches(Math.min(laneX, entryX) + inset, Math.max(laneX, entryX) - inset, cuts, inset);
+    // From the table's side of the track: left to right for an edge going right.
+    const fromTable = jump.rightward ? free : [...free].reverse();
+    const wanted = widthOf?.(edge) ?? Infinity;
+    const length = ([start, end]: [number, number]): number => end - start;
+    const fits = fromTable.find((stretch) => length(stretch) >= wanted);
+    const longest = fromTable.reduce<[number, number] | undefined>(
+      (best, stretch) => (best && length(best) >= length(stretch) ? best : stretch),
+      undefined,
+    );
+    const [first, last] = fits ?? longest ?? [Math.min(laneX, entryX), Math.max(laneX, entryX)];
+    placed.label = jump.rightward
+      ? { x: first, y, align: 'start', maxWidth: last - first }
+      : { x: last, y, align: 'end', maxWidth: last - first };
+  });
 
   const allPoints = edges.flatMap((edge) => edge.points);
   const width = Math.max(...Object.values(boxes).map(right), ...allPoints.map((point) => point[0])) + SIZES.pad;

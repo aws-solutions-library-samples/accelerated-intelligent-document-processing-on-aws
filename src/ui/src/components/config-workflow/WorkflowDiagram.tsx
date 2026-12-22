@@ -6,12 +6,13 @@
 // short with an ellipsis and stays whole for a screen reader and in the tooltip. A node
 // that opens something is a button, in the order the graph lists the nodes. The edges and
 // their labels are hidden from screen readers, which read a list of the connections
-// instead, hidden from view.
+// instead, hidden from view. A run-again edge's label that does not fit where it is placed
+// is cut short, with its whole text on hover.
 import React, { useId, useMemo } from 'react';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { WorkflowGraph, WorkflowNodeKind, WorkflowTarget } from './workflow-graph';
-import { layoutWorkflow, type Box } from './workflow-layout';
+import { labelWidth, layoutWorkflow, type Box } from './workflow-layout';
 import './WorkflowDiagram.css';
 
 const messages = defineMessages<{
@@ -159,7 +160,8 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
   const intl = useIntl();
   // An id usable in url(#...), unique to this diagram.
   const markerPrefix = `workflow-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
-  const layout = useMemo(() => layoutWorkflow(graph), [graph]);
+  // Labels placed to fit are placed for their text in the language shown.
+  const layout = useMemo(() => layoutWorkflow(graph, (edge) => labelWidth(edge.label?.(intl) ?? '')), [graph, intl]);
   const disabledEdges = new Set(graph.edges.filter((edge) => edge.disabled).map((edge) => edge.id));
   const edgeLabels = new Map(graph.edges.map((edge) => [edge.id, edge.label]));
   // What each drawn edge joins, in words, for a screen reader.
@@ -225,14 +227,22 @@ const WorkflowDiagram = ({ graph, onOpen }: WorkflowDiagramProps): React.JSX.Ele
         {layout.edges.map((edge) => {
           const label = edgeLabels.get(edge.id);
           if (!label || !edge.label) return null;
+          const text = label(intl);
+          const { maxWidth } = edge.label;
+          // A label with a width to keep to is cut short there, and shows its whole text on hover.
           return (
             <span
               key={edge.id}
               aria-hidden="true"
-              className={`workflow-edge-label workflow-edge-label-${edge.label.align}`}
-              style={{ left: edge.label.x, top: edge.label.y }}
+              className={classes(
+                'workflow-edge-label',
+                `workflow-edge-label-${edge.label.align}`,
+                maxWidth !== undefined && 'workflow-edge-label-fit',
+              )}
+              style={{ left: edge.label.x, top: edge.label.y, maxWidth }}
+              title={maxWidth !== undefined ? text : undefined}
             >
-              {label(intl)}
+              {text}
             </span>
           );
         })}
