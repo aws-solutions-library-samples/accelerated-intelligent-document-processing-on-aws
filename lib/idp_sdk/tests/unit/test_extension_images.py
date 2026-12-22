@@ -876,7 +876,7 @@ def test_the_two_spellings_of_the_variable_name_agree():
 
 
 # --------------------------------------------------------------------------- #
-# Review follow-ups: the scope, provenance data files, the checkout's origin
+# The out-of-tree scope, provenance of data files, and what chose the checkout
 # --------------------------------------------------------------------------- #
 
 
