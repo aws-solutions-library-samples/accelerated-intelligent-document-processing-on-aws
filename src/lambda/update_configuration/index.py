@@ -241,12 +241,13 @@ MODEL_MAPPINGS = {
     # row to add. It would fix a narrow case — an EU stack whose STORED config
     # names the us. ID keeps an ID that is not callable there, because
     # filter_models_by_region only hides it from the picklists while swap_model_ids
-    # is what rewrites a stored value — but get_model_mapping() also walks this
-    # dict BACKWARDS for target_region_type == "us". So the row would rewrite a US
-    # deployment's stored global. ID to the us. one, silently moving a user off the
-    # profile they chose onto a costlier one with fewer Regions. That regression is
-    # worse than the gap it closes. Fixing this properly needs a
-    # direction-aware mapping, not another row here.
+    # is what rewrites a stored value. get_model_mapping() does walk this dict
+    # backwards for target_region_type == "us", but swap_model_ids only calls it for
+    # a stored value that starts with "eu.", so such a row would never be applied
+    # to a US stack. The reason not to add it is data residency: it would silently
+    # move an EU stack's stored us. choice onto a global. profile, which routes
+    # requests to any commercial Region, where every other row here lands on an
+    # eu. profile.
     #
     # Claude Sonnet 5.6 and Claude Opus 5.6 are not mapped either. Neither has an
     # eu. profile (`eu.anthropic.claude-sonnet-5-6` and
