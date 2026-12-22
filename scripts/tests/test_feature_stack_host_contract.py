@@ -1377,8 +1377,40 @@ def test_a_feature_with_functions_registers_the_values_it_reads():
         assert list(registered) == ["RegisterFeatureResourceG2"], template
 
 
+#: Whether this is a CI run. Both platforms set ``CI``; the platform-specific
+#: names are recognised too. Same rule as ``IN_CI`` in
+#: ``test_ui_test_discovery.py``.
+IN_CI = bool(os.getenv("CI") or os.getenv("GITLAB_CI") or os.getenv("GITHUB_ACTIONS"))
+
+
+def require_release_tags() -> None:
+    """Stop when this clone has no release tags: skip off CI, fail in CI (#2820).
+
+    The name check below reads each bundled extension's released versions from the
+    release tags, and with none it compares nothing and passes, which reads exactly
+    like a pass on the evidence. Every CI job of this repository that runs it clones
+    the full history with tags (``fetch-depth: 0`` on GitHub, ``GIT_DEPTH: 0`` and
+    ``--tags`` on GitLab's ``unit_tests``, held by
+    ``test_every_ci_job_running_this_suite_clones_the_release_tags``), so there a
+    tagless clone is a broken checkout, not an input to accept. An extension
+    repository's run (``IDP_EXTENSION_CONTRACT_TEMPLATES`` set) checks its own
+    templates against its own refs and is not held to this checkout's tags.
+    """
+    if fun.released_tags():
+        return
+    message = (
+        "no release tags in this clone, so the FunctionName check has no released "
+        "version to compare against; fetch them (git fetch --tags) to run it"
+    )
+    if IN_CI and not OUT_OF_TREE:
+        pytest.fail(f"{message}. This CI job must clone with full history and tags.")
+    pytest.skip(message)
+
+
 @pytest.mark.parametrize("template", FEATURES)
 def test_a_function_that_changes_package_type_takes_a_new_name(template):
+    if not is_out_of_tree(template):
+        require_release_tags()
     found = replaced_named_functions(template)
     assert not found, (
         f"{template}: CloudFormation cannot replace a function with a fixed name, and "
@@ -1402,9 +1434,65 @@ def test_the_template_has_no_dependency_cycle_once_sam_expands_it(template):
 
 def test_this_clone_has_the_release_tags_the_name_check_reads():
     """In a clone without tags the check above would compare nothing."""
-    if not fun.released_tags():
-        pytest.skip("no release tags in this clone; fetch them to run the name check")
+    require_release_tags()
     assert any(released_documents(t) for t in feature_templates())
+
+
+@pytest.mark.parametrize("in_ci", [True, False])
+@pytest.mark.parametrize("out_of_tree", [[], ["/elsewhere/template.yaml"]])
+def test_a_tagless_clone_fails_the_name_check_only_in_this_repositorys_ci(
+    monkeypatch, in_ci, out_of_tree
+):
+    monkeypatch.setattr(fun, "released_tags", lambda: [])
+    monkeypatch.setitem(globals(), "IN_CI", in_ci)
+    monkeypatch.setitem(globals(), "OUT_OF_TREE", out_of_tree)
+    fails = in_ci and not out_of_tree
+    expected = pytest.fail.Exception if fails else pytest.skip.Exception
+    with pytest.raises(expected, match="no release tags"):
+        require_release_tags()
+
+
+def test_a_tagged_clone_runs_the_name_check(monkeypatch):
+    monkeypatch.setattr(fun, "released_tags", lambda: ["v0.6.18"])
+    monkeypatch.setitem(globals(), "IN_CI", True)
+    monkeypatch.setitem(globals(), "OUT_OF_TREE", [])
+    require_release_tags()
+
+
+def _gitlab_job(name: str) -> Dict[str, Any]:
+    import yaml  # noqa: PLC0415
+
+    text = (REPO / ".gitlab-ci.yml").read_text(encoding="utf-8")
+    return yaml.safe_load(text)[name]
+
+
+def test_every_ci_job_running_this_suite_clones_the_release_tags():
+    """The jobs that run the ``scripts`` suite clone with full history and tags.
+
+    GitLab's ``unit_tests`` runs it under ``make coverage-all-cicd`` and GitHub's
+    ``scripts_coverage`` does on GitHub. A shallow GitLab clone fetches no release
+    tag, and the name check then compared nothing (#2820); ``require_release_tags``
+    now fails there instead, so these two settings are what keep it green.
+    """
+    import yaml  # noqa: PLC0415
+
+    variables = _gitlab_job("unit_tests").get("variables") or {}
+    assert str(variables.get("GIT_DEPTH")) == "0", variables
+    flags = str(variables.get("GIT_FETCH_EXTRA_FLAGS", "")).split()
+    assert "--tags" in flags, variables
+
+    workflow = yaml.safe_load(
+        (REPO / ".github" / "workflows" / "developer-tests.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    steps = workflow["jobs"]["scripts_coverage"]["steps"]
+    checkouts = [
+        s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")
+    ]
+    assert checkouts and all(
+        (s.get("with") or {}).get("fetch-depth") == 0 for s in checkouts
+    ), checkouts
 
 
 def _write() -> int:

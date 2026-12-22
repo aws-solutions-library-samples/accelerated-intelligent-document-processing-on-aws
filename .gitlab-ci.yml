@@ -350,6 +350,14 @@ unit_tests:
     # Fail, rather than skip, scripts/sdlc/tests/test_failure_agent_session_scope.py
     # when the CLI installed below is missing or is not the pinned version.
     FAILURE_AGENT_REQUIRE_CLI: "1"
+    # Full history and every release tag, mirroring the fetch-depth: 0 of GitHub's
+    # scripts_coverage. The `scripts` suite run by `make coverage-all-cicd` below
+    # reads each bundled extension's released templates from the release tags
+    # (the FunctionName check in test_feature_stack_host_contract.py), and fails
+    # under CI when the clone holds none, rather than passing with nothing compared
+    # (#2820). That test also asserts these two settings.
+    GIT_DEPTH: 0
+    GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --tags"
   tags:
     - arch:arm64
 
