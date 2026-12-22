@@ -140,7 +140,7 @@ def env(monkeypatch):
             sys.modules.pop(_MODULE_NAME, None)
 
 
-def _document(key=KEY, status="EXTRACTING"):
+def _document(key=KEY, status="EXTRACTING", sections=True):
     from idp_common.models import Document, Page, Section, Status
 
     document = Document(
@@ -160,34 +160,37 @@ def _document(key=KEY, status="EXTRACTING"):
         parsed_text_uri=f"s3://{_ENV['OUTPUT_BUCKET']}/{key}/pages/1/result.json",
         classification="Invoice",
     )
-    document.sections.append(
-        Section(
-            section_id="1",
-            classification="Invoice",
-            page_ids=["1"],
-            extraction_result_uri=(
-                f"s3://{_ENV['OUTPUT_BUCKET']}/{key}/sections/1/result.json"
-            ),
+    if sections:
+        document.sections.append(
+            Section(
+                section_id="1",
+                classification="Invoice",
+                page_ids=["1"],
+                extraction_result_uri=(
+                    f"s3://{_ENV['OUTPUT_BUCKET']}/{key}/sections/1/result.json"
+                ),
+            )
         )
-    )
     document.num_pages = 1
     return document
 
 
-def _stored(env, key=KEY):
+def _stored(env, key=KEY, sections=True):
     """Run 1's row as its routing step left it, with the routing record."""
     from idp_common.run_plan.routing_rerun import rerun_token, store_record
 
     service = env.module.document_service
-    service.create_document(_document(key))
-    service.update_document(_document(key))
+    service.create_document(_document(key, sections=sections))
+    service.update_document(_document(key, sections=sections))
     store_record(service, key, rerun_token(RUN_1), {"rule_id": "rescan", "inputs": {}})
 
 
-def _event(key=KEY, status="SUCCEEDED", rerun=None, input_extra=None):
+def _event(key=KEY, status="SUCCEEDED", rerun=None, input_extra=None, sections=True):
     from idp_common.run_plan.routing_rerun import request_for
 
-    output = {"document": {**_document(key, status="QUEUED").to_dict()}}
+    output = {
+        "document": {**_document(key, status="QUEUED", sections=sections).to_dict()}
+    }
     output["rerun"] = (
         rerun
         if rerun is not None
@@ -323,6 +326,22 @@ class TestARunThatFollowsThatIsNotQueued:
         env.module.lambda_client.invoke.assert_not_called()
         details = _history(env, JOB_KEY)["rerun_by_routing_not_run"]["Details"]
         assert details["reason"] == "REVISION_HAS_PREPROCESSING_HOOK"
+
+    def test_a_refusal_before_classification_keeps_its_reason(self, env):
+        """RT-B-F1: a document a post_ocr table rerouted has no sections yet, and
+        the refusal's issue still reaches the row, so its status has a reason."""
+        env.manager = _Manager(hooks=True)
+        _stored(env, sections=False)
+
+        env.module.handler(_event(sections=False), None)
+
+        row = _row(env)
+        assert row["ObjectStatus"] == "FAILED"
+        assert [issue["code"] for issue in row["ProcessingIssues"]] == [
+            "routing_rerun_refused"
+        ]
+        assert row["ProcessingIssueCount"] == 1
+        assert row["HasProcessingIssues"] == "true"
 
     @pytest.mark.parametrize("status", ["FAILED", "ABORTED", "TIMED_OUT"])
     def test_a_run_that_ended_after_its_routing_step_drops_the_record(
