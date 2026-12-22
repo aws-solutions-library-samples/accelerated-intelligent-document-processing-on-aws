@@ -361,7 +361,7 @@ def test_a_name_that_only_extends_the_stacks_name_is_not_deleted(world, monkeypa
 def test_the_logs_client_gives_up_inside_the_reserve():
     """An unreachable CloudWatch Logs endpoint must cost less than the reserve the
     neutraliser keeps for answering: at most 4 attempts of 5 s to connect and 15 s to
-    read, about 80 s per group."""
+    read, about 80 s per call. The deadline is checked before each call."""
     index._CLIENTS.clear()
     request = cr.Request(
         testing.event(
