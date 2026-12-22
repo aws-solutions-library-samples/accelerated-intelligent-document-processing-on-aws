@@ -761,7 +761,10 @@ def test_a_template_with_no_function_in_a_vpc_gives_a_bridge_outside_it(vendored
     bridge = bridge_tf(None, vpc=None)
     assert "vpc_config" not in bridge
     assert "cfn_bridge_vpc" not in bridge
-    assert "depends_on = [aws_iam_role_policy.cfn_bridge]\n" in bridge
+    assert (
+        "depends_on = [aws_iam_role_policy.cfn_bridge, time_sleep.cfn_bridge_iam]\n"
+        in bridge
+    )
 
 
 def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):
