@@ -357,6 +357,7 @@ choices:
 - `us.anthropic.claude-sonnet-4-6` (recommended for complex reasoning)
 - `us.anthropic.claude-sonnet-5`
 - `us.anthropic.claude-sonnet-5-5`
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (thinking cannot be turned off; no `eu.` profile, so EU stacks use the `global.` forms)
 - `us.anthropic.claude-haiku-5-5`
 - `us.anthropic.claude-sonnet-4-5-20250929-v1:0` (legacy; end of life 2027-04-08)
 - `us.amazon.nova-pro-v1:0`

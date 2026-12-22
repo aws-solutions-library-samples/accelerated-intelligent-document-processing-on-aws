@@ -691,6 +691,25 @@ pricing:
       - name: cacheWriteInputTokens
         price: "2.75E-6"
 
+  # Claude Sonnet 5.6, us. geo profile. AWS Price List offer file
+  # "AmazonBedrockFoundationModels" version 20261221193148 (published
+  # 2026-12-21, retrieved the same day), serviceName "Claude Sonnet 5.6 (Amazon
+  # Bedrock Edition)", usage types USE1_*_standard: $2.20 input / $11.00 output /
+  # $0.11 cache read / $2.75 5-minute cache write per 1M tokens - identical to
+  # Sonnet 5.5. No long-context usage type exists for this model in that offer.
+  # The one-hour cache write ($4.40) is not priced, for the reason given on the
+  # GovCloud Sonnet 4.5 row: this codebase cannot request a one-hour cache point.
+  - name: bedrock/us.anthropic.claude-sonnet-5-6
+    units:
+      - name: inputTokens
+        price: "2.2E-6"
+      - name: outputTokens
+        price: "1.1E-5"
+      - name: cacheReadInputTokens
+        price: "1.1E-7"
+      - name: cacheWriteInputTokens
+        price: "2.75E-6"
+
   - name: bedrock/us.anthropic.claude-opus-4-20250514-v1:0
     units:
       - name: inputTokens
@@ -852,6 +871,27 @@ pricing:
         price: "2.0E-7"
       - name: cacheWriteInputTokens
         price: "5.0E-6"
+
+  # Claude Opus 5.6, us. geo profile. AWS Price List offer file
+  # "AmazonBedrockFoundationModels" version 20261221193148 (published
+  # 2026-12-21, retrieved the same day), serviceName "Claude Opus 5.6 (Amazon
+  # Bedrock Edition)", usage types USE1_*_standard: $4.40 input / $22.00 output /
+  # $0.22 cache read / $5.50 5-minute cache write per 1M tokens. That is the
+  # geo-CRIS band, 1.1x the global. row below, read directly from the offer rather
+  # than copied from the Opus 5.5 rows above (which carry the global. figures on
+  # their us. ids). Cache read is 0.05x input, like Opus 5.5, so it must not be
+  # derived by the usual 0.1x rule. No long-context usage type exists for this
+  # model, and there is no ":1m" id to price.
+  - name: bedrock/us.anthropic.claude-opus-5-6
+    units:
+      - name: inputTokens
+        price: "4.4E-6"
+      - name: outputTokens
+        price: "2.2E-5"
+      - name: cacheReadInputTokens
+        price: "2.2E-7"
+      - name: cacheWriteInputTokens
+        price: "5.5E-6"
 
   # ---------------------------------------------------------------------------
   # Amazon Bedrock Models - OpenAI GPT-5.x (bedrock-mantle Responses API)
@@ -1559,6 +1599,21 @@ pricing:
       - name: cacheWriteInputTokens
         price: "2.5E-6"
 
+  # Claude Sonnet 5.6, global. band: usage types *_global_standard in offer
+  # 20261221193148 (retrieved 2026-12-21) - $2.00 input / $10.00 output / $0.10
+  # cache read / $2.50 5-minute cache write per 1M tokens, the same in every
+  # Region the offer lists.
+  - name: bedrock/global.anthropic.claude-sonnet-5-6
+    units:
+      - name: inputTokens
+        price: "2.0E-6"
+      - name: outputTokens
+        price: "1.0E-5"
+      - name: cacheReadInputTokens
+        price: "1.0E-7"
+      - name: cacheWriteInputTokens
+        price: "2.5E-6"
+
   - name: bedrock/global.anthropic.claude-opus-4-5-20251101-v1:0
     units:
       - name: inputTokens
@@ -1684,6 +1739,20 @@ pricing:
   # ":1m" long-context variant — same rates as the base entry above. The 1M
   # context window carries no price premium; see the header note.
   - name: bedrock/global.anthropic.claude-opus-5-5:1m
+    units:
+      - name: inputTokens
+        price: "4.0E-6"
+      - name: outputTokens
+        price: "2.0E-5"
+      - name: cacheReadInputTokens
+        price: "2.0E-7"
+      - name: cacheWriteInputTokens
+        price: "5.0E-6"
+
+  # Claude Opus 5.6, global. band: usage types *_global_standard in offer
+  # 20261221193148 (retrieved 2026-12-21) - $4.00 input / $20.00 output / $0.20
+  # cache read / $5.00 5-minute cache write per 1M tokens.
+  - name: bedrock/global.anthropic.claude-opus-5-6
     units:
       - name: inputTokens
         price: "4.0E-6"

@@ -42,7 +42,7 @@ reply, not the accuracy of the values. On 75 real invoices, 3 runs each
 | Extraction model | Structured outputs | Forced tool |
 |---|---|---|
 | Claude Haiku 4.5, Haiku 5.5, Sonnet 4.5, Sonnet 4.6, Sonnet 5, Opus 4.5, Opus 4.6, Opus 4.7, Opus 4.8, Opus 5 | ✅ | ✅ |
-| Claude Sonnet 5.5, Opus 5.5 | ✅ | ❌ |
+| Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6, Opus 5.6 | ✅ | ❌ |
 | Amazon Nova, xAI Grok, OpenAI GPT-6 Astra | ❌ | ✅ |
 | OpenAI GPT-5.x, a custom Lambda hook | ❌ | ❌ |
 

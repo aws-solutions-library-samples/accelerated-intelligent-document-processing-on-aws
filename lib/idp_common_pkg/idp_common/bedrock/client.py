@@ -243,6 +243,17 @@ _CLAUDE_4_7_BASE_NAMES = {
     # back "is deprecated for this model". IDP's default decoding config sets
     # top_k=5 / top_p=0.0, so without this entry every Haiku 5.5 request fails.
     "anthropic.claude-haiku-5-5",
+    # Claude Sonnet 5.6 and Claude Opus 5.6. Both entries are required for the
+    # exact-match reason above: neither "claude-sonnet-5" nor "claude-opus-5" covers
+    # them here. Verified live on Bedrock Converse (us. profiles, us-east-1,
+    # 2026-12-21): `temperature=0.5`, `topP=0.9` and `top_k=5` are each rejected with
+    # a ValidationException while the same request without them succeeds. The model
+    # cards allow only `temperature` 1.0 or `top_p` 0.99 and do not support `top_k`.
+    # Note the rejection text is now a generic "The provided request is not valid"
+    # rather than the "is deprecated for this model" the 5.5 models return, so an
+    # error message cannot be used to tell this cause from any other.
+    "anthropic.claude-sonnet-5-6",
+    "anthropic.claude-opus-5-6",
 }
 
 
@@ -334,6 +345,16 @@ _CLAUDE_EFFORT_BASE_NAMES = {
     # one constraint this file does not model: with thinking disabled the effort
     # level is capped at "high".
     "anthropic.claude-haiku-5-5",
+    # Claude Sonnet 5.6 and Claude Opus 5.6, both redundant by prefix (the lookup is
+    # `base.startswith(name)`) and listed for the reason given on Opus 5.5. Verified
+    # live on Bedrock Converse (us. profiles, us-east-1, 2026-12-21): all five of
+    # low/medium/high/xhigh/max are accepted, an unknown level is rejected, and
+    # "max" spent more output tokens than "low" on the same prompt on both models.
+    # Both model cards give the default as "medium", read rather than measured
+    # because Converse reports no effort back. Thinking cannot be disabled on either
+    # (see _THINKING_ALWAYS_ON_BASE_NAMES), so effort is their only thinking control.
+    "anthropic.claude-sonnet-5-6",
+    "anthropic.claude-opus-5-6",
 }
 
 # Claude models on which extended thinking cannot be turned off. Verified live on
@@ -358,8 +379,17 @@ _CLAUDE_EFFORT_BASE_NAMES = {
 # two illustrates: thinking can be turned off on it, but not with this payload — see
 # _THINKING_DISABLE_PAYLOAD_OVERRIDES below. Adding it here would read as "effort is
 # the only control", which is false for it.
+#
+# Claude Sonnet 5.6 and Claude Opus 5.6 are members. Verified live on Bedrock
+# Converse (us. profiles, us-east-1, 2026-12-21): both ``{"type": "disabled"}`` and
+# Sonnet 5.5's ``{"type": "between_tools"}`` are rejected, while ``{"type":
+# "adaptive"}`` is accepted. Both model cards say "adaptive thinking is always on
+# and cannot be disabled". So Sonnet 5.6 does NOT inherit Sonnet 5.5's
+# between_tools override, and it is absent from that table for that reason.
 _THINKING_ALWAYS_ON_BASE_NAMES = {
     "anthropic.claude-opus-5-5",
+    "anthropic.claude-sonnet-5-6",
+    "anthropic.claude-opus-5-6",
 }
 
 #: ``thinking`` payload that turns thinking off, for models where it is NOT the
@@ -819,6 +849,16 @@ CACHEPOINT_SUPPORTED_MODELS = [
     # Note the id carries no date or ``-v1:0`` suffix and has no ``:1m`` variant:
     # the 1M window is the default on this model, not an opt-in.
     "us.anthropic.claude-haiku-5-5",
+    # Claude Sonnet 5.6 and Claude Opus 5.6. Explicit caching confirmed live
+    # (us. profiles, us-east-1, 2026-12-21): a cachePoint after a 513-514 token
+    # system prefix wrote that many tokens (cacheWriteInputTokens) and an identical
+    # second call read them back, while a 509-511 token prefix wrote nothing. That
+    # matches the 512-token minimum and 4 checkpoints both model cards publish. No
+    # ":1m" twin and no eu. profile exist for either model ("The provided model
+    # identifier is invalid" for both, measured the same day), so only the us. and
+    # global. profiles are listed.
+    "us.anthropic.claude-sonnet-5-6",
+    "us.anthropic.claude-opus-5-6",
     "us.amazon.nova-lite-v1:0",
     "us.amazon.nova-pro-v1:0",
     "us.amazon.nova-2-lite-v1:0",
@@ -874,6 +914,8 @@ CACHEPOINT_SUPPORTED_MODELS = [
     "global.anthropic.claude-opus-5:1m",
     "global.anthropic.claude-opus-5-5",
     "global.anthropic.claude-opus-5-5:1m",
+    "global.anthropic.claude-sonnet-5-6",
+    "global.anthropic.claude-opus-5-6",
 ]
 
 # Converse tool-use (``toolConfig`` / ``toolChoice``) capability gate.
@@ -895,9 +937,10 @@ CACHEPOINT_SUPPORTED_MODELS = [
 # Verified live across the other currently selectable families (Claude
 # 3.5/3.7/4.x/5 and Nova Lite / Pro / 2-Lite): all of them accept a ``toolConfig``
 # AND all three ``toolChoice`` modes (``auto`` / ``any`` / ``tool``) on the
-# Converse API, and actually emit the ``toolUse`` block. The two 5.5 models above
-# are the exceptions to the forcing half of that, and to that half only: both still
-# carry a ``toolConfig``. So for THIS gate the only real question remains "does this
+# Converse API, and actually emit the ``toolUse`` block. The two 5.5 models above,
+# and Claude Sonnet 5.6 and Opus 5.6 after them, are the exceptions to the forcing
+# half of that, and to that half only: all four still carry a ``toolConfig``.
+# So for THIS gate the only real question remains "does this
 # model reach Converse at all", and exactly two routes in invoke_model do not. They
 # are named here so the exclusions are discoverable and testable rather than buried
 # in an `if`.
@@ -997,6 +1040,22 @@ FORCED_TOOL_CHOICE_UNSUPPORTED: Dict[str, str] = {
         'toolChoice: \'tool_choice: type "tool" and "any" are not supported for '
         "this model.' Use toolChoice auto and steer from the prompt"
     ),
+    # Claude Sonnet 5.6 and Claude Opus 5.6, verified live on Bedrock Converse
+    # (us. profiles, us-east-1, 2026-12-21) with the same three requests: ``auto``
+    # answered with stopReason ``tool_use`` and a toolUse block, and ``any`` and
+    # ``tool`` were both rejected. Both model cards say "tool_choice types auto and
+    # none only". The rejection text is now the generic "The provided request is not
+    # valid", so the reason below does not quote one.
+    "anthropic.claude-sonnet-5-6": (
+        "Claude Sonnet 5.6 accepts a Converse toolConfig but rejects a forced "
+        "toolChoice (any or tool); its model card allows tool_choice auto and none "
+        "only. Use toolChoice auto and steer from the prompt"
+    ),
+    "anthropic.claude-opus-5-6": (
+        "Claude Opus 5.6 accepts a Converse toolConfig but rejects a forced "
+        "toolChoice (any or tool); its model card allows tool_choice auto and none "
+        "only. Use toolChoice auto and steer from the prompt"
+    ),
 }
 
 
@@ -1055,6 +1114,11 @@ STRUCTURED_OUTPUT_BASE_NAMES = (
     "anthropic.claude-opus-4-8",
     "anthropic.claude-opus-5",
     "anthropic.claude-opus-5-5",
+    # Both model cards list "Structured outputs" (read 2026-12-21), and a live
+    # outputConfig.textFormat request returned schema-conforming JSON on each
+    # (us. profiles, us-east-1, 2026-12-21).
+    "anthropic.claude-sonnet-5-6",
+    "anthropic.claude-opus-5-6",
 )
 
 

@@ -126,6 +126,16 @@ _GATES = (
     # the Sonnet 5.5 row above so a gate widened to a shared "sonnet-5" stem — which
     # is a substring of both — cannot make the two agree unnoticed.
     (supports_forced_tool_choice, "anthropic.claude-sonnet-5", True),
+    # Sonnet 5.6 and Opus 5.6: exact-matched base names whose 5.0 siblings are
+    # prefixes of them, so a missing prefix fails permissively on every row here.
+    # Thinking is False for BOTH, unlike Sonnet 5.5 above (measured 2026-12-21).
+    (is_claude_4_7_model, "anthropic.claude-sonnet-5-6", True),
+    (strips_sampling_params, "anthropic.claude-sonnet-5-6", True),
+    (supports_forced_tool_choice, "anthropic.claude-sonnet-5-6", False),
+    (thinking_can_be_disabled, "anthropic.claude-sonnet-5-6", False),
+    (is_claude_4_7_model, "anthropic.claude-opus-5-6", True),
+    (supports_forced_tool_choice, "anthropic.claude-opus-5-6", False),
+    (thinking_can_be_disabled, "anthropic.claude-opus-5-6", False),
 )
 
 
