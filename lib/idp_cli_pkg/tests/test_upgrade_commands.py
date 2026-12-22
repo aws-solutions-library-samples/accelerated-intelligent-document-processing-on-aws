@@ -420,3 +420,52 @@ def test_an_unknown_staleness_names_the_command_to_be_sure(client):
     assert result.exit_code == 0
     assert "last update rolled back" in flat
     assert "reapply-extensions --stack-name S --extension sample" in flat
+
+
+def test_a_refusal_cloudformation_would_make_stops_the_deploy_even_with_the_override():
+    patcher, client = _deploy_client(_plan())
+    plan = HostValuePlan(host="S", before={"UserPoolId": "p"})
+    plan.hard_refusals = [
+        "S-feature-old imports S-UserPoolId, which this update changes"
+    ]
+    client.upgrade.host_values.return_value = plan
+    try:
+        result = _deploy("--wait", "--allow-stale-extensions")
+    finally:
+        patcher.stop()
+    assert result.exit_code == 1, result.output
+    assert "imports S-UserPoolId" in result.output
+    client.stack.deploy.assert_not_called()
+
+
+def test_a_reapply_that_cannot_run_names_the_command_and_exits_one():
+    patcher, client = _deploy_client(_plan())
+    client.upgrade.host_values.return_value = _host_plan()
+    client.upgrade.reapply_extensions.side_effect = RuntimeError("scan denied")
+    try:
+        result = _deploy("--wait")
+    finally:
+        patcher.stop()
+    flat = " ".join(result.output.split())
+    assert result.exit_code == 1, result.output
+    assert "The re-apply could not run (scan denied)" in flat
+    assert "reapply-extensions --stack-name S" in flat
+
+
+def test_a_stale_check_that_cannot_run_is_a_warning(client):
+    client.upgrade.check.return_value = _plan()
+    client.upgrade.stale_extensions.side_effect = RuntimeError("history denied")
+    result = CliRunner().invoke(cli, ["upgrade", "check", "--stack-name", "S"])
+    assert result.exit_code == 0, result.output
+    assert "could not be checked (history denied)" in " ".join(result.output.split())
+
+
+def test_reapply_extensions_exits_one_when_a_reapply_fails(client):
+    client.upgrade.reapply_extensions.return_value = [
+        ReapplyResult("sample", "S-feature-sample", "failed", "AccessDenied")
+    ]
+    result = CliRunner().invoke(
+        cli, ["upgrade", "reapply-extensions", "--stack-name", "S"]
+    )
+    assert result.exit_code == 1, result.output
+    assert "still hold the old values" in result.output
