@@ -128,9 +128,9 @@ class TestEveryNamedModelIsReal:
         quietly ran over fewer of them. That is the shape that hides, so the count is
         asserted exactly and this test is meant to be updated deliberately when an
         axis value is added or removed — the failure message says so."""
-        assert len(axis_models) == 20, (
+        assert len(axis_models) == 22, (
             f"the matrix now pins {len(axis_models)} model-valued axis values, not "
-            "19. If that is intended, update this number in the same change; it is "
+            "22. If that is intended, update this number in the same change; it is "
             "asserted exactly so that a model DISAPPEARING from an axis fails here "
             "rather than silently shrinking what the checks below cover.\n  "
             + "\n  ".join(f"{a}={v} -> {m}" for a, v, m in axis_models)
@@ -165,6 +165,28 @@ class TestEveryNamedModelIsReal:
             "config_library/model_config_limits.yaml pattern, so auto-sizing uses a "
             "fallback window:\n  " + "\n  ".join(unmatched)
         )
+
+
+@pytest.mark.parametrize(
+    ("value", "model_id"),
+    [
+        ("sonnet56", "us.anthropic.claude-sonnet-5-6"),
+        ("opus56", "us.anthropic.claude-opus-5-6"),
+    ],
+)
+class TestClaude56IsMeasured:
+    """The Claude 5.6 arms: each needs an axis value AND a place in the sweep, or
+    the release benchmark and the guidance refresh, which read the sweep, skip it."""
+
+    def test_the_axis_value_names_the_model(self, matrix, value, model_id):
+        assert matrix["axes"]["extraction_model"][value] == {
+            "extraction.model": model_id
+        }
+
+    def test_it_is_in_the_sweep_that_feeds_the_published_guide(
+        self, matrix, value, model_id
+    ):
+        assert value in matrix["sweeps"]["extraction_model"]
 
 
 class TestOpus55IsMeasured:
