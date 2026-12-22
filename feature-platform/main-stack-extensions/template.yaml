@@ -1828,6 +1828,13 @@ Resources:
                 Condition:
                   StringEquals:
                     "aws:RequestTag/idp:extension-runner": !Ref MainStackName
+              # Reads need no tag: Terraform reads a function after deleting it,
+              # when it has none left.
+              - Effect: Allow
+                Action:
+                  - lambda:Get*
+                  - lambda:List*
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
               - Effect: Allow
                 Action: 'lambda:*'
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
@@ -1878,6 +1885,14 @@ Resources:
                   - ec2:DescribeNetworkInterfaces
                   - states:ListStateMachines
                 Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:DescribeRepositories
+                  - ecr:GetLifecyclePolicy
+                  - ecr:GetRepositoryPolicy
+                  - ecr:ListTagsForResource
+                  - ecr:ListImages
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
               # Repository names are lower-cased by the module, and the host's
               # name may hold capitals, so the host part cannot be written; the
               # -feature- infix still keeps the host's own repository out.
@@ -1885,19 +1900,14 @@ Resources:
                 Action:
                   - ecr:DeleteRepository
                   - ecr:PutLifecyclePolicy
-                  - ecr:GetLifecyclePolicy
                   - ecr:DeleteLifecyclePolicy
                   - ecr:SetRepositoryPolicy
-                  - ecr:GetRepositoryPolicy
                   - ecr:DeleteRepositoryPolicy
                   - ecr:PutImageScanningConfiguration
                   - ecr:PutImageTagMutability
                   - ecr:TagResource
                   - ecr:UntagResource
-                  - ecr:ListTagsForResource
-                  - ecr:ListImages
                   - ecr:BatchDeleteImage
-                  - ecr:DescribeRepositories
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
                 Condition:
                   StringEquals:
@@ -1988,6 +1998,12 @@ Resources:
                   - cloudwatch:UntagResource
                   - cloudwatch:ListTagsForResource
                 Resource: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${MainStackName}-feature-*'
+              - Effect: Allow
+                Action:
+                  - states:DescribeStateMachine
+                  - states:ListStateMachineVersions
+                  - states:ListTagsForResource
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-*'
               # An extension's state machine is named <MainStackName>-<id>-...,
               # which the host's own state machines match too, so only one a run
               # created (tagged) may be changed.
@@ -2002,7 +2018,6 @@ Resources:
               - Effect: Allow
                 Action:
                   - states:DeleteStateMachine
-                  - states:DescribeStateMachine
                   - states:UpdateStateMachine
                   - states:ListStateMachineVersions
                   - states:TagResource
