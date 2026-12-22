@@ -61,11 +61,18 @@ def expanded_resources(path: Path, region: str = "us-east-1") -> Dict[str, Any]:
     template, matches = decode(str(path))
     if template is None:
         raise ValueError(f"{path}: cannot be read: {matches}")
-    transform = _KeepRestApiDefinitions(str(path), template, region)
     # The transform sets AWS_DEFAULT_REGION for the translator; put it back.
     before = os.environ.get("AWS_DEFAULT_REGION")
     try:
+        transform = _KeepRestApiDefinitions(str(path), template, region)
         problems = transform.transform_template()
+        expanded = transform.template()
+    except AttributeError as error:
+        raise RuntimeError(
+            f"cfn-lint's SAM transform no longer has the private surface this check "
+            f"uses ({error}); the pinned cfn-lint (CFN_LINT_VERSION in the Makefile) "
+            "changed, so update expanded_resources"
+        ) from error
     finally:
         if before is None:
             os.environ.pop("AWS_DEFAULT_REGION", None)
@@ -73,7 +80,7 @@ def expanded_resources(path: Path, region: str = "us-east-1") -> Dict[str, Any]:
             os.environ["AWS_DEFAULT_REGION"] = before
     if problems:
         raise ValueError(f"{path}: the SAM transform failed: {problems}")
-    return dict(transform.template().get("Resources") or {})
+    return dict(expanded.get("Resources") or {})
 
 
 def _references(value: Any, names: Set[str]) -> Set[str]:

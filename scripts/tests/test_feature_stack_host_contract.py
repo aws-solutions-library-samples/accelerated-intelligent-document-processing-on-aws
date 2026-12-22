@@ -1317,11 +1317,21 @@ _WRITTEN_IMPORT = re.compile(r"""(?:['"]?Fn::ImportValue['"]?\s*:|!ImportValue\b
 
 
 def _without_comments(path: Path) -> str:
-    return "\n".join(
-        line
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if not line.lstrip().startswith("#")
-    )
+    """The template's text with each comment removed, from a ``#`` that starts a
+    line or follows whitespace outside quotes (YAML's rule) to the end of the line."""
+    kept = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        quote = None
+        for at, char in enumerate(line):
+            if quote:
+                quote = None if char == quote else quote
+            elif char in "'\"":
+                quote = char
+            elif char == "#" and (at == 0 or line[at - 1].isspace()):
+                line = line[:at]
+                break
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def template_path(template: str) -> Path:

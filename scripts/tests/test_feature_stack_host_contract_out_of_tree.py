@@ -475,3 +475,19 @@ def test_imports_a_parser_drops_still_fail_through_the_raw_text(template, monkey
         contract.test_no_extension_template_imports_a_host_export_outside_a_pair(
             template
         )
+
+
+def test_an_import_in_a_trailing_comment_is_not_counted(template):
+    path = Path(template)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace(
+            "\nOutputs:",
+            "\n  Note:  # not an Fn::ImportValue: here, nor !ImportValue\n"
+            "    Type: AWS::CloudFormation::WaitConditionHandle\n"
+            "\nOutputs:",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    contract.test_no_extension_template_imports_a_host_export_outside_a_pair(template)
