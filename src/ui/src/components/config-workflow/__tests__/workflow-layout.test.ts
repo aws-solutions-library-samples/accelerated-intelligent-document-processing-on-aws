@@ -5,8 +5,9 @@
  * Where the Workflow tab puts each node. Every node of the graph gets a box, no two boxes
  * overlap, the main line runs left to right, a routing table's rows hang under its
  * decision in order, and the queues stand right of the rows that send to them. An edge
- * that runs a document again crosses no box, and no edge label, in English or French,
- * lies on a box or on another label. No edge runs through the label of a run-again edge.
+ * that runs a document again, or that overrides a later step, crosses no box, and no edge
+ * label, in English or French, lies on a box or on another label. No edge runs through the
+ * label of a run-again edge.
  */
 import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
@@ -247,8 +248,8 @@ describe.each([
       });
   });
 
-  it('runs no run-again edge through a box', () => {
-    const reruns = new Set(graph.edges.filter((edge) => edge.kind === 'rerun').map((edge) => edge.id));
+  it('runs no edge that runs a document again or overrides a later step through a box', () => {
+    const reruns = new Set(graph.edges.filter((edge) => edge.kind === 'rerun' || edge.kind === 'override').map((edge) => edge.id));
     layout.edges
       .filter((edge) => reruns.has(edge.id))
       .forEach((edge) =>
