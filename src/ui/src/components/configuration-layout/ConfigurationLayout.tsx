@@ -528,11 +528,18 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // the next page, so declining put the old URL back over a page that had gone.
   useUnsavedChangesGuard(hasUnsavedChanges, intl.formatMessage(messages.unsavedChanges));
 
+  // Load the profile from the server again. The edits go, and with them the last save's
+  // refusal, which was about them. A switch to another profile remounts the page.
+  const reloadConfiguration = useCallback(async () => {
+    await fetchConfiguration(currentVersionName, false);
+    setSaveError(null);
+  }, [currentVersionName, fetchConfiguration]);
+
   // Discard unsaved changes by re-loading the current config from server
   const handleDiscardChanges = useCallback(async () => {
-    await fetchConfiguration(currentVersionName, false);
+    await reloadConfiguration();
     setVersionDescription(currentVersion?.description || '');
-  }, [currentVersionName, currentVersion?.description, fetchConfiguration]);
+  }, [reloadConfiguration, currentVersion?.description]);
 
   // Blueprint sync actions are only relevant when this is a Blueprint-mode configuration.
   const isBdaConfigActive = usesAwsBlueprints(mergedConfig) || usesAwsBlueprints(formValues);
@@ -1714,7 +1721,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
             // The restored configuration is now the profile's current one, so reload the
             // editor and the profile list (revision counters moved).
             fetchVersions();
-            fetchConfiguration(currentVersionName);
+            void reloadConfiguration();
           }}
         />
       )}
@@ -1897,7 +1904,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     Format YAML
                   </Button>
                 )}
-                <Button variant="normal" onClick={() => fetchConfiguration(currentVersionName)} loading={refreshing} iconName="refresh">
+                <Button variant="normal" onClick={() => void reloadConfiguration()} loading={refreshing} iconName="refresh">
                   Refresh
                 </Button>
                 <Button

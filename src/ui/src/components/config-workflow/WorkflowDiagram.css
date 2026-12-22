@@ -88,6 +88,14 @@
   background: #ffffff;
 }
 
+/* A label cut short at the width its track leaves it, with its whole text on hover. */
+.workflow-edge-label-fit {
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+
 .workflow-edge-label-middle {
   transform: translate(-50%, -50%);
 }

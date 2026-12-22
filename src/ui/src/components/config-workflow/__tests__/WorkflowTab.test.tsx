@@ -122,6 +122,32 @@ describe('the connections of the diagram', () => {
   });
 });
 
+describe('the label of an edge that runs a document again', () => {
+  const rerun = (action: Record<string, unknown>) => ({
+    ...FORM,
+    routing: {
+      tables: [{ id: 'poor-scans', stage: 'post_ocr', rules: [{ id: 'poor', label: 'Poor scan', conditions: [], actions: [action] }] }],
+    },
+  });
+  const label = (text: string): HTMLElement => screen.getByText(text, { selector: '.workflow-edge-label' });
+
+  it('keeps to the width its track leaves, with its whole text on hover', () => {
+    const text = 'Profile plain-text, overrides: extraction.model, extraction.temperature';
+    renderTab({
+      formValues: rerun({
+        type: 'run_from',
+        start_at: 'classification',
+        profile: 'plain-text',
+        overrides: { 'extraction.model': 'm', 'extraction.temperature': 0.2 },
+      }),
+    });
+
+    expect(label(text).title).toBe(text);
+    expect(label(text).classList.contains('workflow-edge-label-fit')).toBe(true);
+    expect(parseFloat(label(text).style.maxWidth)).toBeGreaterThan(0);
+  });
+});
+
 describe('the Review Routing step with no table there', () => {
   it('draws the built-in routing rules of the system defaults, which it runs', () => {
     const defaults = {
