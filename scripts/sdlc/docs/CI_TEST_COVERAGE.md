@@ -368,7 +368,8 @@ because the run exists only to deploy into a VPC. Both sides also refuse it besi
 `IDP_TERRAFORM_PARITY=true`, because the parity check's CloudFormation twin is
 deployed outside the VPC and every VPC setting would read as a difference. The API keeps its default
 visibility, so the primary suite reaches it unchanged. Like the other schedules it
-is a GitLab project setting and does nothing until it is created. The live apply
+is a GitLab project setting, "Weekly Terraform VPC run (develop)", carrying both
+variables, and it runs weekly while that schedule is active. The live apply
 this variant was added after is recorded under the limitations in
 [`docs/terraform.md`](../../../docs/terraform.md).
 
@@ -1337,6 +1338,7 @@ GitHub's own Merge button runs no code from this tree.
 | **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — |
 | **Weekly region schedule** (eu-central-1, ca-central-1) | ✅ | — | ✅ auto | ✅ auto¹, in that region | — | — | — | — |
 | **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — | — |
+| **Weekly Terraform VPC schedule** (`IDP_IAC=terraform`, `IDP_TERRAFORM_VPC=true`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment in the test VPC | — | — | — | — |
 | **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — |
 | **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — |
 | **Weekly Terraform no-CloudFormation schedule** (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the no-CloudFormation driver instead of the primary suite | — | — | — | — |
@@ -3013,6 +3015,7 @@ a validator**, not a copy-pasted deploy/validate/cleanup function.
 | **Tenant isolation (Strict)** | `tenancy` | `TenantIsolationMode=Strict` | no | the live tenant-isolation harness passes every row: cross-tenant reads and uploads refused, strict-mode ingest refusals, generated access points confine each tenant's uploader (see below) |
 | **OCR projects off** | `noocrproj` | `EnableBDAOCRProject=false`, `EnableTextractInsightsOCRProject=false` | no | neither OCR project custom resource (nor its function) is in the pattern stack, the OCR function's `BDA_OCR_PROJECT_ARN` and `TEXTRACT_INSIGHTS_OCR_PROJECT_ARN` are empty, and the lending package **processes end to end in Pipeline mode** (Step 3) — the stack an account that denies either service deploys ([#2575](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2575)) |
 | **PII tokenize and restore** | `piitok` | *(none; the probe installs the PII Anonymization extension from the checkout)* | no | `scripts/pii_tokenize_live_check.py` (`make stacktest-pii-tokenize`) reports all four checks PASS: a generated document with synthetic values completes under a temporary tokenize profile with `detect_on_parsed_text` and `detect_on_confidence_text` on; no synthetic value survives in any text artifact in the Output bucket; every extracted field holds a token, with the right address component types, including two street lines on adjacent lines staying two `ADDRESS` tokens; the restored result in the restricted bucket puts each value back in its field. The extension stack and its two retained buckets are removed afterwards. `match_misread_names` is not covered, because a generated page has no handwriting |
+| **Own ECR repository** | `ecrrepo` | `ExternalImageRepositoryUri`, set by `idp-cli deploy --ecr-repository` | no | the probe creates an ECR repository of its own, with the template's Lambda pull grant as its policy, and publishes this checkout into it with `idp-cli publish --ecr-repository` under a prefix of its own; the stack deployed from that publish creates **no** `ImageRepository`, its `ExternalImageRepositoryUri` is the probe's repository, every container-image function of the root and pattern stacks pulls from it **by digest**, and the lending package **processes end to end** (Step 3). Once the stack is deleted, the repository with its images and the publish's objects are deleted and read back, and anything left fails the probe. Every ECR and S3 call runs as the run's own deploy role, the sibling of the CloudFormation service role in the probe's `-iam` stack that a Terraform run uses, because the CI build role holds no ECR grant |
 
 > **Note:** the Jobs API probe exercises the *additive* `EnableJobsApi` CFN
 > parameter on the STANDARD published template — it does **not** exercise the
