@@ -1123,7 +1123,8 @@ So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
 `enable_cfn_stack_label = false`). The feature platform (`EnableFeaturePlatform`,
 which is `false` by default) can be on there too, with each extension installed by
-`idp-feature-cli deploy --terraform`:
+`idp-feature-cli deploy --terraform` or by the extension Terraform runner
+(`EnableExtensionTerraformRunner=true`):
 
 ```hcl
 module "idp" {
@@ -1169,7 +1170,13 @@ the one above through a role that is administrator apart from an explicit deny o
 was empty, a document was processed, and CloudTrail recorded no CloudFormation or
 Cloud Control call by the deploying role or by any of the deployment's roles. That
 deny covered the deploying role only; a service control policy also covers the
-deployment's own roles, which the CloudTrail check stands in for.
+deployment's own roles, which the CloudTrail check stands in for. With the feature
+platform and the extension Terraform runner on (measured on a 0.7.0 development
+build, December 2026), the sample extension was installed, re-planned (empty),
+updated and uninstalled with `idp-feature-cli deploy --terraform` under the same
+deny, then installed and uninstalled by the runner from the web UI's API, and
+CloudTrail recorded no CloudFormation or Cloud Control call by any of those sessions,
+by the runner's task role, or by the roles the runner's install created.
 
 ### How this is verified
 
@@ -1183,16 +1190,27 @@ MODULE_URL=<module zip URL>` deploys the module with `idp-cli deploy --terraform
 `cloudformation:*`. It first checks that the deploying role may call CloudFormation
 without that policy and is refused CloudFormation and Cloud Control calls with it.
 It then checks that a plan straight after the apply is empty, that no label stack
-exists, and that a document is processed to completion. Last, it fails if CloudTrail
-recorded any CloudFormation or Cloud Control call by the deploying session or by one
-of the deployment's roles, whether the call was refused or not; only the probe's own
-calls are expected, and the check waits until CloudTrail has delivered those for
-both services.
+exists, and that a document is processed to completion. The deployment has the feature
+platform and the extension Terraform runner on (`EnableFeaturePlatform=true`,
+`EnableExtensionTerraformRunner=true`), and under the same deny the test installs the
+sample extension with `idp-feature-cli deploy --terraform`, re-plans it (the plan must
+be empty), updates it by deploying it again with a changed `LogLevel`, and uninstalls
+it; then it installs and uninstalls it with the runner, started through the web UI's
+API, and waits for each run to succeed. Last, it fails if CloudTrail recorded any
+CloudFormation or Cloud Control call by any of those sessions or by one of the
+deployment's roles, whether the call was refused or not. The runner's task and
+execution roles, and the roles an extension install creates, are named after the
+deployment, so they fall under that rule, and the test checks their names and that
+CloudTrail returned events of the task role and of a role the run created. Only the
+probe's own calls are expected, and the check waits until CloudTrail has delivered
+those for both services.
 
-What the live test covers is the deploy, the re-plan and the processing of one
-document, with the functions that path runs. It does not exercise every function the
-deployment has: the web UI, the agents, evaluation and reporting, and the other
-features are not driven, so a call one of them makes only when used is not seen. The
+What the live test covers is the deploy, the re-plan, the processing of one
+document and the sample extension's lifecycle by both routes, with the functions
+those paths run. It does not exercise every function the deployment has: the agents,
+evaluation and reporting, the other features and the extension's own page are not
+driven, so a call one of them makes only when used is not seen. The update changes a
+parameter of the published version, not one version for another. The
 deny is on the deploying identity, not a service control policy over the account, so
 the deployment's own roles are covered by the CloudTrail check alone. The live test is wired into GitLab CI as a weekly schedule
 (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`), but no such schedule exists yet, so it

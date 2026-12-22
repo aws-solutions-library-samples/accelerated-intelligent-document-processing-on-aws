@@ -967,8 +967,14 @@ refused and reads CloudTrail afterwards. What it proves is in
 
 **How the deny is applied.** The build creates the run's `-iam` pre-stack the way a
 Terraform nightly does, and passes its TFDeployRole to the driver as
-`--deploy-role-arn`. Each phase that runs as the denied identity (the deploy, the
-re-plan and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
+`--deploy-role-arn`. That TFDeployRole also carries
+`TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS` (`create_iam_resources(...,
+extension_runner=True)`): the ECS cluster and task-definition lifecycle and
+`iam:PassRole` of the run's own roles to `ecs-tasks` only, which a host with
+`EnableExtensionTerraformRunner=true` needs and the customer service role it is
+derived from does not grant, because no CloudFormation stack creates the runner.
+Each phase that runs as the denied identity (the deploy, the re-plan, every
+extension phase and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
 the build's own session with an inline session policy that allows `*` and explicitly
 denies `cloudformation:*`, so the deny sits on top of exactly the identity a Terraform
 nightly's providers deploy with. `idp-cli deploy --terraform --terraform-no-label`
@@ -986,6 +992,28 @@ destroy's providers assume the TFDeployRole without the deny
 (`--terraform-assume-role-arn`). The pre-stack's boundary is the deploy's
 `PermissionsBoundaryArn`, as on the upgrade run.
 
+**The extension phases.** The host is deployed with `EnableFeaturePlatform=true` and
+`EnableExtensionTerraformRunner=true`, and the bundled sample extension
+(`docs-by-status`) is installed both ways a Terraform host installs one. First with
+`idp-feature-cli deploy --terraform`, taking the `--template-url` from the command
+`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab; its
+root configuration is then re-planned (it must be empty), updated (`deploy
+--terraform` again into the same directory with `--log-level DEBUG`, after which the
+extension's functions must be the same functions and carry `LOG_LEVEL=DEBUG`), and
+uninstalled with `--destroy`. Then through the extension Terraform runner, the web
+UI's "Run in this account": `startExtensionTerraformRun(install)` and
+`getExtensionTerraformRun` polled until the Fargate task's run ends, which must
+SUCCEED, then the same with `uninstall`. The CLI's install is removed before the
+runner's because the runner refuses an extension installed another way. The web
+UI's API is reached as the UI reaches it: the API and the user pool from the UI's
+`runtime-config.json`, an Admin the driver creates in the pool, signed in with SRP.
+After each install `listInstalledFeatures` must list the extension as installed by
+Terraform, and after each uninstall it must not, with none of the extension's
+functions, repository, HTTP API or log groups left. On a failure the driver removes
+the extension first (`extension-teardown`: the CLI's destroy or a runner uninstall
+run) and then the host. The task runs in the account's default VPC with a public IP,
+so the CI account needs one in the run's Region (it has one in `us-east-1`).
+
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
 the credentials of one `idp-cli deploy` cannot be refreshed while it runs, so the
@@ -998,16 +1026,24 @@ exits non-zero; a re-plan under the deny that is not empty, judged by
 `judge_terraform_replan`, the nightly Terraform run's own verdict; a CloudFormation
 stack named after the deployment, `enable_cfn_stack_label` not `false` in the root
 configuration, or an `aws_cloudformation_*` or `awscc_*` resource in the state; a
-document whose state machine execution does not SUCCEED; and any event from
+document whose state machine execution does not SUCCEED; an extension phase that
+fails any of the checks above; and any event from
 `cloudformation.amazonaws.com` or `cloudcontrolapi.amazonaws.com` since the run
-started that was made by a denied deploy session or by a role whose name starts with
-`<stack>-`. The CloudTrail phase first waits, for at most half an hour, until event
+started that was made by a denied session (the deploy's, the re-plan's or an
+extension phase's) or by a role whose name starts with `<stack>-`. The runner's
+Fargate task role and execution role and every role an extension install creates
+(`<stack>-feature-docs-by-status-...`) fall under that second rule, and the run
+shows it rather than assuming it: the two runner roles (read from the host's state
+by resource name) and the extension's roles must be named after the deployment, and
+event history must hold, during the runner's install, an event by the task role and
+one by a role the run created, each read back with that role's name. The CloudTrail phase first waits, for at most half an hour, until event
 history holds a refused `ListStacks` and a refused Cloud Control `ListResources` from
 both the deploy-time probe and a closing probe made after everything else, and fails
 if any of the four is missing rather than reading an incomplete window, or a service
-whose events never arrived, as clean. The run covers the deploy, the re-plan and one
-document's processing; it does not drive the web UI, the agents or the other
-features, so a call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
+whose events never arrived, as clean. The run covers the deploy, the re-plan, one
+document's processing and the sample extension's lifecycle by both routes; it does
+not drive the agents, the other features or the extension's own page and API, so a
+call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
 do, and are also counted separately; there is no exception. With the label off,
 `idp-cli deploy --terraform` reads no label (`deploy_terraform` in
 `lib/idp_sdk/idp_sdk/operations/stack.py`, pinned by
