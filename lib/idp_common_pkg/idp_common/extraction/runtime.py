@@ -470,8 +470,10 @@ def _merge_assessed(
     - Two lists inside an object are concatenated, as the data is, but only while
       each assessment list is index-aligned with its data list. Otherwise the
       assessment merged so far is kept, so the rows it covers stay aligned and
-      the rows after it are left for reconciliation to pad at the tail, rather
-      than a misaligned list scoring the wrong rows.
+      the rows after it carry no confidence entry at all, rather than a
+      misaligned list scoring the wrong rows. Nothing fills them in later:
+      ``reconcile_assessment_to_data`` pads only top-level list fields and does
+      not look inside an object.
     """
     if data is None:
         if kept_data is None:
@@ -1489,8 +1491,12 @@ def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
     carry exactly one assessment row per data row the merge keeps (its rows less
     its phantoms). A mismatch in the last such shard only lengthens or shortens
     the tail, which reconciliation pads or truncates; a mismatch before it moves
-    every later shard's rows onto the wrong data. A shard whose assessment of the
-    field is not a list is left to the existing rules.
+    every later shard's rows onto the wrong data. A shard before the last that
+    contributes rows but has no assessment list for the field at all (the key is
+    missing, null or not a list) shifts them in the same way, by its whole row
+    count, whenever a later shard does carry an assessment list for that field,
+    so it is misaligned too. A field no later shard assessed is unscored rather
+    than misplaced, and a shard whose rows were all phantoms shifts nothing.
     """
     contributors: dict[str, list[tuple[int, Any]]] = {}
     for entry in entries:
@@ -1505,8 +1511,18 @@ def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
             contributors.setdefault(field, []).append((kept, assessment.get(field)))
     misaligned: set[str] = set()
     for field, shards in contributors.items():
-        for kept, assessed in shards[:-1]:
-            if isinstance(assessed, list) and len(assessed) != kept:
+        for position, (kept, assessed) in enumerate(shards[:-1]):
+            if isinstance(assessed, list):
+                if len(assessed) != kept:
+                    misaligned.add(field)
+                continue
+            # No assessment list. It shifts something only when this shard keeps
+            # rows and a later shard has confidence rows that would land on them;
+            # a field no later shard assessed is merely unscored, not misplaced.
+            later_assessed = any(
+                isinstance(later, list) for _kept, later in shards[position + 1 :]
+            )
+            if kept and later_assessed:
                 misaligned.add(field)
     return misaligned
 

@@ -719,6 +719,66 @@ class TestInlineAssessmentAndCollationAlignment:
         ]
         assert collate_shard_assessments(results, Ledger) is None
 
+    @staticmethod
+    def _ledger_shards(first_assessment: dict, *, first_rows: int = 2) -> list:
+        """Three shards; the middle one's assessment is ``first_assessment``."""
+        rows = [
+            Txn(RowID=i, Symbol=f"S{i}", Account="X", Qty="1")
+            for i in range(1, first_rows + 1)
+        ]
+        return [
+            (
+                Ledger(transactions=[Txn(RowID=0, Symbol="A", Account="X")]),
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.1}]},
+                        "page_start": 0,
+                    }
+                },
+            ),
+            (
+                Ledger(transactions=rows),
+                {
+                    "_shard_assessment": {
+                        "assessment": first_assessment,
+                        "page_start": 4,
+                    }
+                },
+            ),
+            (
+                Ledger(transactions=[Txn(RowID=9, Symbol="Z", Account="Y")]),
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.9}]},
+                        "page_start": 8,
+                    }
+                },
+            ),
+        ]
+
+    @pytest.mark.parametrize(
+        "middle",
+        [
+            {},  # the key is missing
+            {"transactions": None},
+            {"transactions": {"c": 0.5}},  # not a list
+        ],
+    )
+    def test_a_middle_shard_with_rows_but_no_confidence_list_refuses(self, middle):
+        """The middle shard's two rows have no confidence rows, so the last
+        shard's 0.9 would land on the middle shard's first row."""
+        results = self._ledger_shards(middle)
+        assert collate_shard_assessments(results, Ledger) is None
+
+    def test_a_field_no_later_shard_assessed_is_still_collated(self):
+        """Nothing after the gap would shift, so the confidence that exists is
+        kept rather than discarded for the whole section."""
+        results = self._ledger_shards({})
+        results[2][1]["_shard_assessment"]["assessment"] = {}
+        collated = collate_shard_assessments(results, Ledger)
+        assert collated is not None
+        assert collated[0]["transactions"] == [{"c": 0.1}]
+
     def test_a_short_last_shard_is_still_collated(self):
         """A mismatch in the last shard only moves the tail, which reconciliation
         pads; refusing it would discard confidence that is correctly aligned."""
