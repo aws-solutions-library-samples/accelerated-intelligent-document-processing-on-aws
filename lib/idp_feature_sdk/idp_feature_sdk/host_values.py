@@ -530,7 +530,10 @@ def _denied_identity(exc: Exception, sts: Any) -> Tuple[str, str]:
     arn = ""
     if sts is not None:
         try:
-            arn = str(sts.get_caller_identity().get("Arn") or "")
+            caller = sts.get_caller_identity()
+            arn = str(caller.get("Arn") or "")
+            if arn and caller.get("Account"):
+                return arn, str(caller["Account"])
         except Exception:  # nosec B110 - the message falls back to the error text
             arn = ""
     if not arn:

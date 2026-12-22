@@ -275,12 +275,15 @@ with it, grants `ssm:GetParameter` on the hosts it may deploy. The other
 permissions an install needs are under
 [Iterate one extension against a running host](#iterate-one-extension-against-a-running-host-deploy) below.
 
-`idp-feature-cli deploy-pack` makes no read of its own: it creates the pack's
-wrapper stack, and any extension stack inside it is resolved by the principal
-CloudFormation creates the wrapper as. A host's **Install** and **Update** links
-open the CloudFormation console as the signed-in identity, so that identity, or
-the service role chosen on the console's permissions step, needs
-`ssm:GetParameters` for an extension the link installs with `HostValueSource=ssm`.
+`idp-feature-cli deploy-pack`, the CloudFormation form, makes no read of its own:
+it creates the pack's wrapper stack, and any extension stack inside it is
+resolved by the principal CloudFormation creates the wrapper as.
+`deploy-pack --terraform` installs the extension through the same path as
+`deploy --terraform`, so it makes the read as the running identity and refuses
+when the read is denied. A host's **Install** and **Update** links open the
+CloudFormation console as the signed-in identity, so that identity, or the
+service role chosen on the console's permissions step, needs `ssm:GetParameters`
+for an extension the link installs with `HostValueSource=ssm`.
 
 The `RegisterFeature` custom resource lists the values the template reads in a
 `HostValues` property, and the deployer sends them with the registration, with the
@@ -1723,7 +1726,9 @@ lock it); either way it is apart from the host's. `--terraform-bin tofu` runs
 OpenTofu. `--role-arn` is refused, because there is no CloudFormation service role
 to use: the deploying identity creates the extension's resources itself, so it
 needs what a CloudFormation service role would, plus `ssm:GetParameter` on
-`/idp/<host>/*`. Re-running the command updates the extension in place;
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/*`, which it uses for
+the host read and Terraform uses for each value. Re-running the command updates
+the extension in place;
 `--destroy` removes from state whatever the template retains, then runs `terraform
 destroy`, whose Delete of `RegisterFeature` unregisters the extension and removes
 its UI bundle.

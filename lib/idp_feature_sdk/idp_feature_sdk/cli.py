@@ -1107,7 +1107,7 @@ def deploy_cmd(
         contract_version = host_values.published_contract_version(
             boto3.client("ssm", region_name=region),
             host_stack_name,
-            sts=boto3.client("sts", region_name=region),
+            sts=_identity_client(region),
         )
     except host_values.HostValueSourceError as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -1278,6 +1278,27 @@ def deploy_cmd(
     console.print(f"  template:       {template_url}")
 
 
+#: Bounds for the STS call a refused host read makes to name the caller: one
+#: attempt with short timeouts, so a network with no route to STS delays the
+#: refusal by seconds rather than by botocore's default retries, and the message
+#: then names the identity from the AccessDenied text instead.
+IDENTITY_LOOKUP_CONFIG = {
+    "connect_timeout": 5,
+    "read_timeout": 5,
+    "retries": {"total_max_attempts": 1, "mode": "standard"},
+}
+
+
+def _identity_client(region: str):
+    """The STS client the host read asks for the caller's identity on a refusal."""
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "sts", region_name=region, config=Config(**IDENTITY_LOOKUP_CONFIG)
+    )
+
+
 def _feature_stack_name(
     host_stack_name: str, feature_id: Optional[str], stack_name: Optional[str]
 ) -> str:
@@ -1357,7 +1378,7 @@ def _deploy_terraform(
         contract_version = host_values.published_contract_version(
             boto3.client("ssm", region_name=region),
             host_stack_name,
-            sts=boto3.client("sts", region_name=region),
+            sts=_identity_client(region),
             installer=host_values.INSTALLER_TERRAFORM,
         )
     except host_values.HostValueSourceError as exc:

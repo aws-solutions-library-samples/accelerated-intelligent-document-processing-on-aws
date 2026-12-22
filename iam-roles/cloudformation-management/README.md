@@ -339,14 +339,14 @@ afterwards rather than assuming.
 ## <span style="color: blue;">Security Features</span>
 
 ### Session Management
-- **Administrator Note**: This role also creates an IAM Managed Policy to allow passing the Cloudformation service role.  Administrators must attach this managed policy to users wanting to deploy or modify CloudFormation IDP stacks with this service role, allowing them to pass the service role to the CloudFormation principal:
+- **Administrator Note**: This role also creates an IAM Managed Policy for the identities that deploy with it. Administrators must attach this managed policy to users wanting to deploy or modify CloudFormation IDP stacks, or install extensions on them, with this service role. It lets them pass the service role to the CloudFormation principal, and read the host values `idp-feature-cli deploy` reads as the user before it installs an extension:
 
   ```yaml
   PassRolePolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
       ManagedPolicyName: IDP-PassRolePolicy
-      Description: Policy to allow passing the IDP CloudFormation service role
+      Description: Pass the IDP CloudFormation service role, and read host values
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -360,6 +360,11 @@ afterwards rather than assuming.
             Condition:
               StringEquals:
                 iam:PassedToService: !Sub 'cloudformation.${AWS::URLSuffix}'
+          # Read only, on the hosts this role may deploy, in every Region.
+          - Effect: Allow
+            Action:
+              - ssm:GetParameter
+            Resource: !Sub 'arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/idp/${ManagedStackNamePrefix}*'
   ```
 
   You can tighten this further on the deploying principal's own policy with a

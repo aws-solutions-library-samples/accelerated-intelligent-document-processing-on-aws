@@ -805,3 +805,15 @@ def test_a_path_to_no_file_is_an_error_not_an_empty_template(tmp_path):
 def test_anything_else_is_a_type_error(value):
     with pytest.raises(TypeError, match="expected a loaded template"):
         hv.template_problems(value)
+
+
+def test_the_identity_lookup_cannot_hold_up_the_refusal(aws_env):
+    """A refused read asks STS who the caller is. Where STS is unreachable that call
+    must fail fast, so the client makes one attempt with short timeouts."""
+    from idp_feature_sdk import cli as cli_module
+
+    client = cli_module._identity_client("us-east-1")
+    config = client.meta.config
+    assert client.meta.service_model.service_name == "sts"
+    assert config.connect_timeout <= 5 and config.read_timeout <= 5
+    assert config.retries["total_max_attempts"] == 1
