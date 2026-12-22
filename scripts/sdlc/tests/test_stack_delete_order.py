@@ -409,6 +409,25 @@ def test_a_stack_left_standing_keeps_the_callers_resources_and_says_so(cbd, acco
     assert acct.iam_stack == "CREATE_COMPLETE"
 
 
+def test_cleanup_iam_false_leaves_the_iam_stack_to_its_caller(cbd, account):
+    """The CloudFormation-upgrade driver deletes its stack here while the pre-stack
+    belongs to run_cfn_upgrade, which deletes it after the driver."""
+    acct = account(_Account())
+    called = []
+
+    findings = cbd.cleanup_stack(
+        {"stack_name": STACK},
+        cleanup_iam=False,
+        before_iam_cleanup=lambda: called.append(acct.main) or [],
+    )
+
+    assert findings == [] and findings.stack_deleted is True
+    assert acct.main is None
+    assert acct.iam_stack == "CREATE_COMPLETE"
+    assert not any(e.startswith("delete -iam") for e in acct.events)
+    assert called == [None]
+
+
 def test_a_failed_main_delete_fails_the_runs_teardown_verdict(cbd, account):
     account(_Account(fails=True))
 

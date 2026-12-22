@@ -225,7 +225,7 @@ def test_to_shim_count_reads_the_plan_line():
         "resources."
     )
     assert cut.to_shim_count(text) == 37
-    assert cut.to_shim_count("Stack x: nothing") == 0
+    assert cut.to_shim_count("Stack x: nothing") is None
 
 
 # -- the refused update --------------------------------------------------------------

@@ -51,6 +51,36 @@ def test_every_probe_still_runs_at_once_by_default(cbd):
     assert cbd.DEFAULT_PROBE_MAX_CONCURRENCY >= len(cbd.PROBE_VARIANTS)
 
 
+def test_the_bucket_is_named_after_the_probes_account_not_the_ci_account(cbd):
+    assert cbd.ecr_probe_bucket_basename("111122223333") == (
+        "genaiic-sdlc-sourcecode-111122223333"
+    )
+
+
+class _Taken(Exception):
+    pass
+
+
+def test_a_repository_name_already_taken_is_never_cleaned_up(cbd, monkeypatch):
+    """create_repository refuses a name that exists; the probe did not create
+    that repository, so its teardown must not delete it or its prefix."""
+
+    class _Ecr:
+        def create_repository(self, **_kw):
+            raise _Taken("RepositoryAlreadyExistsException")
+
+    class _Sts:
+        def get_caller_identity(self):
+            return {"Account": ACCOUNT}
+
+    session = SimpleNamespace(client=lambda name: {"ecr": _Ecr(), "sts": _Sts()}[name])
+    monkeypatch.setattr(cbd, "_role_boto_session", lambda *a, **k: session)
+    prep = cbd.ProbePreparation()
+    with pytest.raises(_Taken):
+        cbd.prepare_ecr_repository_probe(STACK, "deploy-role-arn", prep)
+    assert prep.cleanup is None
+
+
 def test_the_names_it_creates_are_its_stacks(cbd):
     assert cbd.ecr_probe_repository_name(STACK) == f"{STACK}-images"
     assert cbd.ecr_probe_publish_prefix(STACK) == f"{STACK}-ecr"

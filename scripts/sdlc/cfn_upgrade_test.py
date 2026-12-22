@@ -337,9 +337,10 @@ def upgrade_check_verdict(
 
 def to_shim_count(text: str) -> Optional[int]:
     """How many previous-release functions ``idp-cli upgrade check`` said the update
-    will shim; 0 when it printed no such line."""
+    will shim; None when it printed no such line, so a changed wording is reported
+    as that rather than as a count that does not match."""
     match = _TO_SHIM_RE.search(plain(text))
-    return int(match.group(1)) if match else 0
+    return int(match.group(1)) if match else None
 
 
 def guarded(resource_type: str) -> bool:
@@ -1389,9 +1390,8 @@ class Run(tmt.Run):
 
         # The extension: still registered, at the build's version, answering, and
         # counting at least the documents it counted before the upgrade.
-        completed_before = (
-            (self.ctx.get("extensionBefore") or {}).get("counts") or {}
-        ).get("counts", {}).get("COMPLETED") or 1
+        answer_before = (self.ctx.get("extensionBefore") or {}).get("counts") or {}
+        completed_before = (answer_before.get("counts") or {}).get("COMPLETED") or 1
         problems, state = self.extension_problems(
             self.ctx["toExtensionVersion"], minimum_completed=completed_before
         )
@@ -1471,6 +1471,11 @@ class Run(tmt.Run):
         self.ctx["neutraliserShimmed"] = shimmed_count
         if shimmed_count is None:
             findings.append("the main stack's neutraliser logged no record of its run")
+        elif self.ctx.get("toShim") is None:
+            findings.append(
+                "idp-cli upgrade check printed no count of functions to shim, so the "
+                "neutraliser's count could not be compared with it"
+            )
         elif shimmed_count != self.ctx.get("toShim"):
             findings.append(
                 f"the neutraliser shimmed {shimmed_count} functions, and upgrade "

@@ -5808,8 +5808,9 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 #: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
 #: aws provider's aws_ecs_cluster and aws_ecs_task_definition call, on "*" because
 #: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition take
-#: no resource ARN; and iam:PassRole of the run's own roles to ecs-tasks only, which
-#: registering a task definition with a task and an execution role requires.
+#: no resource ARN; and iam:PassRole to ecs-tasks only, which registering a task
+#: definition with a task and an execution role requires, on the same role-name
+#: prefix the service role's own PassRole grant already covers (``role/idp*``).
 TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS = (
     {
         "Sid": "TerraformExtensionRunnerClusterAndTaskDefinition",
@@ -13008,9 +13009,12 @@ def ecr_probe_publish_prefix(stack_name: str) -> str:
     return f"{stack_name}-ecr"
 
 
-def ecr_probe_bucket_basename() -> str:
-    """The artifacts bucket basename the probe publishes into: the build's."""
-    return f"genaiic-sdlc-sourcecode-{ci_account_id()}"
+def ecr_probe_bucket_basename(account: str) -> str:
+    """The artifacts bucket basename the probe publishes into: the build's own
+    (publish_artifacts), named after the account the probe's role is in rather
+    than after ci_account_id(), so a run in another account never reads or
+    creates a bucket named after the CI account."""
+    return f"genaiic-sdlc-sourcecode-{account}"
 
 
 def ecr_repository_policy(account: str, region: str, partition: str = "aws") -> dict:
@@ -13132,7 +13136,7 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
     session = _role_boto_session(deploy_role_arn, f"{stack_name}-ecr")
     account = session.client("sts").get_caller_identity()["Account"]
     name = ecr_probe_repository_name(stack_name)
-    bucket_basename = ecr_probe_bucket_basename()
+    bucket_basename = ecr_probe_bucket_basename(account)
     bucket = f"{bucket_basename}-{region}"
     prefix = ecr_probe_publish_prefix(stack_name)
 
@@ -13145,14 +13149,17 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
             prefix,
         )
 
-    prep.cleanup = cleanup
     ecr = session.client("ecr")
+    # Raises RepositoryAlreadyExistsException for a name this probe did not
+    # create, before the cleanup is armed, so that repository and its prefix are
+    # left alone.
     repo = ecr.create_repository(
         repositoryName=name,
         imageTagMutability="IMMUTABLE",
         encryptionConfiguration={"encryptionType": "AES256"},
         tags=[{"Key": "idp:probe", "Value": stack_name}],
     )["repository"]
+    prep.cleanup = cleanup
     uri = repo["repositoryUri"]
     partition = repo["repositoryArn"].split(":")[1]
     ecr.set_repository_policy(
@@ -15862,7 +15869,7 @@ TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 180
 #: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
 #: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
 #: runs of the same module size) and the sweep, and the `-iam` cleanup after it.
-TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 60 * 60
+TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 80 * 60
 
 
 def terraform_no_cloudformation_mode(
@@ -16355,6 +16362,14 @@ def cfn_upgrade_driver_command(
     ]
 
 
+def cfn_upgrade_extension_stack_name(stack_name, source=None):
+    """The extension stack the upgrade driver installs (``<stack>-feature-<id>``,
+    cfn_upgrade_test.Run.extension_stack), for the resolved release's extension
+    or the driver's default one."""
+    feature_id = ((source or {}).get("extension") or {}).get("feature_id")
+    return f"{stack_name}-feature-{feature_id or CFN_UPGRADE_EXTENSION_ID}"
+
+
 def run_cfn_upgrade(stack_name, template_url, started=None, source=None):
     """Run the CloudFormation-upgrade driver from the newest published release to
     ``template_url`` (this build's). Returns ``(success, summary_text)``; never
@@ -16425,6 +16440,12 @@ def run_cfn_upgrade(stack_name, template_url, started=None, source=None):
     finally:
         if iam_created:
             deletion = _confirm_stack_deleted(stack_name)
+            if deletion.deleted:
+                # The extension stack deletes through the same service role, so
+                # the pre-stack is kept while it stands as well.
+                deletion = _confirm_stack_deleted(
+                    cfn_upgrade_extension_stack_name(stack_name, source)
+                )
             if deletion.deleted:
                 for finding in cleanup_iam_resources(stack_name):
                     summary += f"\n⚠️ IAM cleanup: {finding}"

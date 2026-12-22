@@ -314,7 +314,12 @@ def _run_with_fakes(monkeypatch, tmp_path, returncode=0, deleted=True, role=True
         def finding(self):
             return "idp-1111-235959 is DELETE_FAILED"
 
-    monkeypatch.setattr(cbd, "_confirm_stack_deleted", lambda name: _Deletion(deleted))
+    def _confirm(name):
+        seen.setdefault("confirmed", []).append(name)
+        gone = deleted(name) if callable(deleted) else deleted
+        return _Deletion(gone)
+
+    monkeypatch.setattr(cbd, "_confirm_stack_deleted", _confirm)
     monkeypatch.setattr(
         cbd, "cleanup_iam_resources", lambda name: seen["cleanup"].append(name) or []
     )
@@ -402,6 +407,33 @@ def test_a_stack_left_standing_keeps_the_service_role(monkeypatch, tmp_path):
     assert not ok
     assert seen["cleanup"] == []
     assert "IAM cleanup skipped" in summary and "DELETE_FAILED" in summary
+
+
+def test_an_extension_stack_left_standing_keeps_the_service_role(monkeypatch, tmp_path):
+    """The extension stack deletes through the same service role as the main
+    stack, so the pre-stack waits for both."""
+    extension = cbd.cfn_upgrade_extension_stack_name("idp-1111-235959", SOURCE)
+    seen = _run_with_fakes(
+        monkeypatch,
+        tmp_path,
+        returncode=1,
+        deleted=lambda name: name != extension,
+    )
+    ok, summary = seen["result"]
+    assert not ok
+    assert seen["confirmed"] == ["idp-1111-235959", extension]
+    assert seen["cleanup"] == []
+    assert "IAM cleanup skipped" in summary
+
+
+def test_the_extension_stack_is_the_drivers_own_name():
+    assert cbd.cfn_upgrade_extension_stack_name("s", None) == (
+        f"s-feature-{cut.DEFAULT_EXTENSION_ID}"
+    )
+    source = {"extension": {"feature_id": "pii-anonymizer"}}
+    assert (
+        cbd.cfn_upgrade_extension_stack_name("s", source) == "s-feature-pii-anonymizer"
+    )
 
 
 def test_no_service_role_runs_no_driver_and_still_cleans_up(monkeypatch, tmp_path):
