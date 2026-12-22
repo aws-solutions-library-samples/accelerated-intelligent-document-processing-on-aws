@@ -518,6 +518,7 @@
         "scripts/sdlc/ai_ux_test.py": 92.66,
         "scripts/sdlc/ai_ux_test_stories.py": 90.06,
         "scripts/sdlc/ai_ux_translation_review.py": 99.49,
+        "scripts/sdlc/cfn_upgrade_test.py": 38.75,
         "scripts/sdlc/check_branch_protection.py": 88.82,
         "scripts/sdlc/check_retired_models.py": 51.49,
         "scripts/sdlc/check_retired_services.py": 94.34,
