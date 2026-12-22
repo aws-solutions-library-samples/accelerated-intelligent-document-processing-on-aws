@@ -255,6 +255,14 @@ def _reconcile(item: Dict[str, Any]) -> Dict[str, Any]:
     if not item.get("taskArn") and _age(item.get("startedAt")) < STARTING_SECONDS:
         return item  # its start has not recorded the task yet
     stopped, reason = _task_stopped(item.get("taskArn"))
+    if (
+        stopped
+        and "no longer known" in reason
+        and _age(item.get("startedAt")) < STARTING_SECONDS
+    ):
+        # DescribeTasks is eventually consistent: a task started seconds ago may
+        # not be listed yet. Within the start window that is not a stopped task.
+        return item
     if not stopped:
         return item
     try:

@@ -539,3 +539,24 @@ def test_a_lock_whose_run_row_is_not_written_yet_is_a_start_in_progress(env):
             action="install",
         )
     assert env["mod"]._ecs.started == []
+
+
+def test_a_task_ecs_does_not_list_yet_is_not_a_dead_run(env):
+    """DescribeTasks lags RunTask; a just-started run whose task is not listed
+    yet stays active instead of being failed and unlocked."""
+    run = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+    env["mod"]._ecs.describe_tasks = lambda cluster, tasks: {"tasks": []}
+    read = _call(env["mod"], "getExtensionTerraformRun", featureId="sample-feature")
+    assert (read["runId"], read["status"]) == (run["runId"], "PENDING")
+    with pytest.raises(env["mod"].Conflict):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
