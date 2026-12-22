@@ -8436,6 +8436,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         tool_used = False
         table_stats = None
         shard_conflicts = None
+        shard_dropped_rows = None
         merged_assessment = None
         merged_assessment_alerts = None
         alert_rows_shard_local = False
@@ -8457,6 +8458,9 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 table_stats = self._normalize_table_parsing_stats(table_stats)
             # Scalar conflicts surfaced by sharded concurrent extraction.
             shard_conflicts = result.metering.pop("_shard_scalar_conflicts", None)
+            # Phantom list rows the shard merge dropped, one record per field and
+            # shard (#2800). Popped so it does not leak into metering.
+            shard_dropped_rows = result.metering.pop("_shard_dropped_rows", None)
             # Per-field confidence/bbox assessment collated from in-shard
             # assessment (integrated-assessment feature). Popped here so it does
             # not leak into metering; emitted as explainability_info below.
@@ -8707,6 +8711,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # extraction (two shards disagreed on a scalar; first value kept).
         if shard_conflicts:
             metadata["shard_scalar_conflicts"] = shard_conflicts
+        # Phantom continuation rows the shard merge dropped (#2800): field, shard,
+        # its pages and the count, so a row count that differs from the shards'
+        # own output is accounted for.
+        if shard_dropped_rows:
+            metadata["shard_dropped_rows"] = shard_dropped_rows
 
         # Apply BLANK vs MISSING field handling (no-op unless configured + declared).
         fields_for_output, missing_fields_report = self._apply_missing_field_handling(
@@ -10121,6 +10130,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         extracted_fields = structured_data.model_dump(mode="json")
         if conflicts:
             merged_metering["_shard_scalar_conflicts"] = conflicts
+        # The merge wrote the shard count and page ranges (#2801). The shards ran
+        # in the Distributed Map, whose MaxConcurrency is set in the state machine
+        # rather than anywhere this code can read, so no parallelism is claimed.
+        shard_trace = merged_metering.get("_shard_process_trace")
+        if isinstance(shard_trace, dict):
+            shard_trace["runtime"] = "step_functions"
         parsing_succeeded = True
 
         # Same validation/escalation + completeness as the in-process path.

@@ -91,17 +91,25 @@ class TestMergeWrappers:
         assert len(conflicts) == 1
 
     def test_merge_drops_phantom_rows(self):
-        # A trailing row with only a sequential index populated (every other
-        # column null) is a hallucinated/OCR-gap artifact and must be dropped,
-        # while genuine multi-field rows survive.
+        # A trailing row holding only the next sequential index (every other
+        # column null), after a real row of the same shard, is a made-up
+        # continuation and is dropped; the real row survives.
         real = {"RowID": 1, "Symbol": "AAPL", "Account": "X", "Qty": "5"}
         phantom = {"RowID": 2, "Symbol": None, "Account": None, "Qty": None}
         results = [
-            (_Model(transactions=[real]), {"metering": {}}),
-            (_Model(transactions=[phantom]), {"metering": {}}),
+            (_Model(transactions=[real, phantom]), {"metering": {}}),
         ]
-        merged, _m, _c = merge_shard_results(results, _Model)
+        merged, metering, _c = merge_shard_results(results, _Model)
         assert merged["transactions"] == [real]
+        assert metering["_shard_dropped_rows"] == [
+            {
+                "field": "transactions",
+                "shard": 0,
+                "page_start": None,
+                "page_end": None,
+                "count": 1,
+            }
+        ]
 
     def test_merge_keeps_sparse_two_field_rows(self):
         # A row with two populated fields is real data, not a phantom.
@@ -115,30 +123,6 @@ class TestMergeWrappers:
 class TestPrunePhantomRowsFromAssessment:
     """The per-shard assessment must drop the SAME phantom rows the merge drops
     from the data, so the (pre-grounded) assessment stays index-aligned."""
-
-    def test_prunes_midlist_phantom_in_lockstep(self):
-        from idp_common.extraction.runtime import (
-            _prune_phantom_rows_from_assessment,
-        )
-
-        real1 = {"RowID": 1, "Symbol": "AAPL", "Account": "X", "Qty": "5"}
-        phantom = {"RowID": 2, "Symbol": None, "Account": None, "Qty": None}
-        real2 = {"RowID": 3, "Symbol": "MSFT", "Account": "Y", "Qty": "9"}
-        extracted = {"transactions": [real1, phantom, real2]}
-        # Assessment aligned 1:1 with data (post-reconcile), each row distinct.
-        assessment = {
-            "transactions": [
-                {"Symbol": {"confidence": 0.1}},
-                {"Symbol": {"confidence": 0.2}},  # phantom's assessment
-                {"Symbol": {"confidence": 0.3}},
-            ]
-        }
-        _prune_phantom_rows_from_assessment(extracted, assessment)
-        # Phantom's assessment (0.2) removed; real rows keep their order/scores.
-        assert [r["Symbol"]["confidence"] for r in assessment["transactions"]] == [
-            0.1,
-            0.3,
-        ]
 
     def test_noop_when_lengths_differ(self):
         # Defensive: if assessment isn't 1:1 with data, don't risk a mis-prune.
