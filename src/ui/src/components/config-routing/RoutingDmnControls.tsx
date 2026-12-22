@@ -8,7 +8,7 @@
 // The table's "More actions" menu starts an import and an export through the ref. This
 // component holds what they need on the page: the file picker, the confirmation of an
 // import, and the error of either.
-import React, { useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Alert, Box, Button, Modal, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
@@ -102,14 +102,20 @@ interface RoutingDmnControlsProps {
   onImport: (routing: RoutingConfig) => void;
   /** Told when a conversion starts and ends, so the menu can show that it is busy. */
   onBusyChange?: (busy: boolean) => void;
+  /** False while another tab of the page is shown: an import waiting to be confirmed is cancelled. */
+  tabShown?: boolean;
 }
 
 const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnControlsProps>(
-  ({ routing, profileName, onImport, onBusyChange }, ref): React.JSX.Element => {
+  ({ routing, profileName, onImport, onBusyChange, tabShown = true }, ref): React.JSX.Element => {
     const intl = useIntl();
     const fileInput = useRef<HTMLInputElement>(null);
     const [error, setError] = useState<{ header: string; text: string } | null>(null);
     const [pending, setPending] = useState<{ file: string; routing: RoutingConfig } | null>(null);
+
+    useEffect(() => {
+      if (!tabShown) setPending(null);
+    }, [tabShown]);
 
     const exportDmn = async (version: DmnVersion): Promise<void> => {
       onBusyChange?.(true);
@@ -172,7 +178,7 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
           </Box>
         )}
         <Modal
-          visible={pending !== null}
+          visible={tabShown && pending !== null}
           onDismiss={() => setPending(null)}
           closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.confirmHeader)}

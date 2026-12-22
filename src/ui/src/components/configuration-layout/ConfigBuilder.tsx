@@ -2376,6 +2376,7 @@ const ConfigBuilder = ({
                         focusRequest={routingFocus?.request ?? 0}
                         openRule={routingOpenRule}
                         onRuleOpened={() => setRoutingOpenRule(null)}
+                        tabShown={activeTabId === 'routing'}
                       />
                     </ExtBox>
                   ),

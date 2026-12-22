@@ -737,6 +737,8 @@ interface RoutingTableEditorProps {
   openRule?: { tableId: string; ruleId: string } | null;
   /** Called once `openRule` has been handled, so the same rule can be asked for again. */
   onRuleOpened?: () => void;
+  /** False while another tab of the page is shown: the table's dialogs hide with its tab. */
+  tabShown?: boolean;
 }
 
 interface Row {
@@ -768,6 +770,7 @@ const RoutingTableEditor = ({
   canDelete,
   openRule = null,
   onRuleOpened,
+  tabShown = true,
 }: RoutingTableEditorProps): React.JSX.Element => {
   const intl = useIntl();
   const table = routing.tables[tableIndex];
@@ -798,6 +801,12 @@ const RoutingTableEditor = ({
   const sensors = useSensors(useSensor(PointerSensor), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   useEffect(() => setPlacements(String(routing.max_consecutive_placements)), [routing.max_consecutive_placements]);
+  // A confirmation is about what the tab shows, so it is cancelled when another tab is shown.
+  useEffect(() => {
+    if (tabShown) return;
+    setDeleting(null);
+    setDeletingTable(false);
+  }, [tabShown]);
   useEffect(() => setOrder(String(tableOrder(table))), [table.order]);
   // The label field takes the focus when it opens.
   useEffect(() => {
@@ -1232,6 +1241,7 @@ const RoutingTableEditor = ({
               changeTable({ rules: read.rules, default_outcome: read.default_outcome, hit_policy: read.hit_policy, engine: read.engine });
             }}
             onBusyChange={setDmnBusy}
+            tabShown={tabShown}
           />
         )}
         <SpaceBetween size="m">
@@ -1401,6 +1411,7 @@ const RoutingTableEditor = ({
         serverError={editing?.serverError ?? null}
         readOnly={readOnly}
         lastTest={lastTest}
+        tabShown={tabShown}
         onDismiss={() => setEditing(null)}
         onSave={(rule) => {
           setRules(
@@ -1414,7 +1425,7 @@ const RoutingTableEditor = ({
 
       {!readOnly && (
         <Modal
-          visible={deletingRule !== undefined}
+          visible={tabShown && deletingRule !== undefined}
           onDismiss={() => setDeleting(null)}
           closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.deleteHeader, { id: deletingRule?.id ?? '' })}
@@ -1443,7 +1454,7 @@ const RoutingTableEditor = ({
 
       {!readOnly && (
         <Modal
-          visible={deletingTable}
+          visible={tabShown && deletingTable}
           onDismiss={() => setDeletingTable(false)}
           closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.deleteTableHeader, { label })}

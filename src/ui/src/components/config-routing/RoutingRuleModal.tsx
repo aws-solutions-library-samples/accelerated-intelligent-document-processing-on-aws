@@ -285,6 +285,8 @@ interface RoutingRuleModalProps {
    * the dialog shows the reason the tested document would be placed with.
    */
   lastTest?: RoutingTestResult | null;
+  /** False while another tab of the page is shown: the dialog hides with its tab. */
+  tabShown?: boolean;
   onDismiss: () => void;
   onSave: (rule: RoutingRule) => void;
 }
@@ -304,6 +306,7 @@ const RoutingRuleModal = ({
   serverError = null,
   readOnly = false,
   lastTest = null,
+  tabShown = true,
   onDismiss,
   onSave,
 }: RoutingRuleModalProps): React.JSX.Element => {
@@ -315,12 +318,18 @@ const RoutingRuleModal = ({
   const [opened, setOpened] = useState(0);
 
   // Leaving the page loses the dialog's edits, which are not in the form yet, so it asks
-  // first while the dialog holds a change. A change of tab keeps the dialog: the tab stays
+  // first while the dialog holds a change. A change of tab keeps them: the tab stays
   // mounted.
   const initial = rule ?? newRule(stage);
   const changed =
     visible && !readOnly && (JSON.stringify(draft) !== JSON.stringify(initial) || !sameOutcome(outcome, outcomeOf(initial.actions)));
   useUnsavedChangesGuard(changed, intl.formatMessage(messages.unsavedDraft));
+
+  // The dialog hides while another tab is shown, as browser Back can do under it. A change
+  // is kept, and shows again with the tab; with none there is nothing to keep, so it closes.
+  useEffect(() => {
+    if (!tabShown && visible && !changed) onDismiss();
+  }, [tabShown]);
 
   // A fresh copy each time the dialog opens, for the routing rule it opens on.
   useEffect(() => {
@@ -372,7 +381,7 @@ const RoutingRuleModal = ({
 
   return (
     <Modal
-      visible={visible}
+      visible={visible && tabShown}
       size="large"
       onDismiss={onDismiss}
       closeAriaLabel={intl.formatMessage(messages.closeAria)}
