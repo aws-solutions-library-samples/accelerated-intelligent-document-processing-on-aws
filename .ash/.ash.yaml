@@ -177,11 +177,6 @@ global_settings:
       reason: >-
         picomatch ** and newlines. Build and test tooling over the repository's
         own paths only, none containing a newline. No fix published.
-    - rule_id: 'GHSA-fmhg-jj2c-g77v'
-      path: '**'
-      reason: >-
-        Pillow ImageMath INT32_MIN / -1. No first-party code or installed
-        dependency calls ImageMath. No fix published.
 
 # NOT suppressed, deliberately:
 #
