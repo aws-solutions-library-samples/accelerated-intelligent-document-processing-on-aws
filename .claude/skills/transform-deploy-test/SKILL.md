@@ -111,7 +111,21 @@ against a GovCloud account. The script is built to run there unchanged.
 
 Never report a green commercial `govcloud` run as "GovCloud works".
 
-## In CI: the GovCloud jobs (manual)
+## In CI: the GovCloud jobs (manual, and failing at the image build today)
+
+⚠️ **`govcloud_deploy` cannot build its container images on its current runner,
+so do not start it expecting a result.** The publish it runs builds the images
+with the docker-in-docker service, which has to run privileged, and the
+`gov:amd64` runner is not privileged. `dockerd` never starts, and the job fails
+at the toolchain check in `scripts/setup_build_tools.sh` before anything is
+published or deployed; the comment on `.docker_in_docker_service` in
+`.gitlab-ci.yml` gives the detail. Until the job has a privileged GovCloud runner
+or no longer needs docker-in-docker, the working route for a real GovCloud run is
+the `--govcloud` transform deploy test run by hand, from a host with Docker and
+GovCloud credentials:
+`make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole run, or the
+`PHASE=` split below). The rest of this section describes the jobs as they are
+wired.
 
 `--govcloud` in a real GovCloud account has a manual button on GitLab:
 `govcloud_deploy`, then `govcloud_test`, then `govcloud_teardown` (which runs

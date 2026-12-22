@@ -98,7 +98,15 @@ aws --profile "$GOVCLOUD_AWS_PROFILE" --region us-gov-west-1 cloudformation depl
 Set `GOVCLOUD_CI_ROLE_ARN` and the `govcloud`-scoped `AWS_CREDS_TARGET_ROLE`
 project variable in GitLab to the `RunnerRoleArn` stack output. Start
 `govcloud_deploy` in a fresh pipeline as an allowlisted user and check all
-three GovCloud jobs through `govcloud_teardown`.
+three GovCloud jobs through `govcloud_teardown`. On the current `gov:amd64`
+runner `govcloud_deploy` gets as far as the runner credentials and then fails
+at the toolchain check in `scripts/setup_build_tools.sh`, because its image
+build needs the docker-in-docker service and that runner is not privileged
+(see the comment on `.docker_in_docker_service` in `.gitlab-ci.yml`). Reaching
+that check confirms the role and its trust; a full run needs a privileged
+GovCloud runner, and until then the GovCloud template is tested with
+`make transform-deploy-test-govcloud REGION=us-gov-west-1` from a host with
+Docker and GovCloud credentials.
 
 For an account with a manually created role of the default name, either import
 it into CloudFormation as `RunnerRole` using its `RoleName` as the identifier,
