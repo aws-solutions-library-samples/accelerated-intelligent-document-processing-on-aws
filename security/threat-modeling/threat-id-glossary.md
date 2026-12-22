@@ -214,8 +214,8 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
 | JOB.T01 | Jobs API clients bypass the Cognito group RBAC model | EoP | 6 (High) |
-| JOB.T02 | Jobs API is outside the automated authorization test harness | EoP (detection gap) | 3 (Medium) |
-| JOB.T03 | Static client secret with no rotation mechanism | Spoofing | 3 (Medium) |
+| JOB.T02 | Jobs API is outside the automated authorization test harness | EoP (detection gap) | 2 (Low) |
+| JOB.T03 | Static client secret with no rotation mechanism | Spoofing | 2 (Low) |
 
 ### PII — PII Anonymization & Preprocessing (7 threats)
 
