@@ -1158,6 +1158,34 @@ def test_a_fresh_feature_is_validated_built_packaged_and_uploaded(
 
 
 @mock_aws
+def test_a_template_accepting_the_host_value_switch_says_so_in_its_catalog_entry(
+    tmp_path, monkeypatch, aws_credentials, feature_publisher_factory
+):
+    """The host's getFeatureLaunchUrl passes HostValueSource=ssm only for an entry
+    carrying hostValueSources, so the publish has to write it from the template."""
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    feature_dir = _feature_tree(tmp_path)
+    _write(
+        feature_dir / "template.yaml",
+        "Parameters:\n"
+        "  HostValueSource:\n"
+        "    Type: String\n"
+        "    Default: exports\n"
+        "    AllowedValues: [exports, ssm]\n"
+        "Resources: {}\n",
+    )
+    pub = _publisher(s3)
+    _packaging_recorder(pub)
+
+    _, catalog_entry = pub._build_and_upload_single_feature(
+        feature_dir, lambda d: _manifest(), feature_publisher_factory
+    )
+    assert catalog_entry["hostValueSources"] == ["exports", "ssm"]
+
+
+@mock_aws
 def test_a_second_publish_of_unchanged_source_uses_the_cached_bundle(
     tmp_path, monkeypatch, aws_credentials, feature_publisher_factory
 ):

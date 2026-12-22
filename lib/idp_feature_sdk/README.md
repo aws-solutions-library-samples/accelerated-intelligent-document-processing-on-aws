@@ -41,8 +41,12 @@ the end-to-end authoring walkthrough see the
   `idp-cli publish`. The other commands do not need it. It is not a declared
   dependency, because it must come from the checkout, never by name from a
   package index.
-- **Docker with buildx**, and the extension project inside the checkout, when the
-  template's functions are container images.
+- **Docker with buildx**, and a checkout of the accelerator, when the template's
+  functions are container images: the checkout the project is inside, or, for a
+  project kept in a repository of its own, the one `--platform-checkout` (or
+  `IDP_PLATFORM_CHECKOUT`) names. See [Out-of-tree
+  extensions](../../docs/feature-platform-developer-guide.md#out-of-tree-extensions-a-repository-of-their-own)
+  for how such a project names its paths.
 
 ## Install (editable)
 
@@ -56,7 +60,8 @@ pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 ## CLI
 
 ```bash
-# Validate a feature project in-place
+# Validate a feature project in-place: feature.yaml against its schema, and
+# template.yaml against the host-value contract (idp_feature_sdk.host_values)
 idp-feature-cli validate ./my-feature
 
 # Build artifacts into ./my-feature/dist/
@@ -98,6 +103,15 @@ idp-feature-cli deploy \
 # Inspect the manifest schema
 idp-feature-cli show-schema
 ```
+
+`deploy` decides where the extension reads the host's values
+(`idp_feature_sdk.host_values.choose_source`): it reads
+`/idp/<host>/ContractVersion` with `ssm:GetParameter`, so the deploying principal
+needs that grant on `parameter/idp/<host>/*` even against a host of 0.6.18, and it
+reads the template's parameters (locally with `--from-code`, with
+`cloudformation:ValidateTemplate` with `--template-url`). It passes
+`HostValueSource=ssm` to a host that publishes the values, `exports` to a
+CloudFormation host that does not, and refuses a Terraform host that does not.
 
 ### `deploy` vs `publish` vs `deploy-pack`
 

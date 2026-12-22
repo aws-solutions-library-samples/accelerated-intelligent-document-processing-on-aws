@@ -17,11 +17,10 @@ those parameters would become undeployable through this CLI. And
 are baked into the template rather than parameterised — submitting them is the
 same hard refusal.
 
-The gate is also conditional in a second way: the template is only fetched and
-validated when at least one override was passed, so a plain deploy costs no
-`ValidateTemplate` call. That is worth pinning, since making it unconditional
-would add a permission (`cloudformation:ValidateTemplate`) to the requirement list
-for the common case.
+A `--template-url` deploy reads the published template's parameters once, with
+`ValidateTemplate`, override or not, because whether the template declares
+`HostValueSource` decides where the extension reads host values. A `--from-code`
+deploy reads them from the local template instead and makes no such call.
 
 `publish` and `publish-pack` are here for a narrower reason. Each ends by printing
 a URL a human then pastes into the console — a Launch Stack URL and a Quick-Create
@@ -68,6 +67,10 @@ _FEATURE_TEMPLATE = (
     "Resources:\n"
     "  Dummy:\n"
     "    Type: AWS::SNS::Topic\n"
+    # ValidateTemplate (moto) refuses a template with an unused parameter.
+    "    Properties:\n"
+    "      DisplayName: {'Fn::Join': ['-', [{Ref: MainStackName}, {Ref: FeatureBucket},"
+    " {Ref: LogLevel}]]}\n"
 )
 
 
@@ -296,23 +299,23 @@ def test_declared_and_undeclared_overrides_passed_together_are_split(
     }
 
 
-def test_no_overrides_means_the_template_is_never_fetched(
+def test_the_published_template_is_read_once_per_deploy(
     aws_env, real_validate_template
 ) -> None:
-    """The `ValidateTemplate` call is conditional on an override being passed.
-    Making it unconditional would add a permission requirement — and a network
-    round trip — to every plain deploy, including the `--from-code` path that has
-    just uploaded the template itself."""
+    """Whether the template declares HostValueSource decides where it reads host
+    values, so a --template-url deploy reads its parameters every time, override
+    or not: once, with ValidateTemplate. (--from-code reads the local template it
+    has just published instead, which needs no AWS call.)"""
     with mock_aws():
         url = _published()
         assert _deploy("--template-url", url, "--wait").exit_code == 0
-        assert real_validate_template == []
+        assert real_validate_template == [url]
 
         assert (
             _deploy("--template-url", url, "--log-level", "DEBUG", "--wait").exit_code
             == 0
         )
-    assert real_validate_template == [url]
+    assert real_validate_template == [url, url]
 
 
 def test_an_unvalidatable_template_stops_the_deploy(aws_env) -> None:
@@ -529,7 +532,11 @@ def test_publish_prints_every_url_the_operator_needs(
             "register_with_simulator": None,
             "simulator_product_code": None,
             # No image flag given: each defaults from its environment.
-            "image_request": {"mirror_flags": {}, "remote_arm64_builder": None},
+            "image_request": {
+                "mirror_flags": {},
+                "remote_arm64_builder": None,
+                "platform_checkout": None,
+            },
         }
     ]
 

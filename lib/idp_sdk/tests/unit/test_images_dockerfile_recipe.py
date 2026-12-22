@@ -562,3 +562,263 @@ def test_only_and_skip_recipe_narrow_the_build():
     assert cli.select_specs(specs, ["f/decider"], ["dockerfile"]) == []
     with pytest.raises(ValueError, match="do not exist"):
         cli.select_specs(specs, ["nope"], None)
+
+
+# --------------------------------------------------------------------------- #
+# A dockerfile-recipe image of an extension project outside the checkout
+# --------------------------------------------------------------------------- #
+
+CHECKOUT_TEMPLATE = "AWSTemplateFormatVersion: '2010-09-09'\n"
+
+
+def make_out_of_tree_image(checkout: Path, where: Path, **changes) -> Path:
+    """An out-of-tree project whose image takes trees and one file from ``checkout``."""
+    (checkout / "template.yaml").write_text(CHECKOUT_TEMPLATE)
+    (checkout / "src" / "lambda" / "shared").mkdir(parents=True, exist_ok=True)
+    (checkout / "src" / "lambda" / "shared" / "util.py").write_text("U = 1\n")
+    _git("add", "-A", cwd=checkout)
+    project = where / "my-ext"
+    image = project / "agent"
+    (image / "app").mkdir(parents=True)
+    (image / "Dockerfile").write_text(
+        "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN true\nCOPY --from=pkg . /pkg\n"
+        "COPY --from=shared . /shared\nCOPY --from=own . /own\nCOPY app/ /app/\n"
+    )
+    (image / "app" / "main.py").write_text("print('agent')\n")
+    (project / "common").mkdir()
+    (project / "common" / "c.py").write_text("C = 1\n")
+    document = {
+        "contexts": {
+            "pkg": "${IDP_PLATFORM_CHECKOUT}/lib/pkg",
+            "shared": "${IDP_PLATFORM_CHECKOUT}/src/lambda/shared",
+            "own": "common",
+        },
+        "addFiles": [
+            {
+                "to": "/idp/template.yaml",
+                "context": "${IDP_PLATFORM_CHECKOUT}/template.yaml",
+            },
+            {"to": "/idp/Dockerfile.copy", "context": "Dockerfile"},
+        ],
+    }
+    document.update(changes)
+    _descriptor(image, **document)
+    return project
+
+
+OOT_SPEC = ImageSpec("my-ext/agent", "dockerfile", "agent")
+
+
+def test_an_out_of_tree_descriptor_reads_each_path_from_the_repository_it_names(
+    checkout, tmp_path
+):
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    descriptor = dockerfile_build.read_descriptor(project, "agent", checkout)
+
+    assert descriptor.context_path == "agent"  # the descriptor's own directory
+    contexts = dict(descriptor.contexts)
+    assert contexts["own"] == "common"  # the project's
+    assert contexts["pkg"] == str(checkout.resolve() / "lib" / "pkg")
+    assert contexts["shared"] == str(checkout.resolve() / "src/lambda/shared")
+    kinds = {to: kind for to, kind, _value, _extra in descriptor.add_files}
+    assert kinds == {
+        "/idp/template.yaml": "checkout",
+        "/idp/Dockerfile.copy": "context",
+    }
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        (
+            {"contexts": {"pkg": "${IDP_PLATFORM_CHECKOUT}/lib/gone"}},
+            "not a directory of the platform checkout",
+        ),
+        (
+            {"contexts": {"pkg": "${IDP_PLATFORM_CHECKOUT}/../outside"}},
+            "must be relative and stay inside",
+        ),
+        (
+            {"contexts": {"pkg": "${OTHER}/lib/pkg"}},
+            "the one variable a path may start with",
+        ),
+        ({"contexts": {"pkg": "lib/pkg"}}, "not a directory of the extension project"),
+        (
+            {
+                "addFiles": [
+                    {"to": "/x", "context": "${IDP_PLATFORM_CHECKOUT}/missing.yaml"}
+                ]
+            },
+            "not a file of the platform checkout",
+        ),
+        (
+            {"addFiles": [{"to": "/x", "context": "${IDP_PLATFORM_CHECKOUT}/lib/pkg"}]},
+            "not a file of the platform checkout",
+        ),
+        (
+            {"context": {"path": "${IDP_PLATFORM_CHECKOUT}/lib"}},
+            "name a tree of the platform checkout",
+        ),
+    ],
+)
+def test_an_out_of_tree_descriptor_path_that_is_missing_or_escapes_is_refused(
+    checkout, tmp_path, changes, message
+):
+    project = make_out_of_tree_image(checkout, tmp_path / "ext", **changes)
+    with pytest.raises(BuildError, match=message):
+        dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_a_checkout_link_out_of_the_checkout_is_refused(checkout, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("host file\n")
+    (checkout / "linked.txt").symlink_to(secret)
+    project = make_out_of_tree_image(
+        checkout,
+        tmp_path / "ext",
+        addFiles=[{"to": "/x", "context": "${IDP_PLATFORM_CHECKOUT}/linked.txt"}],
+    )
+    with pytest.raises(BuildError, match="leads outside the platform checkout"):
+        dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_an_ignored_checkout_file_is_refused(checkout, tmp_path):
+    (checkout / ".gitignore").write_text("local.env\n")
+    (checkout / "local.env").write_text("SECRET=1\n")
+    project = make_out_of_tree_image(
+        checkout,
+        tmp_path / "ext",
+        addFiles=[{"to": "/x", "context": "${IDP_PLATFORM_CHECKOUT}/local.env"}],
+    )
+    with pytest.raises(BuildError, match="git ignores"):
+        dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_the_checkout_prefix_is_refused_inside_the_checkout(checkout):
+    _descriptor(
+        checkout / "features/f/runtime",
+        contexts={"pkg": "${IDP_PLATFORM_CHECKOUT}/lib/pkg"},
+    )
+    with pytest.raises(BuildError, match="only an extension project outside"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def test_an_out_of_tree_image_gets_the_checkout_trees_and_the_one_file(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    report, _ = _build(
+        project, tmp_path, "oot", specs=(OOT_SPEC,), platform_dir=checkout
+    )
+    argv = _buildx(tools)
+    named = dict(a.partition("=")[::2] for a in _options(argv, "--build-context"))
+
+    def files(path):
+        return sorted(
+            p.relative_to(path).as_posix() for p in Path(path).rglob("*") if p.is_file()
+        )
+
+    assert files(named["pkg"]) == ["pkg/__init__.py", "pyproject.toml"]
+    assert files(named["shared"]) == ["util.py"]
+    assert files(named["own"]) == ["c.py"]
+    added = Path(named[dockerfile_build.ADDED_FILES_CONTEXT])
+    assert (added / "idp" / "template.yaml").read_text() == CHECKOUT_TEMPLATE
+    # Only the one file of the checkout, not the checkout.
+    assert files(added) == ["idp/Dockerfile.copy", "idp/template.yaml"]
+    assert str(checkout) not in report.images_json.read_text()
+
+
+def test_an_out_of_tree_dockerfile_image_has_the_same_key_wherever_the_checkout_is(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    one = _build(
+        make_out_of_tree_image(checkout, tmp_path / "e1"),
+        tmp_path,
+        "one",
+        specs=(OOT_SPEC,),
+        platform_dir=checkout,
+    )[0]
+    moved = tmp_path / "moved" / "deeper" / "src"
+    shutil.copytree(checkout, moved, symlinks=True)
+    two = _build(
+        make_out_of_tree_image(moved, tmp_path / "e2" / "x"),
+        tmp_path,
+        "two",
+        specs=(OOT_SPEC,),
+        platform_dir=moved,
+    )[0]
+    # The image cache key, which every input feeds, is the same in both places.
+    keys = [
+        sorted(p.name for p in (tmp_path / n / "work" / "cache" / "images").iterdir())
+        for n in ("one", "two")
+    ]
+    assert keys[0] == keys[1] and len(keys[0]) == 1
+    assert one.images_json.read_bytes() == two.images_json.read_bytes()
+
+
+def test_a_host_without_git_ignores_nothing(tmp_path, monkeypatch):
+    def no_git(*_args, **_kwargs):
+        raise OSError("git: not found")
+
+    monkeypatch.setattr(subprocess, "run", no_git)
+    assert dockerfile_build._ignored_by_git(tmp_path, "anything") is False
+
+
+def test_a_checkout_file_is_checked_again_when_it_is_staged(checkout, tmp_path):
+    """Read at plan time and copied later: a file swapped for a link, or removed,
+    in between is refused rather than copied."""
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    descriptor = dockerfile_build.read_descriptor(project, "agent", checkout)
+    staged_from = checkout / "template.yaml"
+
+    staged_from.unlink()
+    staged_from.symlink_to(tmp_path / "elsewhere.yaml")
+    (tmp_path / "elsewhere.yaml").write_text("host file\n")
+    with pytest.raises(BuildError, match="a link or leads outside its root"):
+        dockerfile_build.stage_added_files(
+            descriptor, project / "agent", tmp_path / "c"
+        )
+
+    staged_from.unlink()
+    with pytest.raises(BuildError, match="not a file of its root"):
+        dockerfile_build.stage_added_files(
+            descriptor, project / "agent", tmp_path / "c"
+        )
+
+
+@pytest.mark.parametrize("which", ["named context", "context.path"])
+def test_a_project_relative_context_linked_out_of_its_root_is_refused(
+    checkout, tmp_path, which
+):
+    """'..' is refused when the descriptor is read; a link to a directory outside
+    is refused too, rather than staged with what it reaches."""
+    secret = tmp_path / "host-secret"
+    secret.mkdir()
+    (secret / "credentials").write_text("key\n")
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    if which == "named context":
+        (project / "shared").symlink_to(secret)
+        _descriptor(project / "agent", contexts={"shared": "shared"})
+        message = "leads outside the extension project"
+    else:
+        (project / "agent" / "ctx").symlink_to(secret)
+        _descriptor(project / "agent", context={"path": "ctx"}, contexts={})
+        message = "leads outside the descriptor's directory"
+    with pytest.raises(BuildError, match=message):
+        dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_an_in_tree_named_context_linked_out_of_the_checkout_is_refused(
+    checkout, tmp_path
+):
+    secret = tmp_path / "host-secret"
+    secret.mkdir()
+    (secret / "credentials").write_text("key\n")
+    (checkout / "lib" / "linked").symlink_to(secret)
+    _descriptor(checkout / "features/f/runtime", contexts={"pkg": "lib/linked"})
+    with pytest.raises(BuildError, match="leads outside the checkout"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")

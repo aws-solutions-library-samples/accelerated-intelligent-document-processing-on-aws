@@ -1212,3 +1212,42 @@ def test_qemu_safe_defaults_to_false(checkout):  # noqa: F811
         dockerfile_build.read_descriptor(checkout, "features/f/runtime").qemu_safe
         is False
     )
+
+
+def test_an_out_of_tree_image_built_remotely_carries_the_checkout_contexts(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+):
+    """An x86 host, qemuSafe false: the staged input holds the project's build
+    context and every named context, the checkout's among them, and the one
+    checkout file addFiles names."""
+    from test_images_dockerfile_recipe import OOT_SPEC, make_out_of_tree_image
+
+    project = make_out_of_tree_image(checkout, tmp_path / "ext", qemuSafe=False)
+    builder = LocalStandIn(tmp_path / "standin")
+    report, _ = _build(
+        project,
+        tmp_path,
+        "remote",
+        specs=(OOT_SPEC,),
+        platform_dir=checkout,
+        arm64_execution=lambda: "emulated",
+        remote_builder=builder,
+    )
+
+    (request,) = builder.requests
+    staged = tmp_path / "standin" / "input-1.tar.gz"
+    with tarfile.open(staged) as archive:
+        names = set(archive.getnames())
+    assert "context/app/main.py" in names
+    assert "contexts/pkg/pkg/__init__.py" in names
+    assert "contexts/shared/util.py" in names
+    assert "contexts/own/c.py" in names
+    assert "contexts/idp-added-files/idp/template.yaml" in names
+    # The checkout itself is not sent: only its named trees and the one file.
+    assert "contexts/idp-added-files/idp/Dockerfile.copy" in names
+    assert not any(n.endswith("base-images.lock.json") for n in names)
+    assert f"pkg={remote.remote_context('pkg')}" in request.command
+    (record,) = report.records
+    assert record["source"] == "agent"

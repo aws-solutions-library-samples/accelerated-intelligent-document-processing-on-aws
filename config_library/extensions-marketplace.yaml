@@ -222,6 +222,9 @@ features:
   #   # none | simulated | marketplace-live. Omit for marketplace-live. Use
   #   # `simulated` while the listing is still in development.
   #   licenseMode: marketplace-live
+  #   # Only once the published template declares HostValueSource: the host then
+  #   # installs it with HostValueSource=ssm (docs/feature-platform-developer-guide.md).
+  #   hostValueSources: [exports, ssm]
   #   latestVersion: "1.0.0"
   #   regions:
   #     us-east-1:

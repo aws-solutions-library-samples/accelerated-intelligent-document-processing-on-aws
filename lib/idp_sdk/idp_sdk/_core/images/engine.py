@@ -40,6 +40,7 @@ Cache keys
 from __future__ import annotations
 
 import concurrent.futures
+import dataclasses
 import json
 import os
 import shutil
@@ -77,6 +78,7 @@ class ImageSpec:
 
 @dataclass
 class BuildOptions:
+    #: The root every image source (``ImageSpec.source``) is relative to.
     source_dir: Path
     work_dir: Path  # caches and scratch; never inside the layout
     store_dir: Path  # the OCI layout
@@ -107,6 +109,12 @@ class BuildOptions:
     )
     #: Lines of a remote build's log as they arrive; ``None`` sends them to ``log``.
     progress: Callable[[str], None] | None = None
+    #: The accelerator checkout, when it is not ``source_dir``: an extension
+    #: project outside it. The base-image pins, the wheel build backend and the
+    #: first-party ``lib/`` packages are read from here, the image sources from
+    #: ``source_dir``, and a requirements file names a first-party package only as
+    #: ``${IDP_PLATFORM_CHECKOUT}/lib/<package>`` (``requirements.py``).
+    platform_dir: Path | None = None
 
 
 @dataclass
@@ -311,7 +319,33 @@ class _Arm64Placement:
             return placement
 
 
-def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
+#: How an out-of-tree extension's template names an image source in the checkout.
+PLATFORM_CHECKOUT_PREFIX = "${IDP_PLATFORM_CHECKOUT}/"
+
+
+def resolve_source(source: str, platform_dir: Path | None) -> str:
+    """``source`` as the build reads it: a ``${IDP_PLATFORM_CHECKOUT}/`` one as an
+    absolute path in ``platform_dir`` (``source_dir / <absolute>`` is that path),
+    any other unchanged. Without ``platform_dir`` the prefix is refused."""
+    if not source.startswith(PLATFORM_CHECKOUT_PREFIX):
+        return source
+    if platform_dir is None:
+        raise BuildError(
+            f"the image source {source} names the platform checkout, which only an "
+            "extension project outside the checkout may do"
+        )
+    root = Path(platform_dir).resolve()
+    resolved = (root / source[len(PLATFORM_CHECKOUT_PREFIX) :]).resolve()
+    if not resolved.is_relative_to(root):
+        raise BuildError(
+            f"the image source {source} leads outside the platform checkout"
+        )
+    return str(resolved)
+
+
+def _validate(
+    specs: Sequence[ImageSpec], source_dir: Path, platform_dir: Path | None = None
+) -> None:
     keys: set[str] = set()
     for spec in specs:
         if spec.key in keys:
@@ -336,7 +370,7 @@ def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
             )
         if spec.recipe in recipes.DOCKERFILE_RECIPES:
             try:
-                dockerfile_build.read_descriptor(source_dir, spec.source)
+                dockerfile_build.read_descriptor(source_dir, spec.source, platform_dir)
             except BuildError as error:
                 raise BuildError(f"image {spec.key}: {error}") from None
 
@@ -352,16 +386,34 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
     log = options.log
     runner = Runner(options.settings.tool_environment(), work / "build.log")
     (work / "build.log").write_text("", encoding="utf-8")
-    _validate(specs, source_dir)
+    # A ${IDP_PLATFORM_CHECKOUT}/ source is built from the checkout and recorded as
+    # spelled, so that images.json names no machine's checkout.
+    recorded_sources = {s.key: s.source for s in specs}
+    specs = [
+        dataclasses.replace(s, source=resolve_source(s.source, options.platform_dir))
+        for s in specs
+    ]
+    _validate(specs, source_dir, options.platform_dir)
     store = Store(options.store_dir)
     store.init()
 
+    # The checkout's pins, wheel build backend and lib/ packages; the sources above.
+    platform_dir = (
+        source_dir
+        if options.platform_dir is None
+        else Path(options.platform_dir).resolve()
+    )
     images = options.settings.resolve_images(
-        load_lock(source_dir), options.inspect_digest
+        load_lock(platform_dir), options.inspect_digest
     )
     python_specs = [s for s in specs if s.recipe in recipes.PYTHON_RECIPES]
     requirements = {
-        s.key: read_requirements(source_dir, s.source) for s in python_specs
+        s.key: read_requirements(
+            source_dir,
+            s.source,
+            None if options.platform_dir is None else platform_dir,
+        )
+        for s in python_specs
     }
 
     if not specs:
@@ -387,7 +439,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             continue
         log(f"  wheel {package.directory}")
         path, content = python_build.build_wheel(
-            source_dir,
+            platform_dir,
             package.directory,
             cache / "wheels" / package.directory.replace("/", "_"),
             runner,
@@ -396,7 +448,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             package, path, content, python_build._wheel_version(path)
         )
 
-    first_party_names = set(first_party_packages(source_dir).values())
+    first_party_names = set(first_party_packages(platform_dir).values())
     locks = _KeyedLocks()
     restore_sigterm = _stop_remote_builds_on_sigterm(options)
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
@@ -474,7 +526,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
         pool.shutdown(wait=True)
         restore_sigterm()
 
-    records = [r for r, _ in results]
+    records = [{**r, "source": recorded_sources[r["key"]]} for r, _ in results]
     built = [r["key"] for r, hit in results if not hit]
     cached = [r["key"] for r, hit in results if hit]
     path = store.write_images_manifest(records)
@@ -561,7 +613,9 @@ def _build_image(
     build_context: Path | None = None
     dockerfile_path: Path | None = None
     if spec.recipe in recipes.DOCKERFILE_RECIPES:
-        descriptor = dockerfile_build.read_descriptor(source_dir, spec.source)
+        descriptor = dockerfile_build.read_descriptor(
+            source_dir, spec.source, options.platform_dir
+        )
         with locks(f"context:{spec.key}"):
             if descriptor.git_revision:
                 build_context, context_hash = dockerfile_build.fetch_git(

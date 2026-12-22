@@ -596,3 +596,79 @@ def _write(tmp_path, payload):
     path = tmp_path / f"{payload.decode()}.tar"
     _oci_tar(path, payload)
     return path
+
+
+# --------------------------------------------------------------------------- #
+# Requirements of an extension project outside the checkout
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def project(tmp_path_factory):
+    """An out-of-tree extension project: a function directory and no lib/.
+
+    Beside the ``checkout`` fixture's directory, not inside it.
+    """
+    root = tmp_path_factory.mktemp("ext-repo") / "features" / "my-ext"
+    (root / "api").mkdir(parents=True)
+    return root
+
+
+def _project_requirements(project, checkout, text):
+    (project / "api" / "requirements.txt").write_text(text)
+    return read_requirements(project, "api", checkout)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[ocr,core]",
+        "${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg/[core, ocr]  # comment",
+    ],
+)
+def test_the_checkout_placeholder_names_a_first_party_package_of_the_named_checkout(
+    project, checkout, line
+):
+    parsed = _project_requirements(project, checkout, f"boto3>=1\n{line}\n")
+    assert parsed.third_party == ("boto3>=1",)
+    (first,) = parsed.first_party
+    assert (first.directory, first.distribution, first.extras) == (
+        "lib/idp_common_pkg",
+        "idp_common",
+        ("core", "ocr"),
+    )
+
+
+def test_the_checkout_placeholder_is_read_in_the_checkout_too(checkout):
+    parsed = _requirements(checkout, "${IDP_PLATFORM_CHECKOUT}/lib/idp_sdk\n")
+    assert [p.distribution for p in parsed.first_party] == ["idp-sdk"]
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        # A path from an out-of-tree project points into its own repository.
+        ("../../lib/idp_common_pkg[core]", "outside the accelerator checkout"),
+        ("/abs/lib/idp_common_pkg", "outside the accelerator checkout"),
+        ("file:../lib/idp_common_pkg", "outside the accelerator checkout"),
+        ("${IDP_PLATFORM_CHECKOUT}/lib/not_a_package", "something other than"),
+        ("${IDP_PLATFORM_CHECKOUT}/vendor/idp_common_pkg", "the one variable form"),
+        ("${OTHER_CHECKOUT}/lib/idp_common_pkg", "the one variable form"),
+        ("idp_common[core]", "first-party package"),
+    ],
+)
+def test_an_out_of_tree_project_names_first_party_packages_only_by_the_placeholder(
+    project, checkout, line, message
+):
+    with pytest.raises(RequirementsError, match=message):
+        _project_requirements(project, checkout, line + "\n")
+
+
+def test_a_checkout_function_built_for_an_out_of_tree_project_keeps_its_paths(
+    project, checkout
+):
+    # The upgrade neutraliser's source is the checkout's, named
+    # ${IDP_PLATFORM_CHECKOUT}/src/...; the engine resolves it to an absolute path.
+    (checkout / "fn" / "requirements.txt").write_text("../lib/idp_common_pkg[cfn]\n")
+    parsed = read_requirements(project, str(checkout / "fn"), checkout)
+    assert [p.extras for p in parsed.first_party] == [("cfn",)]

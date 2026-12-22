@@ -647,3 +647,50 @@ def test_an_installed_extension_left_out_of_the_catalog_is_not_found(
     )
     with pytest.raises(mod.ResourceNotFound, match="decision-model-decider"):
         mod.handler(event, None)
+
+
+# The host value source an install is given (idp_feature_sdk.host_values). Driven
+# through the handler from the catalog entry, which is what the handler reads: it
+# has no manifest.json in hand (manifest is None on both branches).
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ({"hostValueSources": ["exports", "ssm"]}, "ssm"),
+        # An extension published before the switch: its template has no
+        # HostValueSource, and passing one would be a hard CloudFormation refusal.
+        ({}, None),
+        ({"hostValueSources": ["exports"]}, None),
+        ({"hostValueSources": "ssm"}, None),
+    ],
+)
+def test_the_host_tells_an_extension_that_accepts_it_to_read_ssm(
+    monkeypatch, mock_stack, load_lambda, extra, expected
+):
+    bucket = mock_stack["bucket"]
+    entry = {**_oss_entry("docs-by-status", "1.2.3", bucket), **extra}
+    _put_catalog(bucket, [entry])
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    event = make_appsync_event(
+        "getFeatureLaunchUrl", {"featureId": "docs-by-status"}, groups=["Admin"]
+    )
+    result = mod.handler(event, None)
+    params = json.loads(result["parameters"])
+    assert params.get("HostValueSource") == expected
+    frag_query = parse_qs(urlparse(result["launchUrl"]).fragment.split("?", 1)[1])
+    assert frag_query.get("param_HostValueSource", [None])[0] == expected
+
+
+def test_a_default_parameter_cannot_point_the_source_back(
+    monkeypatch, mock_stack, load_lambda
+):
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    params = mod._parameters_for_feature(
+        "x",
+        "1.0.0",
+        {"defaultParameters": {"HostValueSource": "exports"}},
+        "bkt",
+        catalog_entry={"hostValueSources": ["exports", "ssm"]},
+    )
+    assert params["HostValueSource"] == "ssm"

@@ -154,8 +154,136 @@ members:
 creates an HTTP API + Lambda and outputs the endpoint. The ui-deployer writes it
 to `InstalledFeatures.featureApiEndpoint`, and the host passes it to your UI as
 `FeatureContext.featureApiEndpoint`. Authorize the API against the main stack's
-Cognito User Pool (`Fn::ImportValue: <MainStackName>-UserPoolId`); the UI gets a
-fresh token via `context.getAuthToken()`.
+Cognito User Pool (the host value `UserPoolId`, below); the UI gets a fresh token
+via `context.getAuthToken()`.
+
+**Host values** — the host publishes the values an extension needs, such as its
+User Pool, its bucket names and its encryption key, as String parameters in AWS
+Systems Manager Parameter Store, one per value:
+
+```text
+/idp/<MainStackName>/<Name>            for example /idp/IDP/UserPoolId
+/idp/<MainStackName>/ContractVersion   1
+```
+
+`<Name>` is the suffix of the host's `<MainStackName>-<Name>` CloudFormation export
+of the same value. A host keeps those exports for compatibility, but a host deployed
+with Terraform has none, so the parameters are the source every host has. The
+names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
+[`lib/idp_feature_sdk/idp_feature_sdk/host_values.py`](../lib/idp_feature_sdk/idp_feature_sdk/host_values.py):
+
+| Names | Present |
+| --- | --- |
+| `UserPoolId`, `UserPoolClientId`, `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `TrackingTableName`, `TrackingTableArn`, `ConfigurationTableName`, `ConfigurationTableArn`, `ConfigurationBucketName`, `InputBucketName`, `OutputBucketName`, `WorkingBucketName`, `DiscoveryBucketName`, `TestSetBucketName`, `UsersTableName`, `UsersTableArn` | On every host with the Feature Platform |
+| `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
+| `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
+| `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
+
+No value is a secret, so every parameter is a plain String in the standard tier.
+The host's function ARNs are not in the set: find those functions at run time,
+as the deployer does (below).
+
+A template reads each value through this pair, and declares the parameter and
+condition that select a branch. CloudFormation evaluates only the branch the
+condition selects: the other branch's dynamic reference is not resolved, and its
+import is not recorded.
+
+```yaml
+Parameters:
+  HostValueSource:
+    Type: String
+    Default: exports
+    AllowedValues: [exports, ssm]
+Conditions:
+  HostValuesFromSsm: !Equals [!Ref HostValueSource, ssm]
+Resources:
+  FeatureApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If
+        - HostValuesFromSsm
+        - !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}'
+        - { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+```
+
+The default is `exports` because a host of 0.6.18 or earlier publishes no
+parameters, and its installer never passes `HostValueSource`; with that default an
+extension of this release still installs and updates there. The installers of this
+release pass `ssm` when the host publishes the set:
+
+- `idp-feature-cli deploy` reads `/idp/<host>/ContractVersion` with
+  `ssm:GetParameter`, which needs no CloudFormation access. When the parameter is
+  there it passes `ssm`, whether the host is a CloudFormation or a Terraform
+  deployment. When it is absent it passes `exports` to a CloudFormation host, and
+  refuses a Terraform host, which has no exports to read instead.
+- The host's own install and update links pass `ssm` when the extension's
+  catalog entry lists `hostValueSources: [exports, ssm]`. `idp-cli publish` writes
+  it into an open-source extension's entry from the template's `HostValueSource`
+  parameter. A Marketplace extension's entry in `extensions-marketplace.yaml`
+  states it, as it states `workflowServiceRoles`, because the publish never sees
+  that template: add `hostValueSources: [exports, ssm]` once the published release
+  declares `HostValueSource`, and not before, because CloudFormation refuses a
+  parameter the template lacks. The publishers also write the field into each
+  release's `manifest.json`.
+
+CloudFormation resolves a `{{resolve:ssm:...}}` reference with the deploying
+principal's credentials when it creates the resource, and again on an update that
+submits the template, and compares the resolved values. Measured on throwaway
+stacks: switching a property between a literal and a reference that resolves to
+the same value changes nothing, so moving an installed extension from `exports` to
+`ssm` replaces none of its resources; an update that submits the same template
+again, as a template body or a template URL, picks up a value that has changed
+since; and an update that reuses the stack's stored template (`UsePreviousTemplate`,
+the console's **Use current template**) does not, and reports no updates to perform.
+That principal
+(or the CloudFormation service role) needs `ssm:GetParameters` on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`. The
+extension's own roles need no SSM grant for values the template reads. A function
+that reads a value at run time needs `ssm:GetParameter` on that value's parameter
+only. A template may hold at most 60 dynamic references, so at most 60 pairs.
+
+The `RegisterFeature` custom resource lists the values the template reads in a
+`HostValues` property, and the deployer sends them with the registration, with the
+published artifact the stack came from (bucket, version-free prefix, version and
+the stack's parameters, a NoEcho one by key only). The host records both in the
+extension's `InstalledFeatures` row. List a value your functions read at run time
+there too, since no pair shows it. `idp_common.cfn.registration` builds both
+fields. A host of 0.6.18 ignores them.
+
+`idp-feature-cli validate` checks a template against all of this, with
+`idp_feature_sdk.host_values.template_problems`: it refuses an `Fn::ImportValue` of a
+`${MainStackName}-` export outside a pair, a dynamic reference to a host value
+outside one, a pair whose two branches name different values, a name outside the
+contract, a `HostValueSource` declared any other way, more than 60 dynamic
+references, and a `HostValues` list that omits a value the template reads.
+
+The names are append-only within contract version 1: a later host release does not
+remove or rename one. CloudFormation refuses to delete an export another stack
+imports, and it does not refuse deleting a parameter, so this rule is what stands in
+for that. `scripts/tests/test_feature_stack_host_contract.py` compares the host's
+set with the previous release's. The previous release, 0.6.18, published none, so
+until a release that publishes the set has been tagged that comparison has nothing
+to compare against and passes by construction.
+
+⚠️ **CloudFormation no longer stops a host value changing under an `ssm`-mode
+extension.** An export another stack imports cannot change value, so a host update
+that would have replaced, for example, the web UI bucket used to fail. A parameter
+can change, and nothing in this release detects it: an `ssm`-mode extension keeps
+the value it resolved until its stack is next updated with its template submitted.
+After a host update that replaces one of the resources above, run
+`idp-feature-cli deploy` again for each extension that reads its value (its
+`hostValues` in `InstalledFeatures` names them), which submits the template and
+so picks up the new value. Do not choose **Use current template** in the console,
+which does not. Do not uninstall and reinstall the extension instead: that deletes
+the data the extension's stack holds, such as the PII anonymizer's token vault.
+The `HostValues` and `artifact` records are what a check for this needs.
+
+⚠️ **Nothing stops the host being deleted under an `ssm`-mode extension either.**
+CloudFormation refuses to delete a stack whose exports another stack imports, so
+a host with `exports`-mode extensions cannot be deleted while they are installed.
+An `ssm`-mode extension holds no import, so the host's deletion succeeds and
+leaves the extension stack pointing at resources that are gone. Uninstall the
+extensions before deleting the host.
 
 **Registration** — `template.yaml` must include the `RegisterFeature` custom
 resource (provided by the scaffold's `ui-deployer/`) that invokes the host's
@@ -215,9 +343,9 @@ bucket with its deployment key, so the role that copies your bundle into
 `features/<featureId>/` must hold `kms:GenerateDataKey` (for each upload) and
 `kms:Decrypt` (for a multipart copy) on that key, beside its `s3:PutObject`.
 Without them the copy is refused and the feature's install or update fails.
-The host exports the key's ARN as `<MainStackName>-CustomerManagedEncryptionKeyArn`,
-and hosts from earlier releases export it too, so adding the grant does not tie a
-feature to a newer host. The scaffold's `UiDeployerRole` carries it; a feature started from an earlier
+The key's ARN is the host value `CustomerManagedEncryptionKeyArn`, which hosts from
+earlier releases export too, so adding the grant does not tie a feature to a newer
+host. The scaffold's `UiDeployerRole` carries it; a feature started from an earlier
 scaffold adds the statement to the policy that grants the bucket write:
 
 ```yaml
@@ -225,7 +353,7 @@ scaffold adds the statement to the policy that grants the bucket write:
                 Action:
                   - kms:GenerateDataKey
                   - kms:Decrypt
-                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+                Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 ```
 
 Validate the manifest against the schema any time:
@@ -983,34 +1111,37 @@ an active profile with no `default` to fall back to: no active configuration fai
 This pairs naturally with pipeline hooks: ship the configuration the vertical
 needs *and* the hook that reacts to its results.
 
-### Host exports for features that read processing results
+### Host values for features that read processing results
 
-Features that read pipeline output import these host exports (in addition to
-the always-available `<MainStackName>-TrackingTableName` and
-`-CustomerManagedEncryptionKeyArn`):
+Features that read pipeline output read these host values (in addition to
+`TrackingTableName` and `CustomerManagedEncryptionKeyArn`), each through the pair
+described under [Host values](#2-implement-the-host-contract):
 
-| Export                              | For                                                            |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `<MainStackName>-OutputBucketName`  | Reading processed-document results (e.g. consolidated summaries) |
-| `<MainStackName>-WorkingBucketName` | Loading the compressed document payload a pipeline hook receives |
-| `<MainStackName>-DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
+| Host value            | For                                                            |
+| --------------------- | -------------------------------------------------------------- |
+| `OutputBucketName`    | Reading processed-document results (e.g. consolidated summaries) |
+| `WorkingBucketName`   | Loading the compressed document payload a pipeline hook receives |
+| `DiscoveryBucketName` | Driving the host's Rules Discovery flow from a feature UI     |
 
-### Host exports and registration for features that call the Workflow API
+### Host values and registration for features that call the Workflow API
 
-A feature whose backend calls the [Workflow API](workflows-api.md) imports these exports.
-They are produced by the host's workflows stack and exist only when the host is deployed
-with `EnableWorkflows=true`, so a feature that imports them cannot be installed on a host
-without workflows:
+A feature whose backend calls the [Workflow API](workflows-api.md) reads these host
+values. The host's workflows stack publishes them, as both parameters and exports, only
+when the host is deployed with `EnableWorkflows=true`, so a feature that reads them
+cannot be installed on a host without workflows:
 
-| Export                                    | For                                                                   |
-| ----------------------------------------- | --------------------------------------------------------------------- |
-| `<MainStackName>-WorkflowsApiUrl`         | Base URL of the host REST API: `POST {url}/op/{operation}` with a signed-in user's Cognito token |
-| `<MainStackName>-WorkflowsIamApiUrl`      | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
-| `<MainStackName>-WorkflowsIamApiId`       | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
-| `<MainStackName>-WorkflowsTableName`      | Read-only access to workflow definitions and rule sets                |
-| `<MainStackName>-CasesTableName`          | Read-only access to the case store                                    |
-| `<MainStackName>-PoliciesTableName`       | Read-only access to policy records and running totals                 |
-| `<MainStackName>-DmnEngineFunctionArn`    | Invoking the DMN engine's `live` alias directly                       |
+| Host value           | For                                                                   |
+| -------------------- | --------------------------------------------------------------------- |
+| `WorkflowsApiUrl`    | Base URL of the host REST API: `POST {url}/op/{operation}` with a signed-in user's Cognito token |
+| `WorkflowsIamApiUrl` | Base URL of the IAM route: `POST {url}/op/{operation}`, signed with SigV4 |
+| `WorkflowsIamApiId`  | The `execute-api:Invoke` grant on `.../{id}/*/POST/op/*` in the feature's role |
+| `WorkflowsTableName` | Read-only access to workflow definitions and rule sets                |
+| `CasesTableName`     | Read-only access to the case store                                    |
+| `PoliciesTableName`  | Read-only access to policy records and running totals                 |
+
+The host also exports `<MainStackName>-DmnEngineFunctionArn`, the DMN engine's `live`
+alias, which is not a host value: this release changes its value, and an extension that
+imports it blocks the host's upgrade. Find the function at run time instead.
 
 An IAM grant is not enough to call the IAM route: the calling role also needs a
 registered **service role**. Declare the service roles the feature needs in
@@ -1185,19 +1316,24 @@ the other artifacts, so a stack in another account can copy it.
 
 What this needs:
 
-- **The project inside a checkout of the accelerator.** The build reads the image
-  inventory (`scripts/image_inventory.py`), the pinned base images
+- **A checkout of the accelerator.** The build reads the image inventory
+  (`scripts/image_inventory.py`), the pinned base images
   (`images/base-images.lock.json`), the first-party packages a `requirements.txt`
-  names by a path relative to the function's directory (for example
-  `../../../lib/idp_common_pkg[cfn]`), the bootstrap's source and
-  the upgrade neutraliser's image source from the checkout, and
-  `Metadata.IdpImage.source` is a path from its root. `idp-feature-cli init` run
+  names (for example `idp_common_pkg[cfn]`), the bootstrap's source and the
+  upgrade neutraliser's image source from it. By default that is the checkout the
+  project is inside, and then `Metadata.IdpImage.source` is a path from the
+  checkout's root and a first-party package is a path relative to the function's
+  directory (`../../../lib/idp_common_pkg[cfn]`). `idp-feature-cli init` run
   inside the checkout writes those paths, and the bootstrap's `Stacks` entry, for
-  the new project. A project outside a checkout is refused.
+  the new project. A project that is not inside a checkout names one with
+  `--platform-checkout` and uses the path rules in
+  [Out-of-tree extensions](#out-of-tree-extensions-a-repository-of-their-own).
 - **The checkout's `idp_sdk`** (`make setup`, or
   `pip install -e lib/idp_common_pkg -e lib/idp_sdk`, with both on one command
   so that pip never resolves `idp_common` from an index; see
-  [Installing First-Party Packages Safely](dependency-confusion.md)).
+  [Installing First-Party Packages Safely](dependency-confusion.md)). A
+  non-editable install from the checkout (`pip install <checkout>/lib/idp_sdk`)
+  counts too, when its files are byte for byte the checkout's.
   `publish` refuses an `idp_sdk` installed from another tree, because the images
   would then be built by one tree's engine and copied by another tree's
   bootstrap; `IDP_ALLOW_FOREIGN_FIRST_PARTY=1` turns the refusal into a note.
@@ -1210,6 +1346,7 @@ environment variable when it is not given:
 
 | Flag | What it does |
 |---|---|
+| `--platform-checkout PATH` | The accelerator checkout to build with. Default: `IDP_PLATFORM_CHECKOUT`, then the nearest checkout at or above the project. A named directory that is not a checkout is refused, rather than replaced by the one the search would find |
 | `--remote-arm64-builder auto\|always\|never` | Where a `dockerfile`-recipe image (one whose Dockerfile runs arm64 build steps) is built when this host cannot run them: in an AWS CodeBuild arm64 build in the publishing account, staged in the publish bucket (`auto`, the default, or `IDP_REMOTE_ARM64_BUILDER`), always there, or never. See [Images whose build runs arm64 code](deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder) |
 | `--python-index-url`, `--python-extra-index-url`, `--npm-registry`, `--node-mirror`, `--maven-mirror-url` | Package mirrors. `--npm-registry` also applies to the extension's own UI build |
 | `--lambda-python-base-image`, `--lambda-java-base-image`, `--maven-image`, `--lambda-adapter-image`, `--buildkit-image`, `--registry-mirror PREFIX=REPLACEMENT` | Image overrides and registry mirrors. See [Dependency mirroring](dependency-mirroring.md) |
@@ -1217,9 +1354,96 @@ environment variable when it is not given:
 `IDP_SKIP_DOCKERFILE_IMAGES=1` is honoured as in `idp-cli publish`: the
 `dockerfile`-recipe images are not built. An extension that uses one cannot then
 be published at all, because its template would keep a digest token, so `publish`
-refuses it before building or uploading anything. `publish-pack` and
-`deploy --from-code` take the same flags; `deploy-pack --from-code` reads only the
-environment variables. All four need the checkout's `idp_sdk`.
+refuses it before building or uploading anything. `publish-pack`,
+`deploy --from-code` and `deploy-pack --from-code` take the same flags. All four
+need the checkout's `idp_sdk`.
+
+### Out-of-tree extensions (a repository of their own)
+
+An extension does not have to live in the accelerator's repository. A closed-source
+extension, for example, is usually kept in a repository of its own, whose CI clones
+the accelerator next to it or inside it (a gitignored `.platform-checkout/`, say).
+The checkout is then inside the extension's repository, or beside it, rather than
+around it, so the search for the checkout above the project finds nothing. Name it:
+
+```bash
+git clone --depth 1 --branch <release tag> \
+    https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git \
+    .platform-checkout
+pip install .platform-checkout/lib/idp_common_pkg .platform-checkout/lib/idp_sdk \
+    .platform-checkout/lib/idp_feature_sdk          # one command; see dependency-confusion.md
+
+idp-feature-cli publish features/my-ext --platform-checkout .platform-checkout \
+    --bucket-basename <bucket> --region us-east-1
+# or: export IDP_PLATFORM_CHECKOUT=$PWD/.platform-checkout
+```
+
+`publish-pack`, `deploy --from-code` and `deploy-pack --from-code` take the same
+flag. The checkout supplies everything the build reads from a checkout; the project
+supplies its own code. Which of the two a path belongs to is decided by one rule:
+
+> In a project outside the checkout, every path in the template and in an image's
+> `image.json` is relative to the **project directory** (the one holding
+> `feature.yaml`), unless it starts with `${IDP_PLATFORM_CHECKOUT}/`, which makes
+> it relative to the **checkout's root**. Neither kind may lead outside its root.
+
+| Where | Inside the checkout (bundled layout) | Outside the checkout |
+|---|---|---|
+| The template path, as `ImageBootstrap`'s `Stacks` names it | `feature-platform/my-ext/template.yaml` | `template.yaml` |
+| `Metadata.IdpImage.source` of the extension's own code | `feature-platform/my-ext/feature-api` | `feature-api` |
+| `Metadata.IdpImage.source` of code the checkout owns (the upgrade neutraliser) | `src/lambda/upgrade_neutraliser` | `'${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser'` (quoted: a `${...}` value cannot stand unquoted in a YAML flow mapping) |
+| A first-party package in `requirements.txt` | `../../../lib/idp_common_pkg[cfn]` | `${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg[cfn]` |
+| An image's key in `images.json` | `my-ext/<key>` (the template's directory) | `<featureId>/<key>` (from `feature.yaml`, so a clone under another directory name keys its images the same) |
+
+So the published `images.json`, its content-addressed key and the baked template
+name no machine's checkout and come out the same wherever the checkout and the
+project are; the image digests are the same as for the same code inside the
+checkout. A relative first-party path (`../../lib/...`) is refused in a project
+outside the checkout, because from there it points into the extension's own
+repository rather than into the checkout the image is built from. The
+`${IDP_PLATFORM_CHECKOUT}` form replaces a git-URL pin of `idp_common`
+(`idp_common_pkg @ git+https://...@<sha>`), which the image build refuses as a
+direct reference: the package is built from the named checkout, so the checkout's
+revision is the pin. `pip` also expands `${IDP_PLATFORM_CHECKOUT}` from the
+environment, so the same line installs for a local test with the variable set.
+
+A `dockerfile`-recipe image's `image.json` follows the same rule:
+
+- `context.path` is relative to the `image.json`'s own directory and stays in it,
+  so the build context is always the extension's;
+- a named context in `contexts` is the project's (`"common"`), or the checkout's
+  (`"${IDP_PLATFORM_CHECKOUT}/lib/idp_common_pkg"`); each is the files git tracks
+  there, as before;
+- an `addFiles` entry's `context` is a file of the build context, or one file of
+  the checkout (`{"to": "/idp/template.yaml", "context":
+  "${IDP_PLATFORM_CHECKOUT}/template.yaml"}`), so an image can take a single file
+  without making the whole checkout a context. In a checkout that is a git
+  repository, a file git ignores is refused; a checkout without git (an unpacked
+  archive) has no ignore rules to apply.
+
+The remote arm64 builder receives the same staged contexts, the checkout's among
+them, so an image whose build runs arm64 code builds remotely from an x86_64 host
+as it does for a bundled extension.
+
+`idp-feature-cli init` run outside a checkout writes a project in this form. The
+upgrade neutraliser block is written by the checkout's script, run from the
+checkout the extension is published with:
+
+```bash
+python3 .platform-checkout/scripts/feature_upgrade_neutraliser.py --write \
+    --template features/my-ext/template.yaml \
+    [--platform-checkout .platform-checkout] \
+    [--released-ref v1.2.0 ...] [--released-backer OldDeployerFunction ...]
+```
+
+Its targets are the template's current custom-resource functions plus those of each
+`--released-ref` (a ref of the extension's own repository) and each
+`--released-backer`, because the released versions of an out-of-tree extension are
+not in the accelerator's tags. With neither, only the current functions are
+targets, so name every released version an installed stack may still run. `--check` instead of `--write` fails while the block
+is stale. `--platform-checkout` (or `IDP_PLATFORM_CHECKOUT`) must name the checkout
+the script belongs to, so that the block and the function it builds come from one
+release.
 
 ### Iterate one extension against a running host (`deploy`)
 

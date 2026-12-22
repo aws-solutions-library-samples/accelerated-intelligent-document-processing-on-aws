@@ -1,4 +1,4 @@
-"""The image build's flags on `idp-feature-cli publish`, `deploy` and `publish-pack`.
+"""The image build's flags on `idp-feature-cli publish`, `deploy`, `publish-pack` and `deploy-pack`.
 
 They are `idp-cli publish`'s flags (`--remote-arm64-builder` and the mirror flags),
 declared again in `cli.py` so that the commands which build no image load without
@@ -32,6 +32,8 @@ _FLAGS = [
     "docker.io=mirror.example.com/hub",
     "--python-extra-index-url",
     "https://pypi.example.com/simple",
+    "--platform-checkout",
+    "/checkouts/idp",
 ]
 _EXPECTED = {
     "mirror_flags": {
@@ -43,6 +45,7 @@ _EXPECTED = {
         "python_extra_index_url": ["https://pypi.example.com/simple"],
     },
     "remote_arm64_builder": "never",
+    "platform_checkout": "/checkouts/idp",
 }
 
 
@@ -165,7 +168,9 @@ def test_no_flag_means_every_setting_defaults_from_the_environment(
         main,
         ["publish", str(demo_feature_project), "--bucket-basename", "b"],
     )
-    assert captured == [{"mirror_flags": {}, "remote_arm64_builder": None}]
+    assert captured == [
+        {"mirror_flags": {}, "remote_arm64_builder": None, "platform_checkout": None}
+    ]
 
 
 def test_an_unknown_remote_builder_mode_is_refused(demo_feature_project: Path):

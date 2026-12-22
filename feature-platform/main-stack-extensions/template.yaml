@@ -1212,6 +1212,183 @@ Resources:
   # to write under features/<id>/*. The ui-deployer custom resource in each
   # feature stack assumes a role that carries that session tag.
   ###########################################################################
+  ###########################################################################
+  # Host values for extensions (idp_feature_sdk.host_values). One String
+  # parameter per value at /idp/<MainStackName>/<Name>, the same names as the
+  # <MainStackName>-<Name> exports in Outputs, which stay for extensions that
+  # still import them. ApplicationWebUrl, HostVersion and
+  # HttpApiFieldFunctionMapParameterName are written by the root template,
+  # because this stack cannot depend on the web endpoint without a cycle. A Terraform host has no exports, so this set is what every
+  # host has. Each parameter carries its export's Value and Condition
+  # (scripts/tests/test_feature_stack_host_contract.py). No value is a secret,
+  # so none is a SecureString. The names are append-only within contract
+  # version 1: CloudFormation does not refuse removing a parameter an
+  # extension reads, the way it refuses removing an imported export.
+  ###########################################################################
+  HostValuesContractVersionParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ContractVersion'
+      Type: String
+      Description: Version of the host-value contract this host publishes under /idp/<host>/.
+      Value: '1'
+
+  HostValueConfigurationBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasConfigurationBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ConfigurationBucketName'
+      Type: String
+      Description: Host value ConfigurationBucketName for extensions (same value as the export).
+      Value: !Ref ConfigurationBucketName
+
+  HostValueConfigurationTableArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasConfigurationTable
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ConfigurationTableArn'
+      Type: String
+      Description: Host value ConfigurationTableArn for extensions (same value as the export).
+      Value: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}'
+
+  HostValueConfigurationTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasConfigurationTable
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ConfigurationTableName'
+      Type: String
+      Description: Host value ConfigurationTableName for extensions (same value as the export).
+      Value: !Ref ConfigurationTableName
+
+  HostValueCustomerManagedEncryptionKeyArnParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/CustomerManagedEncryptionKeyArn'
+      Type: String
+      Description: Host value CustomerManagedEncryptionKeyArn for extensions (same value as the export).
+      Value: !Ref CustomerManagedEncryptionKeyArn
+
+  HostValueDiscoveryBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasDiscoveryBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/DiscoveryBucketName'
+      Type: String
+      Description: Host value DiscoveryBucketName for extensions (same value as the export).
+      Value: !Ref DiscoveryBucketName
+
+  HostValueInputBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasInputBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/InputBucketName'
+      Type: String
+      Description: Host value InputBucketName for extensions (same value as the export).
+      Value: !Ref InputBucketName
+
+  HostValueOutputBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasOutputBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/OutputBucketName'
+      Type: String
+      Description: Host value OutputBucketName for extensions (same value as the export).
+      Value: !Ref OutputBucketName
+
+  HostValueReportingBucketArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasReportingBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ReportingBucketArn'
+      Type: String
+      Description: Host value ReportingBucketArn for extensions (same value as the export).
+      Value: !Sub 'arn:${AWS::Partition}:s3:::${ReportingBucketName}'
+
+  HostValueReportingBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasReportingBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ReportingBucketName'
+      Type: String
+      Description: Host value ReportingBucketName for extensions (same value as the export).
+      Value: !Ref ReportingBucketName
+
+  HostValueTestSetBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasTestSetBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/TestSetBucketName'
+      Type: String
+      Description: Host value TestSetBucketName for extensions (same value as the export).
+      Value: !Ref TestSetBucketName
+
+  HostValueTrackingTableArnParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/TrackingTableArn'
+      Type: String
+      Description: Host value TrackingTableArn for extensions (same value as the export).
+      Value: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}'
+
+  HostValueTrackingTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/TrackingTableName'
+      Type: String
+      Description: Host value TrackingTableName for extensions (same value as the export).
+      Value: !Ref TrackingTableName
+
+  HostValueUserPoolClientIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/UserPoolClientId'
+      Type: String
+      Description: Host value UserPoolClientId for extensions (same value as the export).
+      Value: !Ref UserPoolClientId
+
+  HostValueUserPoolIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/UserPoolId'
+      Type: String
+      Description: Host value UserPoolId for extensions (same value as the export).
+      Value: !Ref UserPoolId
+
+  HostValueUsersTableArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasUsersTable
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/UsersTableArn'
+      Type: String
+      Description: Host value UsersTableArn for extensions (same value as the export).
+      Value: !Ref UsersTableArn
+
+  HostValueUsersTableNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasUsersTable
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/UsersTableName'
+      Type: String
+      Description: Host value UsersTableName for extensions (same value as the export).
+      Value: !Ref UsersTableName
+
+  HostValueWebUIBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/WebUIBucketName'
+      Type: String
+      Description: Host value WebUIBucketName for extensions (same value as the export).
+      Value: !Ref WebUIBucketName
+
+  HostValueWorkingBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: HasWorkingBucket
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/WorkingBucketName'
+      Type: String
+      Description: Host value WorkingBucketName for extensions (same value as the export).
+      Value: !Ref WorkingBucketName
+
   # The host's TenantIsolationMode, for feature stacks that resolve a caller's
   # configuration scope. An SSM parameter rather than a stack export, deliberately:
   # CloudFormation refuses to change the value of an export another stack imports,
