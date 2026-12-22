@@ -234,8 +234,9 @@ release pass `ssm` when the host publishes the set:
   parameter the template lacks. The publishers also write the field into each
   release's `manifest.json`.
 
-CloudFormation resolves a `{{resolve:ssm:...}}` reference with the deploying
-principal's credentials when it creates the resource, and again on an update that
+CloudFormation resolves a `{{resolve:ssm:...}}` reference as the principal it
+creates the stack as (the service role passed with `--role-arn`, or else the
+deploying identity) when it creates the resource, and again on an update that
 changes the text of the resource carrying it, and compares the resolved values.
 Measured on throwaway stacks: switching a property between a literal and a reference
 that resolves to the same value changes nothing, so moving an installed extension
