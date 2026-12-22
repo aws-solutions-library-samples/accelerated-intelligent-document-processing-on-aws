@@ -763,6 +763,7 @@ class PublishOperation:
         progress=None,
         engine=None,
         platform_checkout: Optional[str] = None,
+        extension_root: Optional[str] = None,
     ):
         """The image build of one extension template, as ``idp-cli publish`` does it.
 
@@ -797,6 +798,9 @@ class PublishOperation:
             platform_checkout: The accelerator checkout to build with
                 (``--platform-checkout``). Default: ``IDP_PLATFORM_CHECKOUT``, then
                 the nearest checkout at or above ``project_dir``.
+            extension_root: What ``${IDP_EXTENSION_ROOT}`` names for a project
+                outside the checkout (``--extension-root``). Default:
+                ``IDP_EXTENSION_ROOT``, then the git top level of the project.
 
         Raises:
             IDPValidationError: The extension's images cannot be published: see
@@ -811,6 +815,7 @@ class PublishOperation:
             remote_arm64_builder=remote_arm64_builder,
             jobs=jobs,
             platform_checkout=platform_checkout,
+            extension_root=extension_root,
         )
         content = ext.template_content(Path(template_path).read_text(encoding="utf-8"))
         if not ext.declares_images(content):

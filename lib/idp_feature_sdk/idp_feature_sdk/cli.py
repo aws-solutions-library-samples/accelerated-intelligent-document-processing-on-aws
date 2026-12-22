@@ -124,11 +124,15 @@ def image_build_options(command):
             elif value:
                 flags[setting] = value
         platform_checkout = kwargs.pop("platform_checkout")
+        extension_root = kwargs.pop("extension_root")
         kwargs["image_request"] = {
             "mirror_flags": flags,
             "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
             "platform_checkout": (
                 str(platform_checkout) if platform_checkout is not None else None
+            ),
+            "extension_root": (
+                str(extension_root) if extension_root is not None else None
             ),
         }
         return command(*args, **kwargs)
@@ -147,6 +151,13 @@ def image_build_options(command):
                 "(docs/dependency-mirroring.md)."
             ),
         )(wrapper)
+    wrapper = click.option(
+        "--extension-root",
+        "extension_root",
+        type=click.Path(file_okay=False, path_type=Path),
+        default=None,
+        help="For a project outside the checkout: the directory ${IDP_EXTENSION_ROOT} names in its template, requirements and image.json, for what the repository's extensions share (a package under lib/, a data file). Default: IDP_EXTENSION_ROOT, then the top level of the git repository the project is in.",
+    )(wrapper)
     wrapper = click.option(
         "--platform-checkout",
         "platform_checkout",

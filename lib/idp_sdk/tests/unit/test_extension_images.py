@@ -869,6 +869,10 @@ def test_the_two_spellings_of_the_variable_name_agree():
     assert extension_images.PLATFORM_CHECKOUT_VARIABLE == "IDP_PLATFORM_CHECKOUT"
     assert requirements.PLATFORM_CHECKOUT_PLACEHOLDER == "${IDP_PLATFORM_CHECKOUT}"
     assert engine.PLATFORM_CHECKOUT_PREFIX == "${IDP_PLATFORM_CHECKOUT}/"
+    from idp_sdk._core.images import roots
+
+    assert requirements.EXTENSION_PREFIX == roots.EXTENSION_PREFIX
+    assert roots.PLATFORM_PREFIX == engine.PLATFORM_CHECKOUT_PREFIX
 
 
 # --------------------------------------------------------------------------- #
@@ -925,3 +929,76 @@ def test_a_refusal_names_the_environment_variable_that_chose_the_checkout(
         match="the one IDP_PLATFORM_CHECKOUT names",
     ):
         images.plan()
+
+
+# The extension root (${IDP_EXTENSION_ROOT})
+# --------------------------------------------------------------------------- #
+
+
+def _oot_root(project, checkout, extension_root=None, environ=None):
+    return extension_images.ExtensionImages(
+        project,
+        project / "template.yaml",
+        extension_images.ImageBuildRequest(
+            platform_checkout=str(checkout), extension_root=extension_root
+        ),
+        environ=FOREIGN_TREE_ENV if environ is None else environ,
+        log=lambda _line: None,
+    )
+
+
+def test_the_extension_root_defaults_to_the_projects_git_repository(outside):
+    import subprocess
+
+    checkout, project = outside
+    repo = project.parent.parent  # ext-repo
+    subprocess.run(["git", "init", "-q", "."], cwd=repo, check=True)
+    assert _oot_root(project, checkout).extension_root == repo.resolve()
+
+
+def test_without_git_the_extension_root_is_the_project(outside):
+    checkout, project = outside
+    assert _oot_root(project, checkout).extension_root == project.resolve()
+
+
+def test_the_flag_beats_the_environment_and_must_hold_the_project(outside, tmp_path):
+    checkout, project = outside
+    repo = project.parent.parent
+    environ = {**FOREIGN_TREE_ENV, "IDP_EXTENSION_ROOT": str(project.parent)}
+    assert _oot_root(project, checkout, environ=environ).extension_root == (
+        project.parent.resolve()
+    )
+    assert _oot_root(project, checkout, str(repo), environ).extension_root == (
+        repo.resolve()
+    )
+    with pytest.raises(
+        extension_images.ExtensionImageError, match="not a directory holding"
+    ):
+        _oot_root(project, checkout, str(tmp_path / "platform"))
+
+
+def test_inside_the_checkout_there_is_no_extension_root(project):
+    assert _images(project).extension_root is None
+
+
+def test_the_build_is_given_the_extension_root(outside):
+    checkout, project = outside
+    images = _oot_root(project, checkout, str(project.parent.parent))
+    images.plan()
+    images.settings = extension_images.mirror_settings({}, {})
+    engine = FakeEngine()
+    images.build(region="us-west-2", bucket=BUCKET, build=engine)
+    ((_specs, options),) = engine.calls
+    assert Path(options.extension_dir) == project.parent.parent.resolve()
+
+
+def test_added_files_reach_the_plan(outside):
+    checkout, project = outside
+    (project / "template.yaml").write_text(
+        OOT_TEMPLATE.replace(
+            "{source: api, recipe: python}",
+            "{source: api, recipe: python, addFiles: [{to: /opt/c, context: worker}]}",
+        )
+    )
+    specs = {s.key: s for s in _oot(project, checkout).plan()}
+    assert specs["my-ext/api"].add_files == (("/opt/c", "worker"),)

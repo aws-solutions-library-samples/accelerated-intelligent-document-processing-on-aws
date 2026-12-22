@@ -105,6 +105,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Mapping
 
+from .roots import EXTENSION_PREFIX, Roots, ignored_by_git
+from .roots import resolve as resolve_rooted
 from .settings import ImageRef, apply_mirrors, normalize_reference, split_digest
 from .tools import BuildError, Runner, fresh_dir, key_lock, publish_dir, tree_hash
 
@@ -217,23 +219,33 @@ def _checkout_path(
 
 
 def _ignored_by_git(root: Path, relative: str) -> bool:
-    """Whether git ignores ``relative`` in ``root``; a tree with no git ignores nothing."""
-    import subprocess  # noqa: PLC0415
+    """Whether git ignores ``relative`` in ``root``, asked of where it resolves to.
 
-    try:
-        result = subprocess.run(
-            ["git", "check-ignore", "-q", "--", relative],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return False
-    return result.returncode == 0
+    The one policy (``roots.ignored_by_git``): a tree with no git ignores nothing,
+    and inside a work tree an answer git cannot give counts as ignored.
+    """
+    target = (Path(root) / relative).resolve()
+    base = Path(root).resolve()
+    return ignored_by_git(
+        base, target.relative_to(base) if target.is_relative_to(base) else relative
+    )
+
+
+def _roots(
+    source_dir: Path, platform_dir: Path | None, extension_dir: Path | None
+) -> Roots:
+    return Roots(
+        Path(source_dir),
+        None if platform_dir is None else Path(platform_dir),
+        None if extension_dir is None else Path(extension_dir),
+    )
 
 
 def read_descriptor(
-    source_dir: Path, source: str, platform_dir: Path | None = None
+    source_dir: Path,
+    source: str,
+    platform_dir: Path | None = None,
+    extension_dir: Path | None = None,
 ) -> Descriptor:
     """Parse and validate ``<source>/image.json``; every problem names the file.
 
@@ -368,12 +380,20 @@ def read_descriptor(
                 )
             )
             continue
-        _require(
-            not (isinstance(value, str) and value.startswith("${")),
-            where,
-            f"contexts.{name} {value!r}: the one variable a path may start with is "
-            f"{PLATFORM_CHECKOUT_PREFIX}",
-        )
+        if isinstance(value, str) and value.startswith("${"):
+            # ${IDP_EXTENSION_ROOT}/, or refused naming both prefixes.
+            try:
+                target, _root = resolve_rooted(
+                    value,
+                    _roots(source_dir, platform_dir, extension_dir),
+                    where,
+                    f"contexts.{name}",
+                    "directory",
+                )
+            except BuildError as error:
+                raise BuildError(str(error)) from None
+            contexts.append((str(name), str(target)))
+            continue
         rel = _relative(where, value, f"contexts.{name}")
         _require(
             (Path(source_dir) / rel).is_dir(),
@@ -469,7 +489,9 @@ def read_descriptor(
     )
     qemu_safe = document.get("qemuSafe", False)
     _require(isinstance(qemu_safe, bool), where, "qemuSafe must be true or false")
-    add_files = _read_add_files(where, document.get("addFiles") or [], platform_dir)
+    add_files = _read_add_files(
+        where, document.get("addFiles") or [], platform_dir, extension_dir
+    )
     required = document.get("requiredFiles") or []
     _require(
         isinstance(required, list)
@@ -552,7 +574,10 @@ def missing_required_files(descriptor: Descriptor, layers: list[Path]) -> list[s
 
 
 def _read_add_files(
-    where: str, entries: object, platform_dir: Path | None = None
+    where: str,
+    entries: object,
+    platform_dir: Path | None = None,
+    extension_dir: Path | None = None,
 ) -> tuple[tuple[str, str, str, str | None], ...]:
     _require(isinstance(entries, list), where, "addFiles is not a list")
     found: list[tuple[str, str, str, str | None]] = []
@@ -577,6 +602,18 @@ def _read_add_files(
                 where, str(entry["context"]), "addFiles context", platform_dir, "file"
             )
             found.append((str(to), "checkout", target, str(platform_dir)))
+        elif set(entry) == {"to", "context"} and str(entry["context"]).startswith(
+            EXTENSION_PREFIX
+        ):
+            # One file of the extension's repository; staged as a checkout file is.
+            file, root = resolve_rooted(
+                str(entry["context"]),
+                _roots(Path("."), platform_dir, extension_dir),
+                where,
+                "addFiles context",
+                "file",
+            )
+            found.append((str(to), "checkout", str(file), str(root)))
         elif set(entry) == {"to", "context"}:
             rel = _relative(where, entry["context"], "addFiles context")
             found.append((str(to), "context", rel, None))

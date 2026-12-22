@@ -145,6 +145,7 @@ def specs_from_inventory(
                 command=tuple(command) if command else None,
                 stacks=tuple(sorted({u.split("#", 1)[0] for u in image.users})),
                 users=tuple(image.users),
+                add_files=tuple(getattr(image, "add_files", ())),
             )
         )
     return specs

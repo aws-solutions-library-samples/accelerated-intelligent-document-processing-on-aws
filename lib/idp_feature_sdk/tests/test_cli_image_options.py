@@ -34,6 +34,8 @@ _FLAGS = [
     "https://pypi.example.com/simple",
     "--platform-checkout",
     "/checkouts/idp",
+    "--extension-root",
+    "/repos/ext",
 ]
 _EXPECTED = {
     "mirror_flags": {
@@ -46,6 +48,7 @@ _EXPECTED = {
     },
     "remote_arm64_builder": "never",
     "platform_checkout": "/checkouts/idp",
+    "extension_root": "/repos/ext",
 }
 
 
@@ -169,7 +172,12 @@ def test_no_flag_means_every_setting_defaults_from_the_environment(
         ["publish", str(demo_feature_project), "--bucket-basename", "b"],
     )
     assert captured == [
-        {"mirror_flags": {}, "remote_arm64_builder": None, "platform_checkout": None}
+        {
+            "mirror_flags": {},
+            "remote_arm64_builder": None,
+            "platform_checkout": None,
+            "extension_root": None,
+        }
     ]
 
 

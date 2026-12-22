@@ -536,6 +536,7 @@ def test_publish_prints_every_url_the_operator_needs(
                 "mirror_flags": {},
                 "remote_arm64_builder": None,
                 "platform_checkout": None,
+                "extension_root": None,
             },
         }
     ]
