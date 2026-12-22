@@ -868,6 +868,31 @@ def _get(config: Any, path: str) -> Any:
     return value
 
 
+#: The setting whose value cannot be ``LambdaHook`` (#2778), and the refusal.
+MULTI_DOC_ANALYSIS_MODEL_SETTING = "discovery.multi_document.analysis_model_id"
+MULTI_DOC_ANALYSIS_HOOK_MESSAGE = (
+    f"{MULTI_DOC_ANALYSIS_MODEL_SETTING} cannot be {LAMBDA_HOOK_MODEL}: the "
+    "multi-document discovery cluster analysis agent calls Bedrock and has no "
+    f"{LAMBDA_HOOK_MODEL} path, so every cluster analysis would fail. Choose a "
+    "Bedrock model for it. The embedding model "
+    f"(discovery.multi_document.embedding_model_id) can be {LAMBDA_HOOK_MODEL}."
+)
+
+
+def multi_doc_analysis_hook_refusal(config: Any) -> str | None:
+    """The refusal when ``config`` sets the multi-document analysis model to the hook.
+
+    ``config`` is an ``IDPConfig``, its dict form, or a partial dict such as the
+    delta a save carries. The per-cluster analysis agent is a Strands agent built
+    with ``create_strands_bedrock_model``, so ``LambdaHook`` there is sent to
+    Bedrock as a model id and fails (see this setting's entry in
+    ``UNCOVERED_MODEL_SETTINGS``). None when the value is anything else.
+    """
+    if _get(config, MULTI_DOC_ANALYSIS_MODEL_SETTING) == LAMBDA_HOOK_MODEL:
+        return MULTI_DOC_ANALYSIS_HOOK_MESSAGE
+    return None
+
+
 def profile_uses_lambda_hook(config: Any) -> bool:
     """Whether any hookable setting or class-schema key of ``config`` is ``LambdaHook``.
 

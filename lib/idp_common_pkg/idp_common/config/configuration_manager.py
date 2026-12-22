@@ -2932,6 +2932,7 @@ class ConfigurationManager:
             # Frontend sends the complete config to become the new default
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
+            self._reject_multi_doc_analysis_hook(config_dict)
             self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
@@ -2980,6 +2981,7 @@ class ConfigurationManager:
                 # Validate
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
+                self._reject_multi_doc_analysis_hook(config_dict)
                 self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3008,6 +3010,7 @@ class ConfigurationManager:
                 # No default available, try to save as-is
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
+                self._reject_multi_doc_analysis_hook(config_dict)
                 self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
@@ -3071,6 +3074,7 @@ class ConfigurationManager:
         # Validate and save the full config
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
+        self._reject_multi_doc_analysis_hook(config_dict)
         self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
@@ -3091,6 +3095,28 @@ class ConfigurationManager:
         return True
 
     # ===== Private Methods =====
+
+    @staticmethod
+    def _reject_multi_doc_analysis_hook(delta: Optional[Dict[str, Any]]) -> None:
+        """Refuse a write that sets the multi-document analysis model to ``LambdaHook``.
+
+        The cluster analysis agent has no hook path, so that value is sent to
+        Bedrock as a model id and every analysis fails (#2778). Scoped to
+        ``delta``, what this write submitted, like ``_reject_inert_gating_hooks``:
+        a save that does not set the value is not refused over one already
+        stored, which ``startMultiDocDiscovery`` refuses when a job is started.
+        Like the other write-boundary rules this is not an ``IDPConfig``
+        validator, so a stored profile always loads.
+
+        Raises:
+            ConfigurationValidationError: with
+                ``lambda_hook_coverage.MULTI_DOC_ANALYSIS_HOOK_MESSAGE``.
+        """
+        from .lambda_hook_coverage import multi_doc_analysis_hook_refusal
+
+        refusal = multi_doc_analysis_hook_refusal(delta)
+        if refusal:
+            raise ConfigurationValidationError(refusal)
 
     @staticmethod
     def _reject_inert_gating_hooks(

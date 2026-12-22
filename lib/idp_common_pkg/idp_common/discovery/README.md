@@ -489,9 +489,19 @@ single-call analysis step, uses it when `analysis_model_id` is `LambdaHook`. One
 function serving both reads the request's `operation`. The per-cluster analysis
 agent reads the same
 `analysis_model_id` and has no hook route yet, so `analysis_model_id: LambdaHook`
-fails the analysis step; the save step reads the profile and uses the hook for the
-reflection only when `analysis_model_id` is `LambdaHook`, and otherwise keeps the
-built-in analysis model, as before.
+is refused: `merge_utils.validate_config` reports it as an error, a
+`ConfigurationManager` save that sets it raises `ConfigurationValidationError`,
+and `startMultiDocDiscovery` refuses a job whose profile has it, all with
+`lambda_hook_coverage.MULTI_DOC_ANALYSIS_HOOK_MESSAGE`. The save step's hook
+branch for the reflection is therefore reached only by a profile stored without
+those checks; otherwise it keeps the built-in analysis model, as before.
+
+Under a hook-only profile the whole pipeline is refused before a job starts, and
+each step that calls a model (the embed step and every cluster analysis) checks
+the job's profile again with `hook_only.refuse_if_job_profile_is_hook_only`, so a
+profile made hook-only while the job runs stops it at the next such step. That
+check raises the retryable `HookOnlyPolicyUnconfirmed` when the state cannot be
+read and none is known, and the state machine retries it on both steps.
 
 ### Models written in code follow the Region
 
