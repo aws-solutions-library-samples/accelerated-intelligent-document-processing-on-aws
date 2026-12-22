@@ -403,7 +403,8 @@ def create_user(args):
 
     # Check if user already exists
     existing_users = table.query(
-        IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
+        IndexName=USERS_TABLE_SCOPE_INDEX,
+        KeyConditionExpression=Key(USERS_TABLE_SCOPE_KEY).eq(email),
     )
 
     if existing_users.get("Items"):

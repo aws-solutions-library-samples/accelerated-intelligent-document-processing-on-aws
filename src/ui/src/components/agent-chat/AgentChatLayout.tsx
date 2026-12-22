@@ -579,7 +579,7 @@ const AgentChatLayout = ({
             `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
             `arrive; do not ask me to upload again.]`
           : `[${filesAttachedCount} document(s) attached, but ${discoveryKind} Discovery did not start on them: ` +
-            `${outcome.reason || 'the upload failed'}. Tell me plainly that it did not start and why` +
+            `"${(outcome.reason || 'the upload failed').slice(0, 300)}". Tell me plainly that it did not start and why` +
             (outcome.retryable ? ', and that sending the documents again in a moment can succeed' : '') +
             `; do not say it is running or that results will arrive.]`;
         messageToSend = withPanelContext(

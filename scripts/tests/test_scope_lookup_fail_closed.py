@@ -1842,9 +1842,28 @@ def _check_email_row_choice(
                 node.target, ast.Name
             ):
                 assigned.setdefault(node.target.id, []).append(node.iter)
-        # Names holding the page exactly as the query returned it ...
+            # A list filled in place, which is how every paging loop collects its
+            # rows: `items.extend(page.get("Items") or [])` binds `items` as surely
+            # as an assignment does.
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("extend", "append", "insert")
+                and isinstance(node.func.value, ast.Name)
+                and node.args
+            ):
+                assigned.setdefault(node.func.value.id, []).append(node.args[-1])
+
+        def empty_seed(value: ast.AST) -> bool:
+            return isinstance(value, (ast.List, ast.Tuple)) and not value.elts
+
+        # Names holding the page rows exactly as the query returned them (an empty
+        # list they start from changes nothing) ...
         page_names = {
-            name for name, values in assigned.items() if all(map(_reads_items, values))
+            name
+            for name, values in assigned.items()
+            if any(_reads_items(v) for v in values)
+            and all(_reads_items(v) or empty_seed(v) for v in values)
         }
         # ... and names holding anything computed from it (filtered, sorted, a row).
         derived = {name for name, values in assigned.items() if any(map(_reads_items, values))}
@@ -2873,6 +2892,29 @@ def create_user(email):
         raise ValueError(domain + str(ttl) + str(sorted([3, 1])))
 '''
 
+# Rows collected from every page, then the first taken: paged, but not ranked.
+_FIRST_OF_ACCUMULATED_PAGES = '''
+def lookup(email):
+    items = []
+    kwargs = {"IndexName": "EmailIndex", "KeyConditionExpression": Key("email").eq(email)}
+    while True:
+        resp = table.query(**kwargs)
+        items.extend(resp.get("Items") or [])
+        if not resp.get("LastEvaluatedKey"):
+            break
+        kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+    return items[0] if items else None
+'''
+
+# Rows collected from one page into a list, then ranked: ranked, but not paged.
+_RANKED_FROM_ONE_ACCUMULATED_PAGE = '''
+def lookup(email, sub):
+    items = []
+    resp = table.query(IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email))
+    items.extend(resp.get("Items") or [])
+    return min(items, key=rank) if items else None
+'''
+
 # An existence check chooses no row, so one page answers it.
 _COMPLIANT_EXISTENCE_CHECK = '''
 def create_user(email):
@@ -2940,6 +2982,8 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         (_NEXT_OF_THE_PAGE, "SCOPE8"),
         (_LAST_ROW_OF_THE_PAGE, "SCOPE8"),
         (_DESTRUCTURED_FIRST_ROW, "SCOPE8"),
+        (_FIRST_OF_ACCUMULATED_PAGES, "SCOPE8"),
+        (_RANKED_FROM_ONE_ACCUMULATED_PAGE, "SCOPE8"),
         (_LOWERED_EMAIL_CLAIM, "SCOPE7"),
         (_LOWERED_THROUGH_AN_ALIAS, "SCOPE7"),
         (_LOWERED_SUB_CLAIM, "SCOPE7"),
@@ -2984,6 +3028,8 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         "next-of-the-page",
         "last-row-of-the-page",
         "destructured-first-row",
+        "first-of-accumulated-pages",
+        "ranked-from-one-accumulated-page",
         "lowered-email-claim",
         "lowered-through-an-alias",
         "lowered-sub-claim",
