@@ -144,3 +144,25 @@ def test_test_routing_table_evaluates_with_the_same_engine_as_the_run():
         if statement.get("Action") == "lambda:InvokeFunction"
     ]
     assert {"Fn::Ref": "DmnEngineFunctionArn"} in [s["Resource"] for s in statements]
+
+
+def _description_branches(resource: dict[str, Any]) -> list[str]:
+    description = resource["Properties"]["Description"]
+    condition, when_true, when_false = description["Fn::If"]
+    assert condition == "DeployInVPC"
+    return [when_true["Fn::Sub"], when_false["Fn::Sub"]]
+
+
+def test_a_new_version_description_always_comes_with_a_function_change():
+    """Lambda refuses to publish a version of an unchanged function (AlreadyExists).
+
+    A change to the version's description replaces the version, so the function's
+    description carries the same build, tracing, architecture and VPC details.
+    """
+    resources = _resources(ENGINE)
+    version = _description_branches(resources["DmnEngineFunctionVersion"])
+    function = _description_branches(resources["DmnEngineFunction"])
+    for version_text, function_text in zip(version, function):
+        details = version_text.removeprefix("dmn-engine ")
+        assert function_text.endswith(": " + details)
+        assert len(function_text) <= 256
