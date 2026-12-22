@@ -105,7 +105,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Mapping
 
-from .roots import EXTENSION_PREFIX, Roots
+from .roots import EXTENSION_PREFIX, Roots, ignored_by_git
 from .roots import resolve as resolve_rooted
 from .settings import ImageRef, apply_mirrors, normalize_reference, split_digest
 from .tools import BuildError, Runner, fresh_dir, key_lock, publish_dir, tree_hash
@@ -219,19 +219,16 @@ def _checkout_path(
 
 
 def _ignored_by_git(root: Path, relative: str) -> bool:
-    """Whether git ignores ``relative`` in ``root``; a tree with no git ignores nothing."""
-    import subprocess  # noqa: PLC0415
+    """Whether git ignores ``relative`` in ``root``, asked of where it resolves to.
 
-    try:
-        result = subprocess.run(
-            ["git", "check-ignore", "-q", "--", relative],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return False
-    return result.returncode == 0
+    The one policy (``roots.ignored_by_git``): a tree with no git ignores nothing,
+    and inside a work tree an answer git cannot give counts as ignored.
+    """
+    target = (Path(root) / relative).resolve()
+    base = Path(root).resolve()
+    return ignored_by_git(
+        base, target.relative_to(base) if target.is_relative_to(base) else relative
+    )
 
 
 def _roots(

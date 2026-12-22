@@ -20,6 +20,7 @@ as a bundled one. What differs, and is pinned here:
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -173,7 +174,7 @@ def test_a_template_inside_the_checkout_in_another_layout_is_refused(
     legacy = (
         REPO_ROOT
         / "scratch"
-        / "xo-neutraliser-probe"
+        / f"neutraliser-probe-{os.getpid()}"
         / "subscription-features"
         / "feature-platform"
         / "my-ext"
@@ -187,4 +188,4 @@ def test_a_template_inside_the_checkout_in_another_layout_is_refused(
         assert "is inside this checkout" in capsys.readouterr().err
         assert template.read_text() == before
     finally:
-        shutil.rmtree(REPO_ROOT / "scratch" / "xo-neutraliser-probe")
+        shutil.rmtree(REPO_ROOT / "scratch" / f"neutraliser-probe-{os.getpid()}")

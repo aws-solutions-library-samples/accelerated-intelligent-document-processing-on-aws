@@ -577,7 +577,13 @@ def test_the_ui_deployer_finds_the_host_functions_at_run_time(template):
 
 @pytest.mark.parametrize("template", WITH_FUNCTIONS)
 def test_the_ui_deployer_code_resolves_rather_than_reading_an_arn(template):
-    handler = REPO / Path(template).parent / "ui-deployer" / "handler.py"
+    resources = _resources(template)
+    root = project_dir(template) if is_out_of_tree(template) else REPO
+    code = image_inventory.function_code_dir(
+        stacks_entry(template), resources["UiDeployerFunction"], root
+    )
+    assert code is not None, f"{template}: UiDeployerFunction names no code"
+    handler = code / "handler.py"
     text = handler.read_text(encoding="utf-8")
     assert "host_functions" in text, (
         f"{handler} does not use idp_common.cfn.host_functions"

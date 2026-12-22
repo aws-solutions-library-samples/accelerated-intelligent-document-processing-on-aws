@@ -854,3 +854,23 @@ def test_an_image_json_names_the_extension_root_for_trees_and_one_file(
     assert (staged / "opt" / "trust.json").read_text() == "{}\n"
     with pytest.raises(BuildError, match="only an extension project outside"):
         dockerfile_build.read_descriptor(project, "agent", checkout, None)
+
+
+def test_a_checkout_file_git_cannot_answer_for_is_refused(
+    checkout, tmp_path, monkeypatch
+):
+    """The checkout's added files follow the one ignore policy: inside a work tree,
+    an error from git check-ignore counts as ignored, so the check never fails open."""
+    from types import SimpleNamespace
+
+    project = make_out_of_tree_image(checkout, tmp_path / "ext")
+    real_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if argv[:2] == ["git", "check-ignore"]:
+            return SimpleNamespace(returncode=128, stdout="")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(BuildError, match="git ignores"):
+        dockerfile_build.read_descriptor(project, "agent", checkout)
