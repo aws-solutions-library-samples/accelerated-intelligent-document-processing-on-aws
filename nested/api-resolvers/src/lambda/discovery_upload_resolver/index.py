@@ -875,6 +875,37 @@ def _refuse_multi_doc_if_hook_only(version):
         )
 
 
+def _refuse_multi_doc_analysis_hook(version):
+    """Refuse a job whose profile sets the analysis model to ``LambdaHook`` (HTTP 400).
+
+    The cluster analysis agent has no hook path, so that value would be sent to
+    Bedrock as a model id and every cluster analysis would fail (#2778). A save
+    that sets it is refused too; this covers a profile stored before that check,
+    or written by a path that skips it. When the profile cannot be read the job
+    starts as before, because this is not a policy control; no later step
+    checks the value, so such a job fails at its cluster analysis as it did
+    before this check. The read is a merged read, which may save the profile's
+    resolution against ``default`` back, as the pipeline's own read would.
+    """
+    from idp_common.config.configuration_manager import ConfigurationManager
+    from idp_common.config.lambda_hook_coverage import multi_doc_analysis_hook_refusal
+
+    try:
+        config = ConfigurationManager().get_merged_configuration(version)
+    except Exception as e:  # noqa: BLE001 - not a policy check; the job starts as before
+        logger.warning(
+            f"Could not read profile '{version}' to check its analysis model: "
+            f"{type(e).__name__}"
+        )
+        return
+    refusal = multi_doc_analysis_hook_refusal(config)
+    if refusal:
+        raise ValueError(
+            f"Multi-document discovery cannot run for configuration profile "
+            f"'{version}': {refusal}"
+        )
+
+
 def handle_start_multi_doc_discovery(event, context):
     """
     Start a multi-document discovery pipeline via Step Functions.
@@ -911,6 +942,7 @@ def handle_start_multi_doc_discovery(event, context):
 
     # Before anything is cleared, recorded or started (#2611).
     _refuse_multi_doc_if_hook_only(config_version)
+    _refuse_multi_doc_analysis_hook(config_version)
 
     # The pipeline lists and reads whatever bucket it is given, so a bucket outside
     # the ones the multi-document panel offers is refused here, before a job is

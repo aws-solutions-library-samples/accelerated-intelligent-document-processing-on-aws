@@ -3,7 +3,7 @@
     "id": "GHSA-4r6h-8v6p-xvw6",
     "package": "xlsx",
     "severity": "HIGH",
-    "reason": "Already remediated; OSV cannot express it. Prototype pollution in SheetJS, affected range '< 0.19.3' per last_known_affected_version_range. src/ui pins 0.20.2, which is past that. The advisory carries no 'fixed' event because npm's xlsx is abandoned and patched builds ship from cdn.sheetjs.com — and src/ui/vendor/xlsx-0.20.2.tgz is that CDN build committed unchanged (its SHA-512 equals the package-lock.json integrity, asserted by scripts/tests/test_vendored_npm_tarballs.py), so every version matches the open-ended range.",
+    "reason": "Already remediated; OSV cannot express it. Prototype pollution in SheetJS, affected range '< 0.19.3' per last_known_affected_version_range. src/ui pins 0.20.2, which is past that. The advisory carries no 'fixed' event because npm's xlsx is abandoned and patched builds ship from cdn.sheetjs.com \u2014 and src/ui/vendor/xlsx-0.20.2.tgz is that CDN build committed unchanged (its SHA-512 equals the package-lock.json integrity, asserted by scripts/tests/test_vendored_npm_tarballs.py), so every version matches the open-ended range.",
     "triagedOn": "2026-08-25"
   },
   {
@@ -100,5 +100,12 @@
     "unmapped": true,
     "reason": "Not reachable; no fix published (4.0.7 is the latest release). The flaw is a ** pattern not matching a newline in a name, so a deny glob misses it. Every picomatch in the tree (2.3.2, 4.0.4, 4.0.5, 4.0.7) is build or test tooling: under vite, vitest, eslint plugins and tinyglobby in src/ui and the feature UIs (devDependencies), and under astro in docs-site at docs build time. It matches the repository's own file paths, none of which contains a newline, and no access decision in the solution is made with it.",
     "triagedOn": "2026-12-13"
+  },
+  {
+    "id": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "severity": "HIGH",
+    "reason": "Not reachable, and the fix is a major version the dependent does not accept. The flaw is excessive CPU in removeSubsets() for a deeply nested or very wide document. domutils 3.2.2 is only in docs-site, under svgo -> css-select 6.0.0, which requires domutils ^3.2.2; the fix is 4.1.0. svgo runs at docs build time over this repository's own SVG files, so the input is the repository's content, and nothing the solution deploys includes it. Remove this entry when svgo moves to css-select 7 (domutils ^4).",
+    "triagedOn": "2026-12-22"
   }
 ]

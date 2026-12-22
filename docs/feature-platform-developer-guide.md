@@ -285,7 +285,10 @@ permissions an install needs are under
 
 `idp-feature-cli deploy-pack`, the CloudFormation form, makes no read of its own:
 it creates the pack's wrapper stack, and any extension stack inside it is
-resolved by the principal CloudFormation creates the wrapper as.
+resolved by the principal CloudFormation creates the wrapper as. To update an
+existing wrapper stack, the identity running it also needs
+`cloudformation:GetTemplateSummary` on that stack, to read the defaults of the
+wrapper it runs (see [Template parameters](#template-parameters---parameters)).
 `deploy-pack --terraform` installs the extension through the same path as
 `deploy --terraform`, so it makes the read as the running identity and refuses
 when the read is denied. A host's **Install** and **Update** links open the
@@ -296,7 +299,8 @@ for an extension the link installs with `HostValueSource=ssm`.
 The `RegisterFeature` custom resource lists the values the template reads in a
 `HostValues` property, and the deployer sends them with the registration, with the
 published artifact the stack came from (bucket, version-free prefix, version and
-the stack's parameters, a NoEcho one by key only). The host records both in the
+the stack's parameters, a NoEcho one by key only, and any value left out to keep
+the record within 48 KB named in `omitted`). The host records both in the
 extension's `InstalledFeatures` row. List a value your functions read at run time
 there too, since no pair shows it. `idp_common.cfn.registration` builds both
 fields. A host of 0.6.18 ignores them.
@@ -1943,6 +1947,62 @@ deploy, self-registering the feature and copying its UI bundle into the host's
 WebUIBucket — exactly as a console install does. This is the recommended inner
 loop when developing an extension against a live deployment.
 
+#### Template parameters (`--parameters`)
+
+`deploy` and `deploy-pack` take the template's parameters with the same option as
+`idp-cli deploy`, `--parameters key=value,key2=value2`, read by the same parser
+(`idp_feature_sdk/parameters.py`, a byte-identical copy of
+`idp_cli/parameters.py` that a test keeps in step). The grammar is the one
+[`idp-cli deploy --parameters`](./idp-cli.md) describes: a new pair starts at a
+comma or whitespace followed by `key=`, so a value may contain commas and `=`
+signs, and text the parser cannot read as a pair is printed rather than dropped.
+There is no file form, as `idp-cli` has none.
+
+```bash
+idp-feature-cli deploy --template-url <url> --host-stack-name IDP-FeaturePlatform \
+    --parameters "CoreWorkflowsIamApiUrl=https://api.example.com/v1,CoreWorkflowsIamApiId=abc123"
+```
+
+- **Each key is checked against the template before anything is submitted.** A
+  key the template does not declare is refused, and the message lists the keys it
+  does take. For `deploy` the template is the extension's (the local one with
+  `--from-code`, so a mistyped key costs no publish); for `deploy-pack` it is the
+  wrapper. `deploy` also refuses `MainStackName`, `FeatureBucket` and
+  `HostValueSource`, which it sets itself from `--host-stack-name`, the artifacts
+  bucket and the host.
+- **A `--parameters` value wins over the command's own option for the same key**,
+  as it does in `idp-cli deploy`: `--parameters LogLevel=DEBUG` overrides
+  `--log-level`, and on `deploy-pack` `--parameters AdminEmail=...` overrides
+  `--admin-email`.
+- **An update keeps every parameter it is not given.** When the stack exists, each
+  parameter the stack has that the command does not set is submitted with
+  `UsePreviousValue`, which is what `idp-cli deploy` does for the main stack and
+  what the console's update does. This includes `--log-level`,
+  `--feature-display-name` and `--permissions-boundary-arn` when they are left off.
+  A parameter the new template adds takes its default, and one it removes is left
+  out. One consequence to know: when a new release of an extension changes a
+  parameter's default (a pinned model revision, for example), an update keeps the
+  value the stack has, as `idp-cli deploy` does for the main stack. Pass the
+  parameter with `--parameters` to take the new value.
+- **`deploy-pack` differs in two ways.** A wrapper parameter whose value is still
+  the default of the wrapper the stack runs, where the new wrapper has a different
+  default, takes the new default. That is how the publish-baked bucket, prefix and
+  `FeatureVersion` move to a republished pack. The rule cannot tell such a value
+  from one set to the same text, so a value equal to the old default follows the
+  new one. The old defaults are read with `cloudformation:GetTemplateSummary`, and
+  the update is refused, naming that permission, if they cannot be read, rather than
+  quietly not upgrading. And `HostStackName`, derived from `--stack-name` on a
+  create, keeps the stack's value on an update unless `--parameters` sets it.
+- **A NoEcho value is never printed.** The parameter list the command logs shows
+  `(NoEcho, set)` for it and `(previous value kept)` for a kept one.
+
+`idp-cli upgrade reapply-extensions` re-applies the template a stack already runs
+with every parameter at its previous value, so with the template unchanged it
+submits exactly what `deploy` submits for the parameters `deploy` does not manage.
+The parameters an extension's registration records (the stack's own, with NoEcho
+ones by key only) are read from the stack by its `RegisterFeature` custom
+resource, so they include the values given with `--parameters`.
+
 ### Terraform hosts (`--terraform`)
 
 A host deployed with Terraform (see [Terraform Deployment](terraform.md)) runs
@@ -2016,9 +2076,18 @@ refuses a host that does not publish it. It writes a root configuration in
 `./idp-feature-terraform/<host>-feature-<id>` (`--terraform-dir` to choose another),
 the same name a CloudFormation install gives the stack: `main.tf` with the provider
 and the `module "idp"` block, `terraform.tfvars` with `MainStackName`,
-`FeatureBucket` and any of `--feature-display-name`, `--log-level` and
-`--permissions-boundary-arn` the module declares, and the module zip, checked
-against its sha256 and extracted into `.idp-module/`. It then runs `terraform
+`FeatureBucket`, any of `--feature-display-name`, `--log-level` and
+`--permissions-boundary-arn` the module declares, and each `--parameters` value
+mapped onto its module variable through the module's `idp-terraform.json`, as
+`idp-cli deploy --terraform` maps a host's; and the module zip, checked against
+its sha256 and extracted into `.idp-module/`. A `--parameters` name the module
+does not declare is refused with the names it does take. The values are also
+recorded by CloudFormation name in `idp-cli-parameters.json` beside
+`terraform.tfvars` (owner-readable only, as both hold any NoEcho value), and a
+later deploy from the same directory keeps each recorded value it is not given,
+as a CloudFormation update keeps a parameter's previous value; the command prints
+the names it kept. A directory written before that record keeps the values in its
+`terraform.tfvars`. It then runs `terraform
 init`, `plan` and `apply`, and refuses a plan that deletes or replaces a resource
 holding data (`--terraform-allow-replace-stateful` applies it). The state is
 `terraform.tfstate` in that directory, or an object in a bucket you own with
@@ -2040,7 +2109,13 @@ name>`): the host module in `host/`, through `idp-cli deploy --terraform` with t
 label off and `EnableFeaturePlatform=true` (`--host-module-url`, or the pointer
 beside `--host-template-url`), then the pack's extension module in `extension/`.
 The wrapper template itself is not used, so its own parameters do not apply, and
-`--parameters` go to the host module.
+`--parameters` go to the host module, which refuses a name it does not declare
+and keeps the previous value of each parameter it is not given, as `idp-cli deploy
+--terraform` does.
+
+The record lives in the root configuration directory, so the values are kept only
+by deploys from that directory. The host's web UI runner (`EnableExtensionTerraformRunner`)
+does not read it: an extension it updates gets only the parameters the UI passes.
 
 **What translates.** Every extension in this repository translates: the
 `--extension` translation of each `feature-platform/*/` directory holding
