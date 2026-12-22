@@ -298,11 +298,43 @@ def fail_routing_rerun(
         ]
         try:
             document_service.update_document(failed, unless_status=Status.ABORTED)
+            if not failed.sections:
+                _write_document_issues(object_key, failed)
         except Exception as error:
             if getattr(error, "error_code", None) != CONDITIONAL_CHECK_FAILED:
                 raise
             final_status = Status.ABORTED
     finish_job_file(object_key, final_status)
+
+
+def _write_document_issues(object_key: str, document: Any) -> None:
+    """Write a document's own processing issues when it has no sections yet.
+
+    ``update_document`` writes the document-level issues together with the
+    sections, so a document failed before classification (a run a ``post_ocr``
+    table asked for) would lose its reason. Written unless the row reads
+    ABORTED, as the status was.
+    """
+    from idp_common.models import serialize_issue_list  # type: ignore[import-untyped]
+
+    document_service.client.update_item(
+        key={"PK": f"doc#{object_key}", "SK": "none"},
+        update_expression=("SET #issues = :issues, #count = :count, #has = :has"),
+        expression_attribute_names={
+            "#issues": "ProcessingIssues",
+            "#count": "ProcessingIssueCount",
+            "#has": "HasProcessingIssues",
+            "#status": "ObjectStatus",
+        },
+        expression_attribute_values={
+            ":issues": serialize_issue_list(document.processing_issues),
+            ":count": document.processing_issue_count,
+            ":has": "true",
+            ":aborted": Status.ABORTED.value,
+        },
+        condition_expression="#status <> :aborted",
+        return_values="NONE",
+    )
 
 
 def finish_job_file(object_key: str, status: Status) -> None:
