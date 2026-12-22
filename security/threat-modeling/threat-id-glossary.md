@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.7 |
-| **Last Updated** | 2026-12-15 |
-| **Applies to release** | v0.6.17 |
+| **Document Version** | 3.8 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Classification** | Internal |
-| **Total Threat IDs** | 134 |
+| **Total Threat IDs** | 141 |
 
 ## 1. Threat ID Naming Convention
 
@@ -17,7 +17,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | Prefix | Category | Scope | Document |
 |--------|----------|-------|----------|
 | **PM** | Pipeline Mode | Textract + Bedrock processing threats | [pipeline-mode.md](architecture/pipeline-mode.md) |
-| **BDA** | BDA Mode | Bedrock Data Automation processing threats | [architecture/bda-mode.md](architecture/bda-mode.md) |
+| **BDA** | BDA Mode | Blueprint mode processing threats (Bedrock Data Automation or Amazon Textract Insights) | [architecture/bda-mode.md](architecture/bda-mode.md) |
 | **AGT** | Agent Analysis | Multi-agent AI system threats | [feature-threats/agent-analysis.md](feature-threats/agent-analysis.md) |
 | **CHAT** | Companion Chat | Conversational AI and streaming threats | [feature-threats/companion-chat.md](feature-threats/companion-chat.md) |
 | **MCP** | MCP Integration | Model Context Protocol / external tool threats | [feature-threats/mcp-integration.md](feature-threats/mcp-integration.md) |
@@ -37,7 +37,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 
 ## 2. Complete Threat ID Reference
 
-### PM — Pipeline Mode (10 threats)
+### PM — Pipeline Mode (11 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -51,6 +51,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | PM.T08 | Document content sent to a non-Anthropic model family (OpenAI via `bedrock-mantle`) | ID | 4 (Medium) |
 | PM.T09 | Weaponized document exploits a file parser on the processing path | EoP, DoS | 3 (Medium) |
 | PM.T10 | Caller-supplied document attributes are untrusted metadata carried to results | Tampering, ID | 2 (Low) |
+| PM.T11 | The selected model ID decides where inference runs and under which account data terms | ID | 4 (Medium) |
 
 ### BDA — BDA Mode (5 threats)
 
@@ -136,7 +137,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 > the threat above. A threat identifier is this model's primary key; two threats
 > sharing one is worse than a renumbering.
 
-### SDK — SDK/CLI (10 threats)
+### SDK — SDK/CLI (12 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -150,8 +151,10 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | SDK.T08 | Destructive Terraform plan or migration | DoS, Tampering | 4 (Medium) |
 | SDK.T09 | MCP credentials managed with AWS credentials | EoP, R | 3 (Medium) |
 | SDK.T10 | The default artifacts bucket name is held by another account | Tampering, ID | 3 (Medium) |
+| SDK.T11 | A writer of the artifacts bucket or an image repository changes the code a stack runs | Tampering, EoP, DoS | 3 (Medium) |
+| SDK.T12 | The upgrade neutraliser rewrites the previous release's functions | EoP, Tampering, DoS | 3 (Medium) |
 
-### HOOK — Lambda Hooks (10 threats)
+### HOOK — Lambda Hooks (11 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -165,6 +168,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | HOOK.T08 | Decision model answers set classification and confidence without an independent check | Tampering | 3 (Medium) |
 | HOOK.T09 | `GENAIIDP-*` grant lets configuration send document content to any function so named | ID, EoP | 3 (Medium) |
 | HOOK.T10 | Decision model failure or cost amplification stops or inflates processing | DoS | 4 (Medium) |
+| HOOK.T11 | A hook-only profile's content reaches a model outside the hook | ID | 2 (Low) |
 
 ### UI — Web UI (7 threats)
 
@@ -178,7 +182,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | UI.T06 | Object reads carry no document **ownership** axis (both per-user axes are enforced on the key, and the owning document's configuration profile on the document buckets) | ID, EoP | 6 (High) |
 | UI.T07 | Security-header / CSP divergence between hosting modes | Tampering, ID | 3 (Medium) |
 
-### RPT — Reporting & Analytics (8 threats)
+### RPT — Reporting & Analytics (9 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -190,8 +194,9 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | RPT.T06 | Test Studio uncontrolled processing costs | DoS | 4 (Medium) |
 | RPT.T07 | Ground-truth tampering via the Test Set visual editor | Tampering, Repudiation | 6 (High) |
 | RPT.T08 | Extended data retention via document version history | ID | 3 (Medium) |
+| RPT.T09 | Pre-deployed test sets are downloaded from public dataset repositories | Tampering | 2 (Low) |
 
-### FEAT — Feature Platform (6 threats)
+### FEAT — Feature Platform (8 threats)
 
 | ID | Short Name | STRIDE | Risk |
 |----|-----------|--------|------|
@@ -201,6 +206,8 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | FEAT.T04 | Stale or downgraded feature bundle served to users | Tampering, DoS | 3 (Medium) |
 | FEAT.T05 | Test Set Generator's model-written HTML reaches the network while rendering | ID, Tampering | 2 (Low) |
 | FEAT.T06 | An extension builds third-party code and model weights into an in-account image | Tampering, ID | 3 (Medium) |
+| FEAT.T07 | The extension Terraform runner is a standing high-privilege principal that applies published modules | EoP, Tampering, ID | 3 (Medium) |
+| FEAT.T08 | Host values in Parameter Store can change under an installed extension | Tampering, EoP, DoS | 3 (Medium) |
 
 ### JOB — Jobs API (3 threats)
 

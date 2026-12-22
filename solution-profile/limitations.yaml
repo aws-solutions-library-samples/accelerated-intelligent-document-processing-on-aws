@@ -304,6 +304,29 @@ limitations:
     mitigations:
       - extension:model-region-availability
 
+  - id: upgrade-paths
+    title: In-place upgrades start at 0.5.16, and from 0.6.13 or earlier take two updates
+    description: >-
+      A stack upgrades to 0.7.0 in place from 0.6.14 or any later release with one
+      stack update, and from 0.5.16 through 0.6.13 with two, first to 0.6.16, because
+      the tracking table would otherwise gain two indexes in one update, which
+      DynamoDB refuses; idp-cli upgrade check, idp-cli deploy and the stack's own
+      preflight refuse that update before it changes anything. With extensions
+      installed, each extension is updated before the main stack, and a stack of the
+      customer's own that imports one of the changing main-stack exports must drop
+      the import first. An upgrade replaces every function, so automation that names
+      a function, a Lambda layer or a renamed custom resource must be updated.
+    evidence:
+      - docs/migration-v0618-to-v070.md#upgrade-order
+      - docs/migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates
+      - docs/migration-v0618-to-v070.md#what-changes-name-or-value
+      - docs/deployment.md#upgrading-from-a-release-whose-functions-were-zip-files
+    impact: medium
+    detect_with:
+      - question:operating-team
+    mitigations:
+      - capability:idp-cli
+
   - id: cross-region-inference-residency
     title: Cross-Region inference can process requests outside the stack's Region
     description: >-
@@ -312,10 +335,13 @@ limitations:
       US Regions, global. profiles in any commercial Region, and the BDA profile
       used by Canada stacks in two Canadian and three US Regions. In a Canada
       stack ca.amazon.nova-lite-v1:0 is the only catalogue model whose requests
-      stay in Canada.
+      stay in Canada. Claude Sonnet 5.6 and Claude Opus 5.6 have no EU or Canada
+      geo profile, so an EU stack is offered only their global. forms, and Opus 5.6
+      also requires a Bedrock data-retention mode on the account.
     evidence:
       - docs/canada-region-model-support.md#where-requests-are-processed
       - docs/eu-region-model-support.md#important-limitations
+      - lib/idp_common_pkg/idp_common/bedrock/README.md#claude-sonnet-56-and-claude-opus-56
     impact: high
     detect_with:
       - question:data-residency
@@ -392,11 +418,16 @@ limitations:
       The Terraform and OpenTofu module is experimental: the full stack has been
       applied, re-planned and destroyed in a development account, while the
       headless and GovCloud modules have been validated offline but not applied. A
-      failed apply is not rolled back, feature-platform extensions still install
-      as CloudFormation stacks, and AWS tools that read CloudFormation see only a
-      label stack.
+      failed apply is not rolled back, AWS tools that read CloudFormation see only a
+      label stack (or nothing, with the label turned off), and an extension that
+      registers Workflow API service principals cannot be installed as a Terraform
+      module yet. The opt-in extension Terraform runner refuses the Strands Decider
+      and the Test Set Generator, whose generated configuration still installs them
+      from a pipeline.
     evidence:
       - docs/terraform.md#differences-from-cloudformation-and-current-limitations
+      - docs/feature-platform-developer-guide.md#terraform-hosts---terraform
+      - docs/feature-platform.md#extensions-on-a-terraform-host
     status: experimental
     impact: low
     detect_with:
