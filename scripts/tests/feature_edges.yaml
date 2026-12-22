@@ -589,42 +589,33 @@ edges:
       - feature-platform/main-stack-extensions/tests/test_extension_terraform.py
 
   release-check-installs-decider:
-    between: [release-checks, decision-model-decider]
+    between: [release-checks, decision-model-decider, docs-by-status]
     summary: >-
-      The decision-model window check installs the decider from its extension
-      directory and reads the stack it creates by name.
+      Release and scheduled CI scripts install an extension and read the stack it
+      creates by name. The decision-model window check installs the decider from
+      its extension directory. The weekly CloudFormation upgrade run installs the
+      newest release's sample extension (docs-by-status), updates it to the
+      build's and calls its counts API; the weekly Terraform no-CloudFormation run
+      deploys, updates and destroys it as a Terraform module and through the
+      extension Terraform runner; and the build names its extension stack when
+      deciding whether the upgrade run's IAM pre-stack may go.
     contract:
       - kind: tooling
         detail: the extension directory and the <stack>-feature-decision-model-decider stack name
-    sides:
-      release-checks:
-        - scripts/sdlc/decision_model_window_check.py
-      decision-model-decider:
-        - feature-platform/decision-model-decider/**
-    sites:
-      - mention:scripts/sdlc/decision_model_window_check.py:decision-model-decider
-
-  scheduled-runs-install-docs-by-status:
-    between: [release-checks, docs-by-status]
-    summary: >-
-      Three scheduled CI drivers install the sample extension and read it by name:
-      the CloudFormation upgrade run installs the newest release's copy, updates it
-      to the build's and calls its counts API; the Terraform no-CloudFormation run
-      deploys, updates and destroys it as a Terraform module and through the
-      extension Terraform runner; and the build names its extension stack
-      (<stack>-feature-docs-by-status) when deciding whether the upgrade run's IAM
-      pre-stack may go.
-    contract:
       - kind: tooling
         detail: the docs-by-status featureId, its <stack>-feature-docs-by-status stack name and its GET /counts API
     sides:
       release-checks:
+        - scripts/sdlc/decision_model_window_check.py
         - scripts/sdlc/cfn_upgrade_test.py
         - scripts/sdlc/terraform_no_cloudformation_test.py
         - scripts/sdlc/codebuild_deployment.py
+      decision-model-decider:
+        - feature-platform/decision-model-decider/**
       docs-by-status:
         - feature-platform/sample-feature/**
     sites:
+      - mention:scripts/sdlc/decision_model_window_check.py:decision-model-decider
       - mention:scripts/sdlc/cfn_upgrade_test.py:docs-by-status
       - mention:scripts/sdlc/terraform_no_cloudformation_test.py:docs-by-status
       - mention:scripts/sdlc/codebuild_deployment.py:docs-by-status
