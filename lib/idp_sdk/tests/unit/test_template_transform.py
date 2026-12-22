@@ -15,6 +15,7 @@ import copy
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -743,3 +744,20 @@ def test_workflows_stack_is_removed_and_defaults_off():
     """WORKFLOWSSTACK reads the removed APIRESOLVERSTACK's output, so headless drops it."""
     t = HeadlessTemplateTransformer()
     assert "WORKFLOWSSTACK" in t.all_resources_to_remove
+
+
+def test_real_template_headless_drops_the_dmn_engine_and_its_pattern_wiring():
+    """Headless has no review queues, so nothing calls the DMN engine: its stack, its
+    jar bucket and its output go, and the pattern stack is left to its empty default,
+    which gives the routing step no engine and no grant to invoke one."""
+    template: dict[str, Any] = _load_real_template_plain()
+    pattern = template["Resources"]["PATTERNSTACK"]["Properties"]["Parameters"]
+    assert "DMNENGINESTACK" in template["Resources"]
+    assert "DmnEngineFunctionArn" in pattern
+    result = HeadlessTemplateTransformer().apply_transforms(template)
+    removed = ("DMNENGINESTACK", "EngineArtifactBucket", "EngineArtifactBucketPolicy")
+    for name in removed:
+        assert name not in result["Resources"], name
+    assert "DmnEngineFunctionArn" not in result.get("Outputs", {})
+    pattern = result["Resources"]["PATTERNSTACK"]["Properties"]["Parameters"]
+    assert "DmnEngineFunctionArn" not in pattern

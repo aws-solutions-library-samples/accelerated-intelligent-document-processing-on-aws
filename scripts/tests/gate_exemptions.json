@@ -3089,6 +3089,18 @@
       "ratchetGap": "Single member, no staleness check.",
       "memberKind": "property name"
     },
+    "scripts/tests/test_snapstart_lint_suppression.py::E2530_SUPPRESSED": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a Java Lambda function whose resource Metadata suppresses cfn-lint rule E2530",
+      "turnsOff": "cfn-lint rule E2530 (SnapStart is not supported in the linted Region) on one function resource, in every Region it is linted for: make cfn-lint, and the publisher's lint of the packaged template in the publish Region",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "cfn-lint 1.51.0's E2530 carries a list of commercial Regions with SnapStart and no GovCloud Region, so a publish to us-gov-west-1 or us-gov-east-1, which lints the packaged engine template in the publish Region, failed on the DMN engine function. Java SnapStart is available in both GovCloud Regions: the AWS GovCloud (US) User Guide's document history, September 26, 2024, says 'Lambda SnapStart is now available in the AWS GovCloud (US-East) and AWS GovCloud (US-West) Regions' (https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/history.html), and its Lambda page excludes only SnapStart for Python and .NET (https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/govcloud-lambda.html). Why JUDGEMENT: Region availability is a fact of AWS's documentation, not of this tree. The half that is computable is computed per member by the owning gate: each member must be a Lambda function with a java runtime and SnapStart on PublishedVersions, which is what the GovCloud statement covers. The gate also closes the universe: an E2530 suppression on any other resource, or for a whole template, or in CFN_LINT_IGNORE, is unregistered and fails, and a member whose suppression is gone is stale and fails. The non-vacuity ratchet: with the member's suppression removed, the pinned cfn-lint must still report E2530 for it in both GovCloud Regions, so a cfn-lint release that learns the GovCloud Regions turns the suppression into a failure asking for its deletion.",
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_snapstart_lint_suppression.py",
+      "ratchetGap": "A resource-scope suppression applies in every Region, not only GovCloud. A commercial Region that really lacks SnapStart (the Lambda Developer Guide names Asia Pacific (New Zealand) and Asia Pacific (Taipei)) would pass the lint for the member and fail at deploy instead. The non-vacuity check runs only with the pinned cfn-lint installed, which both CIs install; with another version it skips and says so."
+    },
     "scripts/tests/test_testing_doc.py::LIVE_TIER_EXEMPT": {
       "kind": "exemption",
       "turnsOff": "the 'every live-tier make target is documented' requirement",

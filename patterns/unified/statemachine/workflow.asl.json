@@ -1824,12 +1824,14 @@
     },
     "RoutingStep": {
       "Type": "Task",
-      "Comment": "Review routing (idp_common.review_queues.routing_step). It runs after policy rule validation and its hook, so a routing rule can read the policy outcome. It answers hold (the document was placed in a review queue), continue, rejected, or rerun (a routing rule's run_from action runs the document again from a step under another profile). No Catch: a document whose routing cannot be decided must not go on to final output unreviewed, so a failure here fails the run, which can be started again. A legacy-HITL or Test Studio document always continues.",
+      "Comment": "Review routing (idp_common.review_queues.routing_step). It runs after policy rule validation and its hook, so a routing rule can read the policy outcome. It answers hold (the document was placed in a review queue), continue, rejected, or rerun (a routing rule's run_from action runs the document again from a step under another profile). No Catch: a document whose routing cannot be decided must not go on to final output unreviewed, so a failure here fails the run, which can be started again. A legacy-HITL or Test Studio document always continues. retry_count and transient_retry_limit tell the handler whether a TransientError it raises will be retried: a routing table whose engine could not answer for a moment raises one while retries are left, and falls back to the Default queue (or, after a review, continues) on the last attempt. transient_retry_limit is the TransientError retrier's MaxAttempts, and patterns/unified/tests/test_workflow_transient_retry.py keeps the two equal.",
       "Resource": "${RoutingLambdaArn}",
       "Parameters": {
         "execution_arn.$": "$$.Execution.Id",
         "document.$": "$.RuleValidationOrchestrationResult.document",
-        "execution_input.$": "$$.Execution.Input"
+        "execution_input.$": "$$.Execution.Input",
+        "retry_count.$": "$$.State.RetryCount",
+        "transient_retry_limit": 8
       },
       "ResultPath": "$.RoutingResult",
       "Retry": [

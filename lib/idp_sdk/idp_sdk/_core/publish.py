@@ -113,10 +113,12 @@ MULTI_DOC_DISCOVERY_ZIP_PREFIX = "multi-doc-discovery-source-"
 # template, which is where BuildHash and the source zip's key are written.
 MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP = "multi-doc discovery image inputs (BuildHash)"
 
-# The workflows DMN engine (nested/workflows): a Maven project that the workflows
-# stack's CodeBuild project compiles during deployment, so publishing needs no JDK.
-# Its source zip is content-addressed like the multi-doc discovery one, and the same
-# hash names the jar the stack stores, so an unchanged source rebuilds nothing.
+# The DMN engine: a Maven project, kept in nested/workflows/src, that the engine
+# stack's (nested/dmn-engine) CodeBuild project compiles during deployment, so
+# publishing needs no JDK. Its source zip is content-addressed like the multi-doc
+# discovery one, and the same hash names the jar the stack stores, so an unchanged
+# source rebuilds nothing. The names keep their WORKFLOWS_ prefix, as does the
+# publish token they fill.
 WORKFLOWS_DMN_ENGINE_DIR = "nested/workflows/src/dmn_engine"
 WORKFLOWS_DMN_ENGINE_EXCLUDED_DIRS = frozenset(
     {"target", ".idea", ".mvn", "__pycache__"}
@@ -1685,7 +1687,7 @@ STDERR:
     def workflows_dmn_engine_source_members(self):
         """Every (path, arcname) pair of the DMN engine source zip, sorted.
 
-        Archive names keep the repository path, because the workflows buildspec
+        Archive names keep the repository path, because the engine stack's buildspec
         builds in ``nested/workflows/src/dmn_engine``. Maven output (``target/``) is
         never included, so a local build cannot change the hash.
         """
@@ -1719,9 +1721,9 @@ STDERR:
     def package_workflows_dmn_engine_source(self):
         """Zip the DMN engine source and upload it unless that content is already there.
 
-        The workflows stack's CodeBuild project reads it only when the stack is
-        deployed with EnableWorkflows=true, but it is always published so that a
-        template URL never names a missing object.
+        The engine stack's CodeBuild project reads it on every deployment (headless
+        mode, which removes that stack, is the one that does not), and it is always
+        published so that a template URL never names a missing object.
         """
         members = self.workflows_dmn_engine_source_members()
         if not members:
@@ -3557,11 +3559,16 @@ STDERR:
                 *MULTI_DOC_DISCOVERY_BUILD_INPUTS,
                 "src/lambda/multi_doc_discovery",
             ],
-            # Workflows (EnableWorkflows=true only): the DMN engine's build
-            # custom resource and template. The engine's Maven source is hashed
-            # separately (WORKFLOWS_DMN_ENGINE_INPUTS_DEP), as multi-doc's image is.
-            "nested/workflows": [
+            # The DMN engine (always created): its template and its build custom
+            # resource, which stays in nested/workflows/src beside the engine. The
+            # engine's Maven source is hashed separately
+            # (WORKFLOWS_DMN_ENGINE_INPUTS_DEP), as multi-doc's image is.
+            "nested/dmn-engine": [
                 "nested/workflows/src/engine_build",
+                "nested/dmn-engine/template.yaml",
+            ],
+            # Workflows (EnableWorkflows=true only).
+            "nested/workflows": [
                 "nested/workflows/src/workflows_api",
                 "nested/workflows/template.yaml",
             ],
@@ -3606,7 +3613,7 @@ STDERR:
                 checksums[dep] = self.get_source_files_checksum(dep)
             elif record_missing:
                 checksums[dep] = ""
-        if component == "nested/workflows":
+        if component == "nested/dmn-engine":
             checksums[WORKFLOWS_DMN_ENGINE_INPUTS_DEP] = (
                 self.workflows_dmn_engine_build_hash()
             )
@@ -5174,7 +5181,7 @@ STDERR:
                 time.time() - step_start
             )
 
-            # Package the workflows DMN engine source for its CodeBuild build
+            # Package the DMN engine source for the engine stack's CodeBuild build
             step_start = time.time()
             workflows_dmn_engine_source_zipfile = (
                 self.package_workflows_dmn_engine_source()

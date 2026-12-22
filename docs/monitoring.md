@@ -476,6 +476,7 @@ namespace:
 | `RoutingRerunUnreadable` (published by the workflow tracker) | A run ended for a `run_from` outcome, and the workflow tracker could not read the request it left, so it queued nothing. The document ends as `FAILED` (`routing_rerun_unreadable`). The likely cause is a stack update in progress, with the pattern stack newer than the main stack | Finish the stack update, then reprocess the document |
 | `JobFinalizeFailed` (published by the workflow tracker) | A /Jobs API file whose `run_from` run was not queued could not be finished, or the job it completed could not be handed to the job tracker for its results zip | Check the workflow tracker's log for `Could not finish job file`, which names the file |
 | `RoutingReasonFallback` (dimension `Cause`: `no_reason`, `render_error`) | A document was given the generated reason: its routing rule has no reason of its own (`no_reason`), or that reason could not be filled in for the document (`render_error`) | `no_reason` is informational; write a reason on the routing rule to replace the generated text. For `render_error`, find the routing rule in the `event=routing_reason_render_failed` log line and check its placeholders |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A routing table names the `kie` engine and the engine could not answer, so the document went to the Default queue | Read `Code` (see [Engines](review-routing.md#engines)). For `INVOKE_FAILED` or `ENGINE_ERROR`, check the DMN engine's Lambda errors and throttles alarms; for a refusal, test the table on a document |
 
 Each decision is also one log line, `event=routing_decision decision=… reason=… rule=…
 queue=… reason_source=…`, in `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`.
@@ -498,7 +499,11 @@ The other values are listed in
 `fallback` for a held document, and the reason the reviewer reads is never logged:
 it can hold extracted values. A routing table that cannot be evaluated is logged as
 `event=routing_evaluation_failed` with the error, and the document goes to the
-Default queue rather than past review. A `run_from` outcome the step refuses is
+Default queue rather than past review. When the table's engine could not answer,
+the line carries `cause=engine`, a `code`, `error_hash` in place of the engine's
+message and `retry`, which says whether the step is retried first, and the
+`RoutingEngineErrors` metric counts it on every attempt (see
+[Engines](review-routing.md#engines)). A `run_from` outcome the step refuses is
 logged apart from that, as `event=routing_rerun_refused` with the table, the rule,
 the step and the profile. Both are `WARNING` lines, so a stack at `WARN` writes them.
 A routing record whose run was not queued is logged by the workflow tracker as
@@ -1058,8 +1063,8 @@ on.
 | `<stack>-malware-no-verdicts` | Documents held at the gate with **no** verdict applied for an hour: ingest has stopped. The only signal for GuardDuty not answering at all | `AlertsTopic` | Threshold is fixed at > 0 |
 | `<stack>-malware-unapplied-refusal` | A refusing verdict arrived for a document that had already left the gate, so it was processed unscanned. The refusal is applied anyway rather than dismissed as a repeat delivery | `AlertsTopic` | Threshold is fixed at ≥ 1 — one occurrence is one document through the pipeline with nothing having decided it was safe |
 | `<stack>-malware-job-finalize-failed` | A refused document belonged to a `/Jobs` batch and the gate could not mark it terminal, or could not hand the finished batch on to be zipped. The batch answers `IN_PROGRESS` indefinitely | `AlertsTopic` | Threshold is fixed at ≥ 1 — the gate swallows this error by design, so the metric is the only signal and one occurrence is one permanently stalled batch |
-| `DmnEngineFunctionErrorsAlarm` | Any invocation error of the workflows DMN engine function in 5 min: an unhandled exception, a timeout or out of memory, which fails the workflow step that called it. Created only when workflows are enabled, in the workflows nested stack | `AlertsTopic` | — |
-| `DmnEngineFunctionThrottlesAlarm` | Any throttled invocation of the workflows DMN engine function in 5 min. Created only when workflows are enabled, in the workflows nested stack | `AlertsTopic` | — |
+| `DmnEngineFunctionErrorsAlarm` | Any invocation error of the DMN engine function in 5 min: an unhandled exception, a timeout or out of memory. A routing step that called it placed its document in the Default queue; a workflow step that called it failed. In the DMN engine nested stack, which a headless stack does not have | `AlertsTopic` | — |
+| `DmnEngineFunctionThrottlesAlarm` | Any throttled invocation of the DMN engine function in 5 min. In the DMN engine nested stack, which a headless stack does not have | `AlertsTopic` | — |
 | `BedrockServiceOutageAlarm` | Combined Bedrock error count exceeds the circuit-breaker threshold | `CircuitBreakerTopic` | `CircuitBreakerFailureThreshold` and the `CircuitBreakerTrigger*` toggles |
 
 `AlertsTopic` carries the display name **Workflow Alerts**.

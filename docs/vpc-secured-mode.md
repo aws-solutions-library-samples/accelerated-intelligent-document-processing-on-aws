@@ -28,7 +28,7 @@ You need an existing VPC with:
 - VPC endpoints for required AWS services (see below)
 - Security groups for lambda and VPC endpoints (see below)
 
-> **Why a NAT Gateway?** When configured in `VPC Secured Mode`, AWS CodeBuild runs in the configured private subnets of your VPC to build Docker images and needs internet access to pull base images and Python dependencies. The NAT Gateway provides outbound internet access from private subnets without exposing inbound access.
+> **Why a NAT Gateway?** When configured in `VPC Secured Mode`, AWS CodeBuild runs in the configured private subnets of your VPC to build the Docker images and the DMN engine's jar. It needs internet access to pull base images, Python packages and Java packages. The NAT Gateway provides outbound internet access from private subnets without exposing inbound access.
 
 #### Environments Without Internet Access
 
@@ -42,14 +42,16 @@ Dependencies to mirror:
 | Container image | public.ecr.aws/lambda/python:3.12-arm64 | Dockerfile.optimized (runtime base) |
 | Container image | moby/buildkit:buildx-stable-1 | docker buildx (pulled implicitly) |
 | Python packages | pypi.org | uv pip install during Docker build |
+| Java packages and Maven plugins | repo.maven.apache.org (Maven Central) | `mvn package` in the DMN engine's build (`nested/dmn-engine/template.yaml`) |
 
 Options for providing these dependencies:
 
 1. Private registry + code changes — Mirror images to your internal container registry (e.g., private ECR, Artifactory, Nexus) and update 
 `Dockerfile.optimized` and `patterns/unified/buildspec.yml` to reference your internal URLs. For Python packages, configure uv to use your internal PyPI 
-mirror (e.g., AWS CodeArtifact) by setting UV_INDEX_URL in the Dockerfile.
+mirror (e.g., AWS CodeArtifact) by setting UV_INDEX_URL in the Dockerfile. For Java packages, give the DMN engine's build a Maven `settings.xml` whose `<mirror>` names your 
+internal Maven repository (e.g., AWS CodeArtifact), in the buildspec in `nested/dmn-engine/template.yaml`.
 
-2. Private DNS overrides — Configure your VPC's private hosted zone to resolve public registry domains (ghcr.io, public.ecr.aws, pypi.org) to internal 
+2. Private DNS overrides — Configure your VPC's private hosted zone to resolve public registry domains (ghcr.io, public.ecr.aws, pypi.org, repo.maven.apache.org) to internal 
 endpoints that serve mirrored content. This approach requires no code changes but requires DNS infrastructure and internal mirrors that respond at those 
 domains.
 

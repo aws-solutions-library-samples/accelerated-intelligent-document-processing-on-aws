@@ -1210,9 +1210,10 @@ Parameters:
     AllowedValues: ['true', 'false']
     Description: >-
       Set to 'true' to create the workflows stack (nested/workflows): case-level
-      workflows that run documents, DMN decisions and people as one case, and the
-      DMN decision engine they use. 'false' (default) creates none of it and leaves
-      the rest of the stack unchanged. See docs/workflows-design.md.
+      workflows that run documents, DMN decisions and people as one case. Their
+      decision steps call the DMN decision engine, which the stack creates whether
+      or not this is on. 'false' (default) creates no workflows stack and leaves the
+      rest of the stack unchanged. See docs/workflows-design.md.
 
   FeaturePlatformSimulatorEndpoint:
     Type: String
@@ -3675,6 +3676,11 @@ Resources:
         OutputBucket: !Ref OutputBucket
         TrackingTable: !Ref TrackingTable
         HITLTableName: !Ref HITLTable
+        # The DMN engine's live alias, which the routing step invokes for a table
+        # that names the kie engine. Built from the engine function's fixed name
+        # rather than DMNENGINESTACK's output, so this stack's image build does not
+        # wait for the engine's.
+        DmnEngineFunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-dmn-engine:live"
         CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         LogRetentionDays: !Ref LogRetentionDays
         LogLevel: !Ref LogLevel
@@ -3773,6 +3779,9 @@ Resources:
         ChatWithDocumentProcessorFunctionArn: !GetAtt ChatWithDocumentProcessorFunction.Arn
         AgentProcessorFunctionArn: !GetAtt AgentProcessorFunction.Arn
         TestExecutionAggregationFunctionArn: !GetAtt PATTERNSTACK.Outputs.TestExecutionAggregationFunctionArn
+        # The DMN engine's live alias: testRoutingTable evaluates a routing table
+        # that names the kie engine through it, as the routing step does.
+        DmnEngineFunctionArn: !GetAtt DMNENGINESTACK.Outputs.DmnEngineFunctionArn
         # The pattern stack creates MLflowLoggerFunction, and its output, only when
         # EnableMLflow is true, so the GetAtt must sit behind the same condition.
         # Without this parameter the test-results resolver never invokes the logger.
@@ -16897,7 +16906,7 @@ Resources:
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
-  # Where the workflows stack's engine build keeps its jars, one per source hash.
+  # Where the DMN engine stack's build keeps its jars, one per source hash.
   # Declared here rather than in the nested stack so that, like every bucket of
   # this stack, CloudFormation names it after this stack. The nested stack's build
   # custom resource removes a jar when the version that used it is replaced, and
@@ -16905,7 +16914,6 @@ Resources:
   # since it reads this bucket's name).
   EngineArtifactBucket:
     Type: AWS::S3::Bucket
-    Condition: IsWorkflowsEnabled
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Properties:
@@ -16937,7 +16945,6 @@ Resources:
 
   EngineArtifactBucketPolicy:
     Type: AWS::S3::BucketPolicy
-    Condition: IsWorkflowsEnabled
     Properties:
       Bucket: !Ref EngineArtifactBucket
       PolicyDocument:
@@ -16954,18 +16961,17 @@ Resources:
               Bool:
                 aws:SecureTransport: "false"
 
-  # --- Nested stack for workflows (EnableWorkflows=true only) ---
-  # The DMN decision engine, built from source by the nested stack's own
-  # CodeBuild project. See docs/workflows-design.md.
-  WORKFLOWSSTACK:
+  # --- Nested stack for the DMN decision engine (always created) ---
+  # Apache KIE Drools DMN, built from source by the nested stack's own CodeBuild
+  # project. Review routing tables that name the kie engine call it, and so does
+  # the workflows stack when EnableWorkflows is true: one engine either way. See
+  # docs/workflows-design.md.
+  DMNENGINESTACK:
     Type: AWS::CloudFormation::Stack
-    Condition: IsWorkflowsEnabled
-    # It also deploys after APIRESOLVERSTACK, which sets the Region's API Gateway
-    # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
     DependsOn:
       - IsStacknameLengthOK
     Properties:
-      TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
+      TemplateURL: ./nested/dmn-engine/.aws-sam/packaged.yaml
       Parameters:
         StackName: !Ref AWS::StackName
         CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
@@ -16982,6 +16988,33 @@ Resources:
         DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
         DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
         LambdaArchitecture: !Ref LambdaArchitecture
+        EnableXRayTracing: !Ref EnableXRayTracing
+        # With DeployInVPC on, the engine's CodeBuild build and its function run in
+        # the VPC, as the pattern stack's image build and functions do.
+        VpcId: !If [DeployInVPC, !Ref VpcId, ""]
+        PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
+
+  # --- Nested stack for workflows (EnableWorkflows=true only) ---
+  # Its decision steps call the DMN engine above. See docs/workflows-design.md.
+  WORKFLOWSSTACK:
+    Type: AWS::CloudFormation::Stack
+    Condition: IsWorkflowsEnabled
+    # It also deploys after APIRESOLVERSTACK, which sets the Region's API Gateway
+    # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
+    DependsOn:
+      - IsStacknameLengthOK
+    Properties:
+      TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
+      Parameters:
+        StackName: !Ref AWS::StackName
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
+        # The engine's live alias. Through the GetAtt this stack deploys after the
+        # engine stack, so its functions never name an alias that does not exist yet.
+        DmnEngineFunctionArn: !GetAtt DMNENGINESTACK.Outputs.DmnEngineFunctionArn
         IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
         EnableXRayTracing: !Ref EnableXRayTracing
         # Where extensions' service-role registrations live. Empty with the
@@ -18843,11 +18876,10 @@ Resources:
 
 Outputs:
   DmnEngineFunctionArn:
-    Condition: IsWorkflowsEnabled
     Description: >-
-      The workflows DMN engine's live alias (EnableWorkflows=true only). Set it as
-      IDP_DMN_ENGINE_FUNCTION for a caller of idp_common.decision_tables' kie engine.
-    Value: !GetAtt WORKFLOWSSTACK.Outputs.DmnEngineFunctionArn
+      The DMN engine's live alias. Set it as IDP_DMN_ENGINE_FUNCTION for a caller of
+      idp_common.decision_tables' kie engine.
+    Value: !GetAtt DMNENGINESTACK.Outputs.DmnEngineFunctionArn
   CustomerManagedEncryptionKeyArn:
     Description: ARN of the customer-managed KMS encryption key used for S3 buckets. Needed when deploying Lambda Hook functions that read from the working bucket.
     Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]

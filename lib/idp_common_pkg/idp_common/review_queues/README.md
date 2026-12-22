@@ -350,8 +350,20 @@ routing rule that matches gives the reviewer the reason. A profile with a table 
 its own holds a document with a failed section only when one of its routing rules
 matches it.
 
-`routing_dmn.to_decision_table(table)` is the table the engine evaluates. Its
-outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
+`routing_dmn.to_decision_table(table)` is the table the engine evaluates, the one
+the routing table's `engine` names: `builtin`, or `kie` for the DMN engine Lambda,
+which answers alike (see
+[`decision_tables/README.md`](../decision_tables/README.md#the-kie-engine-evaluates-a-table-as-builtin-does)).
+An engine that cannot answer raises `decision_tables.models.EngineError`; `decide`
+then places an unreviewed document in the Default queue (`evaluation_error`), logs
+`cause=engine` with the code and `error_hash`, a digest of the engine's message (the
+message itself can quote a value the table read, so it is not logged), and counts it
+in `RoutingEngineErrors`. While the state has retries left (`retry_engine_errors`,
+which the routing handler reads from the state's `$$.State.RetryCount` and its
+`TransientError` retrier's limit), an `EngineError` with `retry_later` (a failed call,
+or an engine environment that failed) raises `TransientError` instead, with a message
+naming the engine and the code only, so the state retries before the fallback. The
+table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as
 their defaults. A table with a `run_from` action has the outputs `start_at` and

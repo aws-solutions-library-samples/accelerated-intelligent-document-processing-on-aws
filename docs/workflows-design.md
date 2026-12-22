@@ -15,8 +15,9 @@ design decisions for the open-source core: what was decided, why, and what is st
 unverified. The operations are specified in [Workflow API](workflows-api.md).
 
 Workflows are off by default. The `EnableWorkflows` stack parameter (`false` by default)
-creates the `nested/workflows` stack, and nothing about the main stack changes while it is
-`false`.
+creates the `nested/workflows` stack. The DMN engine's stack, `nested/dmn-engine`, is
+created either way, because a [review routing table](review-routing.md#engines) can name
+the `kie` engine too.
 
 ## Decisions
 
@@ -78,22 +79,30 @@ holds a warmed engine.
 
 It is registered as `kie` in `idp_common.decision_tables.ENGINES`, beside `builtin`, and
 implements the same `Engine` protocol. The client is
-`idp_common/decision_tables/kie.py`. It is loaded only when a table names `kie`, so review
-routing, which uses `builtin`, imports nothing new. Workflow decision steps call
+`idp_common/decision_tables/kie.py`. It is loaded only when a table names `kie`, so a
+routing table on `builtin`, the default, imports nothing new. Workflow decision steps call
 `KieEngine.evaluate_model`, which evaluates whole models rather than one table.
 
 **Build path.** Neither CI image (`python:3.13-bookworm`) nor the publishing environment
-has a JDK, and the publisher must not need one. So the workflows stack builds the engine
+has a JDK, and the publisher must not need one. So the engine stack builds the engine
 jar in its own CodeBuild project during deployment, as the unified pattern builds its
 container images. The publisher uploads the source as a content-addressed zip. A custom
 resource starts the build only when no jar exists for that content hash, then returns the
 jar's S3 key, and the function's `Code` names that key. The function is packaged as a zip
 rather than an image because SnapStart does not support container images. Locally, `make
 -C nested/workflows dmn-engine` runs Maven and the engine's JUnit suite in a
-`maven:3-amazoncorretto-21` container, so a developer needs Docker but no JDK.
+`maven:3-amazoncorretto-21` container, so a developer needs Docker but no JDK. With
+`DeployInVPC` on, the build and the engine function run in the stack's VPC subnets, and
+the build fetches the engine's dependencies from Maven Central (see
+[VPC Secured Mode](./vpc-secured-mode.md#environments-without-internet-access)).
 
-**Operations.** The bucket holding the jars, `EngineArtifactBucket`, is declared in the
-main stack under `EnableWorkflows` and passed to the workflows stack by name and ARN,
+**Operations.** The engine stack is created on every deployment except a headless one,
+which has no review queues and no workflows to call it. Its function is named
+`<StackName>-dmn-engine` and logs to `/<engine stack>/lambda/DmnEngineFunction`. The
+workflows stack receives the `live` alias's ARN as a parameter and exports it as
+`<StackName>-DmnEngineFunctionArn`, and the main stack reports it as its
+`DmnEngineFunctionArn` output. The bucket holding the jars, `EngineArtifactBucket`, is
+declared in the main stack and passed to the engine stack by name and ARN,
 so CloudFormation names it after the main stack as it does every other bucket of the
 deployment. It writes its S3 server access logs to the main stack's `LoggingBucket`,
 under `workflows-engine-artifact-bucket-logs/`, as the main stack's own buckets do. The engine function is traced with X-Ray when
@@ -1633,7 +1642,7 @@ compile and at activation), not by CloudFormation, so deleting the stack does no
 | A-29 | KIE cold start with SnapStart and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
 | A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
 | — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
-| — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs and X-Ray trace segments, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
+| — | The engine Lambda has no network access | Not yet. With `DeployInVPC` on it runs in the stack's VPC subnets, so it has the VPC's egress; otherwise it runs outside a VPC with the Lambda default egress. Its role grants only its own logs, X-Ray trace segments and, in the VPC, its network interfaces, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |
 | — | `jsonata` expressions are checked for syntax at validation time | Not yet. They are checked for their `{% … %}` delimiters only. Syntax errors surface when Step Functions validates the state machine at compile |
 | — | Step Functions evaluates the compiled JSONata as the offline tests assume | Unverified. The compiler's output is checked structurally and its data flow by an interpreter with a JSONata subset written for the tests; `nested/workflows/scripts/e2e_live.py` exercises a deployed stack and has not been run |
 | — | The case context fits Step Functions' limits | A variable holds at most 256 KiB, and so does a task's input. The context is passed whole to every step; a context that grows past that fails the execution, which marks the case failed |

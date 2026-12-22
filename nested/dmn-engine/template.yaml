@@ -1,0 +1,538 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AWS GenAI IDP Accelerator - DMN decision engine: Apache KIE Drools DMN in a Java 21
+  Lambda with SnapStart, built from source by this stack's CodeBuild project so that
+  publishing needs no JDK. Review routing tables that name the kie engine and the
+  workflows stack (EnableWorkflows) both call it. See docs/workflows-design.md.
+
+Parameters:
+  StackName:
+    Type: String
+    Description: Name of the main stack
+  CustomerManagedEncryptionKeyArn:
+    Type: String
+    Description: The main stack's customer managed KMS key
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    Description: Optional IAM permissions boundary ARN
+  LogLevel:
+    Type: String
+    Default: WARN
+    AllowedValues: [DEBUG, INFO, WARN, ERROR, CRITICAL]
+    Description: Log level for the custom resource handler
+  LogRetentionDays:
+    Type: Number
+    Default: 365
+    Description: Retention for this stack's log groups
+  EngineArtifactBucketName:
+    Type: String
+    Description: >-
+      The main stack's EngineArtifactBucket, where built engine jars are kept, one
+      per source hash. The main stack declares it so that CloudFormation names it
+      after the main stack, as it does every other bucket of the deployment
+  EngineArtifactBucketArn:
+    Type: String
+    Description: The ARN of EngineArtifactBucketName
+  AlertsTopicArn:
+    Type: String
+    Description: >-
+      The main stack's AlertsTopic, which the engine function's error and throttle
+      alarms notify, as the main stack's own alarms do
+  ArtifactBucket:
+    Type: String
+    Description: The bucket holding the published artifacts, including the engine source zip
+  ArtifactsBucketKmsKeyArn:
+    Type: String
+    Default: ""
+    Description: >-
+      Optional KMS key of the artifacts bucket, when it is KMS-encrypted, so the build
+      can read the source zip
+  DmnEngineSourceZipfile:
+    Type: String
+    Description: >-
+      Key of the engine's source zip in ArtifactBucket. Content-addressed: its name
+      carries DmnEngineBuildHash
+  DmnEngineBuildHash:
+    Type: String
+    Description: >-
+      Content hash of the engine source (16 hex characters). The built jar is stored
+      under it, so a deploy with unchanged source rebuilds nothing and a rollback finds
+      the previous jar. The build custom resource refuses any other shape; the template
+      does not, because an untranslated publish token must still pass offline checks
+  LambdaArchitecture:
+    Type: String
+    Default: arm64
+    AllowedValues: [arm64, x86_64]
+    Description: CPU architecture of the engine function
+  EnableXRayTracing:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Trace the engine function with X-Ray
+  VpcId:
+    Type: String
+    Default: ""
+    Description: "(Optional) VPC ID for the engine's CodeBuild build and its function. Empty for a deployment outside a VPC."
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: "(Optional) Private subnet IDs for the build's and the function's VPC config."
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: "(Optional) Security group for the build's and the function's VPC config."
+
+Conditions:
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+  HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
+  EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
+  DeployInVPC: !Not [!Equals [!Ref VpcId, ""]]
+
+Resources:
+  ###########################################################################
+  # CodeBuild: compile the engine with Maven and JDK 21, run its JUnit suite,
+  # and store the jar under its source hash.
+  ###########################################################################
+  EngineBuildLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/codebuild/EngineBuildProject"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  EngineBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "codebuild.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DmnEngineBuild
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt EngineBuildLogGroup.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${DmnEngineSourceZipfile}"
+              - Effect: Allow
+                Action: s3:GetBucketLocation
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${EngineArtifactBucketArn}/dmn-engine/*"
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey*
+                  - kms:DescribeKey
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - !If
+                - HasArtifactsBucketKmsKey
+                - Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                    - kms:DescribeKey
+                  Resource: !Ref ArtifactsBucketKmsKeyArn
+                - !Ref AWS::NoValue
+              # CodeBuild in the VPC creates the build's network interface.
+              - !If
+                - DeployInVPC
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterface
+                    - ec2:DescribeNetworkInterfaces
+                    - ec2:DeleteNetworkInterface
+                    - ec2:DescribeSubnets
+                    - ec2:DescribeSecurityGroups
+                    - ec2:DescribeVpcs
+                    - ec2:DescribeDhcpOptions
+                  Resource: "*"
+                - !Ref AWS::NoValue
+              - !If
+                - DeployInVPC
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterfacePermission
+                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+                  Condition:
+                    StringEquals:
+                      ec2:AuthorizedService: !Sub "codebuild.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
+
+  EngineBuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "${AWS::StackName}-dmn-engine"
+      Description: Build the DMN engine (Apache KIE) jar from source
+      ServiceRole: !GetAtt EngineBuildRole.Arn
+      EncryptionKey: !Ref CustomerManagedEncryptionKeyArn
+      # In the VPC with DeployInVPC on, as the pattern stack's image build is. The
+      # build fetches the engine's dependencies from Maven Central, so the subnets
+      # need a route to it or to a mirror (docs/vpc-secured-mode.md).
+      VpcConfig:
+        !If
+          - DeployInVPC
+          - VpcId: !Ref VpcId
+            Subnets: !Ref PrivateSubnetIds
+            SecurityGroupIds:
+              - !Ref LambdaSecurityGroupId
+          - !Ref AWS::NoValue
+      Artifacts:
+        Type: NO_ARTIFACTS
+      Source:
+        Type: S3
+        Location: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${DmnEngineSourceZipfile}"
+        BuildSpec: |
+          version: 0.2
+          env:
+            shell: bash
+          phases:
+            install:
+              runtime-versions:
+                java: corretto21
+            build:
+              commands:
+                - |
+                  set -euo pipefail
+                  for name in ENGINE_BUCKET JAR_KEY; do
+                    if [ -z "${!name:-}" ]; then echo "$name is not set" >&2; exit 1; fi
+                  done
+                  cd nested/workflows/src/dmn_engine
+                  # The JUnit suite runs here too: a jar whose golden answers
+                  # drifted is never stored.
+                  mvn -B -q package
+                  aws s3 cp --only-show-errors target/dmn-engine-0.1.0.jar "s3://${ENGINE_BUCKET}/${JAR_KEY}"
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref EngineBuildLogGroup
+      Environment:
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/amazonlinux-x86_64-standard:5.0
+        Type: LINUX_CONTAINER
+        EnvironmentVariables:
+          - Name: ENGINE_BUCKET
+            Value: !Ref EngineArtifactBucketName
+      # Under the custom resource's hour, so a slow build fails with CodeBuild's
+      # own reason rather than CloudFormation's timeout.
+      TimeoutInMinutes: 30
+
+  ###########################################################################
+  # Custom resource: build only when no jar exists for the source hash, and
+  # wait for the build (crhelper polls, so the wait is not bound by Lambda's
+  # 15 minutes).
+  ###########################################################################
+  EngineBuildFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/DmnEngineBuildFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  EngineBuildFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DmnEngineBuildRun
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - codebuild:StartBuild
+                  - codebuild:BatchGetBuilds
+                Resource: !GetAtt EngineBuildProject.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:DeleteObject
+                Resource: !Sub "${EngineArtifactBucketArn}/dmn-engine/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Ref EngineArtifactBucketArn
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:DescribeKey
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EngineBuildFunctionLogGroup}:*"
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${EngineBuildFunctionLogGroup}"
+                  - !GetAtt EngineBuildFunctionLogGroup.Arn
+        # crhelper re-invokes the function from an EventBridge rule named after
+        # the resource's logical id while the build runs (#1824).
+        - PolicyName: CustomResourcePoller
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - events:PutRule
+                  - events:DeleteRule
+                  - events:PutTargets
+                  - events:RemoveTargets
+                Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/DmnEngineBuild*"
+              - Effect: Allow
+                Action: lambda:AddPermission
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+                Condition:
+                  StringEquals:
+                    lambda:Principal: !Sub "events.${AWS::URLSuffix}"
+              - Effect: Allow
+                Action: lambda:RemovePermission
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+
+  EngineBuildFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_116: "DLQ not needed for a custom resource handler"
+    # checkov:skip=CKV_AWS_117: "No VPC needed: it calls CodeBuild and S3 only"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      Handler: index.handler
+      Runtime: python3.12
+      # The engine's source, and this handler, stay beside the workflows stack,
+      # where the Maven project's tests and the Python tests that read its
+      # recorded answers already point.
+      CodeUri: ../workflows/src/engine_build/
+      Description: Custom resource handler - builds the DMN engine jar when none exists for its source hash
+      MemorySize: 128
+      Timeout: 60
+      Role: !GetAtt EngineBuildFunctionRole.Arn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref EngineBuildFunctionLogGroup
+
+  DmnEngineBuild:
+    Type: Custom::DmnEngineBuild
+    Properties:
+      ServiceToken: !GetAtt EngineBuildFunction.Arn
+      ProjectName: !Ref EngineBuildProject
+      BucketName: !Ref EngineArtifactBucketName
+      BuildHash: !Ref DmnEngineBuildHash
+
+  ###########################################################################
+  # The engine function, a published SnapStart version, and the `live` alias
+  # callers invoke.
+  ###########################################################################
+  DmnEngineFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/DmnEngineFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  DmnEngineFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      # The engine reads no file and calls no service: its grants are its logs, its
+      # X-Ray trace segments and, in the VPC, the network interfaces Lambda creates
+      # for it.
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+      Policies:
+        - PolicyName: Logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
+        - !If
+          - DeployInVPC
+          - PolicyName: VpcNetworkInterfaces
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterface
+                    - ec2:DescribeNetworkInterfaces
+                    - ec2:DeleteNetworkInterface
+                  Resource: "*"
+          - !Ref AWS::NoValue
+
+  DmnEngineFunction:
+    Type: AWS::Lambda::Function
+    Metadata:
+      # cfn-lint 1.51.0's E2530 lists the commercial Regions that have SnapStart and
+      # no GovCloud Region, so a publish to us-gov-* (which lints this template in
+      # the publish Region) fails on this function. Java SnapStart is available in
+      # both GovCloud Regions: "Lambda SnapStart is now available in the AWS GovCloud
+      # (US-East) and AWS GovCloud (US-West) Regions" (September 26, 2024,
+      # https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/history.html), and
+      # the GovCloud Lambda page excludes only SnapStart for Python and .NET
+      # (https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/govcloud-lambda.html).
+      # Suppressed on this resource only, and registered in
+      # scripts/tests/gate_exemptions.json; scripts/tests/test_snapstart_lint_suppression.py
+      # fails when it no longer hides a finding or when the function stops being Java.
+      cfn-lint:
+        config:
+          ignore_checks:
+            - E2530
+    # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
+    # checkov:skip=CKV_AWS_117: "In the VPC when DeployInVPC is on; it calls no service either way"
+    # checkov:skip=CKV_AWS_115: "Concurrency follows the routing steps and case steps that call it"
+    # checkov:skip=CKV_AWS_173: "No environment variables"
+    Properties:
+      # Named, so the main stack can build the live alias's ARN from the name and
+      # give it to the pattern and API stacks without making them wait for the build.
+      FunctionName: !Sub "${StackName}-dmn-engine"
+      # Carries what the version's description carries. Lambda publishes a version only
+      # when the function's code or configuration changed since the last one, so a new
+      # version description with an unchanged function fails with AlreadyExists.
+      Description: !If
+        - DeployInVPC
+        - !Sub "DMN engine for routing tables and workflows: ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}, vpc ${VpcId} ${LambdaSecurityGroupId}"
+        - !Sub "DMN engine for routing tables and workflows: ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}"
+      Runtime: java21
+      Handler: com.amazon.idp.workflows.dmn.Handler::handleRequest
+      Architectures:
+        - !Ref LambdaArchitecture
+      MemorySize: 2048
+      Timeout: 30
+      Role: !GetAtt DmnEngineFunctionRole.Arn
+      Code:
+        S3Bucket: !Ref EngineArtifactBucketName
+        S3Key: !GetAtt DmnEngineBuild.JarKey
+      SnapStart:
+        ApplyOn: PublishedVersions
+      TracingConfig:
+        Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
+      # The document values a routing table reads reach this function, so with
+      # DeployInVPC on it runs in the VPC, as the pattern stack's functions do.
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
+      LoggingConfig:
+        LogGroup: !Ref DmnEngineFunctionLogGroup
+
+  # A new version, with a new SnapStart snapshot, whenever the jar, the tracing
+  # setting, the architecture or the VPC changes: the description carries them, so
+  # changing one replaces the version (a version keeps the configuration it was
+  # published with).
+  # The VPC is named by its id and security group; a change of subnets alone keeps
+  # the published version's subnets until the next replacement, because the subnet
+  # list is too long to carry within the description's 256 characters.
+  DmnEngineFunctionVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref DmnEngineFunction
+      Description: !If
+        - DeployInVPC
+        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}, vpc ${VpcId} ${LambdaSecurityGroupId}"
+        - !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, ${LambdaArchitecture}"
+
+  DmnEngineFunctionAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref DmnEngineFunction
+      FunctionVersion: !GetAtt DmnEngineFunctionVersion.Version
+      Name: live
+
+  # The engine answers a refused or invalid model in its response body, so a Lambda
+  # error is an exception it did not handle, a timeout or running out of memory.
+  # Throttles mean the account's concurrency could not hold another 2,048 MB
+  # environment. Either way the caller's decision is not evaluated: a routing step
+  # places the document in the Default queue, and a workflow step fails. Both notify
+  # the main stack's AlertsTopic, as its own alarms do.
+  DmnEngineFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "The ${StackName} DMN engine function failed an invocation (an unhandled error, a timeout or out of memory). A routing step that called it placed its document in the Default queue; a workflow step that called it failed. Check the function's log group ${DmnEngineFunctionLogGroup}."
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DmnEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+
+  DmnEngineFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "The ${StackName} DMN engine function was throttled, so a routing table or a workflow step's decision could not be evaluated. Check the account's Lambda concurrency."
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DmnEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+
+Outputs:
+  DmnEngineFunctionArn:
+    Description: ARN of the DMN engine's live alias; invoke this, not the function
+    Value: !Ref DmnEngineFunctionAlias
+  DmnEngineFunctionName:
+    Description: Name of the DMN engine function
+    Value: !Ref DmnEngineFunction

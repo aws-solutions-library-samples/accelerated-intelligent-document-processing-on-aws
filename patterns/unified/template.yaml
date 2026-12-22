@@ -45,6 +45,14 @@ Parameters:
       DynamoDB table holding HITL review queue items (idp_common.review_queues).
       Empty (headless) keeps every profile on the legacy HITL flow.
 
+  DmnEngineFunctionArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The DMN engine's live alias, which the routing step invokes for a routing
+      table that names the kie engine. Empty (headless, where review queues are
+      off) gives the routing step no engine.
+
   CustomerManagedEncryptionKeyArn:
     Type: String
 
@@ -306,6 +314,7 @@ Conditions:
     !Not [!Equals [!Ref CustomExtractionModelARN, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
+  HasDmnEngine: !Not [!Equals [!Ref DmnEngineFunctionArn, ""]]
   IsECRImageScanningEnabled: !Equals [!Ref EnableECRImageScanning, "true"]
   IsPrivateApi: !Equals [!Ref UsePrivateApi, "true"]
   IsMLflowEnabled: !Equals [!Ref EnableMLflow, "true"]
@@ -7226,11 +7235,11 @@ Resources:
           - id: W11
             reason: "cloudwatch:PutMetricData does not support resource-level permissions; the statement is limited to this stack's metric namespace by a condition"
           - id: W89
-            reason: "VPC placement follows the stack's DeployInVPC and IsPrivateApi conditions; without them the function calls only AWS service APIs (DynamoDB, S3, CloudWatch)"
+            reason: "VPC placement follows the stack's DeployInVPC and IsPrivateApi conditions; without them the function calls only AWS service APIs (DynamoDB, S3, CloudWatch, Lambda)"
           - id: W92
             reason: "Invoked once per document by the state machine, whose concurrency the queue processor bounds; a reserved concurrency would cap document throughput"
     # checkov:skip=CKV_AWS_116: "No DLQ: the state machine invokes the function synchronously and its Retry policy handles failures"
-    # checkov:skip=CKV_AWS_173: "Environment variables hold table and bucket names and the log level, no secret"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold table and bucket names, the engine alias ARN and the log level, no secret"
     # checkov:skip=CKV_AWS_117: "VPC placement follows the stack's DeployInVPC and IsPrivateApi conditions"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency: the queue processor bounds how many documents run at once"
     Properties:
@@ -7282,6 +7291,9 @@ Resources:
           # Document history entries (routed, rerouted, ...) are written to the
           # tracking table in the queue's own transaction.
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
+          # A routing table that names the kie engine is evaluated by this
+          # function (idp_common.decision_tables.kie).
+          IDP_DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionArn
       LoggingConfig:
         LogGroup: !Ref RoutingFunctionLogGroup
       Policies:
@@ -7302,6 +7314,15 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}"
                   - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HITLTableName}/index/*"
+          - !Ref AWS::NoValue
+        # A routing table that names the kie engine: the engine's live alias, and
+        # no other function.
+        - !If
+          - HasDmnEngine
+          - Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Ref DmnEngineFunctionArn
           - !Ref AWS::NoValue
         - !Ref LambdaECRAccessPolicy
         # The document's tracking row: its review attributes are written, never

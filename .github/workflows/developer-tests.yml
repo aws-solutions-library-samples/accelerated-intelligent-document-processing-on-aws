@@ -521,8 +521,8 @@ jobs:
       - name: Translate offline, then init and validate with each binary
         run: make terraform-check
 
-  # The workflows DMN engine (Java): compile, run its JUnit suite and build the jar,
-  # the same `mvn -B -q package` the workflows stack's CodeBuild project runs during
+  # The DMN engine (Java): compile, run its JUnit suite and build the jar, the
+  # same `mvn -B -q package` the engine stack's CodeBuild project runs during
   # deployment, where a failing test rolls the stack back. Before this job nothing
   # built the engine before a deployment did, so a dependency bump that broke it
   # (one Jackson module moved without the others) merged green. No path filter, so

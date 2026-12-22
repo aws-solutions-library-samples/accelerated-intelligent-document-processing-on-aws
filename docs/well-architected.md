@@ -233,10 +233,9 @@ policies in `nested/api-resolvers/template.yaml`, two in the optional
 `feature-platform/idp-data-generator/` extension and the two bucket policies of the
 optional `feature-platform/pii-anonymizer/` extension. Those are *declared* policies; three of
 the seventeen are conditional, so the number a given stack actually has is lower — a
-default deployment without the optional extensions has 30, gaining the malware
-verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
-when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
-their own features. All fourteen buckets also set
+default deployment without the optional extensions has 31, gaining the malware
+verdict DLQ's policy when `MalwareScanning` is enabled, and the job-tracker and
+post-processing DLQ policies with their own features. All fourteen buckets also set
 `PublicAccessBlockConfiguration`, and thirteen send server access logs to the logging
 bucket.
 
@@ -360,8 +359,8 @@ can supply one at deploy time. `scripts/tests/test_iam_privilege_escalation.py` 
 runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
-here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 139 IAM policy statements are written against `Resource: "*"` — 54 in
+here. Counting across the fourteen templates that make up the solution and its optional
+extensions, 141 IAM policy statements are written against `Resource: "*"` — 54 in
 `template.yaml`, 43 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -475,16 +474,15 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 385 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 386 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
 resources in the parent.
 
 **Durable state.** Thirteen of the fourteen S3 buckets have versioning enabled. The
-fourteenth, the workflows engine bucket (created only when `EnableWorkflows` is on), holds
-only engine jars keyed by a hash of their source, which a deployment rebuilds when one is
-missing. Fourteen of the sixteen
+fourteenth, the DMN engine's bucket, holds only engine jars keyed by a hash of their
+source, which a deployment rebuilds when one is missing. Fourteen of the sixteen
 DynamoDB tables a default deployment creates have point-in-time recovery enabled. Those
 sixteen are fourteen in `template.yaml`, one in `patterns/unified/template.yaml` and one in
 `nested/api-resolvers/template.yaml`. Both exceptions are deliberate and both hold
