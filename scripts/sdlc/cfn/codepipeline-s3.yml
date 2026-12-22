@@ -448,6 +448,22 @@ Resources:
                   - cloudformation:CreateChangeSet
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
+        - PolicyName: HostValueReadAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # idp-feature-cli deploy reads the host's published value set,
+              # /idp/<host>/ContractVersion, with the installing identity before it
+              # creates the feature stack, and refuses an unreadable set rather
+              # than installing against the wrong source. The variant probes
+              # install extensions onto their own idp-* hosts, so this role is that
+              # identity (the piitok probe, 2026-12-22). Read only, and only under
+              # the hosts this pipeline deploys.
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/idp/idp-*'
         - PolicyName: LimitedIAMAccess
           PolicyDocument:
             Version: '2012-10-17'
