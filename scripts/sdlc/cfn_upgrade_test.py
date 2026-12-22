@@ -64,9 +64,10 @@ USAGE
         --to-template-url <url> [--from-version 0.6.18] [--role-arn <arn> \\
         --permissions-boundary-arn <arn>] --work-dir <dir> [--resume] [--keep]
 
-Budget about two and three quarter hours: the first deploy is roughly forty
-minutes, the refused update and its rollback about fifteen, the upgrade about
-forty, Step 3 ten, and the two deletes about thirty.
+Budget about an hour and a half. One run from 0.6.18 took 78 minutes: the first
+deploy 29, the refused update and its rollback 3, the extension update 2, the
+main update 18, Step 3 2, and the two deletes 14; the rest is seconds to a few
+minutes each. Each stack operation is allowed far longer (``stack_timeout``).
 """
 
 from __future__ import annotations

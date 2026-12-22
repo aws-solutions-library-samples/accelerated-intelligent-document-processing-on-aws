@@ -1858,7 +1858,7 @@ endif
 # integration suite's Step 3, and verifies the extension, the seed, the upgrade
 # shim and both neutralisers before deleting both stacks. ROLE_ARN and
 # PERMISSIONS_BOUNDARY_ARN are a CloudFormation service role and the boundary it
-# requires, for every stack. Budget about two and three quarter hours. Tears down
+# requires, for every stack. Budget about an hour and a half. Tears down
 # on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1 continues a stopped
 # or failed run from WORK_DIR. See docs/testing.md and
 # .claude/skills/release-validation/SKILL.md (tier N).

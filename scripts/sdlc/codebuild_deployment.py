@@ -15535,16 +15535,16 @@ CFN_UPGRADE_VARIABLE = "IDP_RUN_CFN_UPGRADE"
 #: Heads the summary and marks the failure email on a CloudFormation-upgrade run,
 #: so its result is never read as a nightly's.
 CFN_UPGRADE_RUN_LABEL = "WEEKLY CLOUDFORMATION UPGRADE RUN"
-#: The CodeBuild project timeout the run needs. The driver budgets about two and
-#: three quarter hours end to end (its own docstring: the first deploy, the
-#: refused update and its rollback, the upgrade, Step 3 and two deletes), and
-#: publish and the `-iam` pre-stack come in front of it; the live run is in
-#: scripts/sdlc/docs/CI_TEST_COVERAGE.md. The project's 240 covers it; a shorter
-#: build is refused before publish (cfn_upgrade_timeout_shortfall).
-CFN_UPGRADE_MIN_TIMEOUT_MINUTES = 225
+#: The CodeBuild project timeout the run needs. The driver took 78 minutes end to
+#: end in one run from 0.6.18 (its own docstring has the phases), and publish and
+#: the `-iam` pre-stack come in front of it: the publish took 24 minutes on a warm
+#: host, and a cold CI cache takes longer. 180 leaves an hour for a slow update or
+#: a slow publish; the project's 240 covers it, and a shorter build is refused
+#: before publish (cfn_upgrade_timeout_shortfall).
+CFN_UPGRADE_MIN_TIMEOUT_MINUTES = 180
 #: What the driver's failure teardown needs: the extension's delete, the main
-#: stack's delete with its retained buckets (about twenty-five minutes), and the
-#: `-iam` cleanup after it.
+#: stack's delete with its retained buckets (14 minutes for both in the measured
+#: run, so this allows for a slow one), and the `-iam` cleanup after it.
 CFN_UPGRADE_RESERVE_SECONDS = 40 * 60
 #: The extension the run installs (cfn_upgrade_test.DEFAULT_EXTENSION_ID).
 CFN_UPGRADE_EXTENSION_ID = "docs-by-status"

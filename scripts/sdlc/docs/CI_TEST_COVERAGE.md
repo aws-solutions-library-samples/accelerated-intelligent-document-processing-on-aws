@@ -1120,6 +1120,17 @@ retry of the stack's delete needs the role. A build whose timeout is below
 `CFN_UPGRADE_RESERVE_SECONDS` of the build's limit for its teardown and the `-iam`
 cleanup.
 
+**Measured once, locally, on 2026-12-22**, from 0.6.18 to a `0.7.0.dev1` build
+published to a bucket of the run's own in `us-west-2`, through the functions
+`run_cfn_upgrade` calls (`create_iam_resources`, then the driver argv
+`cfn_upgrade_driver_command` builds): PASS, with the driver taking 78 minutes (first
+deploy 29, the refused update and its rollback 3, the extension update 2, the main
+update 18, Step 3 2, the two deletes 14) after a 24-minute publish. The refusal named
+the extension stack as the importer of `RegisterFeatureFunctionArn` in both
+`idp-cli upgrade check` and `ImageBootstrapPreflight`, and the neutraliser shimmed the
+26 functions the check predicted. That run's identity could call ListImports; a run as
+the CI build's role has not been measured.
+
 ⚠️ **Before the first scheduled run, update the CI account's codepipeline stack.**
 `idp-cli upgrade check` names an importer only when its caller may call
 `cloudformation:ListImports`, which supports no resource-level permission;
