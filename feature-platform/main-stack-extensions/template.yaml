@@ -1691,9 +1691,11 @@ Resources:
               # Every resource a run creates carries the tag
               # idp:extension-runner=<MainStackName> (the provider's default_tags
               # in the root configuration), and every write below that IAM can
-              # condition on a tag needs it: on the request when the resource is
-              # created, on the resource afterwards. So a run changes only what a
-              # run created, never a role or function another install made.
+              # condition on a tag (IAM, Lambda, Step Functions, ECR) needs it: on the request when the resource is
+              # created, on the resource afterwards. With the Deny of anything
+              # CloudFormation made below, a CloudFormation-installed extension or host
+              # is out of reach; an extension installed with idp-feature-cli deploy
+              # --terraform is not (docs/feature-platform.md).
               - Effect: Allow
                 Action:
                   - iam:GetRole
@@ -1758,6 +1760,45 @@ Resources:
                       - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/*'
                       - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess'
                       - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
+              # Nothing CloudFormation made: a run may not write, tag or pass a
+              # resource that carries CloudFormation's stack tag (an extension or a
+              # host installed with CloudFormation), so a module cannot claim one
+              # by tagging it.
+              - Effect: Deny
+                NotAction:
+                  - iam:Get*
+                  - iam:List*
+                  - lambda:Get*
+                  - lambda:List*
+                  - states:Describe*
+                  - states:List*
+                  - ecr:Describe*
+                  - ecr:Get*
+                  - ecr:List*
+                  - logs:Describe*
+                  - logs:List*
+                  - dynamodb:Describe*
+                  - dynamodb:List*
+                  - sqs:Get*
+                  - sqs:List*
+                  - sns:Get*
+                  - sns:List*
+                  - cloudwatch:Describe*
+                  - cloudwatch:List*
+                  - s3:*
+                  - ssm:GetParameter*
+                  - kms:*
+                  - sts:GetCallerIdentity
+                Resource: '*'
+                Condition:
+                  'Null':
+                    "aws:ResourceTag/aws:cloudformation:stack-id": 'false'
+              - Effect: Deny
+                Action: iam:PassRole
+                Resource: '*'
+                Condition:
+                  'Null':
+                    "iam:ResourceTag/aws:cloudformation:stack-id": 'false'
               - Effect: Deny
                 Action: iam:DeleteRolePermissionsBoundary
                 Resource: '*'
@@ -1824,7 +1865,9 @@ Resources:
                 Action:
                   - lambda:CreateFunction
                   - lambda:TagResource
-                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*'
                 Condition:
                   StringEquals:
                     "aws:RequestTag/idp:extension-runner": !Ref MainStackName
@@ -1841,9 +1884,16 @@ Resources:
                 Condition:
                   StringEquals:
                     "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
+              # CreateEventSourceMapping supports no resource ARN, so it is on
+              # '*', narrowed to the extension's functions by lambda:FunctionArn.
+              - Effect: Allow
+                Action: lambda:CreateEventSourceMapping
+                Resource: '*'
+                Condition:
+                  ArnLike:
+                    lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
               - Effect: Allow
                 Action:
-                  - lambda:CreateEventSourceMapping
                   - lambda:UpdateEventSourceMapping
                   - lambda:DeleteEventSourceMapping
                   - lambda:GetEventSourceMapping
@@ -1868,6 +1918,8 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${MainStackName}-feature-*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${MainStackName}-feature-*:*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${MainStackName}-feature-*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${MainStackName}-feature-*:*'
               # Describe calls and the Step Functions and API Gateway log
               # deliveries support no resource-level permissions.
               - Effect: Allow
@@ -1943,13 +1995,16 @@ Resources:
                   - s3:GetIntelligentTieringConfiguration
                   - s3:GetInventoryConfiguration
                   - s3:GetMetricsConfiguration
-                  - s3:DeleteObject
-                  - s3:DeleteObjectVersion
-                  - s3:GetObject
-                  - s3:PutObject
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:s3:::*-cfnbridge-*'
                   - !Sub 'arn:${AWS::Partition}:s3:::*-feature-*'
+              # Emptying a bridge bucket before deleting it (force_destroy). A
+              # bridge bucket is named <first 20 characters>-cfnbridge-<suffix>.
+              - Effect: Allow
+                Action:
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::*-cfnbridge-*/*'
               - Effect: Allow
                 Action:
                   - dynamodb:CreateTable
@@ -2003,15 +2058,14 @@ Resources:
                   - states:DescribeStateMachine
                   - states:ListStateMachineVersions
                   - states:ListTagsForResource
-                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-*'
-              # An extension's state machine is named <MainStackName>-<id>-...,
-              # which the host's own state machines match too, so only one a run
-              # created (tagged) may be changed.
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
+              # An extension's state machine is named <MainStackName>-feature-...,
+              # which the host's own are not.
               - Effect: Allow
                 Action:
                   - states:CreateStateMachine
                   - states:TagResource
-                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-*'
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
                 Condition:
                   StringEquals:
                     "aws:RequestTag/idp:extension-runner": !Ref MainStackName
@@ -2023,7 +2077,7 @@ Resources:
                   - states:TagResource
                   - states:UntagResource
                   - states:ListTagsForResource
-                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-*'
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
                 Condition:
                   StringEquals:
                     "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
@@ -2138,7 +2192,7 @@ Resources:
             Action:
               - states:StartExecution
               - states:StartSyncExecution
-            Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:*'
+            Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
             Condition:
               StringEquals:
                 "aws:ResourceTag/idp:extension-runner": !Ref MainStackName

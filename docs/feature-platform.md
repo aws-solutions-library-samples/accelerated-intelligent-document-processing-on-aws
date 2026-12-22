@@ -945,7 +945,10 @@ CloudFormation console. Install, Update and Uninstall open a dialog with two tab
   dialog follows a run already in progress. The runner refuses a plan that deletes or
   replaces a resource holding data. It manages only extensions it installed itself:
   an extension installed another way is updated and uninstalled the way it was
-  installed.
+  installed. A run that fails part way leaves its state, so starting the same
+  action again (the dialog offers it) continues from where it stopped; an install
+  started again after an uninstall failed part way re-applies the extension, which
+  can then be uninstalled.
 
 What a caller chooses is the extension and the action. The module is the one the
 host's catalog names, read only from where the release published its extensions (or
@@ -973,17 +976,26 @@ this host's extension modules. Every resource a run creates carries the tag
 configuration), and the writes that IAM can condition on a tag need it, on the
 request when the resource is created and on the resource afterwards: IAM roles and
 managed policies (including `iam:PassRole`), Lambda functions, Step Functions state
-machines and ECR repositories. So a run changes only what a run created: not the
-host's own state machines (which share the `<StackName>-*` name), and not the roles
-or functions of an extension installed another way. The rest is scoped by name:
-log groups, DynamoDB tables, SQS queues, SNS topics, CloudWatch alarms and Lambda
-event source mappings to `<StackName>-feature-*`; S3 buckets to `*-feature-*` and
-`*-cfnbridge-*`, because the module lower-cases and truncates bucket names; API
-Gateway HTTP APIs to `/apis/*`, because their ARN carries an id. Those two patterns
-are not limited to this host: they reach the extension buckets of other IDP
-deployments in the account, and any bucket whose name contains `-feature-`, and
-every HTTP API in the Region (the host's own API is a REST API, which the role
-cannot reach).
+machines and ECR repositories; a role is passed to a service only when it carries
+the tag. Every name the role can reach is `<StackName>-feature-*` or narrower, and
+the host's own state machines and other resources are not named that way. Nothing
+CloudFormation made can be written, tagged or passed at all (a Deny on resources
+that carry CloudFormation's `aws:cloudformation:stack-id` tag), so an extension or a
+host installed with CloudFormation is out of reach. What tagging alone does not
+prevent is a run's module tagging, and then changing, the resources of an extension
+installed with `idp-feature-cli deploy --terraform`, which match the same names and
+carry no CloudFormation tag; install an extension either with the runner or from
+your own pipeline, not both. The rest is scoped by name only: log groups (including
+Step Functions' `/aws/vendedlogs/states/<StackName>-feature-*`), DynamoDB tables,
+SQS queues, SNS topics, CloudWatch alarms and Lambda event source mappings to
+`<StackName>-feature-*`; S3 bucket configuration to `*-feature-*` and
+`*-cfnbridge-*`, because the module lower-cases and truncates bucket names, with
+object deletes only in `*-cfnbridge-*` buckets (which Terraform empties before it
+deletes one) and no object reads or writes; API Gateway HTTP APIs to `/apis/*`,
+because their ARN carries an id. The bucket and HTTP API patterns are not limited to
+this host: they reach the extension buckets of other IDP deployments in the account,
+any bucket whose name contains `-feature-`, and every HTTP API in the Region (the
+host's own API is a REST API, which the role cannot reach).
 
 Creating a role, and putting, attaching or detaching its policies, is allowed only
 for a role that carries the extension role boundary: the host's

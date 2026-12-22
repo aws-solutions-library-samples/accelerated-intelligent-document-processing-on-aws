@@ -357,7 +357,10 @@ Resources:
   IngestStateMachine:
     Type: AWS::Serverless::StateMachine
     Properties:
-      Name: !Sub '${MainStackName}-${FeatureId}-ingest'
+      # <MainStackName>-feature-..., like every other name of the extension, so the
+      # extension Terraform runner's role reaches it and not the host's own
+      # state machines.
+      Name: !Sub '${MainStackName}-feature-${FeatureId}-ingest'
       Role: !GetAtt IngestStateMachineRole.Arn
       Logging:
         Level: ERROR
@@ -490,7 +493,7 @@ Resources:
   IngestStateMachineLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/aws/vendedlogs/states/${MainStackName}-${FeatureId}-ingest'
+      LogGroupName: !Sub '/aws/vendedlogs/states/${MainStackName}-feature-${FeatureId}-ingest'
       RetentionInDays: !Ref LogRetentionDays
 
   IngestStateMachineRole:

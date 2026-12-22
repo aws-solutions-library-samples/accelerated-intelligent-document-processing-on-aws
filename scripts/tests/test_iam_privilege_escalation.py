@@ -54,6 +54,7 @@ import itertools
 import json
 import os
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
@@ -1749,6 +1750,55 @@ def _denies(role: Any, action: str) -> bool:
     )
 
 
+#: Actions a run could use to reach a resource it did not create, beyond the
+#: permission writes: handing a role to a service, and tagging a resource so the
+#: tag-conditioned writes apply to it.
+_REACH_ACTIONS = ("iam:passrole", "iam:tagrole", "iam:tagpolicy")
+_RUNNER_TAG_KEYS = (
+    "aws:ResourceTag/idp:extension-runner",
+    "iam:ResourceTag/idp:extension-runner",
+    "aws:RequestTag/idp:extension-runner",
+)
+
+
+def _names_the_host(value: Any) -> bool:
+    return json.dumps(value).replace("Fn::Ref", "Ref") == json.dumps(
+        {"Ref": "MainStackName"}
+    )
+
+
+def _denies_cloudformation_made(role: Any) -> list[str]:
+    """Which of the two Denies of a resource CloudFormation made is missing: of
+    every write and tag on one (``aws:ResourceTag``), and of passing one
+    (``iam:ResourceTag``, the key PassRole evaluates)."""
+    missing = []
+    found_write = found_pass = False
+    for s in _statements(role):
+        if _may_allow(s):
+            continue
+        null = (s.get("Condition") or {}).get("Null") or {}
+        if (
+            null.get("aws:ResourceTag/aws:cloudformation:stack-id") == "false"
+            and s.get("Resource") == "*"
+            and "NotAction" in s
+            and not any(
+                _excluded_by(item, name)
+                for item in (s.get("NotAction") or [])
+                for name in ("iam:tagrole", "iam:putrolepolicy", "lambda:tagresource")
+            )
+        ):
+            found_write = True
+        if null.get("iam:ResourceTag/aws:cloudformation:stack-id") == "false" and any(
+            _iam_pattern_matches(p, "iam:passrole") for p in _actions(s)
+        ):
+            found_pass = True
+    if not found_write:
+        missing.append("no Deny of writes and tags on CloudFormation-made resources")
+    if not found_pass:
+        missing.append("no Deny of passing a CloudFormation-made role")
+    return missing
+
+
 def _boundary_capped_problems(member: str) -> list[str]:
     """Why ``member`` (``<template>#<logical id>``) does not satisfy the premise of
     ``RUNTIME_ROLE_EXEMPT``; empty when it does."""
@@ -1759,7 +1809,7 @@ def _boundary_capped_problems(member: str) -> list[str]:
     if not isinstance(role, dict):
         return [f"{member} does not exist"]
     problems: list[str] = []
-    names = _mutation_names()
+    names = _mutation_names() + list(_REACH_ACTIONS)
     for statement in _statements(role):
         if not _may_allow(statement):
             continue
@@ -1779,22 +1829,23 @@ def _boundary_capped_problems(member: str) -> list[str]:
                 problems.append(
                     f"{granted} on {pattern!r}, not <MainStackName>-feature-*"
                 )
-        keyed = [n for n in granted if n in _BOUNDARY_KEYED_WRITES]
-        boundary = ((statement.get("Condition") or {}).get("StringEquals") or {}).get(
-            "iam:PermissionsBoundary"
-        )
         equals = (statement.get("Condition") or {}).get("StringEquals") or {}
-        if not any(
-            key in equals
-            for key in (
-                "aws:ResourceTag/idp:extension-runner",
-                "aws:RequestTag/idp:extension-runner",
+        tags = {k: equals[k] for k in _RUNNER_TAG_KEYS if k in equals}
+        if not tags or not all(_names_the_host(v) for v in tags.values()):
+            problems.append(
+                f"{granted} without an idp:extension-runner tag condition naming "
+                "MainStackName, so a run could reach a role another install made"
             )
+        if (
+            "iam:passrole" in granted
+            and "iam:ResourceTag/idp:extension-runner" not in tags
         ):
             problems.append(
-                f"{granted} without the idp:extension-runner tag condition, so a run "
-                "could change a role another install made"
+                "iam:PassRole is not conditioned on iam:ResourceTag, the key PassRole "
+                "evaluates"
             )
+        keyed = [n for n in granted if n in _BOUNDARY_KEYED_WRITES]
+        boundary = equals.get("iam:PermissionsBoundary")
         if keyed and json.dumps(boundary).replace("Fn::Ref", "Ref") != json.dumps(
             _BOUNDARY_CONDITION_VALUE
         ):
@@ -1805,14 +1856,28 @@ def _boundary_capped_problems(member: str) -> list[str]:
         problems.append(
             "no Deny of sts:AssumeRole on '*' (a changed trust would hand it a role)"
         )
+    problems.extend(_denies_cloudformation_made(role))
     fallback = resources.get(EXTENSION_ROLE_BOUNDARY)
     if not isinstance(fallback, dict):
         problems.append(f"no {EXTENSION_ROLE_BOUNDARY} in {rel}")
-    elif _offending_actions(fallback):
-        problems.append(
-            f"{EXTENSION_ROLE_BOUNDARY} allows {_offending_actions(fallback)}, so a role "
-            "under it could grant permissions on"
-        )
+    else:
+        if _offending_actions(fallback):
+            problems.append(
+                f"{EXTENSION_ROLE_BOUNDARY} allows {_offending_actions(fallback)}, so a "
+                "role under it could grant permissions on"
+            )
+        for statement in _statements(fallback):
+            if _may_allow(statement) and any(
+                _iam_pattern_matches(p, "iam:passrole") for p in _actions(statement)
+            ):
+                equals = (statement.get("Condition") or {}).get("StringEquals") or {}
+                if not _names_the_host(
+                    equals.get("iam:ResourceTag/idp:extension-runner")
+                ):
+                    problems.append(
+                        f"{EXTENSION_ROLE_BOUNDARY} passes roles without the "
+                        "iam:ResourceTag/idp:extension-runner condition"
+                    )
     return problems
 
 
@@ -1863,3 +1928,58 @@ def test_the_premise_check_refuses_an_unbounded_role():
     }
     role = unbounded["Resources"]["R"]
     assert _offending_actions(role) == ["iam:CreateRole"]
+
+
+_RUNNER_TEMPLATE = "feature-platform/main-stack-extensions/template.yaml"
+_RUNNER_MEMBER = f"{_RUNNER_TEMPLATE}#ExtensionTerraformRunnerTaskRole"
+_PASS_CONDITION = (
+    '                    "iam:ResourceTag/idp:extension-runner": !Ref MainStackName\n'
+    "                    iam:PassedToService:\n"
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        # PassRole on extension roles with no tag condition: any role of an
+        # extension installed another way could be handed to a new function.
+        (_PASS_CONDITION, "                    iam:PassedToService:\n"),
+        # A tag condition naming some other value than the host.
+        (
+            '                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName\n'
+            "              # What can grant a role permissions",
+            '                    "aws:RequestTag/idp:extension-runner": other-host\n'
+            "              # What can grant a role permissions",
+        ),
+        # No Deny of reaching what CloudFormation made.
+        (
+            "                    \"aws:ResourceTag/aws:cloudformation:stack-id\": 'false'\n",
+            "                    \"aws:ResourceTag/aws:cloudformation:stack-idx\": 'false'\n",
+        ),
+        # The fallback boundary passing roles with no tag condition.
+        (
+            "            Action: iam:PassRole\n"
+            "            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'\n"
+            "            Condition:\n"
+            "              StringEquals:\n"
+            '                "iam:ResourceTag/idp:extension-runner": !Ref MainStackName\n',
+            "            Action: iam:PassRole\n"
+            "            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'\n",
+        ),
+    ],
+)
+def test_the_premise_check_refuses_each_way_of_reaching_a_foreign_role(
+    tmp_path, monkeypatch, old, new
+):
+    """Each mutation opens a route to a role a run did not create; the premise
+    check must refuse every one (and accepts the template as it is)."""
+    text = (REPO_ROOT / _RUNNER_TEMPLATE).read_text()
+    assert text.count(old) == 1, old
+    target = tmp_path / _RUNNER_TEMPLATE
+    target.parent.mkdir(parents=True)
+    target.write_text(text)
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    assert not _boundary_capped_problems(_RUNNER_MEMBER)
+    target.write_text(text.replace(old, new))
+    assert _boundary_capped_problems(_RUNNER_MEMBER)
