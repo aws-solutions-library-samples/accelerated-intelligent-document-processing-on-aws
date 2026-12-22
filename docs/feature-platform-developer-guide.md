@@ -399,7 +399,8 @@ recognised by its registration's `artifact.deployer`) reads its host values thro
 root configuration is on the machine that installed it, so `idp-cli` does not
 re-apply it: the pre-flight refuses it and prints the command to run, `terraform
 -chdir=./idp-feature-terraform/<host>-feature-<id> apply` (or in the `--terraform-dir`
-it was installed with), which re-applies the module it runs now. Do not re-run
+it was installed with, `<dir>/extension` for one `deploy-pack --terraform` installed;
+`tofu` for an OpenTofu install), which re-applies the module it runs now. Do not re-run
 `idp-feature-cli deploy --terraform` for that, which installs the release its
 template URL names. `idp-cli upgrade check` without a template does not check a
 Terraform-installed extension. `idp_sdk._core.host_value_drift.register_reapplier

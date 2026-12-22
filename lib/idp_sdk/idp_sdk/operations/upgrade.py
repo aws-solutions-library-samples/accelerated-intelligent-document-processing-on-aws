@@ -415,7 +415,8 @@ class UpgradeOperation:
                         "left with its current values: the pre-flight found it "
                         "cannot be applied again ("
                         + str(left_stale[extension.feature_id])
-                        + ") and the update went ahead (--allow-stale-extensions)",
+                        + ") and the update went ahead under allow_stale_extensions "
+                        "(--allow-stale-extensions)",
                         names=names,
                     )
                 )

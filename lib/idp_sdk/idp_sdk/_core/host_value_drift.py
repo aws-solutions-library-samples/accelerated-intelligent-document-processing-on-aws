@@ -961,13 +961,15 @@ def terraform_command(extension: Extension) -> str:
     """The command that applies a Terraform-deployed extension again with the module
     it runs now: ``terraform apply`` in its root configuration, which
     ``idp-feature-cli deploy --terraform`` writes to
-    ``./idp-feature-terraform/<stack name>`` unless given ``--terraform-dir``.
-    Re-running ``idp-feature-cli deploy --terraform`` would install the release its
-    template URL names, which may be newer."""
+    ``./idp-feature-terraform/<stack name>`` unless given ``--terraform-dir``, and
+    ``deploy-pack --terraform`` to ``<its --terraform-dir>/extension``. Re-running
+    ``idp-feature-cli deploy --terraform`` would install the release its template URL
+    names, which may be newer."""
     return (
-        f"terraform -chdir=./idp-feature-terraform/{extension.stack_name} apply, from "
-        "the directory it was installed from (or in the --terraform-dir it was "
-        "installed with); Terraform reads the host values again at every plan"
+        f"terraform -chdir=./idp-feature-terraform/{extension.stack_name} apply (tofu "
+        "for an OpenTofu install) in the directory it was installed from, or in the "
+        "--terraform-dir it was installed with, <dir>/extension for one installed by "
+        "deploy-pack; Terraform reads the host values again at every plan"
     )
 
 
@@ -1061,7 +1063,7 @@ def _can_reapply(extension: Extension) -> Optional[str]:
             return None
         return (
             "it was installed with Terraform, which this idp-cli cannot re-apply; "
-            f"run {terraform_command(extension)} after the update"
+            f"after the update, run {terraform_command(extension)}"
         )
     if extension.problem:
         return extension.problem
@@ -1557,15 +1559,28 @@ def changed_names(before: Dict[str, str], after: Dict[str, str]) -> Set[str]:
     return {n for n in set(before) | set(after) if before.get(n) != after.get(n)}
 
 
-def value_at(ssm: Any, name: str, when: datetime) -> Tuple[bool, Optional[str]]:
-    """``(known, value)`` of a parameter at a moment, from its history."""
+def parameter_history(ssm: Any, name: str) -> List[Dict[str, Any]]:
+    """Every version of a parameter Parameter Store still holds (the last 100)."""
     history: List[Dict[str, Any]] = []
     for page in ssm.get_paginator("get_parameter_history").paginate(Name=name):
         history.extend(page.get("Parameters") or [])
-    history.sort(key=lambda entry: entry.get("LastModifiedDate") or when)
+    return history
+
+
+def value_at(
+    ssm: Any,
+    name: str,
+    when: datetime,
+    history: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[bool, Optional[str]]:
+    """``(known, value)`` of a parameter at a moment, from its history."""
+    entries = sorted(
+        parameter_history(ssm, name) if history is None else history,
+        key=lambda entry: entry.get("LastModifiedDate") or when,
+    )
     value: Optional[str] = None
     known = False
-    for entry in history:
+    for entry in entries:
         modified = entry.get("LastModifiedDate")
         if modified is not None and modified <= when:
             value = str(entry.get("Value") or "")
@@ -1573,13 +1588,17 @@ def value_at(ssm: Any, name: str, when: datetime) -> Tuple[bool, Optional[str]]:
     return known, value
 
 
-def value_of_version(ssm: Any, name: str, version: int) -> Optional[str]:
+def value_of_version(
+    ssm: Any,
+    name: str,
+    version: int,
+    history: Optional[List[Dict[str, Any]]] = None,
+) -> Optional[str]:
     """The value a parameter held at a version, from its history; None when the
     history no longer holds that version (SSM keeps the last 100)."""
-    for page in ssm.get_paginator("get_parameter_history").paginate(Name=name):
-        for entry in page.get("Parameters") or []:
-            if entry.get("Version") == version:
-                return str(entry.get("Value") or "")
+    for entry in parameter_history(ssm, name) if history is None else history:
+        if entry.get("Version") == version:
+            return str(entry.get("Value") or "")
     return None
 
 
@@ -1604,13 +1623,17 @@ def stale_extensions(
     most once per call."""
     current = snapshot(ssm, host)
     current_versions = versions(ssm, host)
-    held_at: Dict[Tuple[str, int], Optional[str]] = {}
+    histories: Dict[str, List[Dict[str, Any]]] = {}
+
+    def history_of(name: str) -> List[Dict[str, Any]]:
+        if name not in histories:
+            histories[name] = parameter_history(ssm, parameter_name(host, name))
+        return histories[name]
 
     def value_of(name: str, version: int) -> Optional[str]:
-        key = (name, version)
-        if key not in held_at:
-            held_at[key] = value_of_version(ssm, parameter_name(host, name), version)
-        return held_at[key]
+        return value_of_version(
+            ssm, parameter_name(host, name), version, history_of(name)
+        )
 
     out = []
     for extension in extensions:
@@ -1638,7 +1661,10 @@ def stale_extensions(
                 unknown.append(name)
                 continue
             known, value = value_at(
-                ssm, parameter_name(host, name), extension.last_applied
+                ssm,
+                parameter_name(host, name),
+                extension.last_applied,
+                history_of(name),
             )
             if not known:
                 unknown.append(name)

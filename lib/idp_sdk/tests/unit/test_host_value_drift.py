@@ -1381,3 +1381,64 @@ def test_the_url_fallback_uses_the_china_suffix():
     assert drift._s3_url(object(), "us-west-2", "b", "k") == (
         "https://s3.us-west-2.amazonaws.com/b/k"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Fourth review round
+# --------------------------------------------------------------------------- #
+
+
+def test_a_registration_recording_deployer_terraform_alone_is_a_terraform_install():
+    ext = drift.load_extension(
+        FakeCfn(),
+        {
+            "featureId": "s",
+            "stackName": "n",
+            "stackId": EXT_ID,
+            "artifact": {"deployer": "terraform"},
+        },
+        "us-west-2",
+    )
+    assert ext.terraform and ext.problem is None
+
+
+def test_each_parameters_history_is_read_once_per_stale_check():
+    applied = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    name = f"/idp/{HOST}/UserPoolClientId"
+    ssm = FakeSsm(
+        {"UserPoolClientId": "new"},
+        {
+            name: [
+                {
+                    "Version": 1,
+                    "Value": "old",
+                    "LastModifiedDate": applied - timedelta(days=1),
+                },
+                {
+                    "Version": 2,
+                    "Value": "new",
+                    "LastModifiedDate": applied + timedelta(days=1),
+                },
+            ]
+        },
+    )
+    ssm.versions = {"UserPoolClientId": 2}
+    reads = []
+    paginator = ssm.get_paginator
+
+    def counted(kind):
+        if kind == "get_parameter_history":
+            reads.append(kind)
+        return paginator(kind)
+
+    ssm.get_paginator = counted  # type: ignore[method-assign]
+    unpinned = _extension("a", last_applied=applied)
+    pinned = _extension("b", last_applied=applied)
+    pinned.template_body = (
+        "A: '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId:1}}'\n"
+    )
+    other_pin = _extension("c", last_applied=applied)
+    other_pin.template_body = pinned.template_body
+    found = drift.stale_extensions(ssm, HOST, [unpinned, pinned, other_pin])
+    assert [e.feature_id for e, _, _ in found] == ["a", "b", "c"]
+    assert len(reads) == 1
