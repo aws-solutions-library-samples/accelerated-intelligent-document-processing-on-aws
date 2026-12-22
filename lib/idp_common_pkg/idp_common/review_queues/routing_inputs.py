@@ -24,8 +24,9 @@ from __future__ import annotations
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
@@ -40,6 +41,7 @@ from idp_common.field_paths import FieldPathError, extract_path
 from idp_common.field_values import collect_missing_required_fields
 from idp_common.section_exclusion import is_section_excluded
 
+from .hook_results import HookResults
 from .models import ReviewResultEntry
 from .reasons import (
     count_confidence_reasons,
@@ -79,8 +81,9 @@ class RoutingInputs(BaseModel):
     values: Dict[str, Any] = Field(default_factory=dict)
     #: How many objects were read from S3.
     reads: int = 0
-    #: References that could not be resolved: a class the configuration does not
-    #: have, a section result that could not be read, a summary that is not there.
+    #: References the table's conditions read that could not be resolved: a class
+    #: the configuration does not have, a section result that could not be read,
+    #: a summary that is not there.
     stale: List[str] = Field(default_factory=list)
 
 
@@ -261,10 +264,13 @@ class InputReader:
         s3: Any = None,
         max_workers: int = MAX_WORKERS,
         review_result: Optional[ReviewResultEntry] = None,
+        hook_results: Optional[HookResults] = None,
     ):
         """``review_result`` is the review that just ended (accepted or rerouted),
         on the run after it; ``None`` otherwise, and ``review_result`` and
-        ``review_reason`` then read as nothing."""
+        ``review_reason`` then read as nothing. ``hook_results`` is what the hooks
+        before a table at a hook point returned; ``hook_result`` reads nothing
+        without it."""
         self.document = document
         self.config = config
         self.mode = mode
@@ -272,15 +278,35 @@ class InputReader:
         self._max_workers = max_workers
         self.sections = _sections(document)
         self.reads = 0
+        #: Every stale reference of the evaluation, whichever table read it.
         self.stale: List[str] = []
+        #: The ones noted inside ``stale_of`` (one table's), or None outside it.
+        self._scope: Optional[List[str]] = None
         self._facts: Optional[Dict[str, SectionFacts]] = None
         self._summary: Any = None
         self._summary_read = False
         self._review_result = review_result
+        self._hook_results = hook_results or HookResults()
 
     def _note_stale(self, reference: str) -> None:
         if reference not in self.stale:
             self.stale.append(reference)
+        if self._scope is not None and reference not in self._scope:
+            self._scope.append(reference)
+
+    @contextmanager
+    def stale_of(self) -> Iterator[List[str]]:
+        """The stale references the reads inside the block noted.
+
+        Several tables at ``post_extraction`` share one reader, so each reads
+        nothing twice; this is what each table's own reads found stale, read
+        from the cache or not. ``stale`` keeps them all.
+        """
+        outer, self._scope = self._scope, []
+        try:
+            yield self._scope
+        finally:
+            self._scope = outer
 
     # ----- the two kinds of read ----------------------------------------------
 
@@ -288,9 +314,11 @@ class InputReader:
         if self._facts is None:
             self._facts = load_section_facts(self.document, self._s3, self._max_workers)
             self.reads += len(self._facts)
-            for section_id, facts in self._facts.items():
-                if not facts.readable:
-                    self._note_stale(f"section:{section_id}")
+        # On every call, not only the read: a later table that reads the cached
+        # sections reads the unreadable ones too (``stale_of``).
+        for section_id, facts in self._facts.items():
+            if not facts.readable:
+                self._note_stale(f"section:{section_id}")
         return self._facts
 
     def summary(self) -> Any:
@@ -529,6 +557,12 @@ class InputReader:
         if name == "review_reason":
             result = self._review_result
             return result.review_reason if result is not None else None
+        if name == "hook_result":
+            value, found = self._hook_results.value(condition.path)
+            if not found:
+                # The path, never the value: a hook's result can be personal data.
+                self._note_stale(f"hook_result:{condition.path}")
+            return value
         # Refused when the rules were saved. An input this code does not know
         # reads as nothing, so a test on it does not hold.
         self._note_stale(f"input:{name}")
@@ -583,31 +617,35 @@ def build_inputs(
     | ``failed_policy_rule_count`` | The rules whose verdict is ``fail``, of every policy or of the named one; 0 with no summary |
     | ``reviewed`` | Every processed section's result is confirmed by a reviewer; false with no such section |
     | ``processing_mode`` | ``pipeline`` or ``bda`` |
+    | ``hook_result`` | The value at the path in the result of the hook it names (``hook_results.HookResults``); ``None`` when that hook did not return one |
 
     A processed section is one that is not excluded. A list input with the
     ``count`` aggregate is the number of values.
 
     A reference that cannot be resolved reads as ``None``, an empty list or 0,
-    and is named in ``stale``. Nothing here raises for a document or a
-    configuration it cannot read.
+    and is named in ``stale``, logged and counted, as one of ``table``'s: a
+    reference only an earlier table on the same reader read is not. Nothing here
+    raises for a document or a configuration it cannot read.
     """
     if reader is None:
         reader = InputReader(document, config, mode, s3, max_workers)
     values: Dict[str, Any] = {}
-    for rule in table.rules:
-        if not rule.enabled:
-            continue
-        for condition in rule.conditions:
-            expression = expression_for(condition)
-            if expression not in values:
-                values[expression] = reader.value(condition)
-    if reader.stale:
+    # This table's own: a reader shared with an earlier table holds its too.
+    with reader.stale_of() as stale:
+        for rule in table.rules:
+            if not rule.enabled:
+                continue
+            for condition in rule.conditions:
+                expression = expression_for(condition)
+                if expression not in values:
+                    values[expression] = reader.value(condition)
+    if stale:
         logger.warning(
             "event=routing_stale_reference table=%s references=%s",
             table.id,
-            ",".join(reader.stale),
+            ",".join(stale),
         )
         from .service import _put_metric
 
-        _put_metric("RoutingStaleReference", len(reader.stale))
-    return RoutingInputs(values=values, reads=reader.reads, stale=list(reader.stale))
+        _put_metric("RoutingStaleReference", len(stale))
+    return RoutingInputs(values=values, reads=reader.reads, stale=list(stale))

@@ -476,7 +476,7 @@ namespace:
 | `RoutingRerunUnreadable` (published by the workflow tracker) | A run ended for a `run_from` outcome, and the workflow tracker could not read the request it left, so it queued nothing. The document ends as `FAILED` (`routing_rerun_unreadable`). The likely cause is a stack update in progress, with the pattern stack newer than the main stack | Finish the stack update, then reprocess the document |
 | `JobFinalizeFailed` (published by the workflow tracker) | A /Jobs API file whose `run_from` run was not queued could not be finished, or the job it completed could not be handed to the job tracker for its results zip | Check the workflow tracker's log for `Could not finish job file`, which names the file |
 | `RoutingReasonFallback` (dimension `Cause`: `no_reason`, `render_error`) | A document was given the generated reason: its routing rule has no reason of its own (`no_reason`), or that reason could not be filled in for the document (`render_error`) | `no_reason` is informational; write a reason on the routing rule to replace the generated text. For `render_error`, find the routing rule in the `event=routing_reason_render_failed` log line and check its placeholders |
-| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A routing table names the `kie` engine and the engine could not answer, so the document went to the Default queue | Read `Code` (see [Engines](review-routing.md#engines)). For `INVOKE_FAILED` or `ENGINE_ERROR`, check the DMN engine's Lambda errors and throttles alarms; for a refusal, test the table on a document |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A routing table names the `kie` engine and the engine could not answer one try. The table was tried again, or, after the last try, the document went to the Default queue (or continued after a review) at the Review Routing step and stopped at a hook point ([Engines](review-routing.md#engines)). One document whose engine was throttled can count several times | Read `Code` (see [Engines](review-routing.md#engines)). For `INVOKE_FAILED` or `ENGINE_ERROR`, check the DMN engine's Lambda errors and throttles alarms; for a refusal, test the table on a document |
 
 Each decision is also one log line, `event=routing_decision decision=… reason=… rule=…
 queue=… reason_source=…`, in `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`.
@@ -502,10 +502,11 @@ it can hold extracted values. A routing table that cannot be evaluated is logged
 Default queue rather than past review. When the table's engine could not answer,
 the line carries `cause=engine`, a `code`, `error_hash` in place of the engine's
 message and `retry`, which says whether the step is retried first, and the
-`RoutingEngineErrors` metric counts it on every attempt (see
+`RoutingEngineErrors` metric counts the try (see
 [Engines](review-routing.md#engines)). A `run_from` outcome the step refuses is
 logged apart from that, as `event=routing_rerun_refused` with the table, the rule,
-the step and the profile. Both are `WARNING` lines, so a stack at `WARN` writes them.
+the step and the profile. The first is an `ERROR` line and the second a `WARNING`
+line, so a stack at `WARN` writes both.
 A routing record whose run was not queued is logged by the workflow tracker as
 `event=routing_rerun_not_run` with the reason.
 

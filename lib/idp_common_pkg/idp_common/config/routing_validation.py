@@ -11,7 +11,10 @@ read.
 
 :data:`ROUTING_INPUTS` is the catalogue of routing inputs as data. The runtime that
 computes the inputs (``review_queues.routing_inputs``) and the web UI's rule
-editor read the same catalogue.
+editor read the same catalogue. Each input names the stages it has a value at
+(``stages``): a table at ``post_ocr`` has no extracted values to read.
+:data:`HOOK_ROUTING_INPUTS` holds the inputs of hook stages only, which the rule
+editor does not offer yet, so the generated catalogue leaves them out.
 """
 
 from __future__ import annotations
@@ -23,12 +26,18 @@ from dataclasses import dataclass
 from typing import Any, Callable, List, NamedTuple, NoReturn, Optional, Sequence
 
 from idp_common.config.routing_models import (
+    ACTION_OVERRIDE,
     ACTION_REVIEW_QUEUE,
     ACTION_RUN_FROM,
     ACTION_TYPES,
     HIT_POLICY_FIRST,
+    HOOK_POINT_OF_STAGE,
+    HOOK_STAGES,
     RUN_FROM_STARTS,
     STAGE_AFTER_POLICY_RULE_VALIDATION,
+    STAGE_POST_CLASSIFICATION,
+    STAGE_POST_OCR,
+    STAGES,
     RoutingAction,
     RoutingCondition,
     RoutingRule,
@@ -45,7 +54,7 @@ from idp_common.config.routing_reason import (
 
 logger = logging.getLogger(__name__)
 
-MAX_TABLES = 1
+MAX_TABLES = 20
 MAX_RULES = 100
 MAX_CONDITIONS = 8
 MAX_LABEL_BYTES = 200
@@ -60,6 +69,16 @@ MAX_REASON_PLACEHOLDERS = 10
 ID_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,63}$"
 _ID_RE = re.compile(ID_PATTERN)
 
+#: A ``hook_result`` path: the hook's ``featureId``, then the key of its result,
+#: with dots for a key inside an object (``ocr-scorer.ocr_quality``).
+HOOK_RESULT_PATH_PATTERN = (
+    r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.[A-Za-z0-9_][A-Za-z0-9_-]{0,63}){1,4}$"
+)
+_HOOK_RESULT_PATH_RE = re.compile(HOOK_RESULT_PATH_PATTERN)
+#: A ``hook_result`` text longer than this reads as no value: a routing rule
+#: compares a short value, such as a quality grade.
+MAX_HOOK_RESULT_BYTES = 1024
+
 AGGREGATES = ("any", "all", "count")
 
 #: Input value types, as the catalogue and the checks below name them.
@@ -68,6 +87,8 @@ TYPE_NUMBER = "number"
 TYPE_BOOLEAN = "boolean"
 #: The type depends on the field the path names.
 TYPE_FIELD = "field"
+#: Text, a number or true/false: what the hook returned.
+TYPE_SCALAR = "scalar"
 
 #: What an input's ``path`` names.
 PATH_NONE = ""
@@ -75,6 +96,42 @@ PATH_FIELD = "field"
 PATH_POLICY_RULE = "policy_rule"
 PATH_POLICY_TYPE = "policy_type"
 PATH_CLASS = "class"
+PATH_HOOK_RESULT = "hook_result"
+
+#: The stages an input has a value at, in pipeline order. The stage names of
+#: ``routing_models.STAGES``, written out because the catalogue generator reads
+#: this module's literals (a test holds the two equal).
+ALL_STAGES = (
+    "post_ocr",
+    "post_classification",
+    "post_extraction",
+    "post_rule_validation",
+    "after_policy_rule_validation",
+)
+#: Once the document has sections and classes.
+FROM_CLASSIFICATION = (
+    "post_classification",
+    "post_extraction",
+    "post_rule_validation",
+    "after_policy_rule_validation",
+)
+#: Once the sections are extracted and assessed.
+FROM_EXTRACTION = (
+    "post_extraction",
+    "post_rule_validation",
+    "after_policy_rule_validation",
+)
+#: Once policy rule validation has run.
+FROM_RULE_VALIDATION = ("post_rule_validation", "after_policy_rule_validation")
+#: The Review Routing step only.
+REVIEW_ROUTING_STEP_ONLY = ("after_policy_rule_validation",)
+#: Hook stages only.
+HOOK_STAGES_ONLY = (
+    "post_ocr",
+    "post_classification",
+    "post_extraction",
+    "post_rule_validation",
+)
 
 #: The values the rule editor offers for an input that has a fixed set of them.
 #: The verdicts are those of ``rule_validation.orchestrator.VERDICTS``, restated
@@ -123,19 +180,53 @@ class RoutingInput:
     path_optional: bool = False
     #: The values a guided control offers; empty when the value is free.
     choices: tuple[str, ...] = ()
+    #: The stages a table can read the input at.
+    stages: tuple[str, ...] = ALL_STAGES
 
 
 #: Every routing input, in the order the rule editor offers them.
 ROUTING_INPUTS: tuple[RoutingInput, ...] = (
-    RoutingInput("document_class", "Document class", TYPE_STRING, False, False),
-    RoutingInput("section_classes", "Section classes", TYPE_STRING, False, True),
     RoutingInput(
-        "class_present", "Class is present", TYPE_BOOLEAN, True, False, PATH_CLASS
+        "document_class",
+        "Document class",
+        TYPE_STRING,
+        False,
+        False,
+        stages=FROM_CLASSIFICATION,
+    ),
+    RoutingInput(
+        "section_classes",
+        "Section classes",
+        TYPE_STRING,
+        False,
+        True,
+        stages=FROM_CLASSIFICATION,
+    ),
+    RoutingInput(
+        "class_present",
+        "Class is present",
+        TYPE_BOOLEAN,
+        True,
+        False,
+        PATH_CLASS,
+        stages=FROM_CLASSIFICATION,
     ),
     RoutingInput("page_count", "Page count", TYPE_NUMBER, False, False),
-    RoutingInput("section_count", "Section count", TYPE_NUMBER, False, False),
     RoutingInput(
-        "confidence_alert_count", "Confidence alert count", TYPE_NUMBER, False, False
+        "section_count",
+        "Section count",
+        TYPE_NUMBER,
+        False,
+        False,
+        stages=FROM_CLASSIFICATION,
+    ),
+    RoutingInput(
+        "confidence_alert_count",
+        "Confidence alert count",
+        TYPE_NUMBER,
+        False,
+        False,
+        stages=FROM_EXTRACTION,
     ),
     RoutingInput(
         "missing_required_field_count",
@@ -143,6 +234,7 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         TYPE_NUMBER,
         False,
         False,
+        stages=FROM_EXTRACTION,
     ),
     RoutingInput(
         "extraction_failed_count",
@@ -150,6 +242,7 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         TYPE_NUMBER,
         False,
         False,
+        stages=FROM_EXTRACTION,
     ),
     RoutingInput(
         "route_missing_required_fields",
@@ -158,7 +251,15 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         False,
         False,
     ),
-    RoutingInput("field_value", "Field value", TYPE_FIELD, True, True, PATH_FIELD),
+    RoutingInput(
+        "field_value",
+        "Field value",
+        TYPE_FIELD,
+        True,
+        True,
+        PATH_FIELD,
+        stages=FROM_EXTRACTION,
+    ),
     RoutingInput(
         "policy_rule_verdict",
         "Policy rule verdict",
@@ -167,6 +268,7 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         False,
         PATH_POLICY_RULE,
         choices=VERDICT_CHOICES,
+        stages=FROM_RULE_VALIDATION,
     ),
     RoutingInput(
         "failed_policy_rule_count",
@@ -176,8 +278,18 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         False,
         PATH_POLICY_TYPE,
         True,
+        stages=FROM_RULE_VALIDATION,
     ),
-    RoutingInput("reviewed", "Reviewed", TYPE_BOOLEAN, False, False),
+    # A section is reviewed once its extracted result is confirmed, so the
+    # stages before extraction always read false.
+    RoutingInput(
+        "reviewed",
+        "Reviewed",
+        TYPE_BOOLEAN,
+        False,
+        False,
+        stages=FROM_EXTRACTION,
+    ),
     RoutingInput(
         "review_result",
         "Review result",
@@ -185,8 +297,16 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
         False,
         False,
         choices=REVIEW_RESULT_CHOICES,
+        stages=REVIEW_ROUTING_STEP_ONLY,
     ),
-    RoutingInput("review_reason", "Review reason", TYPE_STRING, False, False),
+    RoutingInput(
+        "review_reason",
+        "Review reason",
+        TYPE_STRING,
+        False,
+        False,
+        stages=REVIEW_ROUTING_STEP_ONLY,
+    ),
     RoutingInput(
         "processing_mode",
         "Processing mode",
@@ -197,8 +317,23 @@ ROUTING_INPUTS: tuple[RoutingInput, ...] = (
     ),
 )
 
+#: Inputs of the hook stages only. The rule editor does not offer them yet, so
+#: the catalogue it reads leaves them out.
+HOOK_ROUTING_INPUTS: tuple[RoutingInput, ...] = (
+    RoutingInput(
+        "hook_result",
+        "Hook result",
+        TYPE_SCALAR,
+        True,
+        False,
+        PATH_HOOK_RESULT,
+        stages=HOOK_STAGES_ONLY,
+    ),
+)
+
 _INPUTS_BY_NAME = {
-    routing_input.name: routing_input for routing_input in ROUTING_INPUTS
+    routing_input.name: routing_input
+    for routing_input in ROUTING_INPUTS + HOOK_ROUTING_INPUTS
 }
 
 
@@ -524,16 +659,38 @@ def _check_actions(
     model_choices: Optional[ModelChoices] = None,
 ) -> None:
     """Refuse actions a run could not carry out. ``rule`` is empty for the
-    default outcome."""
+    default outcome.
+
+    At a hook stage an outcome runs the document again or does nothing: the
+    document is not held in a review queue in the middle of the pipeline.
+    """
     scope = "" if rule else "default outcome"
     for number, action in enumerate(actions, start=1):
+        where = ", ".join(part for part in (scope, f"action {number}") if part)
+        if action.type == ACTION_OVERRIDE:
+            _refuse(
+                table.id,
+                f"the {ACTION_OVERRIDE} action is not supported yet",
+                rule=rule,
+                where=where,
+            )
         if action.type not in ACTION_TYPES:
             _refuse(
                 table.id,
                 f"the action type '{action.type}' is not supported; the action "
                 f"types are {', '.join(repr(kind) for kind in ACTION_TYPES)}",
                 rule=rule,
-                where=", ".join(part for part in (scope, f"action {number}") if part),
+                where=where,
+            )
+        if action.type == ACTION_REVIEW_QUEUE and table.stage in HOOK_STAGES:
+            _refuse(
+                table.id,
+                f"a {ACTION_REVIEW_QUEUE} action holds the document for review, "
+                f"which only a table at the Review Routing step "
+                f"({STAGE_AFTER_POLICY_RULE_VALIDATION}) does; at {table.stage} "
+                f"use {ACTION_RUN_FROM}, or no action",
+                rule=rule,
+                where=where,
             )
     if len(actions) > 1:
         _refuse(
@@ -651,6 +808,15 @@ def _check_run_from(
             f"'{action.start_at}' is not a step a document can run again from; "
             f"use one of {', '.join(RUN_FROM_STARTS)}"
         )
+    starts = run_from_starts(table.stage)
+    if action.start_at not in starts:
+        # The document has no output yet for the steps between: at post_ocr it
+        # has no classes, so it cannot start at extraction.
+        refuse(
+            f"'{action.start_at}' needs the output of a step that has not run at "
+            f"{table.stage}; a table there can run the document again from "
+            f"{', '.join(starts)}"
+        )
     blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
     if blueprint_mode and profile_lookup is not None and profile:
         # This configuration selects Blueprint mode; its documents run in it
@@ -696,17 +862,66 @@ def _check_run_from(
         )
 
 
-def _known_inputs() -> str:
-    return ", ".join(entry.name for entry in ROUTING_INPUTS)
+def run_from_starts(stage: str) -> tuple[str, ...]:
+    """The steps a ``run_from`` action at ``stage`` can start the document at.
+
+    The steps whose inputs the document has by then: after OCR it has no
+    classes, so only classification; after classification, classification or
+    extraction; from the end of the section map on, any of them.
+    """
+    if stage == STAGE_POST_OCR:
+        return RUN_FROM_STARTS[:1]
+    if stage == STAGE_POST_CLASSIFICATION:
+        return RUN_FROM_STARTS[:2]
+    return RUN_FROM_STARTS
 
 
-def _input_placeholder_problem(config: Any, placeholder: Placeholder) -> str:
+def inputs_at(stage: str) -> List[RoutingInput]:
+    """The routing inputs a table at ``stage`` can read, in catalogue order."""
+    return [
+        entry for entry in ROUTING_INPUTS + HOOK_ROUTING_INPUTS if stage in entry.stages
+    ]
+
+
+def _known_inputs(stage: str = STAGE_AFTER_POLICY_RULE_VALIDATION) -> str:
+    return ", ".join(entry.name for entry in inputs_at(stage))
+
+
+def _stage_problem(entry: RoutingInput, stage: str) -> str:
+    """Why a table at ``stage`` cannot read ``entry``; empty when it can."""
+    if stage in entry.stages:
+        return ""
+    return (
+        f"'{entry.name}' has no value at {stage}, so a table there cannot read "
+        f"it (inputs at {stage}: {_known_inputs(stage)})"
+    )
+
+
+def _hook_result_problem(path: str) -> str:
+    """Why ``path`` does not name a hook's result value; empty when it does."""
+    if _HOOK_RESULT_PATH_RE.match(path):
+        return ""
+    return (
+        "the path names a hook and a key of its result: <featureId>.<key>, such "
+        "as ocr-scorer.ocr_quality"
+    )
+
+
+def _input_placeholder_problem(
+    config: Any,
+    placeholder: Placeholder,
+    stage: str = STAGE_AFTER_POLICY_RULE_VALIDATION,
+) -> str:
     """Why an input placeholder cannot be filled; empty when it can."""
     entry = routing_input(placeholder.input)
     if entry is None:
         return (
-            f"'{placeholder.input}' is not a routing input (inputs: {_known_inputs()})"
+            f"'{placeholder.input}' is not a routing input (inputs: "
+            f"{_known_inputs(stage)})"
         )
+    unavailable = _stage_problem(entry, stage)
+    if unavailable:
+        return unavailable
     path = placeholder.path
     if entry.needs_path and not path:
         return "this input needs a path, for example {field_value:Invoice:Total}"
@@ -726,6 +941,8 @@ def _input_placeholder_problem(config: Any, placeholder: Placeholder) -> str:
             return "this policy type is not in the Policy Schema"
     elif entry.path_kind == PATH_CLASS:
         return _class_problem(config, path)
+    elif entry.path_kind == PATH_HOOK_RESULT:
+        return _hook_result_problem(path)
     return ""
 
 
@@ -769,7 +986,7 @@ def _check_reason(
     for placeholder in placeholders:
         problem = ""
         if placeholder.kind == KIND_INPUT:
-            problem = _input_placeholder_problem(config, placeholder)
+            problem = _input_placeholder_problem(config, placeholder, table.stage)
         elif placeholder.kind == KIND_CONDITION_VALUE:
             if rule is None:
                 problem = (
@@ -808,14 +1025,20 @@ def _check_condition_size(
 
 
 def check_routing_condition(
-    config: Any, condition: RoutingCondition, *, table_id: str, rule_id: str
+    config: Any,
+    condition: RoutingCondition,
+    *,
+    table_id: str,
+    rule_id: str,
+    stage: str = STAGE_AFTER_POLICY_RULE_VALIDATION,
 ) -> None:
     """Refuse one condition as :func:`validate_routing` refuses it on Save.
 
-    Runs the path and test size checks, then the input, path, aggregate, test and
-    literal-kind checks, with the same messages. Reads only ``config.classes``
-    and ``config.policy_classes``, so a caller may pass the editor's unsaved ones
-    on any object that has them.
+    Runs the path and test size checks, then the input, stage, path, aggregate,
+    test and literal-kind checks, with the same messages. ``stage`` is the stage
+    of the condition's table. Reads only ``config.classes`` and
+    ``config.policy_classes``, so a caller may pass the editor's unsaved ones on
+    any object that has them.
 
     Raises:
         ConfigurationValidationError: naming the table, the rule and the input;
@@ -823,11 +1046,15 @@ def check_routing_condition(
             stopped, or ``None``.
     """
     _check_condition_size(table_id, rule_id, condition)
-    _check_condition(config, table_id, rule_id, condition)
+    _check_condition(config, table_id, rule_id, condition, stage)
 
 
 def _check_condition(
-    config: Any, table_id: str, rule_id: str, condition: RoutingCondition
+    config: Any,
+    table_id: str,
+    rule_id: str,
+    condition: RoutingCondition,
+    stage: str = STAGE_AFTER_POLICY_RULE_VALIDATION,
 ) -> None:
     from idp_common.decision_tables.models import UnaryTestSyntaxError
     from idp_common.decision_tables.sfeel import parse
@@ -844,8 +1071,12 @@ def _check_condition(
     entry = routing_input(condition.input)
     if entry is None:
         refuse(
-            f"'{condition.input}' is not a routing input (inputs: {_known_inputs()})"
+            f"'{condition.input}' is not a routing input (inputs: "
+            f"{_known_inputs(stage)})"
         )
+    unavailable = _stage_problem(entry, stage)
+    if unavailable:
+        refuse(unavailable)
     if entry.needs_path and not condition.path:
         refuse("this input needs a path")
     if condition.path and entry.path_kind == PATH_NONE:
@@ -886,6 +1117,10 @@ def _check_condition(
         problem = _class_problem(config, condition.path)
         if problem:
             refuse(problem)
+    elif entry.path_kind == PATH_HOOK_RESULT:
+        problem = _hook_result_problem(condition.path)
+        if problem:
+            refuse(problem)
     if entry.type in _LITERALS_FOR_TYPE:
         allowed = _LITERALS_FOR_TYPE[entry.type]
     if condition.aggregate == "count":
@@ -906,18 +1141,24 @@ def validate_routing(
     profile: Optional[str] = None,
     profile_lookup: Optional[ProfileLookup] = None,
     model_choices: Optional[ModelChoices] = None,
+    engines: Optional[Sequence[str]] = None,
 ) -> None:
     """Refuse a configuration whose ``routing`` section could not be evaluated.
 
-    Checks, in order: the limits; the stage, hit policy and engine; each
-    outcome's actions and reason; each condition's input, path, aggregate and
+    Checks, in order: the limits (tables, ids, labels, rules, conditions, the
+    section's size); each table's stage, that the profile's processing mode
+    reaches it, its hit policy and engine; that at most one enabled table is at
+    the Review Routing step; each outcome's actions and reason; each
+    condition's input, that its table's stage has it, its path, aggregate and
     test; that a ``field_value`` path exists in the class schema, a policy rule
     id in the Policy Schema and a ``class_present`` class among the classes; and,
     when ``queue_lookup`` is given, that every queue exists and is a production
     queue. A disabled queue is accepted: the runtime falls back to the Default
     queue. A reason is checked for its size, its placeholders, and that its
     outcome names a review queue for a reviewer to read it in. A ``run_from``
-    action is checked as ``_check_run_from`` says.
+    action is checked as ``_check_run_from`` says. A table at a hook stage
+    holds no ``review_queue`` action. A disabled table is checked like any
+    other, so turning it on later needs no other change.
 
     Args:
         config: The full ``IDPConfig`` about to be saved.
@@ -931,38 +1172,116 @@ def validate_routing(
         model_choices: Returns the models the stack offers for an override's
             model setting. Without one, a model id is checked for its form, and
             refused when it reached end of life.
+        engines: The engines the stack can run, when the saving caller knows
+            (a headless stack deploys no DMN engine, so only ``builtin``). A table
+            at a hook stage that names another one is refused: it fails closed,
+            so every document would stop there. Without it, an engine is checked
+            for being registered only. At the Review Routing step a table whose
+            engine is not deployed sends documents to the Default queue, and a
+            headless stack does not route there at all, so it is not refused.
 
     Raises:
         ConfigurationValidationError: naming the table, the rule, and the input
             or the reason placeholder.
     """
+    from idp_common.config.configuration_manager import ConfigurationValidationError
     from idp_common.decision_tables.engine import ENGINES
 
     routing = config.routing
     section_bytes = _size(json.dumps(routing.model_dump(), separators=(",", ":")))
-    if len(routing.tables) != MAX_TABLES:
-        from idp_common.config.configuration_manager import (
-            ConfigurationValidationError,
+    if len(routing.tables) > MAX_TABLES:
+        raise ConfigurationValidationError(
+            f"The routing section holds {len(routing.tables)} tables; the limit is "
+            f"{MAX_TABLES}"
+        )
+    seen_tables: set[str] = set()
+    for position, table in enumerate(routing.tables, start=1):
+        if not _ID_RE.match(table.id):
+            _refuse(
+                # A table with no id is named by its position in the section.
+                table.id or f"#{position}",
+                "the table id must be 1 to 64 characters: lower-case letters, "
+                "digits, '_', '.' and '-', starting with a letter or a digit",
+            )
+        if table.id in seen_tables:
+            _refuse(table.id, "the table id is used by another table")
+        seen_tables.add(table.id)
+    if section_bytes > MAX_SECTION_BYTES:
+        raise ConfigurationValidationError(
+            f"The routing section is {section_bytes} bytes; the limit is "
+            f"{MAX_SECTION_BYTES} bytes"
+        )
+    for table in routing.tables:
+        _check_table_limits(table)
+
+    blueprint_mode = bool(getattr(config, "use_aws_blueprints", False))
+    for table in routing.tables:
+        _check_table_settings(table, blueprint_mode, ENGINES)
+        if (
+            engines is not None
+            and table.stage in HOOK_STAGES
+            and table.engine not in engines
+        ):
+            _refuse(
+                table.id,
+                f"the engine '{table.engine}' is not deployed on this stack, and a "
+                f"table at {table.stage} stops every document it cannot evaluate; "
+                f"the engines here are {', '.join(sorted(engines))}",
+            )
+    review_tables = [
+        table.id
+        for table in routing.tables
+        if table.enabled and table.stage == STAGE_AFTER_POLICY_RULE_VALIDATION
+    ]
+    if len(review_tables) > 1:
+        _refuse(
+            review_tables[1],
+            f"tables {', '.join(repr(t) for t in review_tables)} are both enabled "
+            f"at the Review Routing step ({STAGE_AFTER_POLICY_RULE_VALIDATION}); "
+            f"at most one table there can be enabled",
         )
 
-        raise ConfigurationValidationError(
-            f"The routing section must hold exactly one table; it holds "
-            f"{len(routing.tables)}"
+    # One answer per profile name, however many outcomes name it.
+    lookup = _memoized(profile_lookup) if profile_lookup is not None else None
+    for table in routing.tables:
+        _check_actions(
+            config,
+            table,
+            table.default_outcome.actions,
+            rule="",
+            queue_lookup=queue_lookup,
+            profile=profile,
+            profile_lookup=lookup,
+            model_choices=model_choices,
         )
-    table = routing.tables[0]
+        _check_reason(config, table, table.default_outcome.reason, rule=None)
+        for rule in table.rules:
+            _check_actions(
+                config,
+                table,
+                rule.actions,
+                rule=rule.id,
+                queue_lookup=queue_lookup,
+                profile=profile,
+                profile_lookup=lookup,
+                model_choices=model_choices,
+            )
+            _check_reason(config, table, rule.reason, rule=rule)
+            for condition in rule.conditions:
+                check_routing_condition(
+                    config,
+                    condition,
+                    table_id=table.id,
+                    rule_id=rule.id,
+                    stage=table.stage,
+                )
+
+
+def _check_table_limits(table: RoutingTable) -> None:
+    """Refuse a table's label, rules or conditions past their limits."""
     table_id = table.id
-    if not _ID_RE.match(table_id):
-        _refuse(
-            table_id,
-            "the table id must be 1 to 64 characters: lower-case letters, digits, "
-            "'_', '.' and '-', starting with a letter or a digit",
-        )
-    if section_bytes > MAX_SECTION_BYTES:
-        _refuse(
-            table_id,
-            f"the routing section is {section_bytes} bytes; the limit is "
-            f"{MAX_SECTION_BYTES} bytes",
-        )
+    if _size(table.label) > MAX_LABEL_BYTES:
+        _refuse(table_id, f"the table label is longer than {MAX_LABEL_BYTES} bytes")
     if len(table.rules) > MAX_RULES:
         _refuse(
             table_id,
@@ -998,54 +1317,48 @@ def validate_routing(
             # The sizes are checked before the table settings, as they always were.
             _check_condition_size(table_id, rule.id, condition)
 
-    if table.stage != STAGE_AFTER_POLICY_RULE_VALIDATION:
+
+def _check_table_settings(table: RoutingTable, blueprint_mode: bool, engines) -> None:
+    """Refuse a table's stage, hit policy or engine.
+
+    A hook stage must be one the profile's processing mode reaches: Blueprint
+    mode does OCR, classification and extraction in one call, so it has no
+    point after OCR, classification or the section map.
+    """
+    from idp_common.config.hook_point_reachability import reachable_hook_points
+
+    if table.stage not in STAGES:
         _refuse(
-            table_id,
-            f"the stage '{table.stage}' is not supported; the only stage is "
-            f"'{STAGE_AFTER_POLICY_RULE_VALIDATION}'",
+            table.id,
+            f"the stage '{table.stage}' is not supported; the stages are "
+            f"{', '.join(STAGES)}",
+        )
+    point = HOOK_POINT_OF_STAGE.get(table.stage)
+    if point is not None and point not in reachable_hook_points(blueprint_mode):
+        reached = [
+            stage
+            for stage in STAGES
+            if HOOK_POINT_OF_STAGE.get(stage) is None
+            or HOOK_POINT_OF_STAGE[stage] in reachable_hook_points(blueprint_mode)
+        ]
+        _refuse(
+            table.id,
+            f"this profile processes in {_mode_name(blueprint_mode)} mode, which "
+            f"never reaches {table.stage}; a table there can be at "
+            f"{' or '.join(reached)}",
         )
     if table.hit_policy != HIT_POLICY_FIRST:
         _refuse(
-            table_id,
+            table.id,
             f"the hit policy '{table.hit_policy}' is not supported; the only hit "
             f"policy is '{HIT_POLICY_FIRST}'",
         )
-    if table.engine not in ENGINES:
+    if table.engine not in engines:
         _refuse(
-            table_id,
+            table.id,
             f"the engine '{table.engine}' is not registered; registered: "
-            f"{', '.join(sorted(ENGINES))}",
+            f"{', '.join(sorted(engines))}",
         )
-
-    # One answer per profile name, however many outcomes name it.
-    lookup = _memoized(profile_lookup) if profile_lookup is not None else None
-    _check_actions(
-        config,
-        table,
-        table.default_outcome.actions,
-        rule="",
-        queue_lookup=queue_lookup,
-        profile=profile,
-        profile_lookup=lookup,
-        model_choices=model_choices,
-    )
-    _check_reason(config, table, table.default_outcome.reason, rule=None)
-    for rule in table.rules:
-        _check_actions(
-            config,
-            table,
-            rule.actions,
-            rule=rule.id,
-            queue_lookup=queue_lookup,
-            profile=profile,
-            profile_lookup=lookup,
-            model_choices=model_choices,
-        )
-        _check_reason(config, table, rule.reason, rule=rule)
-        for condition in rule.conditions:
-            check_routing_condition(
-                config, condition, table_id=table_id, rule_id=rule.id
-            )
 
 
 def _memoized(lookup: ProfileLookup) -> ProfileLookup:
@@ -1080,18 +1393,88 @@ def _policy_placeholders(reason: str) -> List[str]:
     return found
 
 
+#: The config sections of the hook points a ``hook_result`` can come from, in
+#: run order, each with the stage of a table at that point (``None`` for
+#: ``preprocessing``, where no table runs).
+_HOOK_SECTIONS = (
+    ("preprocessing", None),
+    ("ocr", STAGE_POST_OCR),
+    ("classification", STAGE_POST_CLASSIFICATION),
+    ("rule_validation", "post_rule_validation"),
+)
+
+
+def hooks_before(config: Any, table: RoutingTable) -> List[str]:
+    """The ``featureId`` of each enabled hook that runs before ``table``.
+
+    The hooks of the earlier points, and those of the table's own point with a
+    lower or the same ``order`` (on a tie a Lambda hook runs first). A table at
+    ``post_extraction`` comes after the points up to classification; the
+    per-section ``extraction.postHook`` hooks are not among them.
+    """
+    stage = table.stage
+    found: List[str] = []
+    for section, point_stage in _HOOK_SECTIONS:
+        if point_stage is not None and STAGES.index(point_stage) > STAGES.index(stage):
+            break
+        block = getattr(config, section, None)
+        if section == "preprocessing":
+            hooks = [block] if block is not None else []
+        else:
+            hooks = list(getattr(block, "postHook", None) or [])
+        for hook in hooks:
+            if not getattr(hook, "enabled", True) or not getattr(hook, "arn", None):
+                continue
+            if point_stage == stage and getattr(hook, "order", 0) > table.order:
+                continue
+            feature_id = getattr(hook, "featureId", "")
+            if feature_id and feature_id not in found:
+                found.append(feature_id)
+    return found
+
+
+def _hook_result_warnings(config: Any) -> List[str]:
+    """One warning for each ``hook_result`` feature no earlier hook has."""
+    warnings: List[str] = []
+    routing = getattr(config, "routing", None)
+    for table in getattr(routing, "tables", None) or []:
+        if table.stage not in STAGES:
+            continue
+        available = set(hooks_before(config, table))
+        for rule in table.rules:
+            if not rule.enabled:
+                continue
+            for condition in rule.conditions:
+                if condition.input != "hook_result":
+                    continue
+                feature_id = condition.path.partition(".")[0]
+                if feature_id and feature_id not in available:
+                    warnings.append(
+                        f"Routing table '{table.id}', rule '{rule.id}': no enabled "
+                        f"hook '{feature_id}' runs before this table, so "
+                        f"hook_result {condition.path} has no value there."
+                    )
+    return warnings
+
+
 def routing_warnings(config: Any) -> List[str]:
     """What a saved ``routing`` section will not do, though the save is accepted.
 
     A routing rule that tests a policy rule result never matches while policy
     rule validation is off for the profile or the profile has no policies, and a
     reason that shows one shows nothing. One warning for each enabled routing
-    rule that does either, and one for the default outcome's reason. None when
-    policy rule validation runs.
+    rule that does either, and one for the default outcome's reason, while
+    policy rule validation is off. And one for each ``hook_result`` condition
+    whose hook does not run before its table (:func:`hooks_before`): removing a
+    hook stays possible while a table reads it.
 
     Pure: it reads ``config`` only. It never raises.
     """
     warnings: List[str] = []
+    try:
+        warnings.extend(_hook_result_warnings(config))
+    except Exception:  # noqa: BLE001 — a warning must never fail a save
+        logger.warning("event=routing_warnings_failed", exc_info=True)
     try:
         from idp_common.config.feature_flags import policy_rule_validation_enabled
 

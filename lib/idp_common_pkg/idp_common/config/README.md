@@ -953,17 +953,25 @@ the document's scope.
 
 ## Review routing — the `routing` section
 
-`IDPConfig.routing` (`routing_models.RoutingConfig`) holds a profile's review routing
-table: the routing rules the Review Routing step evaluates after policy rule
-validation to decide whether a document is held in a review queue or runs again
-under another profile. The user-facing
+`IDPConfig.routing` (`routing_models.RoutingConfig`) holds a profile's routing
+tables, up to `MAX_TABLES` (20) with unique ids. The table at the Review Routing step
+(`stage: after_policy_rule_validation`) holds the routing rules that step evaluates
+after policy rule validation to decide whether a document is held in a review queue
+or runs again under another profile. A table at a hook stage (`HOOK_STAGES`:
+`post_ocr`, `post_classification`, `post_extraction`, `post_rule_validation`) runs
+earlier, and runs the document again or does nothing; `HOOK_POINT_OF_STAGE` names
+the hook point of a hook stage. `tables_at(routing, stage)` lists the enabled tables of a
+stage in the section's order. The user-facing
 description is
 [docs/review-routing.md](../../../../docs/review-routing.md); the evaluation is in
 [`review_queues`](../review_queues/README.md#routing-both-processing-modes) and
 [`decision_tables`](../decision_tables/README.md).
 
-**The shape.** A `RoutingTable` holds ordered `RoutingRule`s and a
-`RoutingDefaultOutcome`. A routing rule has `id`, `label`, `enabled`, `conditions`
+**The shape.** A `RoutingTable` has an `id`, a `label`, `enabled` (default true),
+a `stage`, an `order` (default `DEFAULT_TABLE_ORDER`, 100: its place among the
+Lambda hooks of its point) and ordered `RoutingRule`s and a
+`RoutingDefaultOutcome`. A dump leaves out `label`, `enabled` and `order` at their
+defaults, so a table that does not use them is stored as before. A routing rule has `id`, `label`, `enabled`, `conditions`
 (`RoutingCondition`: `input`, `path`, `aggregate`, `test`), `actions` and `reason`.
 The default outcome has `actions` and `reason`.
 
@@ -973,8 +981,10 @@ The default outcome has `actions` and `reason`.
   runs the document again from `start_at` (one of `RUN_FROM_STARTS`:
   `classification`, `extraction`, `assessment`, `policy_rule_validation`), under the
   profile `profile`, with `overrides` (settings changed for that run, by dotted
-  key; see [Run overrides](#run-overrides--run_overridespy)), or both. An empty
-  list means the document is not reviewed. A dump
+  key; see [Run overrides](#run-overrides--run_overridespy)), or both.
+  `ACTION_OVERRIDE` (`"override"`), which would change settings in this run, is
+  refused by a save as not supported yet. An empty list means the document is not
+  reviewed. A dump
   leaves out the fields an action's type does not use, so a `review_queue` action
   is stored as `{type, queue}`.
 - `run_from_of(actions)` is the first `run_from` action, `None` when there is
@@ -1007,8 +1017,9 @@ required fields are missing too, and the first routing rule that matches gives t
 reviewer the reason. The same values, the reasons included, are in
 `system_defaults/base-routing.yaml`; the gate described under
 [`system_defaults/` and the models must describe the same settings](#system_defaults-and-the-models-must-describe-the-same-settings)
-compares the section whole. At run time a configuration with no table is evaluated
-with the built-in one (`routing_step.routing_table`).
+compares the section whole. At run time a configuration with no table at the Review
+Routing step is evaluated with the built-in one (`routing_step.routing_table`), and
+one whose tables there are off is not evaluated.
 
 **Validation at the write boundary.** `ConfigurationManager._validate_routing` runs
 from every save path of `handle_update_custom_configuration`, and only when the
@@ -1026,11 +1037,14 @@ in this order:
    action and would be saved as "not reviewed" without a word.
 2. `routing_validation.validate_routing(config, queue_lookup=…)`, on the
    configuration about to be saved. It checks, in order:
-   1. the limits (one table; routing rules per table; conditions per routing rule;
-      the id pattern; the byte sizes of label, path, test and the serialised
-      section);
-   2. `stage`, `hit_policy` (`FIRST`) and that `engine` is registered in
-      `decision_tables.ENGINES`;
+   1. the limits (up to 20 tables with unique ids; routing rules per table;
+      conditions per routing rule; the id pattern; the byte sizes of the table
+      label, rule label, path, test and the serialised section);
+   2. `stage` (one of `STAGES`), that the profile's processing mode reaches it
+      (`hook_point_reachability`: Blueprint mode reaches `post_rule_validation`
+      and the Review Routing step), `hit_policy` (`FIRST`) and that `engine` is
+      registered in `decision_tables.ENGINES`; and that at most one enabled table
+      is at the Review Routing step;
    3. the actions of the default outcome and of every routing rule: each action's
       `type` is `review_queue` or `run_from`, and an outcome holds at most one
       action. A `review_queue` action names a queue whose id has the queue-id form
@@ -1040,11 +1054,16 @@ in this order:
       that is not the beginning in this profile's mode (Blueprint mode starts again
       at `policy_rule_validation` only); and overrides that
       `run_overrides.override_problem` accepts for that start, with the
-      `model_choices` lookup when one is given;
+      `model_choices` lookup when one is given. Its `start_at` must have its inputs
+      by the table's stage (`run_from_starts(stage)`: `classification` after OCR,
+      `extraction` too after classification). At a hook stage no action is
+      `review_queue`, and `override` is refused at any stage;
    4. the reason of the default outcome and of every routing rule (below);
-   5. each condition: the input is in the catalogue, it has a path exactly where the
-      catalogue needs one, the aggregate fits the input, and the test parses
-      (`decision_tables.sfeel`) with literals that fit the input's type;
+   5. each condition: the input is in the catalogue, its table's stage is one of
+      the input's `stages` (the message names the input and the stage), it has a
+      path exactly where the catalogue needs one, the aggregate fits the input, and
+      the test parses (`decision_tables.sfeel`) with literals that fit the input's
+      type;
    6. a `field_value` path exists in the class schema it names (or in at least one
       class when it names none), a policy rule id or policy type exists in the
       Policy Schema, and a `class_present` class is a class of the profile, compared
@@ -1083,7 +1102,7 @@ input, the action or the reason placeholder. A refusal of a condition's test als
 problem has no position).
 
 **Checking one condition.** `check_routing_condition(config, condition, *, table_id,
-rule_id)` runs the checks `validate_routing` runs on each condition (the path and
+rule_id, stage=after_policy_rule_validation)` runs the checks `validate_routing` runs on each condition (the path and
 test sizes, then the input, path, aggregate, test and literal checks) and raises the same error with the same message;
 `validate_routing` calls it for every condition, so the two cannot drift. It reads
 only `config.classes` and `config.policy_classes`, so a caller may pass unsaved
@@ -1096,7 +1115,19 @@ the same limits and input catalogue from a generated file
 and the server agree.
 
 **The input catalogue.** `ROUTING_INPUTS` is a tuple of `RoutingInput` (`name`,
-`label`, `type`, `needs_path`, `is_list`, `path_kind`, `path_optional`, `choices`).
+`label`, `type`, `needs_path`, `is_list`, `path_kind`, `path_optional`, `choices`,
+`stages`). `stages` are the stages the input has a value at: the classes from
+`post_classification` on (`FROM_CLASSIFICATION`), the section inputs and `reviewed`
+from `post_extraction` on (`FROM_EXTRACTION`), the policy verdicts from
+`post_rule_validation` on, `review_result` and `review_reason` at the Review Routing
+step only, and `page_count`, `processing_mode` and `route_missing_required_fields`
+at any stage. The stage names are written out as literals, which the catalogue
+generator reads, and a test holds them equal to `routing_models.STAGES`.
+`inputs_at(stage)` lists the inputs of a stage. `HOOK_ROUTING_INPUTS` holds
+`hook_result` (`TYPE_SCALAR`, `PATH_HOOK_RESULT`, hook stages only): a value an
+earlier hook returned, read by the path `<featureId>.<key>`
+(`HOOK_RESULT_PATH_PATTERN`), with text over `MAX_HOOK_RESULT_BYTES` reading as no
+value. It is kept out of the generated catalogue until the rule editor offers it.
 `path_kind` says what a path names: a field (`PATH_FIELD`), a policy rule id
 (`PATH_POLICY_RULE`), a policy type (`PATH_POLICY_TYPE`) or a class (`PATH_CLASS`).
 `choices` are the values a guided control offers for an input with a fixed set of
@@ -1197,6 +1228,11 @@ type or class the path names exists. `{condition_N.value}` is refused in the def
 outcome's reason, and when the routing rule has fewer than N conditions.
 
 ### Warnings — `routing_warnings`
+
+A `hook_result` condition whose `featureId` names no enabled hook that runs before
+its table (`hooks_before(config, table)`: the hooks of the earlier points, and those
+of the table's own point with a lower or the same `order`) gives a warning, not a
+refusal, so a hook a table reads can still be removed.
 
 `routing_validation.routing_warnings(config)` returns what a configuration's
 `routing` section will not do although a save of it is accepted. It answers only

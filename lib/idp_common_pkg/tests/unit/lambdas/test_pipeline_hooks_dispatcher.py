@@ -134,7 +134,7 @@ def test_pinned_config_version_from_document_is_honored(monkeypatch):
 
     seen_versions = []
 
-    def _read(table, version, point, strict=False):
+    def _read(table, version, point, strict=False, document=None):
         seen_versions.append(version)
         return [{"featureId": "f", "arn": "arn:f", "order": 1, "onError": "continue"}]
 
@@ -1893,6 +1893,9 @@ def _audit_env(monkeypatch, mod, config_payload):
     """Serve one config payload to every config read in the dispatcher."""
     monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: "v1")
     monkeypatch.setattr(mod, "_load_config_payload", lambda *a, **k: config_payload)
+    # The hook read takes the stored item (its PublishedRevision picks where the
+    # routing tables come from); an inline item decodes to the same payload.
+    monkeypatch.setattr(mod, "_load_config_item", lambda *a, **k: dict(config_payload))
     monkeypatch.setattr(mod._dynamodb, "Table", lambda name: object())
 
 

@@ -283,15 +283,16 @@ class TestAcceptedTables:
 
 
 class TestTableLevelRules:
-    def test_no_table_is_refused(self):
-        config = IDPConfig(routing={"tables": []})
+    def test_a_section_with_no_table_is_accepted(self):
+        """The Review Routing step then uses the built-in table, as a profile
+        with no routing section does (see test_routing_tables_at_hooks.py)."""
+        validate_routing(IDPConfig(routing={"tables": []}))
 
-        assert "exactly one table; it holds 0" in _refused(config)
-
-    def test_two_tables_are_refused(self):
+    def test_two_enabled_tables_at_the_review_routing_step_are_refused(self):
+        """A section can hold up to 20 tables; one of them routes at the step."""
         config = IDPConfig(routing={"tables": [{"id": "a"}, {"id": "b"}]})
 
-        assert "exactly one table; it holds 2" in _refused(config)
+        assert "at most one table there can be enabled" in _refused(config)
 
     def test_a_bad_table_id_is_refused(self):
         message = _refused(_config(id="Review Routing"))
@@ -1445,9 +1446,10 @@ class TestLimits:
 
         message = _refused(config)
 
+        # The cap is the section's, which holds up to 20 tables.
         assert message == (
-            f"Routing table 'review-routing': the routing section is {size} bytes; "
-            f"the limit is {MAX_SECTION_BYTES} bytes"
+            f"The routing section is {size} bytes; the limit is "
+            f"{MAX_SECTION_BYTES} bytes"
         )
 
     def test_a_table_under_the_section_cap_is_accepted(self):
@@ -1595,6 +1597,26 @@ class TestTheWriteBoundary:
         with pytest.raises(ConfigurationValidationError, match="'gone' does not exist"):
             manager.handle_update_custom_configuration(
                 delta, version=PROFILE, routing_queue_lookup=lambda queue_id: None
+            )
+
+    @pytest.mark.parametrize("flag", [None, "saveAsVersion", "saveAsDefault"])
+    def test_the_engines_reach_the_validation(self, manager, flag):
+        """C17: a stack with no DMN engine refuses kie at a hook stage."""
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="default")
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=PROFILE)
+        hook_table = {
+            "id": "ocr-quality",
+            "stage": "post_ocr",
+            "engine": "kie",
+            "rules": [],
+        }
+        delta = {"routing": {"tables": [{"rules": []}, hook_table]}}
+        if flag:
+            delta[flag] = True
+
+        with pytest.raises(ConfigurationValidationError, match="'kie' is not deployed"):
+            manager.handle_update_custom_configuration(
+                delta, version=PROFILE, routing_engines=("builtin",)
             )
 
     @pytest.mark.parametrize("flag", ["saveAsVersion", "saveAsDefault"])

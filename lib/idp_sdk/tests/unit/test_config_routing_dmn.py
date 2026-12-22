@@ -339,3 +339,111 @@ class TestUploadChecksQueues:
         assert done.result.success is False
         assert "not in a valid state" in done.result.error
         assert done.calls == []
+
+
+class TestUploadChecksTheEngine:
+    """C17: a stack with no DMN engine (no ``DmnEngineFunctionArn`` output, as on
+    a headless stack) runs only ``builtin``, and the save is told so."""
+
+    def _engines(self, done):
+        (call,) = done.calls
+        return call.kwargs["routing_engines"]
+
+    @pytest.mark.parametrize("resources", [{"DmnEngineFunction": ""}, {}])
+    def test_a_stack_with_no_engine_runs_only_builtin(self, upload, resources):
+        done = upload(resources).run({"routing": ROUTING})
+
+        assert done.result.success is True
+        assert self._engines(done) == ("builtin",)
+
+    def test_a_stack_with_the_engine_is_not_restricted(self, upload):
+        engine = "arn:aws:lambda:us-east-1:111122223333:function:s-dmn-engine:live"
+
+        done = upload({"DmnEngineFunction": engine}).run({"routing": ROUTING})
+
+        assert self._engines(done) is None
+
+    def test_a_configuration_with_no_routing_section_is_not_restricted(self, upload):
+        done = upload({}).run({"classes": []})
+
+        assert self._engines(done) is None
+        assert done.asked_for_resources == []
+
+
+# ------------------------------------------------------- DMN into a configuration
+
+OCR_TABLE = {
+    "id": "ocr-quality",
+    "stage": "post_ocr",
+    "order": 20,
+    "hit_policy": "FIRST",
+    "engine": "builtin",
+    "rules": [],
+    "default_outcome": {"actions": [], "reason": ""},
+}
+
+
+def _base() -> dict:
+    """A configuration whose routing section has an emptied Review Routing table
+    and a table after OCR, with its own placement limit."""
+    emptied = {**ROUTING["tables"][0], "rules": []}
+    return {
+        "routing": {"tables": [emptied, OCR_TABLE], "max_consecutive_placements": 5}
+    }
+
+
+def _tables(section: dict) -> dict:
+    return {table["id"]: table for table in section["routing"]["tables"]}
+
+
+class TestIntoAConfiguration:
+    def test_the_table_replaces_its_namesake_and_the_others_are_kept(self, config):
+        xml = config.routing_to_dmn({"routing": ROUTING})
+
+        result = config.routing_from_dmn(xml, into=_base())
+
+        tables = _tables(result)
+        assert set(tables) == {"review-routing", "ocr-quality"}
+        assert [rule["id"] for rule in tables["review-routing"]["rules"]] == [
+            "compliance-policy-failure",
+            "invoices",
+        ]
+        assert (
+            _routing({"tables": [tables["ocr-quality"]]}).tables
+            == _routing({"tables": [OCR_TABLE]}).tables
+        )
+        assert result["routing"]["max_consecutive_placements"] == 5
+
+    def test_a_new_table_id_adds_the_table(self, config):
+        xml = config.routing_to_dmn({"routing": ROUTING})
+
+        result = config.routing_from_dmn(xml, table_id="second", into=_base())
+
+        tables = _tables(result)
+        assert set(tables) == {"review-routing", "ocr-quality", "second"}
+        assert tables["review-routing"]["rules"] == []
+        assert len(tables["second"]["rules"]) == 2
+
+    @pytest.mark.parametrize("suffix", [".yaml", ".json"])
+    def test_a_configuration_file_is_read(self, config, tmp_path, suffix):
+        path = tmp_path / f"config{suffix}"
+        text = yaml.safe_dump(_base()) if suffix == ".yaml" else json.dumps(_base())
+        path.write_text(text)
+        xml = config.routing_to_dmn({"routing": ROUTING})
+
+        assert config.routing_from_dmn(xml, into=str(path)) == config.routing_from_dmn(
+            xml, into=_base()
+        )
+
+    @pytest.mark.parametrize("into", [{}, {"routing": None}, {"routing": []}, ["x"]])
+    def test_a_configuration_with_no_routing_section_is_refused(self, config, into):
+        xml = config.routing_to_dmn({"routing": ROUTING})
+
+        with pytest.raises(IDPValidationError, match="has no routing section"):
+            config.routing_from_dmn(xml, into=into)
+
+    def test_a_routing_section_that_is_not_valid_is_refused(self, config):
+        xml = config.routing_to_dmn({"routing": ROUTING})
+
+        with pytest.raises(IDPValidationError, match="is not valid"):
+            config.routing_from_dmn(xml, into={"routing": {"tables": "x"}})

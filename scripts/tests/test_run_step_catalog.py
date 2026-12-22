@@ -524,7 +524,11 @@ def test_the_routing_inputs_read_from_source_are_the_modules_own():
 
     # The file holds a list where the module holds a tuple.
     assert ROUTING_INPUTS["inputs"] == [
-        {**dataclasses.asdict(routing_input), "choices": list(routing_input.choices)}
+        {
+            **dataclasses.asdict(routing_input),
+            "choices": list(routing_input.choices),
+            "stages": list(routing_input.stages),
+        }
         for routing_input in module.ROUTING_INPUTS
     ]
     assert ROUTING_INPUTS["aggregates"] == list(module.AGGREGATES)

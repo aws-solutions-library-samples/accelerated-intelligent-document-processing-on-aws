@@ -286,11 +286,32 @@ class TestConvertRoutingDmn:
         assert type(refused.value) is ValueError
 
     def test_a_section_that_cannot_be_written_is_refused(self, stack):
-        """A DMN file holds one decision table."""
-        two = {"tables": [{"rules": []}, {"id": "second", "rules": []}]}
+        """A DMN file holds one decision table: the Review Routing step's, which a
+        section of two tables at hook points does not have."""
+        two = {
+            "tables": [
+                {"id": "first", "stage": "post_ocr", "rules": []},
+                {"id": "second", "stage": "post_ocr", "rules": []},
+            ]
+        }
 
-        with pytest.raises(ValueError, match="INVALID_ROUTING: .*exactly one table"):
+        with pytest.raises(
+            ValueError, match="INVALID_ROUTING: .*no table at the Review Routing step"
+        ):
             self._to_dmn(two)
+
+    def test_the_review_routing_table_of_several_is_written(self, stack):
+        """The tab sends the section with its tables at hook points."""
+        section = {
+            "tables": [
+                {"id": "after-ocr", "stage": "post_ocr", "rules": []},
+                {"id": "review-routing", "rules": []},
+            ]
+        }
+
+        xml = self._to_dmn(section)["xml"]
+
+        assert 'idp:stage="after_policy_rule_validation"' in xml
 
     def test_a_dmn_version_that_cannot_be_written_is_refused(self, stack):
         with pytest.raises(ValueError, match="INVALID_ROUTING: .*1.1"):
@@ -426,3 +447,42 @@ class TestSaveWarnings:
         assert result == {"success": True, "message": _SAVED, "warnings": None}
         # The reset did copy the default, which a save would have warned about.
         _stored_warnings(stack)
+
+
+class TestTheOrderReadsBackAsANumber:
+    """UI F1: a profile is stored with its numbers as text, and getConfigVersion
+    returned a table's order as ``"20"``, which the Routing Rules tab dropped. The
+    routing model holds an int, so the read returns one."""
+
+    _TABLES = [
+        {"rules": []},
+        {"id": "ocr-quality", "stage": "post_ocr", "order": 20, "rules": []},
+    ]
+
+    def test_order_and_the_placement_limit_round_trip_as_numbers(self, stack):
+        saved = _save(
+            {"routing": {"tables": self._TABLES, "max_consecutive_placements": 4}}
+        )
+        assert saved["success"] is True
+        # What the record holds: the numbers as text.
+        stored = stack.get_raw_configuration(CONFIG_TYPE_CONFIG, "lending")["routing"]
+        assert stored["tables"][1]["order"] == "20"
+
+        result = _call("getConfigVersion", {"versionName": "lending"})
+
+        routing = result["Custom"]["routing"]
+        orders = {table.get("id"): table.get("order") for table in routing["tables"]}
+        assert orders["ocr-quality"] == 20
+        assert routing["max_consecutive_placements"] == 4
+        assert type(orders["ocr-quality"]) is int
+
+    def test_a_section_with_no_order_is_returned_as_stored(self):
+        from idp_common.config.routing_models import routing_numbers
+
+        section = {"tables": [{"id": "a", "label": "12"}], "other": "3"}
+
+        assert routing_numbers(section) == section
+        assert routing_numbers(None) is None
+        assert routing_numbers({"tables": [{"order": "soon"}]}) == {
+            "tables": [{"order": "soon"}]
+        }

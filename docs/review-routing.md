@@ -15,9 +15,11 @@ SPDX-License-Identifier: MIT-0
 - [The built-in routing rules](#the-built-in-routing-rules)
 - [Routing rules](#routing-rules)
 - [Inputs](#inputs)
+  - [Inputs by stage](#inputs-by-stage)
 - [Tests](#tests)
 - [Inputs that are lists](#inputs-that-are-lists)
 - [Outcomes](#outcomes)
+- [Tables at hook points](#tables-at-hook-points)
 - [The reason](#the-reason)
 - [Failed policy rules](#failed-policy-rules)
 - [When the queue cannot take the document](#when-the-queue-cannot-take-the-document)
@@ -42,17 +44,20 @@ outcome and a reason for the reviewer. The first enabled routing rule whose
 conditions all hold decides. A document that matches no routing rule gets the
 table's **default outcome**.
 
-Each configuration profile has one routing table, in its `routing` section. The
-table is versioned with the profile, so a document is routed by the table of the
+A configuration profile keeps its routing tables in its `routing` section. One of
+them is the Review Routing step's table, described on most of this page. Others can
+run earlier, at a hook point such as after OCR, to run a document again under
+another profile (see [Tables at hook points](#tables-at-hook-points)). The tables are
+versioned with the profile, so a document is routed by the tables of the
 configuration revision it is processed with. A revision that holds no `routing`
 section, such as one saved before routing tables existed, routes with the table the
 `default` profile holds, as it takes every setting it lacks from `default` (see
 [Selecting a revision for processing or testing](./configuration-profiles.md#selecting-a-revision-for-processing-or-testing)):
 the built-in routing rules unless an Admin changed `default`'s.
 
-The table is evaluated once per run, by the **Review Routing** step, which comes
-after policy rule validation and before summarization, in both Pipeline mode and
-Blueprint mode:
+The Review Routing step's table is evaluated once per run, by the **Review
+Routing** step, which comes after policy rule validation and before summarization,
+in both Pipeline mode and Blueprint mode:
 
 ```
 … → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
@@ -93,8 +98,10 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 A Default queue whose settings cannot be read for a moment (a throttled or timed-out
 read) is not taken for a queue that is off: the step is retried.
 
-The same conditions decide whether a routing rule can run a document again (see
-[Outcomes](#outcomes)).
+The same conditions decide whether a routing rule at the Review Routing step can
+run a document again (see [Outcomes](#outcomes)). A table at a hook point holds no
+document, so these conditions don't apply to it (see
+[Tables at hook points](#tables-at-hook-points)).
 
 ## The Review Routing switch
 
@@ -219,6 +226,7 @@ that says which field, policy rule, policy type or class they read.
 | `review_result` | — | How the review that just ended finished: `accepted` (Complete) or `rerouted` (Complete with a reroute reason). Empty on any other run | `review_result` test `"rerouted"` |
 | `review_reason` | — | The key of the reason the reviewer chose from the queue's accepted or reroute reasons. Empty on any other run, and when no reason was chosen | `review_reason` test `"fraud_team"` |
 | `processing_mode` | — | `pipeline` or `bda` | `processing_mode` test `"bda"` |
+| `hook_result` | `featureId.key` | A value an earlier hook returned: text, a number or true/false. Tables at hook points only. See [Reading a hook's result](#reading-a-hooks-result) | `hook_result` path `ocr-scorer.ocr_quality` test `"LOW"` |
 
 Notes on the values:
 
@@ -252,6 +260,24 @@ Notes on the values:
   `document_class` on a document with no sections, and for `policy_rule_verdict`
   when policy rule validation did not run. [Tests](#tests) says how an empty
   value compares.
+
+### Inputs by stage
+
+A table reads the inputs that have a value at its stage. A save refuses a condition
+on another input, and the message names the input and the stage.
+
+| Input | `post_ocr` | `post_classification` | `post_extraction` | `post_rule_validation` | Review Routing step |
+|---|---|---|---|---|---|
+| `page_count`, `processing_mode`, `route_missing_required_fields` | Yes | Yes | Yes | Yes | Yes |
+| `hook_result` | Yes | Yes | Yes | Yes | — |
+| `document_class`, `section_classes`, `class_present`, `section_count` | — | Yes | Yes | Yes | Yes |
+| `confidence_alert_count`, `missing_required_field_count`, `extraction_failed_count`, `field_value`, `reviewed` | — | — | Yes | Yes | Yes |
+| `policy_rule_verdict`, `failed_policy_rule_count` | — | — | — | Yes | Yes |
+| `review_result`, `review_reason` | — | — | — | — | Yes |
+
+A document has sections and classes once it is classified, and extracted values
+once its sections are extracted. `reviewed` tells whether a review confirmed the
+extracted values, so it starts at `post_extraction` too.
 
 ### Routing on a review's result
 
@@ -377,7 +403,8 @@ choice:
 - **No review** (`actions: []`). Processing continues with summarization.
 - **Run again from a step** (`actions: [{type: run_from, start_at: <step>,
   profile: <name>, overrides: {<setting>: <value>}}]`). The run ends at the Review
-  Routing step, and the document runs again from `start_at`. It runs under the
+  Routing step, or at the hook point of a [table there](#tables-at-hook-points), and
+  the document runs again from `start_at`. It runs under the
   profile `profile`, with the settings in `overrides`, or both. See
   [Running a document again](#running-a-document-again).
   The Routing Rules tab doesn't edit this action yet: write it in the configuration
@@ -446,12 +473,12 @@ run.
 A document runs again once per chain. On the run that follows, a routing rule
 whose action is `run_from` is skipped, and evaluation goes on to the next routing
 rule. A default outcome whose action is `run_from` counts as no review there. The
-run after a completed review skips `run_from` outcomes too, so a reviewed document
-isn't extracted again. A send-back and a reprocess start a new chain: on that
-run a routing rule can run the document again, and each time it does, the
-document pays for both runs again. Add `reviewed = false` to the routing rule, or
-a condition on the profile's results, if a sent-back document should not run
-again.
+run after a completed review skips `run_from` outcomes too, and so does a restart of
+that run, so a reviewed document isn't extracted again. A send-back and a reprocess
+start a new chain: on that run a routing rule can run the document again, and each
+time it does, the document pays for both runs again. Add `reviewed = false` to the
+routing rule, or a condition on the profile's results, if a sent-back document
+should not run again.
 
 When the check in step 1 fails, the document goes to the Default queue, and the
 reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
@@ -545,6 +572,146 @@ Some settings decide whether an override has an effect:
 - The `extraction.confidence` settings apply where confidence is scored in a
   separate pass. With confidence mode `integrated`, the extraction model scores
   it.
+
+## Tables at hook points
+
+A table can also run earlier in the pipeline, at a hook point, and run the document
+again from there, under another profile, with settings overridden, or both. A poor scan is the usual case: an OCR
+scoring hook grades the scan, and a table after OCR sends a poor one to a profile
+with a stronger model before classification starts.
+
+```yaml
+routing:
+  tables:
+    - id: review-routing             # The Review Routing step's table
+      rules: [...]
+    - id: ocr-quality
+      label: Poor scans
+      stage: post_ocr
+      order: 20                      # After the OCR scoring hook, which has order 10
+      rules:
+        - id: poor-scan
+          conditions:
+            - input: hook_result
+              path: ocr-scorer.ocr_quality
+              test: '"LOW"'
+          actions:
+            - type: run_from
+              start_at: classification
+              profile: careful
+      default_outcome:
+        actions: []                  # Nothing happens: the run goes on
+```
+
+`stage` says where the table runs:
+
+| `stage` | Where the table runs | `order` |
+|---|---|---|
+| `post_ocr` | Among the `ocr.postHook` hooks | Used |
+| `post_classification` | Among the `classification.postHook` hooks | Used |
+| `post_extraction` | Once per document, after the sections are extracted and assessed, and before policy rule validation | Ignored |
+| `post_rule_validation` | Among the `rule_validation.postHook` hooks | Used |
+| `after_policy_rule_validation` | The Review Routing step | Ignored |
+
+How a table at a hook point runs:
+
+- Lower `order` runs first. A table runs after the Lambda hooks of the same order.
+  Without `order` a table has 100, as a hook does.
+- The table runs in the Review Routing step's Lambda, so it has the same inputs,
+  engines and routing record. The pipeline hooks dispatcher calls it among the
+  hooks of its point. For `post_extraction` a state after the section map calls
+  it.
+- The tables are those of the configuration revision the document is processed
+  with, as at the Review Routing step. A document pinned to an earlier revision
+  runs that revision's tables, and a table you turn off or remove later stops only
+  the documents that start after the save. A profile with no `routing` section
+  takes the tables `default` holds. The Lambda hooks at a point are the profile's
+  current ones, whatever revision the document is pinned to, because an extension
+  installs its hook in the profile without saving a revision.
+- An outcome runs the document again (`run_from`) or does nothing (`actions:
+  []`). Its `overrides` follow the rules of
+  [Overriding settings for the run](#overriding-settings-for-the-run). It can't send the document to a review queue, as a person reviews it at
+  the Review Routing step.
+- A `run_from` outcome ends the run with status `QUEUED`, as at the Review Routing
+  step. The hooks and tables after the table at that point don't run. The run that
+  follows starts at `start_at`, under the profile and overrides the outcome names,
+  and keeps the earlier output,
+  so a document run again from `classification` after OCR keeps its OCR.
+- Tables at `post_extraction` run in the order the `tables` list holds them. The
+  `extraction.postHook` hooks run once per section, before them.
+- A table fails closed. When it can't be evaluated, or the document can't run
+  again where its outcome says, the document ends as `FAILED` with the reason.
+  The document carries the reason as a processing issue (`routing_table_failed`),
+  which the web UI shows and `idp-cli status` prints, and the execution history
+  names the table too. A hook's `onError` setting doesn't apply to a table, and a
+  hook that stops the hooks after it (`skip-remaining`) doesn't stop a table.
+- When the table's engine can't answer for a moment (throttled, timed out, or its
+  execution environment failed), the table is tried again before the document
+  stops. [Engines](#engines) gives the tries. At the points other than
+  `post_extraction`, the dispatcher makes them itself, so the point's Lambda hooks
+  don't run again.
+- A table that is off (`enabled: false`) is kept and not evaluated. A hook point
+  with no table on runs nothing new.
+- Each table a document runs is one call to the Review Routing step's Lambda. The
+  document's usage counts it under `Routing`, whatever the table answers.
+- A document runs again once per chain, as at the Review Routing step. On the run
+  that follows, and on the run after a review, `run_from` outcomes are skipped.
+- A run that starts at a later step doesn't pass the hook points before it. A run
+  whose plan skips policy rule validation doesn't run the `post_rule_validation`
+  tables.
+- The tables run whether Review Routing is on or off, as they hold no document.
+  They don't run for a document submitted by a Test Studio run.
+- Blueprint mode does OCR, classification and extraction in one call, so its
+  tables can be at `post_rule_validation` and at the Review Routing step. A save
+  refuses a stage the profile's mode doesn't reach.
+
+A `run_from` outcome can start the document at the steps whose inputs exist by its
+stage:
+
+| `stage` | `start_at` |
+|---|---|
+| `post_ocr` | `classification` |
+| `post_classification` | `classification`, `extraction` |
+| `post_extraction`, `post_rule_validation` | `classification`, `extraction`, `assessment`, `policy_rule_validation` |
+
+The Routing Rules tab edits the Review Routing step's table and keeps the others as
+they are. Write a table at a hook point in the profile's configuration, or in a DMN
+file (see [DMN XML export and import](#dmn-xml-export-and-import)).
+
+### Reading a hook's result
+
+`hook_result` reads a value from the result of a hook that ran before the table.
+Its path is the hook's `featureId`, a dot, and the key in the object the hook
+returned: `ocr-scorer.ocr_quality`. More dots read a key inside an object, such as
+`ocr-scorer.page.grade`.
+
+- The table reads the hooks of its point with a lower or the same `order`, and the
+  hooks of earlier points in this run. The points run in this order:
+  `preprocessing`, `ocr.postHook`, `classification.postHook`,
+  `rule_validation.postHook`. The `extraction.postHook` hooks run once per section,
+  so a table doesn't read them.
+- When two hooks have the same `featureId`, the later one's result is read.
+- A value is text, a number or true/false. Anything else has no value, and so does
+  text longer than 1 KB. [Tests](#tests) says how an empty value compares, and the
+  log names the path as a stale reference.
+- A save warns when no hook with that `featureId` runs before the table. It doesn't
+  refuse it, so you can remove a hook a table reads.
+
+A hook's result can be personal data. The value a table read is kept in the routing
+record on the document's tracking row, as an extracted value is, and stays out of
+the logs, the metrics and the Step Functions execution history. The hook's own
+answer is in the execution history under `$.HookResults`, so a hook that returns
+personal data puts it there itself. The state machine also logs each state's input
+and output to CloudWatch Logs, in the `/aws/vendedlogs/states/<StackName>-PATTERNSTACK-<id>/workflow`
+log group, so the hook's answer is there too.
+
+### In a profile with the PII tokenizer
+
+The [PII tokenizer](./extensions/pii-anonymizer.md) refuses an `ocr.postHook` hook
+that runs before it. Its check reads the hooks, and not the routing tables. Give a
+`post_ocr` table an `order` at or above the tokenizer's, so it runs on tokenized
+text. A table that runs before the tokenizer and runs the document again sends
+untokenized OCR output to the next run's classification.
 
 ## The reason
 
@@ -705,6 +872,9 @@ run it again (see
 
 ## Editing the table
 
+The **Routing Rules** tab edits the Review Routing step's table. A save from it
+keeps the profile's [tables at hook points](#tables-at-hook-points) as they are.
+
 Open **Configuration**, choose the profile, and open the **Routing Rules** tab,
 after **Policy Schema**. It lists the routing rules in the order they are tried,
 with each one's id, label, conditions, outcome and **Enabled** switch. A routing
@@ -854,18 +1024,27 @@ it can be reviewed or edited in a DMN modeler and kept in version control.
   An import asks before it replaces every routing rule in the table, and is saved
   only when you save the configuration.
 - **CLI:** `idp-cli config-routing-export --config-file config.yaml --output
-  routing.dmn [--dmn-version 1.3]` and `idp-cli config-routing-import --dmn-file
-  routing.dmn --output routing.yaml`. Both convert local files and call no AWS
+  routing.dmn [--dmn-version 1.3] [--table-id <id>]` and `idp-cli
+  config-routing-import --dmn-file routing.dmn --output routing.yaml [--table-id
+  <id>] [--config-file config.yaml]`. Both convert local files and call no AWS
   service; upload the result with `idp-cli config-upload`.
-- **SDK:** `client.config.routing_to_dmn(config)` and
-  `client.config.routing_from_dmn(xml)`.
+- **SDK:** `client.config.routing_to_dmn(config, table_id=None)` and
+  `client.config.routing_from_dmn(xml, table_id=None, into=None)`.
+
+A file holds one table. An export writes the Review Routing step's table, or the
+table `--table-id` names. An import keeps the id in the file, or takes the one
+`--table-id` gives. An upload replaces the profile's whole `routing` section, so
+pass the profile's configuration with `--config-file` to keep its other tables:
+the imported table replaces the one with its id, or is added.
 
 The file holds one decision with one decision table, hit policy `FIRST`. Each
 input column is one input of this page written as a call (`reviewed`,
 `field_value("Invoice:GrossTotal","any")`, `class_present("Bank-checks")`), and
-each row is a routing rule. The outputs are `outcome` (`queue`, `no_review` or
-`run_from`), `queue` (the queue id) and `reason` (the reason as written, with its
-placeholders), and an export writes these three. A table with a `run_from` action
+each row is a routing rule. The table's stage and engine are attributes of the
+decision table, with its label, order and `enabled: false` when it has them. The
+outputs are `outcome` (`queue`, `no_review` or `run_from`), `queue` (the queue id)
+and `reason` (the reason as written, with its placeholders), and an export writes
+these three. A table with a `run_from` action
 has two more outputs, `start_at` and `profile`, which are empty for the other
 outcomes. A table whose `run_from` action has overrides has a sixth output,
 `overrides`, with the overrides as a JSON object in a string. It's empty for the
@@ -911,7 +1090,9 @@ A routing table's `engine` says what evaluates it.
 To use the DMN engine, set `engine: kie` on the table in the profile's YAML. The
 Routing Rules tab keeps the value when you edit the table. The engine is part of
 the stack whether or not `EnableWorkflows` is on, so no stack setting is needed. A
-headless stack has no review queues and no engine.
+headless stack has no review queues and no engine. There, `idp-cli config-upload`
+and the SDK refuse a table at a hook point that names `kie`, because a table there
+stops a document it can't evaluate, and it would stop every document.
 
 The two engines route a document alike. The DMN engine reads a value as `builtin`
 does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
@@ -926,19 +1107,33 @@ extracted `12000.1`. `builtin` compares the nearest binary number, which is a
 little off, so that test does not hold there. A test such as `> 10000` gives the
 same answer on both unless the value is exactly the test's number.
 
-With `kie`, the routing step calls the engine's Lambda once per document. When the
-engine cannot answer for a moment, the step is retried first: the call to the
-engine's Lambda failed, or the Lambda's execution environment did (the **Retried**
-column below). The Review Routing step then raises `TransientError`, and the state
-machine runs it again with the backoff of the `RoutingStep` state's retry policy.
+With `kie`, the Review Routing step's Lambda calls the engine's Lambda once per
+table it evaluates. When the engine can't answer for a moment, the table is tried
+again first: the call to the engine's Lambda failed, or the Lambda's execution
+environment did (the **Retried** column below). The tries wait 10 seconds, then 2.5
+times longer each time, up to 8 times:
 
-When the engine still cannot answer on the step's last attempt, or when it answered
-with a refusal or an error of its own, the document goes to the Default queue with
-the reason `evaluation_error`, as it does for a table that cannot be evaluated. On
-the run after a completed review, the document continues instead, so it isn't held
-for a second review because the table could not be read. The log line carries
-`cause=engine` and a `code`, and the `RoutingEngineErrors` metric counts it on every
-attempt (see [Logs and metrics](#logs-and-metrics)):
+- At the Review Routing step, the step raises `TransientError`, and the state
+  machine runs it again with the `RoutingStep` state's retry policy.
+- At `post_extraction`, the `PostExtractionRoutingStep` state is run again the same
+  way.
+- At the other hook points, the pipeline hooks dispatcher calls the table again
+  itself, so the point's Lambda hooks don't run twice. It stops trying when its
+  15-minute limit is near, which gives a table there about 10 minutes.
+
+When the engine still can't answer after the last try, or answered with a refusal
+or an error of its own, the table can't be evaluated:
+
+- At the Review Routing step, the document goes to the Default queue with the
+  reason `evaluation_error`, as for a table that can't be evaluated. On the run
+  after a completed review, the document continues instead, so it isn't held for a
+  second review because the table couldn't be read.
+- At a hook point, the document ends as `FAILED`, because a table there fails
+  closed (see [Tables at hook points](#tables-at-hook-points)).
+
+A try that fails is logged with `cause=engine` and a `code`, and the
+`RoutingEngineErrors` metric counts it, so one document whose engine was throttled
+can count several times (see [Logs and metrics](#logs-and-metrics)):
 
 | `code` | Meaning | Retried |
 |---|---|---|
@@ -949,8 +1144,8 @@ attempt (see [Logs and metrics](#logs-and-metrics)):
 | `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
 
 A call that fails for a reason that doesn't pass, such as a missing permission, is
-retried too, so its documents reach the Default queue only after the retries run
-out.
+retried too, so its documents reach the Default queue, or stop, only after the
+retries run out.
 
 The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
 alerts topic.
@@ -961,7 +1156,10 @@ Checked when a profile is saved:
 
 | Item | Limit |
 |---|---|
-| Routing tables per profile | 1 |
+| Routing tables per profile | 20, with unique ids |
+| Enabled tables at the Review Routing step | 1 |
+| Table id | As a routing rule id |
+| Table label | 200 bytes |
 | Routing rules per table | 100 |
 | Conditions per routing rule | 8 |
 | Routing rule id | 1 to 64 characters: lower-case letters, digits, `-`, `.`, `_`, starting with a letter or a digit |
@@ -974,11 +1172,19 @@ Checked when a profile is saved:
 | Reason, as written | 500 bytes |
 | Placeholders in a reason | 10 |
 | The `routing` section | 64 KB |
+| A `hook_result` path | A `featureId` and one to four keys |
+| A `hook_result` text value | 1 KB; a longer one has no value |
 
-The table's `stage` is `after_policy_rule_validation` and its hit policy `FIRST`;
-other values are refused. Its engine is `builtin` or `kie` (see [Engines](#engines)).
-A reason on an outcome that names no review queue is refused, since nobody would
-read it.
+A table's `stage` is one of `post_ocr`, `post_classification`, `post_extraction`,
+`post_rule_validation` and `after_policy_rule_validation`, its hit policy `FIRST`
+and its engine `builtin` or `kie` (see [Engines](#engines)); other values are
+refused. In Blueprint
+mode the stage is `post_rule_validation` or `after_policy_rule_validation`. A
+condition is refused on an input its table's stage doesn't have (see
+[Inputs by stage](#inputs-by-stage)). A reason on an outcome that names no review
+queue is refused, since nobody would read it. At a hook stage a `review_queue`
+action is refused. The `override` action is refused, as it isn't supported yet. A
+disabled table is checked like one that is on.
 
 A `run_from` action is refused when:
 
@@ -988,7 +1194,8 @@ A `run_from` action is refused when:
   profile that selects Blueprint mode with no blueprint project linked processes in
   Pipeline mode, and so does the profile you save);
 - `start_at` isn't `classification`, `extraction`, `assessment` or
-  `policy_rule_validation`, or isn't a step of this profile's mode;
+  `policy_rule_validation`, or isn't a step of this profile's mode, or needs the
+  output of a step that hasn't run by the table's stage;
 - it names a queue.
 
 Its `overrides` are refused when:
@@ -1003,9 +1210,9 @@ A save checks a model against the model list of the stack's configuration schema
 the list the profile editor offers. On a stack whose schema has no list for the
 setting, the save checks the form of the model id.
 
-A `run_from` action works where the table is evaluated, so it needs the same
-conditions as a hold (see [When a document is held](#when-a-document-is-held)). A
-document runs again at most once per chain.
+At the Review Routing step a `run_from` action needs the same conditions as a hold
+(see [When a document is held](#when-a-document-is-held)). A document runs again at
+most once per chain.
 
 Applied when a document is placed, so that the review record stays small:
 
@@ -1083,9 +1290,11 @@ hitl:
 
 routing:
   max_consecutive_placements: 3      # 1 to 10
-  tables:
+  tables:                            # Up to 20, with unique ids
     - id: review-routing
-      stage: after_policy_rule_validation
+      label: Review routing          # Optional; the id is shown without one
+      enabled: true                  # An off table is kept and not evaluated
+      stage: after_policy_rule_validation   # The Review Routing step; at most one enabled table here
       hit_policy: FIRST
       engine: builtin                # builtin | kie; see Engines
       rules:
@@ -1164,6 +1373,24 @@ routing:
       default_outcome:
         actions: []                  # No review
         reason: ""                   # Used only when the default outcome names a review queue
+    - id: ocr-quality                # A table at a hook point
+      label: Poor scans
+      stage: post_ocr                # post_ocr | post_classification | post_extraction | post_rule_validation
+      order: 20                      # Among the point's hooks, lower first; 100 when not set
+      hit_policy: FIRST
+      engine: builtin
+      rules:
+        - id: poor-scan
+          conditions:
+            - input: hook_result     # A value an earlier hook returned
+              path: ocr-scorer.ocr_quality   # featureId.key
+              test: '"LOW"'
+          actions:
+            - type: run_from         # The one action at a hook point
+              start_at: classification
+              profile: careful
+      default_outcome:
+        actions: []                  # Nothing happens: the run goes on
 ```
 
 A test is YAML text, so quote it: `"false"`, `"> 0"`, `'"Bank-checks"'` (a text
@@ -1205,6 +1432,7 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 | `placement_limit` | `continue` | The document reached **Maximum placements in a row** |
 | `evaluation_error` | `hold` or `continue` | The table or the document's results could not be evaluated, or the table's engine could not answer |
 | `rerun_unavailable` | `hold` | A `run_from` outcome named a profile or overrides the document can't run again with |
+| `table_off` | `continue` | The profile's table at the Review Routing step is off |
 
 A `rerun` line also names the step and the profile (`start_at=`, `profile=`). With
 overrides it names their keys (`overrides=`), not their values.
@@ -1221,6 +1449,31 @@ quote a value the table read. Two lines with the same `error_hash` report the sa
 failure. `retry=true` says the step raised for the state machine to retry it, and
 `retry=false` that the document went to the Default queue or continued.
 
+A table at a hook point logs its decision in the same log group, with its stage and
+table:
+
+```
+event=routing_decision stage=post_ocr table=ocr-quality decision=rerun reason=rule rule=poor-scan start_at=classification profile=careful
+```
+
+Its `reason` is `rule`, `default_outcome`, `test_studio`, or `no_table` when the
+revision the document is processed with has no table on with that id. At
+`post_extraction` one call evaluates every table there, and each table writes its
+own line and counts its own decision. The call's answer, `$.RoutingResult` in the
+execution, lists each table's decision under `tables`. When no table runs the
+document again, the answer names no table. A table that
+can't be evaluated logs `event=routing_table_evaluation_failed` with the kind of
+error. When its engine couldn't answer, the line says `cause=engine` with the
+engine and the reason, and `RoutingEngineErrors` counts it, as at the Review
+Routing step. An engine that couldn't answer for a moment is tried again before the
+document stops (see [Engines](#engines)), and a try that fails is logged and
+counted. A table whose `run_from` the document can't follow logs
+`event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, with the reason
+in a `routing_table_failed` processing issue, and the execution history names the
+table and the reason. The pipeline hooks dispatcher
+records the table's decision in the point's `$.HookResults` entry, with no value the
+table read.
+
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
 be filled in is logged as `event=routing_reason_render_failed` with the routing
@@ -1229,11 +1482,12 @@ rule's id and the kind of error.
 | Metric | Meaning |
 |---|---|
 | `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue`, `rejected` or `rerun` |
+| `RoutingDecisions` (dimensions `Decision`, `Stage`) | Decisions of tables at hook points, one per table evaluated, by decision (`continue` or `rerun`) and stage |
 | `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it, or the overrides don't apply. The document ends as `FAILED` |
 | `RoutingRerunUnreadable` | The workflow tracker could not read the request a run left for a `run_from` outcome, so it queued nothing. The document ends as `FAILED` |
-| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
+| `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read). Each table counts the references its own conditions read |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
-| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer, counted on every attempt: the step was retried, or the document went to the Default queue or continued. `Code` says why (see [Engines](#engines)) |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer one try. The table was tried again, or, after the last try, the document went to the Default queue (or continued after a review) at the Review Routing step and stopped at a hook point. One document whose engine was throttled can count several times. `Code` says why (see [Engines](#engines)) |
 
 The metrics are in the stack's own namespace; see [Monitoring](./monitoring.md#review-routing).

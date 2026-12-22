@@ -341,7 +341,15 @@ def test_the_bda_assembly_steps_go_on_to_policy_rule_validation(name):
 
 
 def test_the_pipeline_assembly_step_goes_on_to_the_review_check():
-    assert _state("Pipeline_AssembleDocumentStep")["Next"] == "CheckReviewToApply"
+    """Through the routing tables after the section map, which a run reaches only
+    when the assembly says the profile has one there."""
+    assert _state("Pipeline_AssembleDocumentStep")["Next"] == (
+        "CheckPostExtractionRouting"
+    )
+    assert _state("CheckPostExtractionRouting")["Default"] == "CheckReviewToApply"
+    assert _state("CheckPostExtractionRoutingDecision")["Default"] == (
+        "CheckReviewToApply"
+    )
 
 
 # ---------------------------------------------------------------------------

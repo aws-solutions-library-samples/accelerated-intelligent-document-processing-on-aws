@@ -30,6 +30,15 @@ call failed, or the engine's environment did: ``EngineError.retry_later``) raise
 ``TransientError`` instead while the state has retries left
 (``retry_engine_errors``), so the state retries before the document falls back. A
 storage failure does raise, so the state retries.
+
+``decide_at_hook`` evaluates the tables of a hook stage (``post_ocr`` and the
+others): the pipeline-hooks dispatcher asks for one table among the Lambda hooks
+of its point, and the state after the section map for every table at
+``post_extraction``. It answers ``continue`` or ``rerun``: a table there holds no
+document for review. It fails closed: a table that cannot be evaluated raises
+``RoutingTableError``, and so does a ``run_from`` outcome the document cannot
+follow, so the document stops rather than going on as if the table had not been
+there.
 """
 
 from __future__ import annotations
@@ -51,6 +60,7 @@ from idp_common.config.routing_models import (
     RoutingRule,
     RoutingTable,
     run_from_of,
+    tables_at,
 )
 from idp_common.config.routing_reason import (
     CONFIDENCE_THRESHOLD,
@@ -69,6 +79,7 @@ from idp_common.decision_tables.models import DecisionResult, EngineError
 from idp_common.decision_tables.sfeel import display_values
 
 from .api_models import RoutingTestResult
+from .hook_results import HookResults
 from .keys import history_ttl
 from .models import PolicyFailure, ReviewItemRecord, ReviewResultEntry, RoutedBy
 from .queue_defs import DEFAULT_QUEUE_ID, QueueDefinition, production_queue_lookup
@@ -85,6 +96,7 @@ from .routing import (
     row_history_ttl,
 )
 from .routing_dmn import (
+    KIND_NO_REVIEW,
     KIND_QUEUE,
     KIND_RUN_FROM,
     OUTPUT_OUTCOME,
@@ -109,11 +121,18 @@ __all__ = [
     "RERUN",
     "RerunCheck",
     "RoutingDecision",
-    "skips_run_from",
+    "RoutingOutcomeRefused",
+    "RoutingTableError",
+    "TableDecision",
     "decide",
+    "decide_at_hook",
     "evaluate_table",
     "fallback_text",
+    "record_table_failure",
+    "hook_tables",
     "routing_table",
+    "runs_tables_at",
+    "skips_run_from",
     "test_table",
 ]
 
@@ -141,6 +160,10 @@ REASON_UNPLANNED_FINALIZE = "unplanned_finalize"
 REASON_PLACEMENT_LIMIT = "placement_limit"
 REASON_EVALUATION_ERROR = "evaluation_error"
 REASON_RERUN_UNAVAILABLE = "rerun_unavailable"
+#: The profile's tables at the Review Routing step are all disabled.
+REASON_TABLE_OFF = "table_off"
+#: A hook stage: the document's revision has no enabled table there (by that id).
+REASON_NO_TABLE = "no_table"
 
 # Why a document was placed in the Default queue instead of the queue a rule named
 # (``RoutedBy.fallback_reason``). This is a different field from
@@ -179,6 +202,36 @@ _COMPLETE = "complete"
 _DEFAULT_MAX_PLACEMENTS = 3
 
 
+class RoutingTableError(Exception):
+    """A table at a hook point could not be evaluated, or its ``run_from``
+    outcome could not be followed. The document stops.
+
+    The message names the table, the stage and the kind of error, and never a
+    value the table read: it reaches the execution history.
+    """
+
+
+class RoutingOutcomeRefused(RoutingTableError):
+    """A table at a hook point was evaluated, and the document cannot follow its
+    outcome: a ``run_from`` the rerun check refuses, or a review queue, which
+    only the Review Routing step can send a document to.
+
+    A type of its own, so the pipeline hooks dispatcher, which reads the error by
+    its name, does not report it as a table that could not be evaluated.
+    """
+
+
+class TableDecision(BaseModel):
+    """What one table at a hook stage decided."""
+
+    table_id: str
+    decision: Literal["continue", "rerun"]
+    #: ``REASON_RULE`` or ``REASON_DEFAULT_OUTCOME``.
+    reason: str
+    #: The rule that matched; empty when none did.
+    rule_id: str = ""
+
+
 class RoutingDecision(BaseModel):
     """What the run does next.
 
@@ -200,25 +253,52 @@ class RoutingDecision(BaseModel):
     start_at: str = ""
     profile: str = ""
     overrides: Dict[str, Any] = Field(default_factory=dict)
+    #: At a hook stage: the stage, and the table that decided (or was asked).
+    #: Empty when several tables were evaluated and none ran the document again;
+    #: ``tables`` has each one's decision then.
+    stage: str = ""
+    table_id: str = ""
+    #: At a hook stage: each table evaluated, in the order it was, with its
+    #: decision. Empty when none was (``test_studio``, ``no_table``).
+    tables: List[TableDecision] = Field(default_factory=list)
     #: For ``rerun``: the routing decision, for the run left behind to record.
     #: Its ``inputs`` can hold extracted values, so it is left out of a dump of
     #: the decision and the handler does not log it.
     routed_by: Optional[RoutedBy] = Field(default=None, exclude=True)
 
 
-def routing_table(config: Any) -> RoutingTable:
+def routing_table(config: Any) -> Optional[RoutingTable]:
     """The table evaluated after policy rule validation.
 
-    The profile's, or the built-in table for a configuration that has none.
+    The profile's enabled table at the Review Routing step; the built-in table
+    for a configuration that has no table there; ``None`` when its tables there
+    are all disabled, so the step evaluates none.
     """
     routing = getattr(config, "routing", None) if config is not None else None
-    for table in getattr(routing, "tables", None) or []:
-        if (
-            getattr(table, "stage", STAGE_AFTER_POLICY_RULE_VALIDATION)
-            == STAGE_AFTER_POLICY_RULE_VALIDATION
-        ):
-            return table
+    enabled = tables_at(routing, STAGE_AFTER_POLICY_RULE_VALIDATION)
+    if enabled:
+        return enabled[0]
+    if any(
+        getattr(table, "stage", STAGE_AFTER_POLICY_RULE_VALIDATION)
+        == STAGE_AFTER_POLICY_RULE_VALIDATION
+        for table in getattr(routing, "tables", None) or []
+    ):
+        return None
     return RoutingTable()
+
+
+def hook_tables(config: Any, stage: str) -> List[RoutingTable]:
+    """The enabled tables of ``config`` at a hook stage, in the section's order."""
+    return tables_at(getattr(config, "routing", None), stage)
+
+
+def runs_tables_at(document: Any, config: Any, stage: str) -> bool:
+    """Whether a run of ``document`` evaluates a table at the hook ``stage``.
+
+    True when the profile has an enabled table there and the document is not a
+    Test Studio document, which Review Routing does not route.
+    """
+    return not is_test_studio_document(document) and bool(hook_tables(config, stage))
 
 
 def skips_run_from(run_plan: Optional[Mapping[str, Any]], *, finalizing: bool) -> bool:
@@ -615,6 +695,11 @@ def test_table(
 
         s3 = s3_module
     table = routing_table(config)
+    if table is None:
+        # Not evaluated: a run lets the document continue.
+        return RoutingTestResult(
+            decision=CONTINUE, outcome_kind=KIND_NO_REVIEW, inputs="{}"
+        )
     fallback = default_queue(store)
     fallback_id = fallback.id if fallback is not None else DEFAULT_QUEUE_ID
     # A document whose review was just completed is tested with that review's
@@ -872,6 +957,8 @@ def decide(
         return _done(CONTINUE, REASON_DEFAULT_QUEUE_OFF)
 
     table = routing_table(config)
+    if table is None:
+        return _done(CONTINUE, REASON_TABLE_OFF)
     if skips_run_from(run_plan, finalizing=finalizing):
         table = without_run_from(table)
     # One reader for the whole decision: what the table reads also serves the
@@ -1110,13 +1197,403 @@ def decide(
 _CHAIN_CONTINUES = frozenset({"routing_rerun", "review_completed"})
 
 
+def _log_hook_decision(
+    stage: str,
+    table_id: str,
+    decision: str,
+    reason: str,
+    rule_id: str,
+    start_at: str = "",
+    profile: str = "",
+    overrides: Optional[Mapping[str, Any]] = None,
+) -> None:
+    """One ``routing_decision`` line and one ``RoutingDecisions`` count."""
+    rerun = f" start_at={start_at} profile={profile}" if decision == RERUN else ""
+    if decision == RERUN and overrides:
+        # The keys only: the values stay in the record and the request.
+        rerun += f" overrides={','.join(sorted(overrides))}"
+    logger.info(
+        "event=routing_decision stage=%s table=%s decision=%s reason=%s rule=%s%s",
+        stage,
+        table_id or "-",
+        decision,
+        reason,
+        rule_id or "-",
+        rerun,
+    )
+    _metric(
+        "RoutingDecisions",
+        [{"Name": "Decision", "Value": decision}, {"Name": "Stage", "Value": stage}],
+    )
+
+
+def _table_decided(
+    stage: str,
+    table_id: str,
+    decision: Literal["continue", "rerun"],
+    reason: str,
+    rule_id: str,
+    **rerun: Any,
+) -> TableDecision:
+    """What one table decided, logged and counted as its own decision."""
+    _log_hook_decision(stage, table_id, decision, reason, rule_id, **rerun)
+    return TableDecision(
+        table_id=table_id, decision=decision, reason=reason, rule_id=rule_id
+    )
+
+
+def _done_at_hook(
+    decision: Literal["continue", "rerun"],
+    reason: str,
+    *,
+    stage: str,
+    table_id: str = "",
+    rule_id: str = "",
+    start_at: str = "",
+    profile: str = "",
+    overrides: Optional[Dict[str, Any]] = None,
+    routed_by: Optional[RoutedBy] = None,
+    tables: Optional[List[TableDecision]] = None,
+) -> RoutingDecision:
+    """The answer at a hook stage. With ``tables`` each was logged and counted as
+    it decided; without, no table was evaluated, and this is the one decision."""
+    if tables is None:
+        _log_hook_decision(stage, table_id, decision, reason, rule_id)
+    return RoutingDecision(
+        decision=decision,
+        reason=reason,
+        rule_id=rule_id,
+        start_at=start_at,
+        profile=profile,
+        overrides=dict(overrides or {}),
+        stage=stage,
+        table_id=table_id,
+        tables=list(tables or []),
+        routed_by=routed_by,
+    )
+
+
+def _hook_evaluation_failure(
+    table: RoutingTable, stage: str, error: Exception
+) -> Exception:
+    """What a table at a hook point that could not be evaluated raises.
+
+    ``RoutingTableError``, which stops the document, naming the kind of error and,
+    when the table's engine could not answer (``EngineError``), the engine and the
+    reason: such a failure is logged with ``cause=engine`` and counted in
+    ``RoutingEngineErrors``, as at the Review Routing step. An engine that could not
+    answer for a moment (``EngineError.retry_later``: the call failed, or the
+    engine's environment did) raises ``TransientError`` instead, as the Review
+    Routing step does (``_transient_engine_error``), so the dispatcher or the state
+    tries again before the document stops. No message of the error is logged or
+    kept: an engine's can quote a value the table read.
+    """
+    if isinstance(error, EngineError):
+        logger.error(
+            "event=routing_table_evaluation_failed cause=engine stage=%s table=%s "
+            "engine=%s code=%s",
+            stage,
+            table.id,
+            error.engine,
+            error.code,
+        )
+        _metric(
+            "RoutingEngineErrors",
+            [
+                {"Name": "Engine", "Value": error.engine},
+                {"Name": "Code", "Value": error.code},
+            ],
+        )
+        if _retry_later(error):
+            return _transient_engine_error(table, error, stage=stage)
+        return RoutingTableError(
+            f"Routing table '{table.id}' at {stage} could not be evaluated (the "
+            f"{error.engine} engine could not answer: {error.code})"
+        )
+    # The type only: the message can quote a value the table read.
+    logger.error(
+        "event=routing_table_evaluation_failed stage=%s table=%s error=%s",
+        stage,
+        table.id,
+        type(error).__name__,
+    )
+    return RoutingTableError(
+        f"Routing table '{table.id}' at {stage} could not be evaluated "
+        f"({type(error).__name__})"
+    )
+
+
+#: The processing issue a table at a hook point that stopped the document leaves
+#: on its tracking row (``record_table_failure``). The pipeline hooks dispatcher
+#: writes one of the same shape for a failure it finds itself.
+TABLE_FAILED_ISSUE = "routing_table_failed"
+
+
+def record_table_failure(
+    document_service: Any,
+    object_key: str,
+    error: Exception,
+    *,
+    stage: str,
+    table_id: Optional[str] = None,
+) -> None:
+    """Keep why a table at a hook point stopped the document on its tracking row.
+
+    The run ends as ``FAILED`` with the reason only in the execution's failure, so
+    the row gets it as a document-level processing issue (``routing``, ``error``,
+    ``routing_table_failed``), which the document's status and the web UI read.
+    The message is the ``RoutingTableError``'s, which names no value the table
+    read. One targeted write of the issue list and its count, so it races no
+    whole-document write. Never raises: the document stops either way, and a write
+    that failed is logged.
+    """
+    from idp_common.models import ProcessingIssue, serialize_issue_list
+
+    try:
+        row = document_service.get_document(object_key)
+        if row is None:
+            return
+        row.processing_issues = [
+            *(row.processing_issues or []),
+            ProcessingIssue(
+                stage="routing",
+                severity="error",
+                code=TABLE_FAILED_ISSUE,
+                message=str(error),
+                details={
+                    "stage": stage,
+                    **({"table_id": table_id} if table_id else {}),
+                },
+            ),
+        ]
+        document_service.update_review_attributes(
+            object_key,
+            {
+                "ProcessingIssues": serialize_issue_list(row.processing_issues),
+                "ProcessingIssueCount": row.processing_issue_count,
+                "HasProcessingIssues": "true",
+            },
+        )
+    except Exception:  # noqa: BLE001 — the document stops either way
+        logger.warning(
+            "event=routing_table_failure_unrecorded stage=%s table=%s",
+            stage,
+            table_id or "-",
+            exc_info=True,
+        )
+
+
+def decide_at_hook(
+    document: Any,
+    config: Any,
+    *,
+    stage: str,
+    table_id: Optional[str] = None,
+    mode: Literal["pipeline", "bda"],
+    execution_arn: str,
+    run_plan: Optional[Mapping[str, Any]],
+    hook_results: Optional[HookResults] = None,
+    store: Any = None,
+    s3: Any = None,
+    document_service: Any = None,
+    output_bucket: Optional[str] = None,
+    now: Optional[datetime] = None,
+    rerun_check: Optional[RerunCheck] = None,
+) -> RoutingDecision:
+    """Evaluate the tables of a hook stage: the run continues, or ends to run the
+    document again (``rerun``).
+
+    ``table_id`` names the one table to evaluate, as the dispatcher asks for each
+    table among the Lambda hooks of its point. Without it every enabled table at
+    ``stage`` is evaluated, in the order the section lists them, which is how the
+    tables after the section map (``post_extraction``) run. ``hook_results`` is
+    what the hooks before the table returned (``hook_result``).
+
+    In this order:
+
+    1. A Test Studio document continues (``test_studio``): Review Routing does
+       not route it.
+    2. With no enabled table there in the document's revision (or none with that
+       id), the run continues (``no_table``).
+    3. On a ``routing_rerun`` run and on the run after a review, ``run_from``
+       outcomes are skipped (``without_run_from``): one run again per chain.
+    4. The tables are evaluated in turn, each with its own engine. The first
+       whose outcome is ``run_from`` decides: ``rerun_check`` is asked with its
+       step, profile and overrides, a live review an earlier run left behind is
+       withdrawn, and the answer carries the overrides and the routing record
+       (``RoutedBy``). When none does, the run continues. Each table evaluated is
+       logged and counted as a decision of its own and listed in ``tables``; with
+       several and no ``rerun``, the answer names no table and its reason is
+       ``rule`` when any table's rule matched.
+
+    Raises:
+        RoutingTableError: a table could not be evaluated, its outcome names a
+            review queue, or ``rerun_check`` refuses the step and the profile.
+            The message names no value the table read.
+    """
+    if is_test_studio_document(document):
+        return _done_at_hook(
+            CONTINUE, REASON_TEST_STUDIO, stage=stage, table_id=table_id or ""
+        )
+    tables = hook_tables(config, stage)
+    if table_id is not None:
+        tables = [table for table in tables if table.id == table_id]
+    if not tables:
+        # The dispatcher picks the tables from the revision this function loads,
+        # so this is a table `default` lost between the two reads, or a caller
+        # that named a table the revision does not have.
+        logger.warning(
+            "event=routing_table_not_in_revision stage=%s table=%s",
+            stage,
+            table_id or "-",
+        )
+        return _done_at_hook(
+            CONTINUE, REASON_NO_TABLE, stage=stage, table_id=table_id or ""
+        )
+    if s3 is None:
+        import idp_common.s3 as s3_module
+
+        s3 = s3_module
+    now = now or datetime.now(timezone.utc)
+    item: Optional[ReviewItemRecord] = (
+        store.get_item(document.input_key) if store is not None else None
+    )
+    skip_run_from = skips_run_from(
+        run_plan, finalizing=_is_finalize_run(item, execution_arn)
+    )
+    reader = InputReader(
+        document, config, mode, s3, MAX_WORKERS, hook_results=hook_results
+    )
+    decided: List[TableDecision] = []
+    for table in tables:
+        evaluated = without_run_from(table) if skip_run_from else table
+        try:
+            values = build_inputs(
+                document, config, evaluated, mode=mode, reader=reader
+            ).values
+            result = evaluate_table(evaluated, values)
+        except Exception as error:  # noqa: BLE001 — fails closed, below
+            raise _hook_evaluation_failure(table, stage, error) from None
+        rule = _rule(evaluated, result.matched_rule_id)
+        rule_id = rule.id if rule is not None else ""
+        reason = REASON_RULE if rule is not None else REASON_DEFAULT_OUTCOME
+        outcome_kind = result.outputs.get(OUTPUT_OUTCOME)
+        if outcome_kind == KIND_QUEUE:
+            # A save refuses it; a stored one is not followed.
+            raise RoutingOutcomeRefused(
+                f"Routing table '{table.id}' at {stage} sends the document to a "
+                f"review queue, which only the Review Routing step can do"
+            )
+        if outcome_kind != KIND_RUN_FROM:
+            decided.append(_table_decided(stage, table.id, CONTINUE, reason, rule_id))
+            continue
+        start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
+        target = str(result.outputs.get(OUTPUT_PROFILE) or "")
+        try:
+            overrides = overrides_of(result.outputs.get(OUTPUT_OVERRIDES))
+        except ValueError as error:
+            raise _hook_evaluation_failure(table, stage, error) from None
+        refusal = _rerun_refusal(rerun_check, start_at, target, overrides)
+        if refusal:
+            logger.error(
+                "event=routing_table_rerun_refused stage=%s table=%s rule=%s "
+                "start_at=%s profile=%s overrides=%s",
+                stage,
+                table.id,
+                rule_id or "-",
+                start_at,
+                target or "-",
+                ",".join(sorted(overrides)) or "-",
+            )
+            under = f"under the profile '{target}'" if target else "under its profile"
+            raise RoutingOutcomeRefused(
+                f"Routing table '{table.id}' at {stage} runs the document again "
+                f"from {start_at or '-'} {under}"
+                f"{' with overrides' if overrides else ''}, and it cannot: "
+                f"{refusal}"
+            )
+        if (
+            item is not None
+            and store is not None
+            and item.state in {state.value for state in LIVE_ITEM_STATES}
+        ):
+            out_bucket = output_bucket or getattr(document, "output_bucket", "") or ""
+            _withdraw(
+                item, store, s3, out_bucket, document_service, _WITHDRAW_RERUN, now
+            )
+        used = (
+            _expressions([rule])
+            if rule is not None
+            else _expressions([r for r in evaluated.rules if r.enabled])
+        )
+        routed_by = RoutedBy(
+            table_id=table.id,
+            rule_id=rule_id,
+            rule_label=rule.label if rule is not None else "",
+            profile=getattr(document, "config_version", None) or "default",
+            config_revision=getattr(document, "config_revision", None),
+            inputs=_bounded_inputs(values, used),
+            evaluated_at=_iso(now),
+            start_at=start_at,
+            to_profile=target or None,
+            overrides=overrides or None,
+            stage=stage,
+        )
+        decided.append(
+            _table_decided(
+                stage,
+                table.id,
+                RERUN,
+                reason,
+                rule_id,
+                start_at=start_at,
+                profile=target,
+                overrides=overrides,
+            )
+        )
+        return _done_at_hook(
+            RERUN,
+            reason,
+            stage=stage,
+            table_id=table.id,
+            rule_id=rule_id,
+            start_at=start_at,
+            profile=target,
+            overrides=overrides,
+            routed_by=routed_by,
+            tables=decided,
+        )
+    if len(decided) == 1:
+        (only,) = decided
+        return _done_at_hook(
+            CONTINUE,
+            only.reason,
+            stage=stage,
+            table_id=only.table_id,
+            rule_id=only.rule_id,
+            tables=decided,
+        )
+    # Several tables and none ran the document again: no one of them decided, so
+    # the answer names none, and each one's decision is in ``tables``.
+    matched = any(entry.reason == REASON_RULE for entry in decided)
+    return _done_at_hook(
+        CONTINUE,
+        REASON_RULE if matched else REASON_DEFAULT_OUTCOME,
+        stage=stage,
+        tables=decided,
+    )
+
+
 def _retry_later(error: Exception) -> bool:
     """Whether ``error`` is an engine that could not answer for a moment."""
     return isinstance(error, EngineError) and error.retry_later
 
 
-def _transient_engine_error(table: RoutingTable, error: EngineError) -> Exception:
-    """What ``decide`` raises for the state to retry an engine that could not answer.
+def _transient_engine_error(
+    table: RoutingTable, error: EngineError, *, stage: Optional[str] = None
+) -> Exception:
+    """What ``decide``, and ``decide_at_hook`` at ``stage``, raise for the state or
+    the dispatcher to retry an engine that could not answer.
 
     Its message names the engine and the code only. Step Functions records the
     message in the execution's history, and the engine's own text can quote a value
@@ -1124,9 +1601,10 @@ def _transient_engine_error(table: RoutingTable, error: EngineError) -> Exceptio
     """
     from idp_common.utils.transient_errors import TransientError
 
+    where = f"routing table '{table.id}'" + (f" at {stage}" if stage else "")
     return TransientError(
         RuntimeError(f"the {error.engine} engine could not answer ({error.code})"),
-        where=f"routing table '{table.id}'",
+        where=where,
     )
 
 
