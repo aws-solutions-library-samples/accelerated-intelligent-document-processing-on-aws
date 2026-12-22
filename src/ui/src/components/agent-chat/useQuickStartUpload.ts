@@ -44,7 +44,8 @@ const messages = defineMessages<{
   },
   policyUnconfirmed: {
     id: 'agentChat.quickStartUpload.policyUnconfirmed',
-    defaultMessage: "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
+    defaultMessage:
+      "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
     description:
       'Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed.',
   },
