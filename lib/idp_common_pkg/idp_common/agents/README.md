@@ -604,6 +604,37 @@ The processors that run agents need `USERS_TABLE_NAME` and read access to
 `UsersTable` and its `EmailIndex` for the scope lookup (`AgentChatProcessorFunction`,
 `ChatStreamProcessorFunction`, `AgentProcessorFunction`).
 
+#### Recording the caller outside the host's processors
+
+Any other code that runs these tools, such as an extension's backend, records the
+caller itself, or every call is refused:
+
+```python
+from idp_common.agents.common.caller_context import caller_scope
+
+claims = event["requestContext"]["authorizer"]["jwt"]["claims"]  # HTTP API
+with caller_scope(claims):
+    result = agent(prompt)
+```
+
+The groups are read with `document_scope.caller_groups`, which accepts the HTTP API
+JWT authorizer's bracketed `"[Admin Reviewer]"` string as well as a list and the
+REST API's comma-joined string (the parser is `idp_common.cognito_groups`, shared
+with `api_adapter`). Background or scheduled work has no request claims and must
+resolve the claims of the user who owns the work, at least `email` or `sub` plus
+`cognito:groups`; empty claims leave the scope impossible to look up, so every call
+is refused.
+
+The function needs `dynamodb:GetItem` on the users table and `dynamodb:Query` on
+its `EmailIndex` (`USERS_TABLE_NAME`), and `dynamodb:GetItem` and `dynamodb:Scan` on
+the configuration table (`CONFIGURATION_TABLE_NAME`): the scan is
+`ConfigurationManager.list_config_versions`, which resolving the active profile
+falls back to when the active-profile pointer cannot be read. For a caller without
+Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
+(`dynamodb:Query`, `TRACKING_TABLE_NAME`) and the newest execution of the index
+backfill state machine (`states:ListExecutions`,
+`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`), and refuses the query without them.
+
 ### Quick Start runs outside the orchestrator
 
 The web UI's Quick Start panel sends its messages with `method: "quick_start"`.
