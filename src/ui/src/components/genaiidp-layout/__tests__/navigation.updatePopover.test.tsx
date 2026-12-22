@@ -3,10 +3,12 @@
 
 /**
  * The Admin's "Update available" popover. A CloudFormation console update applies no
- * extension again, so when an installed extension reads host values from Parameter
- * Store (HostValueSource=ssm) the popover names it, shows the CLI commands that check
- * and apply it again, and holds the console link behind an acknowledgement. With no
- * such extension the popover is what it always was.
+ * extension again, so when an installed extension names host values the popover lists
+ * it (whatever its recorded HostValueSource), shows the CLI commands that check and
+ * apply it again, and holds the console link behind an acknowledgement. When the list
+ * could not be read it says so and holds the link the same way; when the deployment has
+ * no feature platform, or no extension names host values, the popover is what it always
+ * was.
  */
 
 import React from 'react';
@@ -21,16 +23,21 @@ const state = vi.hoisted(() => ({
   nav: null as SideNavigationProps | null,
   features: [] as unknown[],
   loading: false,
+  error: null as Error | null,
+  featurePlatformOff: false,
   isAdmin: true,
 }));
 
 const STACK = 'idp-stack';
 const TEMPLATE = 'https://s3.us-east-1.amazonaws.com/idp-artifacts-us-east-1/idp/0.7.1/idp-main.yaml';
+const CHECK_COMMAND = `idp-cli upgrade check --stack-name ${STACK} --template-url ${TEMPLATE}`;
 
 vi.mock('../../../hooks/use-user-role', () => ({
   default: () => ({ loading: false, isAdmin: state.isAdmin, isAuthor: false, isViewerOnly: !state.isAdmin, isQueueWorker: false }),
 }));
-vi.mock('../../../hooks/use-installed-features', () => ({ default: () => ({ features: state.features, loading: state.loading }) }));
+vi.mock('../../../hooks/use-installed-features', () => ({
+  default: () => ({ features: state.features, loading: state.loading, error: state.error, featurePlatformOff: state.featurePlatformOff }),
+}));
 vi.mock('../../../hooks/use-catalog-features', () => ({ default: () => ({ features: [] }) }));
 vi.mock('../../../hooks/use-latest-version', () => ({
   default: () => ({ latestVersion: '0.7.1', templateUrl: TEMPLATE, isUpdateAvailable: true }),
@@ -105,35 +112,36 @@ beforeEach(() => {
   document.body.innerHTML = '';
   state.features = [];
   state.loading = false;
+  state.error = null;
+  state.featurePlatformOff = false;
   state.isAdmin = true;
 });
 
 describe('the Update available popover for an Admin', () => {
-  it('shows the console link as before when no extension reads host values from Parameter Store', () => {
-    state.features = [
-      feature('exports', 'Exports Reader', { hostValueSource: 'exports', hostValues: ['UserPoolId'] }),
-      feature('silent', 'Says Nothing', { hostValueSource: 'ssm', hostValues: [] }),
-      feature('old', 'Old Extension'),
-    ];
+  it('shows the console link as before when no extension names host values', () => {
+    state.features = [feature('silent', 'Says Nothing', { hostValueSource: 'ssm', hostValues: [] }), feature('old', 'Old Extension')];
     openUpdatePopover();
     expect(consoleLink()).not.toBeNull();
     expect(consoleLink()?.getAttribute('href')).toContain(encodeURIComponent(TEMPLATE));
-    expect(screen.queryByText(/read host values from Parameter Store/)).toBeNull();
+    expect(screen.queryByText(/host values/)).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByText(/idp-cli/)).toBeNull();
   });
 
-  it('lists the Parameter Store extensions with the values they read, and the commands for this stack and template', () => {
+  it('lists every extension that names host values, whatever its recorded source, with the commands for this stack and template', () => {
     state.features = [
       feature('alpha', 'Alpha Pack', { hostValueSource: 'ssm', hostValues: ['UserPoolClientId', 'UserPoolId'] }),
-      feature('beta', 'Beta Pack', { hostValueSource: 'ssm', hostValues: ['KmsKeyArn'] }),
-      feature('gamma', 'Gamma Pack', { hostValueSource: 'exports', hostValues: ['KmsKeyArn'] }),
+      // Recorded as exports, but may have been switched to Parameter Store since.
+      feature('beta', 'Beta Pack', { hostValueSource: 'exports', hostValues: ['KmsKeyArn'] }),
+      feature('gamma', 'Gamma Pack', { hostValues: ['InputBucket'] }),
+      feature('delta', 'Delta Pack'),
     ];
     openUpdatePopover();
-    expect(screen.getByText('Extensions that read host values from Parameter Store')).toBeTruthy();
+    expect(screen.getByText('Extensions that read host values')).toBeTruthy();
+    expect(screen.getByText(/does not apply these extensions again/)).toBeTruthy();
     const items = screen.getAllByRole('listitem').map((li) => li.textContent);
-    expect(items).toEqual(['Alpha Pack: UserPoolClientId and UserPoolId', 'Beta Pack: KmsKeyArn']);
-    expect(screen.getByText(`idp-cli upgrade check --stack-name ${STACK} --template-url ${TEMPLATE}`)).toBeTruthy();
+    expect(items).toEqual(['Alpha Pack: UserPoolClientId and UserPoolId', 'Beta Pack: KmsKeyArn', 'Gamma Pack: InputBucket']);
+    expect(screen.getByText(CHECK_COMMAND)).toBeTruthy();
     expect(screen.getByText(`idp-cli deploy --stack-name ${STACK} --template-url ${TEMPLATE} --wait`)).toBeTruthy();
     expect(screen.getByText(`idp-cli upgrade reapply-extensions --stack-name ${STACK}`)).toBeTruthy();
   });
@@ -141,12 +149,12 @@ describe('the Update available popover for an Admin', () => {
   it('holds the console link back until the acknowledgement naming the extensions is ticked', () => {
     state.features = [
       feature('alpha', 'Alpha Pack', { hostValueSource: 'ssm', hostValues: ['UserPoolId'] }),
-      feature('beta', 'Beta Pack', { hostValueSource: 'ssm', hostValues: ['KmsKeyArn'] }),
+      feature('beta', 'Beta Pack', { hostValueSource: 'exports', hostValues: ['KmsKeyArn'] }),
     ];
     openUpdatePopover();
     expect(consoleLink()).toBeNull();
     const checkbox = screen.getByRole('checkbox', {
-      name: 'Update in the console anyway. Alpha Pack and Beta Pack may keep old host values until they are applied again.',
+      name: 'Update in the console anyway. Alpha Pack and Beta Pack may keep old host values until they are applied again, or the update may fail.',
     });
     fireEvent.click(checkbox);
     expect(consoleLink()).not.toBeNull();
@@ -159,12 +167,32 @@ describe('the Update available popover for an Admin', () => {
     expect(consoleLink()).toBeNull();
   });
 
+  it('says the extensions could not be read, shows the check command, and holds the link behind the acknowledgement', () => {
+    state.error = new Error('Request failed (500)');
+    openUpdatePopover();
+    expect(screen.getByText('Installed extensions could not be read')).toBeTruthy();
+    expect(screen.getByText(CHECK_COMMAND)).toBeTruthy();
+    expect(screen.queryByText(/reapply-extensions/)).toBeNull();
+    expect(consoleLink()).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Update in the console anyway.' }));
+    expect(consoleLink()).not.toBeNull();
+  });
+
+  it('treats a deployment with no feature platform as having no extensions', () => {
+    state.error = new Error('unknown operation: listInstalledFeatures');
+    state.featurePlatformOff = true;
+    openUpdatePopover();
+    expect(consoleLink()).not.toBeNull();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
   it('shows a user who is not an Admin neither the warning nor the link', () => {
     state.isAdmin = false;
     state.features = [feature('alpha', 'Alpha Pack', { hostValueSource: 'ssm', hostValues: ['UserPoolId'] })];
     openUpdatePopover();
     expect(consoleLink()).toBeNull();
-    expect(screen.queryByText(/Parameter Store/)).toBeNull();
+    expect(screen.queryByText(/host values/)).toBeNull();
     expect(screen.getByText('Contact your administrator to update this deployment to the latest version.')).toBeTruthy();
   });
 });

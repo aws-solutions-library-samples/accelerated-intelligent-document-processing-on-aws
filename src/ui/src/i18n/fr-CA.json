@@ -10968,8 +10968,12 @@
     "sourceHash": "559683ef410c3f27"
   },
   "navigation.updateStack.acknowledge": {
-    "message": "Mettre à jour dans la console quand même. {count, plural, one {{names} peut conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elle soit appliquée de nouveau.} other {{names} peuvent conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elles soient appliquées de nouveau.}}",
-    "sourceHash": "3d1897e809235fec"
+    "message": "Mettre à jour dans la console quand même. {count, plural, one {{names} peut conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elle soit appliquée de nouveau, ou la mise à jour peut échouer.} other {{names} peuvent conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elles soient appliquées de nouveau, ou la mise à jour peut échouer.}}",
+    "sourceHash": "d4d77ee555e4d348"
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "message": "Mettre à jour dans la console quand même.",
+    "sourceHash": "be1c9bdfecba829d"
   },
   "navigation.updateStack.checkCommandLabel": {
     "message": "Indique les extensions que cette mise à jour touche :",
@@ -10996,16 +11000,24 @@
     "sourceHash": "7fa3e8b825e012ab"
   },
   "navigation.updateStack.staleBody": {
-    "message": "{count, plural, one {Cette extension lit des valeurs de l’hôte dans Parameter Store. Une mise à jour dans la console CloudFormation ne l’applique pas de nouveau : si la mise à jour change une valeur qu’elle lit, elle conserve l’ancienne valeur jusqu’à ce qu’elle soit appliquée de nouveau.} other {Ces extensions lisent des valeurs de l’hôte dans Parameter Store. Une mise à jour dans la console CloudFormation ne les applique pas de nouveau : si la mise à jour change une valeur qu’elles lisent, elles conservent l’ancienne valeur jusqu’à ce qu’elles soient appliquées de nouveau.}}",
-    "sourceHash": "86ecaf686f426e76"
+    "message": "Une mise à jour effectuée dans la console n’applique pas de nouveau {count, plural, one {cette extension} other {ces extensions}}. Une extension en mode Parameter Store conserve l’ancienne valeur de tout ce que la mise à jour change. Une extension qui importe les exportations de la pile principale fait échouer une telle mise à jour.",
+    "sourceHash": "1f8d0458ed73075d"
   },
   "navigation.updateStack.staleHeader": {
-    "message": "Extensions qui lisent des valeurs de l’hôte dans Parameter Store",
-    "sourceHash": "8c0f89966c27df79"
+    "message": "Extensions qui lisent des valeurs de l’hôte",
+    "sourceHash": "35d61e236953fe1b"
   },
   "navigation.updateStack.staleItem": {
     "message": "<strong>{name}</strong> : {values}",
     "sourceHash": "a378bd38265cb18e"
+  },
+  "navigation.updateStack.unknownBody": {
+    "message": "Il est impossible de savoir si cette mise à jour touche une extension installée. Cette commande indique les extensions qu’elle touche :",
+    "sourceHash": "29640b19a126e49a"
+  },
+  "navigation.updateStack.unknownHeader": {
+    "message": "Impossible de lire les extensions installées",
+    "sourceHash": "cdec8255ef9d708e"
   },
   "policySchema.specificity.alertBody": {
     "message": "Une règle de politique doit énoncer une exigence générale applicable à tout document de ce type. Reformulez la règle, ou marquez-la comme vérifiée si les valeurs sont des limites énoncées par la politique.",

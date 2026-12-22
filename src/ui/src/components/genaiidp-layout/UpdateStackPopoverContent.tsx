@@ -6,13 +6,24 @@
  * link to the AWS CloudFormation console's Update-stack page for the new template.
  *
  * A console update runs none of the CLI's checks and applies no extension again. An
- * extension installed with `HostValueSource=ssm` reads the host's values (bucket names,
- * the user pool and its client, ...) from Parameter Store when its own stack is
- * deployed, so if the host update changes one of them the extension keeps the old value
- * until it is applied again. When any installed extension reads host values that way,
- * this lists them, shows the CLI commands that check and apply them again, and holds the
- * console link behind an acknowledgement, the UI's equivalent of the CLI's
- * `--allow-stale-extensions`. With none, it renders what it always did.
+ * extension that reads the host's values (bucket names, the user pool and its client,
+ * ...) is affected either way: one in Parameter Store mode resolved them when its own
+ * stack was deployed and keeps the old value of anything the update changes until it is
+ * applied again, and one that imports the main stack's exports makes CloudFormation
+ * refuse an update that changes a value it imports.
+ *
+ * So every installed extension that names host values is listed, whatever its recorded
+ * `hostValueSource` says: that field comes from the stack parameters the registration
+ * recorded, and the registration is not rewritten when an extension is later switched to
+ * Parameter Store (`idp-cli upgrade reapply-extensions --host-value-source ssm`), so an
+ * extension in Parameter Store mode can still be recorded as `exports`.
+ *
+ * When the installed extensions could not be read at all, whether the update affects any
+ * is not known, and this says so instead of offering the link as if there were none.
+ *
+ * In both cases the console link is held behind an acknowledgement, the UI's equivalent
+ * of the CLI's `--allow-stale-extensions`. With no such extension, it renders what it
+ * always did.
  */
 
 import React, { useState } from 'react';
@@ -33,6 +44,9 @@ const messages = defineMessages<{
   commandCopied: NoMessageValues;
   copyFailed: NoMessageValues;
   acknowledge: { readonly count: number; readonly names: string };
+  unknownHeader: NoMessageValues;
+  unknownBody: NoMessageValues;
+  acknowledgeUnknown: NoMessageValues;
 }>({
   updateStackLink: {
     id: 'navigation.deploymentInfo.updateStackLink',
@@ -47,16 +61,16 @@ const messages = defineMessages<{
   },
   staleHeader: {
     id: 'navigation.updateStack.staleHeader',
-    defaultMessage: 'Extensions that read host values from Parameter Store',
+    defaultMessage: 'Extensions that read host values',
     description:
-      'Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool). "Parameter Store" is an AWS product name and stays as it is.',
+      'Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool).',
   },
   staleBody: {
     id: 'navigation.updateStack.staleBody',
     defaultMessage:
-      '{count, plural, one {This extension reads host values from Parameter Store. An update in the CloudFormation console does not apply it again, so if the update changes a value it reads, it keeps the old value until it is applied again.} other {These extensions read host values from Parameter Store. An update in the CloudFormation console does not apply them again, so if the update changes a value they read, they keep the old value until they are applied again.}}',
+      "An update made in the console does not apply {count, plural, one {this extension} other {these extensions}} again. An extension in Parameter Store mode keeps the old value of anything the update changes. One that imports the main stack's exports makes such an update fail.",
     description:
-      'Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. "Parameter Store" and "CloudFormation" are AWS product names and stay as they are.',
+      'Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. "Parameter Store" is an AWS product name and stays as it is; "exports" are CloudFormation stack exports.',
   },
   staleItem: {
     id: 'navigation.updateStack.staleItem',
@@ -97,21 +111,39 @@ const messages = defineMessages<{
   acknowledge: {
     id: 'navigation.updateStack.acknowledge',
     defaultMessage:
-      'Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again.} other {{names} may keep old host values until they are applied again.}}',
+      'Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again, or the update may fail.} other {{names} may keep old host values until they are applied again, or the update may fail.}}',
     description:
       'Checkbox in the Update available popover that shows the link to the CloudFormation console once ticked. {names} is the list of the display names of the extensions in the warning above, such as "Alpha and Beta"; {count} is how many there are.',
+  },
+  unknownHeader: {
+    id: 'navigation.updateStack.unknownHeader',
+    defaultMessage: 'Installed extensions could not be read',
+    description:
+      'Header of a warning in the Update available popover, for Admin users, when the list of installed extensions failed to load.',
+  },
+  unknownBody: {
+    id: 'navigation.updateStack.unknownBody',
+    defaultMessage: 'Whether this update affects any installed extension is not known. This command names the extensions it affects:',
+    description:
+      'Text of the warning in the Update available popover when the list of installed extensions failed to load. A command line follows it.',
+  },
+  acknowledgeUnknown: {
+    id: 'navigation.updateStack.acknowledgeUnknown',
+    defaultMessage: 'Update in the console anyway.',
+    description:
+      'Checkbox in the Update available popover, shown when the list of installed extensions failed to load, that shows the link to the CloudFormation console once ticked.',
   },
 });
 
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
 /**
- * The installed extensions that read host values from Parameter Store, which a console
- * update of the host does not apply again: `hostValueSource` is `ssm` and they name at
- * least one host value.
+ * The installed extensions a console update of the host can leave behind: those that
+ * name at least one host value. `hostValueSource` is deliberately not consulted (see the
+ * module comment): an extension in either mode is affected, in different ways.
  */
-export const parameterStoreExtensions = (features: readonly InstalledFeature[]): InstalledFeature[] =>
-  features.filter((f) => f.hostValueSource === 'ssm' && (f.hostValues?.length ?? 0) > 0);
+export const hostValueExtensions = (features: readonly InstalledFeature[]): InstalledFeature[] =>
+  features.filter((f) => (f.hostValues?.length ?? 0) > 0);
 
 /**
  * A value as one shell word: as it is when it holds only characters no POSIX shell
@@ -134,6 +166,11 @@ export interface UpdateStackPopoverContentProps {
    * back until they are, since an empty list then says nothing.
    */
   featuresLoading?: boolean;
+  /**
+   * True when the installed extensions could not be read (other than because this
+   * deployment has no feature platform), so an empty list says nothing either.
+   */
+  featuresUnknown?: boolean;
 }
 
 /**
@@ -162,25 +199,38 @@ const UpdateStackPopoverContent = ({
   templateUrl,
   features,
   featuresLoading = false,
+  featuresUnknown = false,
 }: UpdateStackPopoverContentProps): React.JSX.Element => {
   const intl = useIntl();
   const [acknowledged, setAcknowledged] = useState(false);
-  const stale = parameterStoreExtensions(features);
-  const linkShown = !featuresLoading && (stale.length === 0 || acknowledged);
+  const affected = featuresUnknown ? [] : hostValueExtensions(features);
+  const needsAcknowledgement = featuresUnknown || affected.length > 0;
+  const linkShown = !featuresLoading && (!needsAcknowledgement || acknowledged);
   const stack = shellWord(stackName);
   const template = shellWord(templateUrl);
+  const checkCommand = ['idp-cli', 'upgrade', 'check', '--stack-name', stack, '--template-url', template];
 
   return (
     <SpaceBetween size="xs">
       {versionSummary}
-      {stale.length > 0 && (
+      {featuresUnknown && (
+        <Alert type="warning" header={intl.formatMessage(messages.unknownHeader)}>
+          <SpaceBetween size="xs">
+            <Box variant="p">
+              <FormattedMessage {...messages.unknownBody} />
+            </Box>
+            <Command argv={checkCommand} />
+          </SpaceBetween>
+        </Alert>
+      )}
+      {affected.length > 0 && (
         <Alert type="warning" header={intl.formatMessage(messages.staleHeader)}>
           <SpaceBetween size="xs">
             <Box variant="p">
-              <FormattedMessage {...messages.staleBody} values={{ count: stale.length }} />
+              <FormattedMessage {...messages.staleBody} values={{ count: affected.length }} />
             </Box>
             <ul>
-              {stale.map((f) => (
+              {affected.map((f) => (
                 <li key={f.featureId}>
                   <FormattedMessage
                     {...messages.staleItem}
@@ -192,7 +242,7 @@ const UpdateStackPopoverContent = ({
             <Box variant="small">
               <FormattedMessage {...messages.checkCommandLabel} />
             </Box>
-            <Command argv={['idp-cli', 'upgrade', 'check', '--stack-name', stack, '--template-url', template]} />
+            <Command argv={checkCommand} />
             <Box variant="small">
               <FormattedMessage {...messages.deployCommandLabel} />
             </Box>
@@ -204,12 +254,14 @@ const UpdateStackPopoverContent = ({
           </SpaceBetween>
         </Alert>
       )}
-      {stale.length > 0 && (
+      {needsAcknowledgement && (
         <Checkbox checked={acknowledged} onChange={({ detail }) => setAcknowledged(detail.checked)}>
-          {intl.formatMessage(messages.acknowledge, {
-            count: stale.length,
-            names: intl.formatList(stale.map((f) => f.displayName)),
-          })}
+          {featuresUnknown
+            ? intl.formatMessage(messages.acknowledgeUnknown)
+            : intl.formatMessage(messages.acknowledge, {
+                count: affected.length,
+                names: intl.formatList(affected.map((f) => f.displayName)),
+              })}
         </Checkbox>
       )}
       {linkShown && (

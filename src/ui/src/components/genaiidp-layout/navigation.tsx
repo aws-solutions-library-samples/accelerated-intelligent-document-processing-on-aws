@@ -10,7 +10,7 @@ import useUserRole from '../../hooks/use-user-role';
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import useCatalogFeatures from '../../hooks/use-catalog-features';
 import { BROWSE_CATALOG_HREF, buildFeaturesNavSection, COMING_SOON_HREF } from './feature-platform-nav-items';
-import UpdateStackPopoverContent, { parameterStoreExtensions } from './UpdateStackPopoverContent';
+import UpdateStackPopoverContent, { hostValueExtensions } from './UpdateStackPopoverContent';
 import type { InstalledFeature } from '../../types/feature-platform';
 import useLatestVersion from '../../hooks/use-latest-version';
 import useInbox from '../../hooks/use-inbox';
@@ -663,13 +663,16 @@ const buildCfnUpdateStackUrl = (region: string | undefined, stackName: string | 
  *
  * `installed` is the caller's useInstalledFeatures result, passed in rather than read
  * here so the navigation fetches the list once. The Admin's popover uses it to warn
- * about extensions that read host values from Parameter Store (UpdateStackPopoverContent).
- * A navigation that loads no extensions (the queue workers', none of whom is an Admin)
- * passes nothing.
+ * about extensions that read host values, or that the list could not be read
+ * (UpdateStackPopoverContent); a deployment with no feature platform has no extensions
+ * and gets the popover as before. A navigation that loads no extensions (the queue
+ * workers', none of whom is an Admin) passes nothing.
  */
 const useDeploymentInfoNavSection = (installed?: {
   readonly features: readonly InstalledFeature[];
   readonly loading?: boolean;
+  readonly error?: Error | null;
+  readonly featurePlatformOff?: boolean;
 }): SideNavigationProps.Item | null => {
   const intl = useIntl();
   const { settings } = useSettingsContext();
@@ -697,7 +700,8 @@ const useDeploymentInfoNavSection = (installed?: {
   // buildCfnUpdateStackUrl returns a link only when it has a stack name and a template URL.
   const adminCanUpdate = isAdmin && !!cfnUpdateStackUrl && !!stackName && !!templateUrl;
   // The warning, its commands and the acknowledgement need the room of a large popover.
-  const popoverSize = adminCanUpdate && parameterStoreExtensions(installedFeatures).length > 0 ? 'large' : 'medium';
+  const featuresUnknown = !!installed?.error && !installed?.featurePlatformOff;
+  const popoverSize = adminCanUpdate && (featuresUnknown || hostValueExtensions(installedFeatures).length > 0) ? 'large' : 'medium';
   const updatePopoverContent =
     adminCanUpdate && cfnUpdateStackUrl && stackName && templateUrl ? (
       <UpdateStackPopoverContent
@@ -707,6 +711,7 @@ const useDeploymentInfoNavSection = (installed?: {
         templateUrl={templateUrl}
         features={installedFeatures}
         featuresLoading={installed?.loading ?? false}
+        featuresUnknown={featuresUnknown}
       />
     ) : (
       <SpaceBetween size="xs">
@@ -803,7 +808,12 @@ const FullNavigation = ({
   // Home (the Inbox) is everyone's; its Tasks and Queues are for Annotators, who are
   // assigned HITL work. Review Studio › Review Management is Admin-only.
   const showHitl = isAdmin;
-  const { features: installedFeatures, loading: installedFeaturesLoading } = useInstalledFeatures();
+  const {
+    features: installedFeatures,
+    loading: installedFeaturesLoading,
+    error: installedFeaturesError,
+    featurePlatformOff,
+  } = useInstalledFeatures();
   const { features: catalogFeatures } = useCatalogFeatures();
   const { unreadCount } = useInbox();
   const defaultFeatureId = (settings?.DefaultFeatureId as string | undefined) || undefined;
@@ -1006,7 +1016,12 @@ const FullNavigation = ({
   // Create navigation items with deployment info
   const hostItems: SideNavigationProps.Item[] = [...filteredItems] as SideNavigationProps.Item[];
 
-  const deploymentInfo = useDeploymentInfoNavSection({ features: installedFeatures, loading: installedFeaturesLoading });
+  const deploymentInfo = useDeploymentInfoNavSection({
+    features: installedFeatures,
+    loading: installedFeaturesLoading,
+    error: installedFeaturesError,
+    featurePlatformOff,
+  });
   if (deploymentInfo) hostItems.push(deploymentInfo);
 
   // Sections declared by extensions come first, expanded. A page that passes its own
