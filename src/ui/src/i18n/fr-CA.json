@@ -251,6 +251,10 @@
     "message": "Préparation des documents",
     "sourceHash": "60467322e15e60c1"
   },
+  "agentChat.quickStartUpload.policyUnconfirmed": {
+    "message": "La découverte n’a pas démarré, car les paramètres du profil de configuration n’ont pas pu être confirmés pour l’instant. Réessayez dans un moment.",
+    "sourceHash": "764c56f35e21b175"
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "message": "Échec du téléversement",
     "sourceHash": "6efc5d27f30b20c1"

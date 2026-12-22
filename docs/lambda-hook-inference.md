@@ -252,9 +252,24 @@ refusals apply as well, with a message saying to retry (see
 The other entries of [the table above](#model-calls-that-cannot-use-a-hook-yet)
 need nothing from a hook-only profile: the review-agent settings are ignored, the
 decision and boundary models call your own Lambda function rather than Bedrock, and
-the remaining features (local SDK discovery, synthetic test-set generation, the
-SageMaker classifier and the feature-platform extensions) run outside the stack or
-are not selected by a profile.
+local SDK discovery, synthetic test-set generation and the SageMaker classifier run
+outside the stack or are not selected by a profile.
+
+⚠️ **The feature-platform extensions that call a model are not covered.** A
+hook-only profile checks the model settings in the tables above when it is saved
+and refuses the features listed here; it reads nothing of an extension's own.
+The PII anonymizer's preprocessing hook runs in the processing of every document
+whose profile names it in its `preprocessing` section, and it calls
+`bedrock-runtime` itself, with its own client, on the model its hook entry's
+`model_id` argument names (Claude Haiku 4.5 when the argument is not set). The
+tokenizer the anonymizer uses in tokenize-and-restore mode holds its own
+`bedrock-runtime` client too. A hook-only profile neither checks the hook's
+arguments when it is saved nor refuses the hook while it runs, and the call does
+not go through the profile's `LambdaHook`. The data generator's feature API calls
+Bedrock directly when it suggests scenario themes for a test set, outside any
+profile. On a deployment that
+must not call Bedrock directly, do not install the extensions that call a model,
+or deny Bedrock to their functions' roles in IAM.
 
 These rules are derived from the same inventory as the tables above,
 `lib/idp_common_pkg/idp_common/config/hook_only.py` reading
