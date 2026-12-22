@@ -36,9 +36,11 @@ After an update made somewhere this code did not run (the CloudFormation console
 :func:`stale_extensions` reads each parameter's history and reports every extension
 whose stack was last updated while a value it reads held something else.
 
-A Terraform-deployed extension (``artifact.deployer == "terraform"``) is re-applied by
-a function registered with :func:`register_reapplier`; with none registered it is
-refused, with the command to run.
+A Terraform-deployed extension is recognised by its registration's stack id, which
+ends ``/terraform`` under the Terraform bridge, or by ``artifact.deployer ==
+"terraform"``, which a Terraform install path records. Nothing in this release
+re-applies one: it is refused, with the command to run, unless a function has been
+registered with :func:`register_reapplier`.
 """
 
 from __future__ import annotations
@@ -163,8 +165,6 @@ class Prediction:
     #: Why parts of the update could not be read. Non-empty means a value not in
     #: ``changes`` may still change: the prediction is not certain.
     gaps: List[str] = field(default_factory=list)
-    #: The names a gap covers, when it can be bounded; ``None`` when it cannot.
-    uncertain_names: Optional[Set[str]] = field(default_factory=set)
 
     @property
     def complete(self) -> bool:
@@ -486,7 +486,6 @@ def changes_from_change_set(
             f"({_error_text(error)}); a value that stack publishes, or passes to a "
             "nested stack, may change without being named here"
         )
-        prediction.uncertain_names = None
     # The template the stack runs now, to tell a changed expression from an
     # unchanged one: CloudFormation's own detail for it is not stable.
     current: Optional[Dict[str, Any]] = None
@@ -503,7 +502,6 @@ def changes_from_change_set(
                 f"({_error_text(error)}); a value whose expression the update changes "
                 "may change without being named here"
             )
-            prediction.uncertain_names = None
     context = _Context(
         by_id={
             str(c.get("ResourceChange", {}).get("LogicalResourceId")): c.get(
@@ -583,7 +581,6 @@ def changes_from_change_set(
                 f"the nested stack {logical_id} is removed; any value it publishes is "
                 "removed with it"
             )
-            prediction.uncertain_names = None
             continue
         if change.get("Action") == "Add":
             continue  # a new nested stack publishes no value an extension has read
@@ -592,7 +589,6 @@ def changes_from_change_set(
                 f"the change set holds no nested change set for {logical_id}; a "
                 "value it publishes may change without being named here"
             )
-            prediction.uncertain_names = None
             continue
         passed: Dict[str, Cause] = {}
         if document is not None:
@@ -633,7 +629,6 @@ def changes_from_change_set(
                 f"({_error_text(error)}); a value it publishes may change without "
                 "being named here"
             )
-            prediction.uncertain_names = None
     return prediction
 
 
@@ -930,9 +925,10 @@ def load_extensions(
 # Who is affected, and can they be applied again
 # --------------------------------------------------------------------------- #
 
-#: deployer -> fn(extension, host) -> ReapplyResult. A Terraform-deployed extension
-#: is re-applied by the function registered for "terraform" (the Terraform install
-#: path registers one); with none it is refused.
+#: deployer -> fn(extension, names=..., source=...) -> ReapplyResult. Nothing in this
+#: release registers one, so a Terraform-deployed extension is always refused with
+#: the command to run; register_reapplier("terraform", ...) is the hook a Terraform
+#: install path can supply one through.
 _REAPPLIERS: Dict[str, Callable[..., "ReapplyResult"]] = {}
 
 
@@ -1069,7 +1065,6 @@ def assess(
     """
     plan = HostValuePlan(host=host, prediction=prediction, extensions=extensions)
     changing = prediction.changes
-    uncertain = prediction.uncertain_names
     for extension in extensions:
         names = extension.host_values
         if names is None:
@@ -1085,11 +1080,7 @@ def assess(
         if extension.source in (None, SOURCE_EXPORTS) and not extension.terraform:
             continue  # import-based; handled by ListImports below
         if not read:
-            if (
-                not prediction.complete
-                and names
-                and (uncertain is None or set(names) & uncertain)
-            ):
+            if not prediction.complete and names:
                 plan.notes.append(
                     f"{extension.feature_id} ({extension.stack_name}) reads "
                     f"{', '.join(names)}; part of the update could not be read, so "
@@ -1305,10 +1296,12 @@ def rehearse(
     except StagingError as error:
         return str(error)
     except (ClientError, BotoCoreError) as error:
-        return f"the rehearsal of its update was refused ({_error_text(error)})"
-    finally:
         _delete_staged(s3, staged)
+        return f"the rehearsal of its update was refused ({_error_text(error)})"
     change_set_id = response["Id"]
+    # The staged copy is kept until the change set has finished, as the re-apply
+    # keeps its own until the update has: CloudFormation may read it after
+    # CreateChangeSet returns.
     try:
         deadline = time.monotonic() + 300
         while True:
@@ -1328,6 +1321,7 @@ def rehearse(
             time.sleep(3)
     finally:
         delete_change_set(cfn, change_set_id, extension.stack_id)
+        _delete_staged(s3, staged)
 
 
 def _delete_staged(s3: Any, staged: Optional[Tuple[str, str]]) -> None:

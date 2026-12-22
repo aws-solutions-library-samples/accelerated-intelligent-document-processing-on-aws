@@ -582,7 +582,6 @@ def test_an_unreadable_nested_template_makes_the_answer_uncertain():
     cfn = _cfn_with(_root_change_set([]), [], fp_template=_client_error("AccessDenied"))
     prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
     assert not prediction.complete
-    assert prediction.uncertain_names is None
     assert "cannot be read" in prediction.gaps[0]
 
 
@@ -832,7 +831,7 @@ def test_an_imported_export_that_may_change_is_a_note():
 
 
 def test_an_uncertain_prediction_names_the_extensions_it_cannot_clear():
-    prediction = drift.Prediction(gaps=["part unread"], uncertain_names=None)
+    prediction = drift.Prediction(gaps=["part unread"])
     plan = drift.assess(FakeCfn(), HOST, prediction, [_extension()])
     assert plan.affected == []
     assert any("not known until after it" in n for n in plan.notes)
@@ -1057,6 +1056,27 @@ def test_a_terraform_extension_is_refused_by_reapply_without_a_reapplier():
         FakeCfn(), FakeS3(), "b", "us-west-2", _extension(deployer="terraform")
     )
     assert result.outcome == "refused" and "terraform -chdir=" in result.detail
+
+
+def test_rehearse_keeps_the_staged_template_until_its_change_set_has_finished(
+    monkeypatch,
+):
+    """CloudFormation may read a TemplateURL after CreateChangeSet returns."""
+    monkeypatch.setattr(drift.time, "sleep", lambda _s: None)
+    cfn, s3 = _reapply_cfn("{}"), FakeS3()
+    ext = _extension()
+    ext.template_body = "# " + "x" * 60000
+    present_while_polled = []
+    original = cfn.describe_change_set
+
+    def polled(**kwargs):
+        present_while_polled.append(bool(s3.objects))
+        return original(**kwargs)
+
+    cfn.describe_change_set = polled  # type: ignore[method-assign]
+    assert drift.rehearse(cfn, s3, "b", "us-west-2", ext) is None
+    assert present_while_polled == [True]
+    assert s3.objects == {} and len(s3.deleted) == 1
 
 
 def test_rehearse_treats_no_changes_as_success_and_deletes_its_change_set(monkeypatch):

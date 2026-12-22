@@ -174,7 +174,6 @@ class UpgradeOperation:
             "affects is not known before it, and the re-apply after it compares the "
             "values before and after"
         )
-        plan.prediction.uncertain_names = None
         for value in plan.before or {}:
             plan.prediction.changes.setdefault(
                 value,
@@ -226,7 +225,6 @@ class UpgradeOperation:
                 f"the change set of the update could not be created ({error}); every "
                 "value is treated as one that may change"
             )
-            plan.prediction.uncertain_names = None
             for value in plan.before or {}:
                 plan.prediction.changes[value] = drift.ValueChange(
                     value, drift.MAY_CHANGE, "the change set could not be read"
