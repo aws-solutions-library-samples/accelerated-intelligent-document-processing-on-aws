@@ -49,6 +49,16 @@ STACK_NAME_VAR = "stack_name"
 #: The root module's ``stack_name`` validation: the main template's
 #: ImageBootstrapPreflight limit, refused at plan.
 STACK_NAME_MAX_LENGTH = 25
+#: The same validation for an extension module (``--extension``): an extension
+#: has no preflight of its own, so the limit is CloudFormation's for a stack name,
+#: the name the same extension takes as a CloudFormation stack.
+EXTENSION_STACK_NAME_MAX_LENGTH = 128
+#: A CloudFormation dynamic reference. Only a whole value that is one Parameter
+#: Store reference with no version is translated (``Translator.ssm_parameter``);
+#: any other ``{{resolve:...}}`` would reach AWS as literal text, so it refuses
+#: the translation instead.
+DYNAMIC_REFERENCE = "{{resolve:"
+SSM_REFERENCE = re.compile(r"^\{\{resolve:ssm:(?P<name>(?:(?!\}\}).)+)\}\}$")
 #: The parameter every IDP template uses for an optional IAM permissions
 #: boundary; the bridge role the translator adds honours it too.
 PERMISSIONS_BOUNDARY_PARAMETER = "PermissionsBoundaryArn"
@@ -435,6 +445,14 @@ class Translator:
         self.bridge_dropped_deps: set[tuple[str, str]] = set()
         # Off for unit tests on fragments; the CLI turns it on for a real tree.
         self.directory_readers = False
+        # The root's stack_name length limit (EXTENSION_STACK_NAME_MAX_LENGTH for
+        # an extension module).
+        self.stack_name_max_length = STACK_NAME_MAX_LENGTH
+        # Parameter Store references read as data sources: rendered parameter
+        # name (HCL) -> data source label. Filled while rendering.
+        self.ssm_parameters: dict[str, str] = {}
+        # The same, by the reference's name as written: raw name -> labels.
+        self.ssm_labels: dict[str, set[str]] = {}
         # True while writing the resource directory, which keeps CloudFormation's
         # Ref semantics exactly.
         self._directory_mode = False
@@ -819,6 +837,8 @@ class Translator:
             return repr(v)
         if v is None:
             return "null"
+        if isinstance(v, str) and DYNAMIC_REFERENCE in v:
+            return self._dynamic_reference(v, hcl.string)
         if isinstance(v, str):
             if hint.kind == "str" and not json_ctx and v.lstrip()[:1] in ("{", "["):
                 # A JSON document written as text. awscc compares the stored
@@ -978,6 +998,10 @@ class Translator:
             text, variables = arg
         else:
             text, variables = arg, {}
+        if isinstance(text, str) and DYNAMIC_REFERENCE in text:
+            return self._dynamic_reference(
+                text, lambda name: self._sub([name, variables])
+            )
         out = []
         pos = 0
         for m in re.finditer(r"\$\{([^}]*)\}", text):
@@ -995,6 +1019,47 @@ class Translator:
             pos = m.end()
         out.append(hcl.escape_template(text[pos:]))
         return '"' + "".join(out) + '"'
+
+    def _dynamic_reference(self, text: str, render_name: Callable[[str], str]) -> str:
+        """A value holding ``{{resolve:...}}``: a whole-value Parameter Store
+        reference becomes an ``aws_ssm_parameter`` data source; anything else is
+        refused, because Terraform would send the reference to AWS as text."""
+        m = SSM_REFERENCE.match(text)
+        if m is None or ":" in m.group("name").rsplit("/", 1)[-1]:
+            raise TranslationError(
+                f"{self._current}: unsupported dynamic reference {text!r}; only a "
+                "whole value that is one {{resolve:ssm:<name>}} with no version is "
+                "translated"
+            )
+        return self.ssm_parameter(render_name(m.group("name")), m.group("name"))
+
+    def ssm_parameter(self, name_hcl: str, raw: str) -> str:
+        """The ``insecure_value`` of the data source reading the String parameter
+        ``name_hcl`` (an HCL string expression), declared once per name.
+
+        ``insecure_value`` rather than ``value``: the provider marks ``value``
+        sensitive for every parameter type, which would hide host values that are
+        not secret from every plan and make an output reading one fail. A
+        ``SecureString`` parameter is refused by the provider for
+        ``insecure_value``, which is the right answer for a dynamic reference
+        CloudFormation writes as ``ssm`` rather than ``ssm-secure``."""
+        label = self.ssm_parameters.get(name_hcl)
+        if label is None:
+            stem = hcl.snake(re.sub(r"\$\{[^}]*\}", "", raw).strip("/")) or "value"
+            label = f"ssm_{re.sub(r'_+', '_', stem).strip('_')}"
+            taken = set(self.ssm_parameters.values())
+            base, n = label, 2
+            while label in taken:
+                label, n = f"{base}_{n}", n + 1
+            self.ssm_parameters[name_hcl] = label
+        self.ssm_labels.setdefault(raw, set()).add(label)
+        return f"data.aws_ssm_parameter.{label}.insecure_value"
+
+    def _ssm_data_sources(self) -> str:
+        return "".join(
+            hcl.block(f'data "aws_ssm_parameter" "{label}"', [f"name = {name}"])
+            for name, label in sorted(self.ssm_parameters.items(), key=lambda x: x[1])
+        )
 
     # -------------------------------------------------------------- emitting
     def begin(self, lid: str) -> None:
@@ -1536,6 +1601,8 @@ class Translator:
 
     def render(self) -> dict[str, str]:
         self.custom_tokens: list[str] = []
+        self.ssm_parameters = {}
+        self.ssm_labels = {}
         self._plugin_calls = {}
         # Logical id -> the HCL emitted for it; read by the completeness check
         # and by the manifest, which records every address a resource became.
@@ -1593,6 +1660,26 @@ class Translator:
         }
         if self.rules:
             files["rules.tf"] = self._rules()
+        if self.ssm_parameters:
+            # Written after every other file, since outputs and conditions may
+            # read a parameter too.
+            files["ssm_parameters.tf"] = self._ssm_data_sources()
+        # A mapper that builds text itself (a state machine definition) does not
+        # pass its strings through expr(), so a dynamic reference it carried
+        # would reach AWS as literal text: refuse whatever is left, by file.
+        leaked = sorted(
+            name
+            for name, text in [*files.items(), *self.assets.items()]
+            if DYNAMIC_REFERENCE
+            in (text.decode("utf-8", "replace") if isinstance(text, bytes) else text)
+        )
+        if leaked:
+            raise TranslationError(
+                f"{self.stack_path or 'root'}: a CloudFormation dynamic reference "
+                f"({DYNAMIC_REFERENCE}...) is left as literal text in {leaked}; only "
+                "a whole property value that is one {{resolve:ssm:<name>}} is "
+                "translated"
+            )
         self.last_render = files
         return files
 
@@ -1616,9 +1703,9 @@ class Translator:
                                 # refuses more than 25; caught here at plan
                                 # instead of part-way through an apply.
                                 f"condition = length(var.{STACK_NAME_VAR}) "
-                                f"<= {STACK_NAME_MAX_LENGTH}",
+                                f"<= {self.stack_name_max_length}",
                                 'error_message = "stack_name must be at most '
-                                f'{STACK_NAME_MAX_LENGTH} characters."',
+                                f'{self.stack_name_max_length} characters."',
                             ],
                         ).rstrip(),
                         hcl.block(

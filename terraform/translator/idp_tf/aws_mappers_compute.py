@@ -682,6 +682,18 @@ class StateMachineMapper:
                 raise TranslationError(f"{where}.Definition must be a literal object")
             text = json.dumps(value, separators=(",", ":"))
         else:
+            # SAM writes an inline Definition as Fn::Join of literal lines; that
+            # is literal text too.
+            joined = value.get("Fn::Join") if isinstance(value, dict) else None
+            if (
+                isinstance(joined, list)
+                and len(value) == 1
+                and len(joined) == 2
+                and isinstance(joined[0], str)
+                and isinstance(joined[1], list)
+                and all(isinstance(line, str) for line in joined[1])
+            ):
+                value = joined[0].join(joined[1])
             if not isinstance(value, str):
                 raise TranslationError(f"{where}.DefinitionString must be literal")
             text = value

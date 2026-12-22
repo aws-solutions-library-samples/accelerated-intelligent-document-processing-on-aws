@@ -34,6 +34,14 @@ steps:
    (``terraform/translator/idp_tf/hclfmt.py``), so translation needs no
    binary; this step is the authority that layout is checked against.
 
+   Every in-tree feature-platform extension (``extension_templates`` in the
+   translator: each ``feature-platform/*/`` holding ``feature.yaml``) is translated
+   too, with ``--extension`` (``HostValueSource`` fixed to ``ssm``), and goes
+   through the same steps 3 to 5 as a variant. Its plan reads each host value
+   from an ``override_data`` with a sample of that value's shape
+   (``PLAN_HOST_VALUE_SAMPLES``), and it is planned under its defaults and, where
+   it has true/false parameters, with them inverted; an extension has no rule
+   probe.
 5. Plan every variant's module offline with each **Terraform** binary:
    ``terraform test`` over a generated ``.tftest.hcl`` whose runs are
    ``command = plan``, with ``mock_provider`` blocks for ``aws`` and ``time``
@@ -365,6 +373,25 @@ def variant_label(template: str, variant: str | None) -> str:
     return f"{template}[{variant or 'standard'}]"
 
 
+#: The label of an extension module: ``extension:<directory>``.
+EXTENSION_LABEL_PREFIX = "extension:"
+
+
+def extension_templates() -> list[str]:
+    """Every in-tree extension template, from the translator's derivation."""
+    sys.path.insert(0, str(TRANSLATOR_DIR))
+    from idp_tf.cli import extension_templates as derive  # noqa: PLC0415
+
+    found = derive(REPO_ROOT)
+    if not found:
+        raise GateError("no feature-platform extension found to translate")
+    return found
+
+
+def extension_label(template: str) -> str:
+    return EXTENSION_LABEL_PREFIX + Path(template).parent.name
+
+
 def first_party_env() -> dict[str, str]:
     """Environment for the translator: every ``lib/*`` root on ``PYTHONPATH``.
 
@@ -380,7 +407,10 @@ def first_party_env() -> dict[str, str]:
 
 
 def translate(
-    out: Path, template: str = "template.yaml", variant: str | None = None
+    out: Path,
+    template: str = "template.yaml",
+    variant: str | None = None,
+    extension: bool = False,
 ) -> None:
     missing = [m for m in TRANSLATOR_IMPORTS if importlib.util.find_spec(m) is None]
     if missing:
@@ -396,11 +426,16 @@ def translate(
         "--offline",
         "--out",
         str(out),
-        "--label-template",
-        str(REPO_ROOT / template),
-        "--version",
-        "0.0.0-offline",
     ]
+    if extension:
+        command.append("--extension")
+    else:
+        command += [
+            "--label-template",
+            str(REPO_ROOT / template),
+            "--version",
+            "0.0.0-offline",
+        ]
     if variant:
         command += ["--variant", variant]
     result = subprocess.run(  # nosec B603 - fixed argv, no shell
@@ -414,10 +449,10 @@ def translate(
     if result.returncode != 0:
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
-        raise GateError(
-            f"translation of {variant_label(template, variant)} failed "
-            f"(exit {result.returncode})"
+        label = (
+            extension_label(template) if extension else variant_label(template, variant)
         )
+        raise GateError(f"translation of {label} failed (exit {result.returncode})")
     last = result.stdout.strip().splitlines()[-1:] or [""]
     print(f"  {last[0]}")
 
@@ -562,7 +597,64 @@ PLAN_TESTS_DIR = "zz_gate_plan_tests"
 PLAN_REQUIRED_VALUES: dict[str, object] = {
     "stack_name": "idp-plan",
     "admin_email": "admin@example.com",
+    # An extension's two required parameters.
+    "main_stack_name": "idp-plan",
+    "feature_bucket": "idp-plan-artifacts-us-east-1",
 }
+
+#: A value of each host value's shape, for the ``override_data`` an extension's
+#: plan reads its ``aws_ssm_parameter`` data sources from. The mock provider's
+#: generated strings would reach validators that want an ARN, a URL or an id. A
+#: host value an extension reads with no sample here fails the gate by name.
+_ACCOUNT = "123456789012"
+PLAN_HOST_VALUE_SAMPLES: dict[str, str] = {
+    "ApplicationWebUrl": "https://d111111abcdef8.cloudfront.net",
+    "ConfigurationBucketName": "idp-plan-configuration",
+    "ConfigurationTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-configuration",  # arn-partition-ok: plan fixture value, never deployed
+    "ConfigurationTableName": "idp-plan-configuration",
+    "CustomerManagedEncryptionKeyArn": f"arn:aws:kms:us-east-1:{_ACCOUNT}:key/11111111-2222-3333-4444-555555555555",  # arn-partition-ok: plan fixture value, never deployed
+    "DiscoveryBucketName": "idp-plan-discovery",
+    "HostVersion": "0.7.0",
+    "HttpApiFieldFunctionMapParameterName": "/idp-plan/http-api-field-function-map",
+    "InputBucketName": "idp-plan-input",
+    "OutputBucketName": "idp-plan-output",
+    "ReportingBucketArn": "arn:aws:s3:::idp-plan-reporting",  # arn-partition-ok: plan fixture value, never deployed
+    "ReportingBucketName": "idp-plan-reporting",
+    "TestSetBucketName": "idp-plan-test-sets",
+    "TrackingTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-tracking",  # arn-partition-ok: plan fixture value, never deployed
+    "TrackingTableName": "idp-plan-tracking",
+    "UserPoolClientId": "1example23456789example0123",
+    "UserPoolId": "us-east-1_EXAMPLE12",
+    "UsersTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-users",  # arn-partition-ok: plan fixture value, never deployed
+    "UsersTableName": "idp-plan-users",
+    "WebUIBucketName": "idp-plan-webui",
+    "WorkingBucketName": "idp-plan-working",
+    "WorkflowsApiUrl": "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/prod",
+    "WorkflowsIamApiUrl": "https://f6g7h8i9j0.execute-api.us-east-1.amazonaws.com/prod",
+    "WorkflowsIamApiId": "f6g7h8i9j0",
+    "WorkflowsTableName": "idp-plan-workflows",
+    "CasesTableName": "idp-plan-cases",
+    "PoliciesTableName": "idp-plan-policies",
+}
+
+_SSM_DATA = re.compile(
+    r'data "aws_ssm_parameter" "(\w+)" \{\s*name\s*= "/idp/\$\{var\.main_stack_name\}/(\w+)"'
+)
+
+
+def host_value_overrides(module: Path) -> list[tuple[str, str]]:
+    """``(data source label, sample value)`` for every host value ``module``
+    reads (its ``ssm_parameters.tf``)."""
+    path = module / "ssm_parameters.tf"
+    found = _SSM_DATA.findall(path.read_text()) if path.is_file() else []
+    missing = sorted({name for _, name in found if name not in PLAN_HOST_VALUE_SAMPLES})
+    if missing:
+        raise GateError(
+            f"{module.name} reads host value(s) {', '.join(missing)} with no sample; "
+            "add one to PLAN_HOST_VALUE_SAMPLES in scripts/terraform_check.py"
+        )
+    return [(label, PLAN_HOST_VALUE_SAMPLES[name]) for label, name in found]
+
 
 #: What the template's rules require once the inverted case turns every
 #: ``"true"``/``"false"`` parameter over: DeployInVPC needs a VPC, subnets and a
@@ -692,6 +784,9 @@ class PlanCase:
     name: str
     variables: dict
     expect_failures: tuple[str, ...] = ()
+    #: ``(data source label, insecure_value)`` overrides, for an extension's
+    #: Parameter Store reads.
+    data_overrides: tuple[tuple[str, str], ...] = ()
 
 
 def _required_variables(module: Path) -> list[str]:
@@ -704,7 +799,7 @@ def _required_variables(module: Path) -> list[str]:
     return sorted(set(names))
 
 
-def plan_cases(module: Path, probe: bool) -> list[PlanCase]:
+def plan_cases(module: Path, probe: bool, extension: bool = False) -> list[PlanCase]:
     """The parameter sets step 5 plans ``module`` under (module docstring)."""
     declared = root_variables(module)
     required: dict[str, object] = {}
@@ -721,6 +816,25 @@ def plan_cases(module: Path, probe: bool) -> list[PlanCase]:
             "scripts/terraform_check.py"
         )
     toggles = toggle_variables(module)
+    if extension:
+        overrides = tuple(host_value_overrides(module))
+        if not overrides:
+            raise GateError(
+                f"{module.name} reads no host value from Parameter Store; is it an "
+                "extension translated with --extension?"
+            )
+        ext_cases = [PlanCase("defaults", {})]
+        if toggles:
+            ext_cases.append(
+                PlanCase(
+                    "every_toggle_inverted",
+                    {n: "false" if v == "true" else "true" for n, v in toggles.items()},
+                )
+            )
+        return [
+            PlanCase(c.name, {**required, **c.variables}, data_overrides=overrides)
+            for c in ext_cases
+        ]
     if not toggles:
         raise GateError(
             f"{module.name}: no true/false parameter found to invert, so the "
@@ -787,6 +901,11 @@ def render_plan_tests(
         out.append("  }")
         if case.expect_failures:
             out.append(f"  expect_failures = [{', '.join(case.expect_failures)}]")
+        for label, value in case.data_overrides:
+            out.append("  override_data {")
+            out.append(f"    target = data.aws_ssm_parameter.{label}")
+            out.append(f"    values = {{ insecure_value = {_hcl_value(value)} }}")
+            out.append("  }")
         out.append("}")
         out.append("")
     return "\n".join(out)
@@ -1086,6 +1205,15 @@ def run(args: argparse.Namespace) -> int:
             translate(module, template, variant)
             print(f"  translated {label} in {time.monotonic() - started:.1f}s")
             modules.append((label, module))
+        variant_count = len(modules)
+        for template in extension_templates():
+            label = extension_label(template)
+            module = Path(tmp) / f"module-{label.replace(':', '-')}"
+            started = time.monotonic()
+            translate(module, template, extension=True)
+            print(f"  translated {label} in {time.monotonic() - started:.1f}s")
+            modules.append((label, module))
+        print(f"  extensions: {len(modules) - variant_count}")
         samples = Path(tmp) / "idp-cli-root-files"
         cli_samples(modules[0][1] / "idp-terraform.json", samples)
         fmt_targets = modules + [
@@ -1107,7 +1235,14 @@ def run(args: argparse.Namespace) -> int:
             dict(modules),
             variant_label("template.yaml", None),
             args.plan_jobs,
-            {variant_label(t, v): plan_pseudo_parameters(v) for t, v in variants},
+            {
+                **{variant_label(t, v): plan_pseudo_parameters(v) for t, v in variants},
+                **{
+                    label: PLAN_PSEUDO_PARAMETERS[None]
+                    for label, _ in modules
+                    if label.startswith(EXTENSION_LABEL_PREFIX)
+                },
+            },
         )
 
     print(
@@ -1169,7 +1304,14 @@ def run_plans(
         )
     if not pending:
         return
-    cases = {label: plan_cases(modules[label], label == standard) for label in modules}
+    cases = {
+        label: plan_cases(
+            modules[label],
+            label == standard,
+            extension=label.startswith(EXTENSION_LABEL_PREFIX),
+        )
+        for label in modules
+    }
     for label, these in cases.items():
         print(
             f"\n== offline plan cases for {label}: {', '.join(c.name for c in these)}"

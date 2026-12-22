@@ -1597,6 +1597,170 @@ deploy, self-registering the feature and copying its UI bundle into the host's
 WebUIBucket — exactly as a console install does. This is the recommended inner
 loop when developing an extension against a live deployment.
 
+### Terraform hosts (`--terraform`)
+
+A host deployed with Terraform (see [Terraform Deployment](terraform.md)) runs
+extensions as Terraform modules, one per extension, each with a root configuration
+and state of its own beside the host's. Nothing on that path calls CloudFormation
+when the host's label stack is off, so it works in an account that denies
+`cloudformation:*`.
+
+**Publishing the module.** `idp-feature-cli publish --terraform` (and
+`deploy --from-code --terraform`) translates the extension's template with the
+accelerator's translator (`python -m idp_tf.cli --extension`, in
+`terraform/translator/`) and uploads the module beside the template's artifacts:
+
+```text
+<extension base>/<version>/terraform/<featureId>-terraform-<version>.zip
+<extension base>/<version>/terraform/<featureId>-terraform-<version>.zip.sha256
+<extension base>/terraform/latest.json      {"version", "moduleUrl", "sha256"}
+```
+
+The source template is translated first, offline, so an extension the translator
+cannot express is refused, with a message naming the resource, before anything is
+built or uploaded; the module that is published is translated from the baked,
+packaged template that is published beside it. The translator comes from the
+accelerator checkout the image build uses: `--platform-checkout`, then
+`IDP_PLATFORM_CHECKOUT`, then the checkout the project is inside (see
+[Out-of-tree extensions](#out-of-tree-extensions-a-repository-of-their-own)). The
+module is the template with these differences:
+
+- `HostValueSource` is fixed to `ssm`. Every host value is an
+  `aws_ssm_parameter` data source over `/idp/<MainStackName>/<Name>`, and the
+  export branch of each pair, with every condition built on `HostValuesFromSsm`,
+  is folded away, so the module names no export. Terraform reads a data source
+  on every plan, so a re-apply picks up a host value that has changed since, with
+  no other step; a CloudFormation stack picks it up only on an update that
+  submits the template again (see above).
+- The custom resources, the image bootstrap and `RegisterFeature` among them, run
+  through the custom-resource bridge, as the host module's do. So the extension
+  registers with the host inside the apply, through the same handler and the same
+  host function as a CloudFormation install, and the image bootstrap copies the
+  extension's images from its published layout into its own repository.
+- The upgrade neutraliser and its role, function and log group are left out, as
+  the host module leaves out the host's: they stop the Deletes a CloudFormation
+  update sends a renamed custom resource, and Terraform sends none.
+- There is no label stack. The registration records the stack id the bridge
+  sends, `arn:<partition>:cloudformation:<region>:<account>:stack/<name>/terraform`,
+  which names no stack, and its `artifact` carries `"deployer": "terraform"` and no
+  parameters, which are in the extension's Terraform root configuration (a host
+  before this release drops the field).
+
+**Deploying.** `idp-feature-cli deploy --terraform` installs or updates one
+extension:
+
+```bash
+# A published extension (the module its latest.json pointer names):
+idp-feature-cli deploy --terraform \
+    --template-url https://<bucket>.s3.<region>.amazonaws.com/extensions/<id>/template.yaml \
+    --host-stack-name <host> --region <region>
+
+# From source: publish with the module, then deploy it
+idp-feature-cli deploy --terraform --from-code ./my-feature --host-stack-name <host>
+
+# Uninstall: terraform destroy in the extension's root configuration
+idp-feature-cli deploy --terraform --destroy \
+    --template-url https://.../extensions/<id>/template.yaml --host-stack-name <host>
+```
+
+It finds the host by `/idp/<host>/ContractVersion` alone (`ssm:GetParameter`) and
+refuses a host that does not publish it. It writes a root configuration in
+`./idp-feature-terraform/<host>-feature-<id>` (`--terraform-dir` to choose another),
+the same name a CloudFormation install gives the stack: `main.tf` with the provider
+and the `module "idp"` block, `terraform.tfvars` with `MainStackName`,
+`FeatureBucket` and any of `--feature-display-name`, `--log-level` and
+`--permissions-boundary-arn` the module declares, and the module zip, checked
+against its sha256 and extracted into `.idp-module/`. It then runs `terraform
+init`, `plan` and `apply`, and refuses a plan that deletes or replaces a resource
+holding data (`--terraform-allow-replace-stateful` applies it). The state is
+`terraform.tfstate` in that directory, or an object in a bucket you own with
+`--terraform-state s3://<bucket>/<key>` (and `--terraform-lock-table <table>` to
+lock it); either way it is apart from the host's. `--terraform-bin tofu` runs
+OpenTofu. `--role-arn` is refused, because there is no CloudFormation service role
+to use: the deploying identity creates the extension's resources itself, so it
+needs what a CloudFormation service role would, plus `ssm:GetParameter` on
+`/idp/<host>/*`. Re-running the command updates the extension in place;
+`--destroy` removes from state whatever the template retains, then runs `terraform
+destroy`, whose Delete of `RegisterFeature` unregisters the extension and removes
+its UI bundle.
+
+`idp-feature-cli deploy-pack --terraform` deploys a pack as two root
+configurations under `--terraform-dir` (default `./idp-feature-terraform/<stack
+name>`): the host module in `host/`, through `idp-cli deploy --terraform` with the
+label off and `EnableFeaturePlatform=true` (`--host-module-url`, or the pointer
+beside `--host-template-url`), then the pack's extension module in `extension/`.
+The wrapper template itself is not used, so its own parameters do not apply, and
+`--parameters` go to the host module.
+
+**What translates.** Every extension in this repository translates: the
+`--extension` translation of each `feature-platform/*/` directory holding
+`feature.yaml` is checked on every pull request (`terraform/translator/tests/
+test_extension.py`), and `make terraform-check` validates each module with the
+pinned Terraform and OpenTofu releases and mock-plans it with the Terraform ones. The translation refuses,
+naming the resource or the place, rather than writing a module that would not
+work:
+
+- a template with no `HostValueSource` parameter, or one that does not allow
+  `ssm`: it reads exports only, which a Terraform host does not have. Every
+  extension of 0.6.18 or earlier is one;
+- an `Fn::ImportValue` left outside the host-value pair;
+- any dynamic reference other than a whole property value that is one
+  `{{resolve:ssm:<name>}}` with no version (`ssm-secure`, `secretsmanager`, a
+  reference inside a longer string, or one inside a state machine definition);
+- a resource type with no mapping to the `hashicorp/aws` provider. The in-tree
+  templates that are not extensions show both kinds of refusal:
+  `feature-platform/main-stack-extensions/` (the host's own nested stack) and
+  `feature-platform/seller-entitlement-service/` (a seller-side service, which also
+  has an `AWS::Logs::MetricFilter`, a type with no mapping) are not extensions and
+  are not translated as one.
+
+To see whether a template of your own translates, run the translator over it from
+a checkout: `PYTHONPATH=terraform/translator python3 -m idp_tf.cli
+<template.yaml> --offline --extension --survey --out /tmp/module` lists every
+failure instead of stopping at the first.
+
+**What has been measured** (December 2026, in a development account, us-west-2).
+A Terraform host with its label stack off, publishing the Parameter Store set. Two
+extensions were taken through the whole cycle with `deploy --terraform`:
+`sample-feature` (42 resources) and `confbench-testset` (88 resources, with a Step
+Functions state machine and an HTTP API). Each was installed, updated (a changed
+display name and log level, which re-registered the extension; and a republished
+module) and uninstalled. The credentials were those of a role whose own policy
+denies `cloudformation:*`; a probe confirmed that CloudFormation and Cloud Control
+calls were refused and that STS and S3 calls were not. After each install and
+update, a `terraform plan` was empty. Each extension was registered in the host's
+`InstalledFeatures` table with the `/terraform` stack id. Its UI bundle was in the
+host's web bucket and its images in its own repository. Its API function answered
+from the host's tables, and its HTTP API refused an unauthenticated call. After
+each uninstall the registration and the bundle were gone and nothing named after the
+extension was left. CloudTrail recorded no CloudFormation or Cloud Control event,
+refused or not, by any session of that role apart from the probe's two, or by any
+role of the host or the extensions. Not covered: `deploy --from-code --terraform`
+and `deploy-pack --terraform` were not run against AWS (their publishing step was
+run with ordinary credentials), and the extensions' features were not driven beyond
+those calls.
+
+**Limits.**
+
+- An extension that declares `workflowServiceRoles` for the
+  [Workflow API](workflows-api.md#who-the-caller-is) cannot be installed this way:
+  its registration sends `workflowServicePrincipals`, which the host checks with
+  `cloudformation:ListStackResources` on the registering stack, and a Terraform
+  install has no stack. `publish --terraform` refuses such an extension, so no
+  module of it exists to deploy. No extension in this repository declares them.
+- `deploy --terraform --template-url` refuses a module pointer that names another
+  version than the extension's `latest.json`, which is what a later `publish`
+  without `--terraform` leaves; publish again with `--terraform`, or name the
+  module with `--module-url`.
+- An extension's upgrade is planned against the protected resources of both the
+  installed module and the new one, so a resource holding data that the new
+  release drops is not deleted unless `--terraform-allow-replace-stateful` is
+  given.
+- The host's web UI installs, updates and uninstalls extensions through
+  CloudFormation (its install links open the CloudFormation console). An extension
+  installed with Terraform appears in the UI as installed, and is updated and
+  removed with `idp-feature-cli deploy --terraform`, not from the UI.
+
 How the catalog reaches the host: `idp-cli publish` writes a single
 `catalog.json` (merging both `extensions-*.yaml` files) under `config_library/`;
 at deploy time it is copied into the stack's own ConfigurationBucket, and the
