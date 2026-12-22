@@ -261,7 +261,14 @@ principals, and both are on
 
 So an identity that installs with a service role needs `ssm:GetParameter` itself,
 and the service role needs `ssm:GetParameters`; an identity that installs without
-one needs both. The example service role in
+one needs both. The second row rests on two statements in the AWS documentation:
+when a stack has a service role, ["CloudFormation always uses that role for all
+operations that are performed on that stack"](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-iam-servicerole.html),
+and without one it uses a session from the caller's credentials; and resolving an
+`ssm` dynamic reference [needs `GetParameters` on the parameter](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references-ssm.html#dynamic-references-ssm-permissions).
+Neither page names the combination. It was measured: an identity holding
+`ssm:GetParameter` and no `ssm:GetParameters` installed an extension with
+`HostValueSource=ssm` and `--role-arn`, so the service role resolved its references. The example service role in
 [`iam-roles/cloudformation-management/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/README.md)
 holds `ssm:*`, and its `PassRolePolicy`, the policy for the identities that deploy
 with it, grants `ssm:GetParameter` on the hosts it may deploy. The other

@@ -742,8 +742,10 @@ Resources:
           # the hosts this role may deploy, whose names start with
           # ManagedStackNamePrefix, in every Region the role is used in (see
           # "Regional Restrictions" in the README). CloudFormation resolves the
-          # extension's {{resolve:ssm:...}} references as the service role,
-          # which holds ssm:*.
+          # extension's {{resolve:ssm:...}} references as the service role
+          # ("CloudFormation always uses that role for all operations that are
+          # performed on that stack", using-iam-servicerole.html), which holds
+          # ssm:*; measured with an installer holding no ssm:GetParameters.
           - Sid: ReadHostValuesForExtensionInstalls
             Effect: Allow
             Action:
