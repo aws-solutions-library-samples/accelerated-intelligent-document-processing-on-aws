@@ -87,10 +87,15 @@ STATUS: dict[str, tuple[int, str]] = {
     # Low x Medium. Validated, bound to the document's own sidecar key and kept out
     # of prompts, paths and routing, but the values are the uploader's assertions.
     "PM.T10": (2, "Partially Mitigated"),
+    # Medium x Medium. Region check on save and no silent EU-to-global mapping;
+    # global. ids and an account's data-retention mode are account-level choices.
+    "PM.T11": (4, "Partially Mitigated"),
     # BDA mode
     "BDA.T01": (4, "Partially Mitigated"),
     "BDA.T02": (2, "Mitigated"),
-    "BDA.T03": (3, "Mitigated"),
+    # Partially Mitigated from 0.7.0: a supplied project ARN is limited to the
+    # deployment's account and Region, not to the stack's own projects.
+    "BDA.T03": (3, "Partially Mitigated"),
     "BDA.T04": (4, "Mitigated"),
     "BDA.T05": (2, "Mitigated"),
     # Agents
@@ -164,6 +169,12 @@ STATUS: dict[str, tuple[int, str]] = {
     "SDK.T09": (3, "Partially Mitigated"),
     # Low x High: owner-checked requests to the default artifacts bucket.
     "SDK.T10": (3, "Mitigated"),
+    # Low x High. Digest-pinned images and a SHA-256-checked image list, but the
+    # bucket that holds them also holds the templates that name the digests.
+    "SDK.T11": (3, "Partially Mitigated"),
+    # Low x High. Scoped to the stack's own previous-release functions for the
+    # length of an upgrade; a failed undo stays until restore-shims runs.
+    "SDK.T12": (3, "Partially Mitigated"),
     # Hooks
     "HOOK.T01": (4, "Partially Mitigated"),
     "HOOK.T02": (8, "Partially Mitigated"),
@@ -175,6 +186,8 @@ STATUS: dict[str, tuple[int, str]] = {
     "HOOK.T08": (3, "Partially Mitigated"),
     "HOOK.T09": (3, "Partially Mitigated"),
     "HOOK.T10": (4, "Mitigated"),
+    # Low x Medium. A save-time and route check, not an IAM control.
+    "HOOK.T11": (2, "Partially Mitigated"),
     # Web UI
     "UI.T01": (6, "Partially Mitigated"),
     "UI.T02": (2, "Mitigated"),
@@ -195,6 +208,9 @@ STATUS: dict[str, tuple[int, str]] = {
     "RPT.T06": (4, "Mitigated"),
     "RPT.T07": (6, "Partially Mitigated"),
     "RPT.T08": (3, "Partially Mitigated"),
+    # Low x Medium. ExtractBench Pro is pinned to a commit and off by default; the
+    # four default datasets name no revision and are not digest-checked.
+    "RPT.T09": (2, "Partially Mitigated"),
     # Feature platform
     "FEAT.T01": (8, "Partially Mitigated"),
     "FEAT.T02": (2, "Accepted"),
@@ -204,9 +220,17 @@ STATUS: dict[str, tuple[int, str]] = {
     # Low x High. Commit-pinned source and weights, but the upstream Dockerfile's
     # transitive dependencies are unverified and the build and function have egress.
     "FEAT.T06": (3, "Partially Mitigated"),
+    # Low x High. Opt-in; tag- and name-scoped writes and a role boundary, but the
+    # boundary's data access is the reach of the code a run installs.
+    "FEAT.T07": (3, "Partially Mitigated"),
+    # Low x High. Drift is reported and re-applied; integrity rests on who can
+    # write the host's Parameter Store values.
+    "FEAT.T08": (3, "Partially Mitigated"),
     # Jobs API
     "JOB.T01": (6, "Mitigated"),
-    "JOB.T02": (3, "Open"),
+    # Partially Mitigated from 0.7.0: the stack test calls the API and asserts the
+    # unauthenticated refusal; the per-scope and cross-client cases are untested.
+    "JOB.T02": (3, "Partially Mitigated"),
     "JOB.T03": (3, "Partially Mitigated"),
     # PII anonymization
     "PII.T01": (4, "Accepted"),
@@ -402,7 +426,7 @@ def build() -> dict[str, object]:
         "projectName": "GenAI IDP Accelerator",
         "description": (
             "STRIDE threat model for the GenAI Intelligent Document Processing "
-            "Accelerator (unified architecture: Pipeline + BDA modes). Generated "
+            "Accelerator (unified architecture: Pipeline + Blueprint modes). Generated "
             "from the Markdown corpus by scripts/build_threat_model.py — do not "
             "edit by hand."
         ),

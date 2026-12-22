@@ -4,11 +4,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.6 |
-| **Last Updated** | 2026-12-15 |
-| **Applies to release** | v0.6.17 |
+| **Document Version** | 3.7 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Classification** | Internal |
-| **Total Threats Identified** | 134 |
+| **Total Threats Identified** | 141 |
 
 ## 1. Risk Scoring Methodology
 
@@ -123,11 +123,14 @@
 | PM.T02 | OCR Manipulation / Adversarial Documents | **4** | Pipeline Mode | Mitigated |
 | PM.T05 | Textract Service Dependency | **4** | Pipeline Mode | Mitigated |
 | PM.T08 | Document Content Sent to a Non-Anthropic Model Family (OpenAI via `bedrock-mantle`) | **4** | Pipeline Mode | Partially Mitigated |
+| PM.T11 | The Selected Model ID Decides Where Inference Runs and Under Which Account Data Terms | **4** | Pipeline Mode | Partially Mitigated |
 | RPT.T06 | Test Studio — Uncontrolled Processing Costs | **4** | Reporting/Analytics | Mitigated |
 | SDK.T04 | Batch Processing Abuse | **4** | SDK/CLI | Mitigated |
 | SDK.T07 | Terraform Module Integrity | **4** | SDK/CLI | Partially Mitigated |
 | SDK.T08 | Destructive Terraform Plan or Migration | **4** | SDK/CLI | Mitigated |
 | SDK.T10 | The Default Artifacts Bucket Name Is Held by Another Account | **3** | SDK/CLI | Mitigated |
+| SDK.T11 | A Writer of the Artifacts Bucket or an Image Repository Changes the Code a Stack Runs | **3** | SDK/CLI | Partially Mitigated |
+| SDK.T12 | The Upgrade Neutraliser Rewrites the Previous Release's Functions | **3** | SDK/CLI | Partially Mitigated |
 | SELL.T04 | Cost and Quota Exhaustion by an Arbitrary AWS Account | **4** | Seller Entitlement Service | Partially Mitigated |
 | SELL.T06 | Token Misuse — Replay, Sharing, and Verifier Weakness | **4** | Seller Entitlement Service | Partially Mitigated |
 | SELL.T09 | Customer Roster Disclosure | **4** | Seller Entitlement Service | Mitigated |
@@ -139,12 +142,14 @@
 | AUTH.T11 | Weak Transport Security (TLS downgrade / cleartext) | **3** | Authentication/RBAC | Mitigated |
 | AUTH.T12 | Missing Input-Shape Validation (Type Confusion via Lost Schema Validation) | **3** | Authentication/RBAC | Mitigated |
 | AUTH.T14 | Alternate Entry Path Bypassing an Operation's Group Check (Streaming Function URL) | **3** | Authentication/RBAC | Mitigated |
-| BDA.T03 | BDA Project Configuration Tampering | **3** | BDA Mode | Mitigated |
+| BDA.T03 | BDA Project Configuration Tampering | **3** | BDA Mode | Partially Mitigated |
 | CHAT.T02 | Conversation Session Hijacking | **3** | Companion Chat | Mitigated |
 | CHAT.T04 | Conversation History Data Exposure | **3** | Companion Chat | Mitigated |
 | CHAT.T06 | Client-Supplied Caller Identity on the Agent Streaming Route | **3** | Companion Chat | **Mitigated** — no route reads an identity from the request body |
 | FEAT.T04 | Stale or Downgraded Feature Bundle Served to Users | **3** | Feature Platform | Partially Mitigated |
 | FEAT.T06 | An Extension Builds Third-Party Code and Model Weights into an In-Account Image | **3** | Feature Platform | Partially Mitigated |
+| FEAT.T07 | The Extension Terraform Runner Is a Standing High-Privilege Principal That Applies Published Modules | **3** | Feature Platform | Partially Mitigated |
+| FEAT.T08 | Host Values in Parameter Store Can Change Under an Installed Extension | **3** | Feature Platform | Partially Mitigated |
 | HITL.T02 | Reviewer-Controlled Drafts Become the Document's Final Output | **3** | Review Queues | Partially Mitigated |
 | HITL.T04 | Resolvers Serving Annotator Operations Hold Write Grants on Authorization and Workflow State | **3** | Review Queues | Partially Mitigated |
 | HITL.T05 | Bulk Skip All Reviews Releases Unreviewed Output at Scale | **3** | Review Queues | Partially Mitigated |
@@ -153,7 +158,7 @@
 | HOOK.T05 | Privilege Escalation via Hook IAM Role | **3** | Lambda Hooks | Mitigated |
 | HOOK.T08 | Decision Model Answers Set Classification and Confidence Without an Independent Check | **3** | Lambda Hooks | Partially Mitigated |
 | HOOK.T09 | `GENAIIDP-*` Grant Lets Configuration Send Document Content to Any Function So Named | **3** | Lambda Hooks | Partially Mitigated |
-| JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | **3** | Jobs API | **Open** |
+| JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | **3** | Jobs API | Partially Mitigated — the stack test asserts the unauthenticated refusal; the per-scope and cross-client cases are untested |
 | JOB.T03 | Static Client Secret with No Rotation Mechanism | **3** | Jobs API | Partially Mitigated |
 | MCP.T02 | Malicious Tool Injection | **3** | MCP Integration | Partially Mitigated |
 | MCP.T07 | MCP Client Secret Exposure and Credential Mismanagement | **3** | MCP Integration | Mitigated |
@@ -190,12 +195,14 @@
 | HITL.T01 | Queue Listings Show Items Outside the Caller's Profile Scope | **2** | Review Queues | Mitigated |
 | HITL.T03 | Review Metadata Reaches Readers Beyond the Queue's Audience | **2** | Review Queues | Partially Mitigated |
 | HITL.T07 | The Document History Keeps Review Notes and Edited Values for the Document's Retention | **2** | Review Queues | Partially Mitigated |
+| HOOK.T11 | A Hook-Only Profile's Content Reaches a Model Outside the Hook | **2** | Lambda Hooks | Partially Mitigated |
 | KB.T03 | Vector Store Data Exposure | **2** | Knowledge Base | Partially Mitigated |
 | MCP.T06 | AgentCore Gateway Lifecycle Attacks | **2** | MCP Integration | Mitigated |
 | PM.T07 | Few-Shot Example Poisoning | **2** | Pipeline Mode | Mitigated |
 | PM.T10 | Caller-Supplied Document Attributes Are Untrusted Metadata Carried to Results | **2** | Pipeline Mode | Partially Mitigated |
 | RPT.T01 | Reporting Data Tampering | **2** | Reporting/Analytics | Mitigated |
 | RPT.T03 | Glue Catalog Manipulation | **2** | Reporting/Analytics | Mitigated |
+| RPT.T09 | Pre-Deployed Test Sets Are Downloaded from Public Dataset Repositories | **2** | Reporting/Analytics | Partially Mitigated |
 | SELL.T07 | Product-Existence Oracle | **2** | Seller Entitlement Service | Mitigated |
 | TEN.T05 | Tenant Declarations Are an Authorization Input and a Single Point of Failure | **2** | Tenant Isolation | Mitigated |
 | UI.T02 | Presigned Upload URL Abuse | **2** | Web UI | Mitigated |
@@ -206,11 +213,11 @@
 ## 3. Risk Distribution Summary
 
 ```mermaid
-pie title Risk Distribution (134 Threats)
+pie title Risk Distribution (141 Threats)
     "Critical (8-9)" : 8
     "High (6-7)" : 35
-    "Medium (3-5)" : 70
-    "Low (1-2)" : 21
+    "Medium (3-5)" : 75
+    "Low (1-2)" : 23
 ```
 
 ### By Component
@@ -221,21 +228,21 @@ pie title Risk Distribution (134 Threats)
 | Authentication/RBAC | 0 | 6 | 9 | 1 | 16 |
 | BDA Mode | 0 | 0 | 3 | 2 | 5 |
 | Companion Chat | 1 | 1 | 4 | 0 | 6 |
-| Feature Platform | 1 | 1 | 2 | 2 | 6 |
+| Feature Platform | 1 | 1 | 4 | 2 | 8 |
 | Jobs API | 0 | 1 | 2 | 0 | 3 |
 | Knowledge Base | 0 | 2 | 1 | 1 | 4 |
-| Lambda Hooks | 1 | 2 | 7 | 0 | 10 |
+| Lambda Hooks | 1 | 2 | 7 | 1 | 11 |
 | MCP Integration | 1 | 2 | 3 | 1 | 7 |
 | PII Anonymization | 0 | 3 | 4 | 0 | 7 |
-| Pipeline Mode | 2 | 1 | 5 | 2 | 10 |
-| Reporting/Analytics | 0 | 3 | 3 | 2 | 8 |
+| Pipeline Mode | 2 | 1 | 6 | 2 | 11 |
+| Reporting/Analytics | 0 | 3 | 3 | 3 | 9 |
 | Review Queues | 0 | 0 | 4 | 3 | 7 |
-| SDK/CLI | 0 | 3 | 7 | 0 | 10 |
+| SDK/CLI | 0 | 3 | 9 | 0 | 12 |
 | Seller Entitlement Service | 2 | 3 | 4 | 1 | 10 |
 | Tenant Isolation | 0 | 1 | 3 | 1 | 5 |
 | Web UI | 0 | 3 | 1 | 3 | 7 |
 | Workflows | 0 | 1 | 5 | 1 | 7 |
-| **Total** | **8** | **35** | **70** | **21** | **134** |
+| **Total** | **8** | **35** | **75** | **23** | **141** |
 
 ### By STRIDE Category
 
@@ -245,29 +252,33 @@ than the threat total.
 | STRIDE Category | Threats | Highest Risk |
 |----------------|---------|--------------|
 | **Spoofing** | 19 | Critical |
-| **Tampering** | 56 | Critical |
+| **Tampering** | 61 | Critical |
 | **Repudiation** | 9 | High |
-| **Information Disclosure** | 56 | Critical |
-| **Denial of Service** | 23 | High |
-| **Elevation of Privilege** | 46 | Critical |
+| **Information Disclosure** | 59 | Critical |
+| **Denial of Service** | 26 | High |
+| **Elevation of Privilege** | 50 | Critical |
 
 ### Mitigation Status
 
 | Status | Count | Description |
 |--------|-------|-------------|
-| **Mitigated** | 64 | Controls implemented and verified |
-| **Partially Mitigated** | 65 | Some controls in place, additional measures recommended |
-| **Open** | 1 | **Real gap with no effective control today — see the open-items list below** |
+| **Mitigated** | 63 | Controls implemented and verified |
+| **Partially Mitigated** | 74 | Some controls in place, additional measures recommended |
+| **Open** | 0 | Real gap with no effective control today; none at this release |
 | **Accepted** | 4 | Risk accepted with documented rationale |
 
 #### Open items
 
-These six entries are not six open gaps. **One is the model's `Open` threat** —
-no effective control today (JOB.T02). **Two are `Mitigated`** (CHAT.T03, CHAT.T06)
+None of these entries is an open gap: the model has no `Open` threat at this
+release. **One is `Partially Mitigated` with its gap named** (JOB.T02: the Jobs API
+stack test calls the API and asserts that a request with no token is refused, but no
+test presents a single-scope or second-client token). **Two are `Mitigated`** (CHAT.T03, CHAT.T06)
 by the chat streaming endpoint verifying the caller's ID token. **Two are `Partially
 Mitigated` with a named residual** (SDK.T05, whose IAM writes are confined to the
 stack-name prefix under a required permissions boundary while its service wildcards
-stay broad; UI.T06, no document-ownership axis). **One is `Mitigated`** (HOOK.T07),
+stay broad; UI.T06, no document-ownership axis). **Three are new in v0.7.0 and
+`Partially Mitigated`**, listed because each names who holds an authority the
+deployment depends on (SDK.T11, FEAT.T07, FEAT.T08). **One is `Mitigated`** (HOOK.T07),
 kept here as the record of what its fix covered rather than as an outstanding item.
 A fix still in flight is **not** a control: where a change is open against a gap the
 issue is named, but the status stays *Open* until that change merges.
@@ -277,9 +288,12 @@ issue is named, but the status stays *Open* until that change merges.
 | CHAT.T03 | Chat Streaming Function URL — Missing Group and Session-Ownership Enforcement | Companion Chat | Closed: ID token verified, session owner recorded |
 | CHAT.T06 | Client-Supplied Caller Identity on the Agent Streaming Route | Companion Chat | Closed: no body identity is read |
 | HOOK.T07 | `onError: fail` Does Not Halt the Workflow at Six of Seven Hook Points | Lambda Hooks | #919 |
-| JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | Jobs API | — |
+| JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | Jobs API | Partially Mitigated: the stack test asserts the unauthenticated refusal; the scope and cross-client cases are untested |
 | SDK.T05 | Deployment Service Role Is Broad by Design | SDK/CLI | #927 closed; residual is the broad service wildcards |
 | UI.T06 | Object reads carry no document **ownership** axis (the profile axis is enforced) | Web UI | #1033 — partial, now Partially Mitigated |
+| SDK.T11 | A Writer of the Artifacts Bucket or an Image Repository Changes the Code a Stack Runs | SDK/CLI | Partially Mitigated: digest pins prove a stack deploys what its template names, not who wrote it; restrict who can write the bucket and any external repository |
+| FEAT.T07 | The Extension Terraform Runner Is a Standing High-Privilege Principal That Applies Published Modules | Feature Platform | Partially Mitigated (opt-in): set a host permissions boundary when the runner is on |
+| FEAT.T08 | Host Values in Parameter Store Can Change Under an Installed Extension | Feature Platform | Partially Mitigated: restrict `ssm:PutParameter` on the host's parameters |
 
 ## 4. Top Priority Threats
 
@@ -306,7 +320,7 @@ Ranked by risk score, then by how much work remains (Open → Partially Mitigate
 
 ## 5. Recommendations
 
-### Immediate Actions — Open gaps (no effective control today)
+### Immediate Actions
 
 These are code/config changes, not documentation work, and are ordered by
 effort-to-value:
@@ -332,9 +346,10 @@ effort-to-value:
    only: with scoping opt-in per user, a caller whose scope is unset still reads any
    document. Supplying an ownership axis is a data-model change and not a check,
    which is why this stays on the list. It also bounds RPT.T08 and PII.T05.
-3. **Jobs API scope-negative test (JOB.T02)** — add a `jobs.read`-only-token
-   write attempt and an unauthenticated request to the Jobs API stack test, so
-   the gate asymmetry with the UI API closes.
+3. **Jobs API scope-negative test (JOB.T02)** — the stack test now asserts the
+   unauthenticated refusal; add a read-only and a write-only client, each refused
+   on the other route, and a second client refused another client's job, so the
+   gate asymmetry with the UI API closes.
 4. **Deployment service role (SDK.T05)** — the shipped role's IAM writes and
    `iam:PassRole` are confined to names starting with `ManagedStackNamePrefix`,
    every role it creates or re-permissions must carry the
@@ -370,8 +385,9 @@ effort-to-value:
    denylist (**issue #921**, closed). What remains is that it matches key names,
    so a credential under an unlisted key or in free text is logged; value-shaped
    detection for the highest-risk patterns (bearer tokens, JWTs, access-key ids)
-   would cover that, and the two custom-resource log groups could take the stack
-   key
+   would cover that. The image bootstrap's log group is the one log group of the
+   main stack left on default encryption, because the deployment's key waits for
+   the checks that function answers
 9. **Config-version scope residuals (AUTH.T07)**: every REST consumer now uses the
    one fail-closed lookup in `idp_common/config_scope.py`, which prefers the
    immutable Cognito `sub` over the email it can diverge from (see
@@ -395,6 +411,22 @@ effort-to-value:
    policies delegate to every access point the account owns; and condition the
    sign-in trigger's UsersTable `UpdateItem` on the scope attributes under
    `IdpClaim`
+
+12. **Who can write the release and the host values (SDK.T11, FEAT.T08)**: the
+   artifacts bucket holds both the templates and the images and web UI they name by
+   digest, so write access to it, and to any repository named by
+   `ExternalImageRepositoryUri`, is authority over the code of every stack deployed
+   from it; publish with `iam-roles/publisher` or a role no broader. Restrict
+   `ssm:PutParameter` on `parameter/idp/<StackName>/*` to the principals that deploy
+   the host, because installed extensions take the host's identity from those values
+13. **Extension Terraform runner (FEAT.T07)**: leave `EnableExtensionTerraformRunner`
+   off unless an Admin needs to install from the web UI on a Terraform host; when on,
+   set the host's `PermissionsBoundaryArn`, because the runner's fallback boundary
+   allows data access to the host's buckets and tables, and the S3 and HTTP API name
+   patterns its role writes reach beyond this host
+14. **Data residency of the model choice (PM.T11)**: deny `global.` inference
+   profiles at the account level where residency matters, and review the account's
+   Bedrock data-retention mode before enabling a model that requires one
 
 ### Ongoing Monitoring
 

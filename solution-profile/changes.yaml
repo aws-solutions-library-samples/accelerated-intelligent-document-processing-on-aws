@@ -17,6 +17,128 @@
 # earlier release left in a bad state). `applies_if` is always, or the condition
 # under which the note matters: a feature, setting, extension or integration.
 releases:
+  - version: 0.7.0
+    date: 2026-12-22
+    summary: >-
+      Every Lambda function is an arm64 container image built when the release is
+      published, and a deployed stack builds nothing: each stack copies the release's
+      images into its own ECR repository, or uses one the customer owns. Upgrades from
+      0.6.14 or later take one stack update, with an upgrade neutraliser keeping the
+      previous release's custom resources from deleting state. Extensions read the
+      host's values from Parameter Store, install on a Terraform deployment as
+      Terraform modules (from the web UI, optionally through an in-account runner),
+      and can be published from a repository of their own. Adds Claude Sonnet 5.6 and
+      Opus 5.6, Amazon Textract Insights for Blueprint mode and as an OCR backend,
+      wider LambdaHook coverage with hook-only profiles, egress subnets with every
+      function in the VPC, and a Terraform module that needs no CloudFormation.
+    action_required:
+      - text: With extensions installed, update each extension to this release first and then the main stack; the main stack's update refuses at its first step while an extension is still on its old version. Afterwards, update each extension again so that it reads host values from Parameter Store.
+        kind: action
+        applies_if: "feature-platform extensions are installed"
+        affects: [extension:feature-platform-extension]
+      - text: Give each identity that runs idp-feature-cli deploy ssm:GetParameter, and the role CloudFormation installs an extension as ssm:GetParameters, on parameter/idp/<StackName>/*; give the principal that runs idp-cli deploy on a host with extensions the read and change-set permissions the developer guide lists.
+        kind: action
+        applies_if: "extensions are installed or updated with idp-feature-cli or idp-cli deploy by a non-administrator identity"
+        affects: [extension:feature-platform-extension, capability:idp-cli]
+      - text: After a main-stack update made in the CloudFormation console, run idp-cli upgrade reapply-extensions so that extensions pick up host values the update changed; idp-cli deploy --wait does this itself. Uninstall extensions before deleting the main stack.
+        kind: action
+        applies_if: "feature-platform extensions are installed"
+        affects: [extension:feature-platform-extension, capability:idp-cli]
+      - text: Replace any Fn::ImportValue of the main stack's three feature-platform function exports, or of DmnEngineFunctionArn, in a stack of your own before the main stack's update; those exports change value and the update is refused while they are imported.
+        kind: action
+        applies_if: "a stack of your own imports a feature-platform function export or the DMN engine export"
+        affects: [extension:feature-platform-extension, capability:workflows]
+      - text: Drop LambdaArchitecture and LambdaWebAdapterLayerArn from parameter files, and update automation that names a function, uses the removed IDPCommon layer outputs, or names a custom resource by a logical id that now ends in G2.
+        kind: action
+        applies_if: "parameter files or automation name the stack's functions, layers or custom resources"
+        affects: [deployment:cloudformation, deployment:cli-deploy, extension:downstream-integration]
+      - text: Install Docker with the buildx plugin and Node.js 26 on the publishing host before publishing from source; from an x86_64 host also grant the CodeBuild, CloudWatch Logs, S3 staging and IAM permissions of the remote arm64 builder (or use iam-roles/publisher with IDP_REMOTE_ARM64_ROLE_ARN), or set IDP_SKIP_DOCKERFILE_IMAGES=1.
+        kind: action
+        applies_if: "publishing from source (idp-cli publish or idp-cli deploy --from-code)"
+        affects: [deployment:cli-deploy]
+      - text: Install the accelerator checkout's idp_sdk before running idp-feature-cli publish, publish-pack or deploy --from-code, and for a template with container-image functions have an accelerator checkout and Docker with buildx available.
+        kind: action
+        applies_if: "you publish extensions of your own"
+        affects: [extension:feature-platform-extension]
+      - text: Redeploy the example CloudFormation service role from this release before upgrading a stack with it; it no longer grants codebuild:* and keeps only the project lifecycle the upgrade needs.
+        kind: action
+        applies_if: "the stack is deployed with the example CloudFormation service role"
+        affects: [deployment:cloudformation, deployment:cli-deploy]
+      - text: Run idp-cli deploy --headless and --govcloud with the idp-cli of this release; an older one produces a template CloudFormation refuses.
+        kind: action
+        applies_if: "headless or GovCloud deployments"
+        affects: [deployment:headless, deployment:govcloud]
+      - text: Upgrade OpenTofu to 1.10 or later before deploying or deleting the Terraform module with it; Terraform 1.7 or later is unchanged.
+        kind: action
+        applies_if: "the Terraform module is deployed with OpenTofu 1.7 to 1.9"
+        affects: [deployment:terraform]
+      - text: From your own Terraform root configuration, run idp-cli terraform adopt-awscc once before the first plan, read the plan before applying, upgrade while no documents are processed, and drop the awscc provider afterwards. With EnableWorkflows=true, run idp-cli deploy --terraform again with --terraform-allow-replace-stateful once the refusal names only the DMN engine's artifact bucket.
+        kind: action
+        applies_if: "Terraform deployments, from your own root configuration or with EnableWorkflows=true"
+        affects: [deployment:terraform, capability:workflows]
+      - text: After a Terraform deploy that was killed, whose apply failed, or that logged that it could not put the state back, deploy again before deleting.
+        kind: recovery
+        applies_if: "an idp-cli deploy --terraform upgrade stopped before or during its apply"
+        affects: [deployment:terraform]
+      - text: Before updating a stack with DeployInVPC=true and no NAT route, check the endpoint inventory for the endpoints the functions that now move into the VPC need, and set EgressSubnetIds (and preferably EgressSecurityGroupId) for the functions that call Cognito, AWS Marketplace or the knowledge base's OpenSearch Serverless collection.
+        kind: action
+        applies_if: "DeployInVPC=true without a NAT route"
+        affects: [deployment:vpc-secured, deployment:private-network]
+      - text: After upgrading a deployment with ApiGatewayVisibility=PRIVATE, re-run scripts/deploy-vpc-endpoints.py, or add an ingress rule for LambdaSecurityGroupId on port 443 to the endpoints' security group.
+        kind: action
+        applies_if: "ApiGatewayVisibility=PRIVATE"
+        affects: [deployment:private-network]
+      - text: Add LambdaSecurityGroupEgressRule when deploying scripts/vpc-endpoints.yaml with your own command or parameter file; choose https-to-endpoints to keep an existing endpoints stack's rule.
+        kind: action
+        applies_if: "the VPC endpoints template is deployed with your own command or parameter file"
+        affects: [deployment:vpc-secured, deployment:private-network]
+      - text: If a VPC with more than one route table was prepared with scripts/create_vpc_endpoints.sh, run it again to create the S3 and DynamoDB gateway endpoints it skipped.
+        kind: recovery
+        applies_if: "a VPC with several route tables was prepared with create_vpc_endpoints.sh"
+        affects: [deployment:vpc-secured, deployment:private-network]
+      - text: Add the key-policy statement that lets CloudFront call kms:Decrypt before updating a stack created with CustomerManagedKmsKeyArn and WebUIHosting=CloudFront, and update installed bundled extensions when they show Update available.
+        kind: action
+        applies_if: "CustomerManagedKmsKeyArn with WebUIHosting=CloudFront"
+        affects: [deployment:cloudformation, capability:web-ui]
+      - text: Grant kms:Decrypt on the deployment key to your own code that reads the installed-features table directly.
+        kind: action
+        applies_if: "your own code reads the feature platform's installed-features table"
+        affects: [extension:feature-platform-extension]
+      - text: On a stack that ran the multi-document discovery build before 0.6.15, or installed the idp-data-generator extension up to 0.6.18, delete that build project's /aws/codebuild/DockerBuildProject-<random> log group by hand.
+        kind: recovery
+        applies_if: "the stack ran the multi-document discovery build before 0.6.15 or installed idp-data-generator up to 0.6.18"
+        affects: [capability:discovery]
+      - text: Reorder groups of your own that you rank against the solution's Cognito groups by precedence; those groups now start at 1 instead of 0.
+        kind: action
+        applies_if: "custom Cognito groups are ordered against the solution's groups by precedence"
+        affects: [capability:web-ui]
+      - text: Have an Admin choose Sync blueprints on each Blueprint-mode managed lending profile before first using it, and again when an update marks it as needing sync; run Sync blueprints again on a profile whose nullable-field classes failed to sync.
+        kind: action
+        applies_if: "Blueprint mode profiles are used"
+        affects: [capability:bda-mode]
+      - text: Pass includeConfig true to getTestRun from a client that reads the run's captured configuration.
+        kind: action
+        applies_if: "a client calls getTestRun directly and reads config"
+        affects: [capability:test-studio, extension:downstream-integration]
+      - text: Give a LambdaHook that will receive documents s3:GetObject on the working and discovery buckets' temp/lambdahook/ prefix and kms:Decrypt on the stack's key; idp-cli discover and the SDK now stage files in the stack's discovery bucket with the caller's own credentials.
+        kind: action
+        applies_if: "a LambdaHook model receives documents"
+        affects: [extension:lambda-hook-model]
+      - text: Rebuild a pipeline hook built with an idp_common older than v0.6.5 that returns a compressed reference, or have it return the document inline; its update is now refused for a document with test_set_id or submission_source.
+        kind: action
+        applies_if: "a pipeline hook built with idp_common before v0.6.5 returns compressed references"
+        affects: [extension:pipeline-hook-post-extraction]
+      - text: In a fork whose templates hold non-ASCII text (an em dash, an accented letter), replace those characters with ASCII before publishing; the publisher now refuses such a template, naming the line and value.
+        kind: action
+        applies_if: "a fork whose templates contain non-ASCII text"
+        affects: [deployment:cli-deploy]
+      - text: A profile saved after the upgrade records only use_aws_blueprints, which an earlier release does not read, so rolling the stack back runs such a profile in Pipeline mode until it is saved again; a pipeline hook that reads the workflow document's use_bda field keeps working in this release and should move to use_aws_blueprints.
+        kind: expect
+        applies_if: "Blueprint mode profiles, or pipeline hooks that read use_bda"
+        affects: [capability:bda-mode, extension:pipeline-hook-post-extraction]
+    affects: [deployment:cloudformation, deployment:cli-deploy, deployment:terraform, deployment:vpc-secured, deployment:headless, deployment:govcloud, extension:feature-platform-extension, extension:lambda-hook-model, capability:bda-mode, capability:ocr-backends, capability:bedrock-model-choice, capability:idp-cli]
+    evidence: [CHANGELOG.md, docs/migration-v0618-to-v070.md]
+
   - version: 0.6.18
     date: 2026-12-13
     summary: >-
