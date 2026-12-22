@@ -660,6 +660,28 @@ def test_a_role_that_is_not_the_terraform_deployment_s_is_rejected(
     assert fake.calls == []
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Longer than any name the translator generates: a <head> over 55 (44)
+        # characters, which an IAM role name (64) cannot reach, checked directly.
+        f"{TF_NAME}-{'A' * 28}-0a1b2c3d",
+        f"{TF_NAME}-{'A' * 17}-0a1b2c3d-1766440000",
+    ],
+)
+def test_a_name_longer_than_the_generated_form_is_not_generated(
+    monkeypatch, installed_features_table, load_lambda, name
+):
+    mod, _ = _load_on_host(
+        monkeypatch, installed_features_table, load_lambda, "terraform", ["designer"]
+    )
+    assert not mod._is_generated_role_name(name, TF_NAME, "us-east-1")
+    # The same shape at the generated length is accepted on its shape.
+    assert mod._is_generated_role_name(
+        f"{TF_NAME}-{'A' * 27}-0a1b2c3d", TF_NAME, "us-east-1"
+    )
+
+
 def test_the_rejection_names_the_role_and_the_remedy(
     monkeypatch, installed_features_table, load_lambda
 ):

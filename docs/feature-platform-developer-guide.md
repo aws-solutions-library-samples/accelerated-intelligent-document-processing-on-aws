@@ -2009,8 +2009,12 @@ that the extension's own module gives its roles instead:
   delete, the same pair cut to 44 characters with the hash and the role's creation
   time after it. When the logical id is whole in the name, the host recomputes the
   hash and compares it. The text after `<name>-` must hold no hyphen, so a role of
-  a nested module, or of another deployment whose name starts with this one's, is
-  not accepted, as the stack check does not find a role of a nested stack;
+  a nested module is not accepted, as the stack check does not find a role of a
+  nested stack, and neither is a role of another deployment whose name starts with
+  this one's, unless that role's name was cut short before its next hyphen. That
+  is possible only for an extension whose `featureId` is this one's followed by `-`
+  and a part long enough to reach the 55-character cut, and the hash of a cut name
+  cannot be checked;
 - the service roles requested are within the catalog entry's
   `workflowServiceRoles`, and a registration with no catalog list is stored
   `pending` for an Admin to approve, exactly as for a CloudFormation install.
@@ -2023,9 +2027,9 @@ top-level template.
 
 An IAM role's name cannot be changed, so a role created under any other name, such
 as one of another workload or of the host, can never be registered for an extension
-this way. Under honest input the check therefore accepts only the roles the
-extension's own deployment created, which is what the stack check establishes for a
-CloudFormation install. The two checks differ in what a principal who sends the
+this way. The roles the check accepts are the ones the extension's own deployment
+generates, apart from the cut-name case above, which is what the stack check
+establishes for a CloudFormation install. The two checks differ in what a principal who sends the
 registration itself would need to defeat them: the stack check accepts any role that
 principal puts into a CloudFormation stack it then names, and the name check any role
 it creates under the generated name with `iam:CreateRole`, without CloudFormation.
