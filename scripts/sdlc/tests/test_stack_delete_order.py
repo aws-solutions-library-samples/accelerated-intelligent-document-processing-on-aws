@@ -352,6 +352,63 @@ def test_a_stack_already_gone_still_has_its_iam_stack_deleted(cbd, account):
     assert acct.iam_stack is None
 
 
+def test_a_callers_own_resources_go_after_the_stack_and_before_its_iam_stack(
+    cbd, account
+):
+    """The ECR repository probe's repository is removed with a role the -iam
+    stack holds, and the stack's functions name it, so it goes in between."""
+    acct = account(_Account(steps=2))
+
+    def _remove():
+        acct.events.append(f"remove own (main {acct.main}, iam {acct.iam_stack})")
+        return []
+
+    findings = cbd.cleanup_stack({"stack_name": STACK}, before_iam_cleanup=_remove)
+
+    assert findings == [] and findings.stack_deleted is True
+    own = acct.events.index("remove own (main None, iam CREATE_COMPLETE)")
+    assert own < acct.events.index("delete -iam (main None)")
+
+
+def test_what_the_callers_removal_reports_is_a_finding(cbd, account):
+    acct = account(_Account())
+
+    findings = cbd.cleanup_stack(
+        {"stack_name": STACK}, before_iam_cleanup=lambda: ["repository r still exists"]
+    )
+
+    assert findings == ["repository r still exists"]
+    assert findings.stack_deleted is True and acct.iam_stack is None
+
+
+def test_a_removal_that_raises_is_a_finding_and_the_iam_stack_still_goes(cbd, account):
+    acct = account(_Account())
+
+    def _raise():
+        raise RuntimeError("ExpiredToken")
+
+    findings = cbd.cleanup_stack({"stack_name": STACK}, before_iam_cleanup=_raise)
+
+    assert findings == ["the probe's own resources were not removed: ExpiredToken"]
+    assert acct.iam_stack is None
+
+
+def test_a_stack_left_standing_keeps_the_callers_resources_and_says_so(cbd, account):
+    acct = account(_Account(fails=True))
+    called = []
+
+    findings = cbd.cleanup_stack(
+        {"stack_name": STACK}, before_iam_cleanup=lambda: called.append(1) or []
+    )
+
+    assert called == []
+    assert findings.stack_deleted is False
+    assert findings[1] == (
+        "the probe's own resources were kept with the stack it left standing"
+    )
+    assert acct.iam_stack == "CREATE_COMPLETE"
+
+
 def test_a_failed_main_delete_fails_the_runs_teardown_verdict(cbd, account):
     account(_Account(fails=True))
 

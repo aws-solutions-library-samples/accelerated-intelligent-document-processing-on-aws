@@ -274,7 +274,7 @@ def install_suite_transcript(path=SUITE_TRANSCRIPT_PATH):
     return path
 
 
-def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
+def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT, env=None):
     """Run shell command and return result
 
     Args:
@@ -283,6 +283,9 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
         timeout: Timeout in seconds (default: DEFAULT_COMMAND_TIMEOUT).
             With check=False a timeout returns a failed result instead of
             raising, so cleanup paths always continue.
+        env: The command's whole environment, or None to inherit this
+            process's. Credentials go here rather than into ``cmd``, which is
+            printed.
 
     Commands run from test-pool threads (anything off the main thread) are
     abortable: when the parallel pool passes its deadline, in-flight ones are
@@ -309,6 +312,7 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        env=env,
     )  # nosec B602 nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true - hardcoded commands, no user input
     if abortable:
         with _RUNNING_PROCS_LOCK:
@@ -9609,9 +9613,14 @@ def _deleted_roles_behind_delete_failure(stack_name):
         return None
 
 
-def cleanup_stack(result):
+def cleanup_stack(result, before_iam_cleanup=None):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
+
+    ``before_iam_cleanup``, when given, is called once the stack is confirmed
+    deleted and before the IAM pre-stack goes, and returns findings (empty when
+    it removed everything). A stack left standing does not call it and is a
+    finding instead.
 
     Every driver that deploys a CloudFormation stack tears it down here (the
     integration run and its parity twin, the deploy-variant stack tests and the
@@ -9723,9 +9732,26 @@ def cleanup_stack(result):
     # and IAM refuses to delete a policy a role still names.
     sweep_findings += _sweep_stack_after_delete(sweep_record)
 
+    # Resources a caller created beside the stack with a role the IAM pre-stack
+    # holds (the ECR repository probe's repository), removed while that role
+    # still exists. Only once the stack is gone: its functions name them.
+    extra_findings = []
+    if before_iam_cleanup is not None:
+        if deletion.deleted:
+            try:
+                extra_findings = list(before_iam_cleanup() or [])
+            except Exception as e:  # noqa: BLE001 - reported, never skips IAM cleanup
+                extra_findings = [f"the probe's own resources were not removed: {e}"]
+        else:
+            extra_findings = [
+                "the probe's own resources were kept with the stack it left standing"
+            ]
+        for finding in extra_findings:
+            print(f"[{stack_name}] ❌ {finding}")
     iam_findings = cleanup_iam_resources(stack_name) if deletion.deleted else []
     return TeardownFindings(
         ([stack_finding] if stack_finding else [])
+        + extra_findings
         + iam_findings
         + kms_findings
         + sweep_findings,
@@ -12860,6 +12886,351 @@ def validate_pii_tokenize(stack_name):
     return result
 
 
+# ---------------------------------------------------------------------------
+# The ECR repository probe: `idp-cli publish --ecr-repository` into a repository
+# the run owns, then a stack deployed from that publish with
+# `idp-cli deploy --ecr-repository` (ExternalImageRepositoryUri).
+#
+# The CI build role holds no ECR grant, so every ECR and S3 call of this probe
+# runs as the run's own deploy role: the probe's `-iam` pre-stack is created
+# with the sibling role a Terraform run uses (terraform_deploy_role_template),
+# which carries the service role's own grants (`ecr:*`, `s3:*`) and trusts only
+# this build's principal. The stack itself is still deployed through the
+# CloudFormation service role of the same pre-stack, as every probe's is.
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ProbePreparation:
+    """What a probe's ``prepare_fn`` set up before the deploy.
+
+    ``template_url`` replaces the build's template, ``deploy_params`` and
+    ``deploy_args`` are added to the deploy command, ``cleanup`` is called by
+    cleanup_stack once the stack is deleted and returns findings, and
+    ``details`` is merged into the probe's result. ``prepare_fn`` sets
+    ``cleanup`` as soon as it has created anything, so a failure part-way still
+    removes it.
+    """
+
+    template_url: str | None = None
+    deploy_params: dict | None = None
+    deploy_args: list | None = None
+    cleanup: Callable[[], list] | None = None
+    details: dict | None = None
+
+
+#: How long the probe's own publish may run. It runs on the build's warm image
+#: cache, so it builds nothing new; what it does is push every image to the
+#: repository and package the templates under its own prefix.
+ECR_PROBE_PUBLISH_TIMEOUT_SECONDS = 50 * 60
+#: Seconds of the deploy role's session. Assuming a role from a role session is
+#: role chaining, which AWS caps at one hour, so each step assumes it afresh.
+ECR_PROBE_SESSION_SECONDS = 3600
+
+
+def ecr_probe_repository_name(stack_name: str) -> str:
+    """The probe's repository: named after its stack, so it is this run's alone."""
+    return f"{stack_name}-images"
+
+
+def ecr_probe_publish_prefix(stack_name: str) -> str:
+    """The artifacts-bucket prefix of the probe's own publish, which nothing
+    else in the build writes, so the teardown may delete everything under it."""
+    return f"{stack_name}-ecr"
+
+
+def ecr_probe_bucket_basename() -> str:
+    """The artifacts bucket basename the probe publishes into: the build's."""
+    return f"genaiic-sdlc-sourcecode-{ci_account_id()}"
+
+
+def ecr_repository_policy(account: str, region: str, partition: str = "aws") -> dict:
+    """The pull grant the stack's functions need on a repository it does not own:
+    the statement the template gives its own ImageRepository
+    (`LambdaPullForThisAccountsFunctions`), for this account's functions only."""
+    suffix = "amazonaws.com.cn" if partition == "aws-cn" else "amazonaws.com"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "LambdaPullForThisAccountsFunctions",
+                "Effect": "Allow",
+                "Principal": {"Service": f"lambda.{suffix}"},
+                "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                "Condition": {
+                    "StringLike": {
+                        "aws:sourceArn": f"arn:{partition}:lambda:{region}:{account}:function:*"
+                    }
+                },
+            }
+        ],
+    }
+
+
+def build_ecr_publish_command(bucket_basename, prefix, region, repository_uri):
+    """CI's publish (build_publish_command) with ``--ecr-repository``."""
+    return (
+        build_publish_command(bucket_basename, prefix, region)
+        + f" --ecr-repository {shlex.quote(repository_uri)}"
+    )
+
+
+def _role_credentials_env(role_arn, session_name, sts=None) -> dict:
+    """This process's environment with the credentials of ``role_arn`` in place
+    of any profile or ambient credentials, for one subprocess."""
+    creds = (sts or boto3.client("sts")).assume_role(
+        RoleArn=role_arn,
+        RoleSessionName=session_name[:64],
+        DurationSeconds=ECR_PROBE_SESSION_SECONDS,
+    )["Credentials"]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE")
+        and not k.startswith("AWS_CONTAINER_")
+    }
+    env.update(
+        AWS_ACCESS_KEY_ID=creds["AccessKeyId"],
+        AWS_SECRET_ACCESS_KEY=creds["SecretAccessKey"],
+        AWS_SESSION_TOKEN=creds["SessionToken"],
+    )
+    return env
+
+
+def _role_boto_session(role_arn, session_name, sts=None):
+    env = _role_credentials_env(role_arn, session_name, sts=sts)
+    return boto3.Session(
+        aws_access_key_id=env["AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
+        aws_session_token=env["AWS_SESSION_TOKEN"],
+        region_name=ci_region(),
+    )
+
+
+def _delete_s3_prefix_versions(s3, bucket, prefix) -> int:
+    """Delete every version and delete marker under ``prefix``; the count."""
+    deleted = 0
+    paginator = s3.get_paginator("list_object_versions")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        keys = [
+            {"Key": v["Key"], "VersionId": v["VersionId"]}
+            for v in page.get("Versions", []) + page.get("DeleteMarkers", [])
+        ]
+        for start in range(0, len(keys), 1000):
+            batch = keys[start : start + 1000]
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+            deleted += len(batch)
+    return deleted
+
+
+def remove_ecr_probe_resources(session, repository_name, bucket, prefix) -> list:
+    """Delete the probe's repository with its images and its publish's objects,
+    then read both back. Returns findings; empty when both are gone."""
+    findings = []
+    ecr = session.client("ecr")
+    try:
+        ecr.delete_repository(repositoryName=repository_name, force=True)
+        print(f"🧹 deleted ECR repository {repository_name} and its images")
+    except ecr.exceptions.RepositoryNotFoundException:
+        pass
+    except Exception as e:  # noqa: BLE001 - read back below
+        findings.append(f"ECR repository {repository_name} delete failed: {e}")
+    try:
+        ecr.describe_repositories(repositoryNames=[repository_name])
+        findings.append(f"ECR repository {repository_name} still exists")
+    except ecr.exceptions.RepositoryNotFoundException:
+        pass
+    except Exception as e:  # noqa: BLE001
+        findings.append(f"ECR repository {repository_name} could not be read back: {e}")
+    s3 = session.client("s3")
+    try:
+        count = _delete_s3_prefix_versions(s3, bucket, prefix + "/")
+        print(f"🧹 deleted {count} object version(s) under s3://{bucket}/{prefix}/")
+        left = s3.list_object_versions(Bucket=bucket, Prefix=prefix + "/", MaxKeys=1)
+        if left.get("Versions") or left.get("DeleteMarkers"):
+            findings.append(f"s3://{bucket}/{prefix}/ still holds objects")
+    except Exception as e:  # noqa: BLE001
+        findings.append(f"s3://{bucket}/{prefix}/ was not emptied: {e}")
+    return findings
+
+
+def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
+    """Create the probe's repository, fill it with `idp-cli publish
+    --ecr-repository`, and point the deploy at that publish's template with
+    `idp-cli deploy --ecr-repository`. Raises on any failure; ``prep.cleanup``
+    is set before the first resource is created."""
+    region = ci_region()
+    session = _role_boto_session(deploy_role_arn, f"{stack_name}-ecr")
+    account = session.client("sts").get_caller_identity()["Account"]
+    name = ecr_probe_repository_name(stack_name)
+    bucket_basename = ecr_probe_bucket_basename()
+    bucket = f"{bucket_basename}-{region}"
+    prefix = ecr_probe_publish_prefix(stack_name)
+
+    def cleanup():
+        # A fresh session: the one above may have expired by the teardown.
+        return remove_ecr_probe_resources(
+            _role_boto_session(deploy_role_arn, f"{stack_name}-ecrclean"),
+            name,
+            bucket,
+            prefix,
+        )
+
+    prep.cleanup = cleanup
+    ecr = session.client("ecr")
+    repo = ecr.create_repository(
+        repositoryName=name,
+        imageTagMutability="IMMUTABLE",
+        encryptionConfiguration={"encryptionType": "AES256"},
+        tags=[{"Key": "idp:probe", "Value": stack_name}],
+    )["repository"]
+    uri = repo["repositoryUri"]
+    partition = repo["repositoryArn"].split(":")[1]
+    ecr.set_repository_policy(
+        repositoryName=name,
+        policyText=json.dumps(ecr_repository_policy(account, region, partition)),
+    )
+    print(f"📦 created ECR repository {uri}")
+
+    started = time.monotonic()
+    publish = run_command(
+        build_ecr_publish_command(bucket_basename, prefix, region, uri),
+        check=False,
+        timeout=ECR_PROBE_PUBLISH_TIMEOUT_SECONDS,
+        env=_role_credentials_env(deploy_role_arn, f"{stack_name}-ecrpub"),
+    )
+    if publish.returncode != 0:
+        raise RuntimeError(
+            f"idp-cli publish --ecr-repository exited {publish.returncode}: "
+            + ((publish.stderr or "").strip()[-400:] or "no output")
+        )
+    template_url = parse_publish_output(publish.stdout)["template_url"]
+    if f"/{prefix}/" not in template_url:
+        raise RuntimeError(
+            f"the publish printed {template_url}, which is not under its prefix {prefix}"
+        )
+    images = ecr.describe_images(repositoryName=name).get("imageDetails", [])
+    if not images:
+        raise RuntimeError(f"the publish pushed no image to {uri}")
+    prep.template_url = template_url
+    prep.deploy_args = ["--ecr-repository", uri]
+    prep.details = {
+        "ecr_repository_uri": uri,
+        "ecr_publish_minutes": round((time.monotonic() - started) / 60, 1),
+        "ecr_images_pushed_at_least": len(images),
+    }
+    _ECR_PROBE_REPOSITORIES[stack_name] = uri
+    print(
+        f"📦 published {template_url} with its images in {uri} "
+        f"({prep.details['ecr_publish_minutes']} min)"
+    )
+
+
+#: The repository URI each ECR probe stack was deployed with, for its validator,
+#: which is called with the stack name only.
+_ECR_PROBE_REPOSITORIES: dict[str, str] = {}
+
+
+def image_uri_repository(image_uri: str) -> str:
+    """``<registry>/<name>`` of an image URI, without its tag or digest."""
+    base = image_uri.split("@", 1)[0]
+    head, _, tail = base.rpartition("/")
+    if ":" in tail:
+        tail = tail.split(":", 1)[0]
+    return f"{head}/{tail}" if head else tail
+
+
+def judge_external_repository_functions(functions: dict, repository_uri: str) -> list:
+    """Problems with ``functions`` ({name: ImageUri or None}) for a stack that
+    must pull every image from ``repository_uri``: none found, a zip function
+    among the image ones is not counted, and any image from elsewhere is one."""
+    problems = []
+    images = {n: u for n, u in functions.items() if u}
+    if not images:
+        problems.append("no container-image function was found to check")
+    for name, uri in sorted(images.items()):
+        if image_uri_repository(uri) != repository_uri:
+            problems.append(f"{name} pulls {uri}, not from {repository_uri}")
+        elif "@sha256:" not in uri:
+            problems.append(f"{name} names its image by tag, not by digest: {uri}")
+    return problems
+
+
+def _stack_image_functions(cfn, lam, stack_name) -> dict:
+    """{function name: ImageUri or None} for the Lambda functions of a stack."""
+    found = {}
+    paginator = cfn.get_paginator("list_stack_resources")
+    for page in paginator.paginate(StackName=stack_name):
+        for res in page.get("StackResourceSummaries", []):
+            if res.get("ResourceType") != "AWS::Lambda::Function":
+                continue
+            name = res.get("PhysicalResourceId")
+            if not name:
+                continue
+            code = lam.get_function(FunctionName=name).get("Code", {})
+            found[name] = (
+                code.get("ImageUri") if code.get("RepositoryType") == "ECR" else None
+            )
+    return found
+
+
+def validate_external_image_repository(stack_name):
+    """Assert a stack deployed with ExternalImageRepositoryUri uses it and works.
+
+    * the stack created no ImageRepository of its own, and its
+      ExternalImageRepositoryUri is the probe's repository (the deploy got as
+      far as this only because its ImageBootstrap found every image there);
+    * every container-image function of the root and pattern stacks pulls from
+      the probe's repository, by digest;
+    * the lending package processes end to end (Step 3).
+    """
+    uri = _ECR_PROBE_REPOSITORIES.get(stack_name)
+    if not uri:
+        return {
+            "success": False,
+            "error": "no ECR repository was prepared for this stack",
+        }
+    cfn = boto3.client("cloudformation")
+    lam = boto3.client("lambda")
+    if _stack_resource_id(cfn, stack_name, "ImageRepository"):
+        return {
+            "success": False,
+            "error": "the stack created ImageRepository although ExternalImageRepositoryUri is set",
+        }
+    params = {
+        p["ParameterKey"]: p.get("ParameterValue", "")
+        for p in cfn.describe_stacks(StackName=stack_name)["Stacks"][0].get(
+            "Parameters", []
+        )
+    }
+    if params.get("ExternalImageRepositoryUri") != uri:
+        return {
+            "success": False,
+            "error": (
+                f"ExternalImageRepositoryUri is {params.get('ExternalImageRepositoryUri')!r}, "
+                f"not {uri}"
+            ),
+        }
+    functions = _stack_image_functions(cfn, lam, stack_name)
+    pattern = _stack_resource_id(cfn, stack_name, "PATTERNSTACK")
+    if pattern:
+        functions.update(_stack_image_functions(cfn, lam, pattern))
+    else:
+        return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
+    problems = judge_external_repository_functions(functions, uri)
+    if problems:
+        return {"success": False, "error": "; ".join(problems[:5])}
+    checked = sum(1 for u in functions.values() if u)
+    print(f"✅ {checked} image functions pull from {uri}, by digest")
+    processed = test_step3_default_config(stack_name)
+    if not processed.get("success"):
+        return {
+            "success": False,
+            "error": f"processing with an external repository: {processed.get('error')}",
+        }
+    return {"success": True, "ecr_functions_checked": checked}
+
+
 def _capture_cf_events(result, *stack_names):
     """Snapshot CF failure events from candidate stacks before teardown.
 
@@ -12949,10 +13320,23 @@ def _capture_cf_events(result, *stack_names):
 #               LambdaSecurityGroupId/ApiGatewayVpcEndpointId params are injected
 #               from env at runtime; the probe skips (not fails) if the VPC env
 #               vars are absent.
+# prepare_fn:   optional callable(stack_name, deploy_role_arn, ProbePreparation),
+#               run after the probe's IAM pre-stack and before its deploy, for a
+#               probe that must create something of its own first (the ECR
+#               repository probe). Such a probe's pre-stack also holds a deploy
+#               role this build may assume, and what it creates is removed by
+#               ProbePreparation.cleanup once the stack is deleted.
 Probe = namedtuple(
     "Probe",
-    ["name", "stack_suffix", "deploy_params", "validate_fn", "requires_vpc"],
-    defaults=[False],
+    [
+        "name",
+        "stack_suffix",
+        "deploy_params",
+        "validate_fn",
+        "requires_vpc",
+        "prepare_fn",
+    ],
+    defaults=[False, None],
 )
 
 # Max concurrent probes. Each probe deploys a FULL IDP stack concurrently with
@@ -12961,7 +13345,7 @@ Probe = namedtuple(
 # see the framework header), so the cap only guards bounded stack/IAM quota. Set
 # high enough to run every default probe in parallel; override with
 # IDP_PROBE_MAX_CONCURRENCY.
-DEFAULT_PROBE_MAX_CONCURRENCY = 8
+DEFAULT_PROBE_MAX_CONCURRENCY = 9
 
 # Seconds of launch stagger PER probe index (probe i waits i * this before its
 # deploy). Spreads the concurrent CreateLogGroup/CreateProject/CreatePolicy burst
@@ -13105,6 +13489,21 @@ PROBE_VARIANTS = [
         validate_fn=validate_pii_tokenize,
         requires_vpc=False,
     ),
+    # An image repository the customer owns (ExternalImageRepositoryUri). The
+    # probe creates an ECR repository of its own, publishes this checkout into it
+    # with `idp-cli publish --ecr-repository` under a prefix of its own, deploys
+    # that publish's template with `idp-cli deploy --ecr-repository`, checks every
+    # image function pulls from the repository by digest and processes the
+    # lending package, and deletes the repository with its images and the
+    # publish's objects once the stack is gone.
+    Probe(
+        name="Own ECR repository (ExternalImageRepositoryUri)",
+        stack_suffix="ecrrepo",
+        deploy_params={},
+        validate_fn=validate_external_image_repository,
+        requires_vpc=False,
+        prepare_fn=prepare_ecr_repository_probe,
+    ),
     # --- Adding a future variant: one row + a validator ----------------------
     # deploy_params are extra CFN params; validate_fn is a new
     # callable(stack_name) -> {"success": bool, ...}. Set requires_vpc=True to
@@ -13226,29 +13625,46 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
     """
     stack_name = f"{generate_stack_name()}-{probe.stack_suffix}"
     result = {"stack_name": stack_name, "success": False, "probe": probe.name}
+    prepare_fn = getattr(probe, "prepare_fn", None)
+    prep = ProbePreparation() if prepare_fn else None
+    deploy_role_arn = None
     try:
         # Probes share ONE account-wide boundary policy rather than creating one
         # each, which keeps iam:CreatePolicy out of a concurrent sweep's burst.
         # They cannot skip the boundary: the service role only permits
         # iam:CreateRole for roles carrying exactly this ARN, so a deploy through
         # it with an empty PermissionsBoundaryArn is denied on its first role.
-        role_arn, boundary_arn = create_iam_resources(stack_name, shared_boundary=True)
+        if prep is None:
+            role_arn, boundary_arn = create_iam_resources(
+                stack_name, shared_boundary=True
+            )
+        else:
+            role_arn, boundary_arn, deploy_role_arn = (
+                _create_probe_iam_with_deploy_role(stack_name)
+            )
         if not role_arn or not boundary_arn:
             raise Exception(f"Failed to create IAM resources for probe {probe.name!r}")
+        if prep is not None:
+            print(f"Probe [{probe.name}]: preparing...")
+            prepare_fn(stack_name, deploy_role_arn, prep)
+            result.update(prep.details or {})
 
         # idp-cli --parameters takes ONE comma-separated key=value string. The
         # probe's extra params, then any injected VPC params. idp-cli's parser
         # splits only on commas preceding a `key=`, so the comma-joined subnet
         # list is safe.
-        merged = {**probe.deploy_params, **vpc_params}
+        merged = {**probe.deploy_params, **((prep and prep.deploy_params) or {})}
+        merged.update(vpc_params)
         # Must equal the service role's CreatedRolePermissionsBoundaryArn.
         param_pairs = [f"PermissionsBoundaryArn={boundary_arn}"]
         param_pairs += [f"{k}={v}" for k, v in merged.items()]
         params = ",".join(param_pairs)
+        url = (prep and prep.template_url) or template_url
+        extra = " ".join(shlex.quote(a) for a in ((prep and prep.deploy_args) or []))
         cmd = (
-            f"idp-cli deploy --stack-name {stack_name} --template-url {template_url} "
+            f"idp-cli deploy --stack-name {stack_name} --template-url {url} "
             f"--admin-email {admin_email} --wait --role-arn {role_arn} "
-            f'--parameters "{params}"'
+            f'--parameters "{params}"' + (f" {extra}" if extra else "")
         )
         print(f"Probe [{probe.name}]: deploying stack {stack_name}...")
         run_command(cmd, timeout=3 * 3600)
@@ -13280,7 +13696,76 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
         # creates no per-run policy of its own, and in CI probes run only on the
         # weekly variant-probe schedule. A stack delete that did not complete
         # does (issue #2753): the stack, and the -iam stack kept for it, stand.
-        _fold_stack_delete_failure(result, cleanup_stack({"stack_name": stack_name}))
+        # So does a resource the probe created beside its stack and could not
+        # remove (prep.cleanup): nothing else in the build would ever remove it.
+        if prep is None:
+            _fold_stack_delete_failure(
+                result, cleanup_stack({"stack_name": stack_name})
+            )
+        else:
+            before = _probe_cleanup_recorder(prep)
+            teardown = cleanup_stack(
+                {"stack_name": stack_name}, before_iam_cleanup=before
+            )
+            _fold_stack_delete_failure(result, teardown)
+            _fold_probe_resource_findings(result, before.findings)
+
+
+class _probe_cleanup_recorder:
+    """``prep.cleanup`` as cleanup_stack's ``before_iam_cleanup``, keeping what it
+    returned so the probe's verdict can take it. ``findings`` is None when it was
+    never called (the stack was left standing, which is reported on its own)."""
+
+    def __init__(self, prep):
+        self.prep = prep
+        self.findings = None
+
+    def __call__(self):
+        try:
+            self.findings = list(self.prep.cleanup() or []) if self.prep.cleanup else []
+        except Exception as e:  # noqa: BLE001 - a finding, like the others
+            self.findings = [f"the probe's own resources were not removed: {e}"]
+        return self.findings
+
+
+def _fold_probe_resource_findings(result, findings):
+    """Fail ``result`` when the probe's own resources were not removed."""
+    if not findings:
+        return
+    result["success"] = False
+    detail = "; ".join(findings)
+    earlier = result.get("error")
+    result["error"] = f"{earlier}; teardown: {detail}" if earlier else detail
+    result.setdefault("failure_type", "teardown")
+
+
+def _create_probe_iam_with_deploy_role(stack_name):
+    """A probe's `-iam` pre-stack that also holds a deploy role this build may
+    assume: (service role ARN, boundary ARN, deploy role ARN), or Nones.
+
+    The pre-stack is the one a Terraform run creates (create_iam_resources with
+    terraform_deployer_arn): the customer service-role template unchanged, plus
+    a sibling carrying the same grants and trusting only this build. The stack
+    is deployed through the service role, as every probe's is; the sibling is
+    for what the probe does itself."""
+    deploy_role_arn, boundary_arn = create_iam_resources(
+        stack_name,
+        shared_boundary=True,
+        terraform_deployer_arn=_caller_principal_arn(),
+    )
+    if not deploy_role_arn or not boundary_arn:
+        return None, None, None
+    outputs = (
+        boto3.client("cloudformation")
+        .describe_stacks(StackName=f"{stack_name}-iam")["Stacks"][0]
+        .get("Outputs", [])
+    )
+    service_role_arn = next(
+        (o["OutputValue"] for o in outputs if o["OutputKey"] == "ServiceRoleArn"), None
+    )
+    if not service_role_arn or not _wait_until_assumable(deploy_role_arn):
+        return None, None, None
+    return service_role_arn, boundary_arn, deploy_role_arn
 
 
 def _fold_stack_delete_failure(result, teardown):
