@@ -2428,7 +2428,9 @@ ai-pr-review-dry: ## Same, but write reviews to ai-reviews/ instead of posting t
 # edges of scripts/tests/feature_edges.yaml that the last day's commits touched,
 # one review each, written to edge-sweep/ and posted nowhere. SCOPE=all reviews
 # every edge. The -plan form runs no model and needs no credential; the other
-# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI.
+# needs AWS credentials with bedrock:InvokeModel and the `claude` CLI, and spends
+# on them up to the script's dollar cap: 12 USD by default, 500 USD with SCOPE=all
+# (pass EXTRA_ARGS="--max-usd N" or "--full-max-usd N" to lower it).
 .PHONY: ai-edge-sweep ai-edge-sweep-plan
 
 ai-edge-sweep: ## Review the cross-feature edges the last day's commits touched (SCOPE=all for every edge)
