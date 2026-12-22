@@ -347,6 +347,72 @@ def test_every_released_refs_entry_names_a_template_under_test():
     )
 
 
+def released_documents(template: str) -> List[tuple]:
+    """``[(ref, parsed template)]`` for each released version of ``template``.
+
+    In this checkout, each supported release tag that holds it
+    (``feature_upgrade_neutraliser.released_tags``); outside it, each ref of
+    :func:`released_refs` in the template's own repository.
+    """
+    if is_out_of_tree(template):
+        path = Path(template)
+        top = Path(
+            git_revisions.git(path.parent, "rev-parse", "--show-toplevel").strip()
+        )
+        relative = path.resolve().relative_to(top.resolve()).as_posix()
+        refs = released_refs(template)
+    else:
+        top, relative, refs = REPO, template, fun.released_tags()
+    found = []
+    for ref in refs:
+        text = git_revisions.show_at(top, ref, relative)
+        if text is not None:
+            found.append((ref, image_inventory.load_text(text)))
+    return found
+
+
+def _function_names(template: str, document: Dict[str, Any]) -> Dict[str, tuple]:
+    """``{FunctionName as written: (logical id, packaging)}`` for each named function."""
+    resources = document.get("Resources") or {}
+    named = {}
+    for record in image_inventory.functions_in(template, document):
+        name = ((resources.get(record.logical_id) or {}).get("Properties") or {}).get(
+            "FunctionName"
+        )
+        if name is None:
+            continue
+        text = _sub_text(name)
+        named[text if text is not None else json.dumps(name, sort_keys=True)] = (
+            record.logical_id,
+            record.packaging,
+        )
+    return named
+
+
+def replaced_named_functions(template: str) -> List[str]:
+    """Functions whose package type changed from a released version, under its name.
+
+    Changing a function's package type (a zip function becoming a container image)
+    makes CloudFormation replace it, and it cannot replace a resource with a fixed
+    name: the update fails with "CloudFormation cannot update a stack when a
+    custom-named resource requires replacing" and rolls back. A new name (a ``-g2``
+    suffix, as the host's own renamed functions have) is what lets it be replaced.
+    """
+    current = _function_names(template, image_inventory.load_template(template, REPO))
+    found = []
+    for ref, document in released_documents(template):
+        for name, (logical_id, packaging) in _function_names(
+            template, document
+        ).items():
+            if name in current and current[name][1] != packaging:
+                found.append(
+                    f"{current[name][0]} keeps the FunctionName {name!r} that "
+                    f"{logical_id} had at {ref}, as {packaging} rather than "
+                    f"{current[name][1]}"
+                )
+    return sorted(set(found))
+
+
 #: ``host_functions`` names -> the logical id an older host gave the function.
 HOST_FUNCTION_LOGICAL_IDS = {
     "register-feature": "RegisterFeatureFunction",
@@ -1200,6 +1266,23 @@ def test_a_feature_with_functions_registers_the_values_it_reads():
         document = host_values.load_template(REPO / template)
         registered = host_values.registered_host_values(document)
         assert list(registered) == ["RegisterFeatureResourceG2"], template
+
+
+@pytest.mark.parametrize("template", FEATURES)
+def test_a_function_that_changes_package_type_takes_a_new_name(template):
+    found = replaced_named_functions(template)
+    assert not found, (
+        f"{template}: CloudFormation cannot replace a function with a fixed name, and "
+        "a change of package type replaces it; give each a new FunctionName (a -g2 "
+        f"suffix): {found}"
+    )
+
+
+def test_this_clone_has_the_release_tags_the_name_check_reads():
+    """In a clone without tags the check above would compare nothing."""
+    if not fun.released_tags():
+        pytest.skip("no release tags in this clone; fetch them to run the name check")
+    assert any(released_documents(t) for t in feature_templates())
 
 
 def _write() -> int:

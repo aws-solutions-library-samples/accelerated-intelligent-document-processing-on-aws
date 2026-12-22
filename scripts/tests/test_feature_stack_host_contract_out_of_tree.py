@@ -79,6 +79,7 @@ CHECKS = [
     contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag,
     contract.test_the_neutraliser_may_change_only_this_stacks_target_functions,
     contract.test_no_extension_template_imports_a_host_export_outside_a_pair,
+    contract.test_a_function_that_changes_package_type_takes_a_new_name,
 ]
 
 
@@ -310,3 +311,48 @@ def test_a_recorded_custom_resource_need_not_wait_and_a_false_record_fails(
             contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
                 template
             )
+
+
+#: A released version whose API function was a zip package with a fixed name.
+ZIP_NAMED_RELEASE = """\
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  FeatureApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${MainStackName}-docs-by-status-api'
+      CodeUri: feature-api/
+      Handler: handler.lambda_handler
+      Runtime: python3.12
+"""
+
+
+def _name_the_api_function(template: str, name: str) -> None:
+    path = Path(template)
+    text = path.read_text(encoding="utf-8")
+    start = text.index("\n  FeatureApiFunction:\n")
+    at = text.index("    Properties:\n", start) + len("    Properties:\n")
+    path.write_text(
+        text[:at] + f"      FunctionName: !Sub '{name}'\n" + text[at:], encoding="utf-8"
+    )
+
+
+def test_a_function_turned_into_an_image_under_its_released_name_fails(
+    template, monkeypatch
+):
+    _release(template, ZIP_NAMED_RELEASE, "v0.8.0")
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.8.0")
+    _name_the_api_function(template, "${MainStackName}-docs-by-status-api")
+    with pytest.raises(AssertionError, match="docs-by-status-api"):
+        contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
+
+
+def test_a_new_name_lets_the_function_change_package_type(template, monkeypatch):
+    _release(template, ZIP_NAMED_RELEASE, "v0.8.0")
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.8.0")
+    _name_the_api_function(template, "${MainStackName}-docs-by-status-api-g2")
+    contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
+    # The same package type under the same name is no replacement, and passes too.
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.0.0")
+    contract.test_a_function_that_changes_package_type_takes_a_new_name(template)

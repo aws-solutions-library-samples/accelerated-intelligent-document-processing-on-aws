@@ -1475,6 +1475,18 @@ accepts exactly those as new custom resources that do not wait.
 with the SAM translator and fails on any dependency cycle, and `make cfn-lint`
 (whose SAM transform reports one as `E3004`) does the same for a template it reads.
 
+A function whose package type changes from a released version, a zip function that
+becomes a container image, is replaced by the update, and CloudFormation cannot replace
+a resource with a fixed name: an update that keeps the function's `FunctionName` fails
+with "CloudFormation cannot update a stack when a custom-named resource requires
+replacing" and rolls back. Give such a function a new name, a `-g2` suffix
+(`${MainStackName}-my-ext-refresher-g2`), as the host's own replaced functions have new
+names (see [What changes name or value](migration-v0618-to-v070.md#what-changes-name-or-value)).
+Anything that stores the old name or ARN must follow it. The host contract test
+refuses a function that keeps a released version's `FunctionName` under another
+package type: in this checkout against each bundled extension's release tags, and
+outside it against the refs `IDP_EXTENSION_CONTRACT_RELEASED_REFS` gives the template.
+
 #### What the extension's repository shares (`${IDP_EXTENSION_ROOT}`)
 
 Several extensions in one repository usually share code and data that lives outside
