@@ -433,6 +433,9 @@ const AgentChatLayout = ({
   const refusedFeature = hookOnly ? (mode === 'quick_start' ? 'quick_start' : 'agent_companion_chat') : null;
 
   const discoveryTargetRef = useRef<string | null>(null);
+  // Set while a submit is composing its message, which for attached documents waits
+  // for the upload to start, so a second Enter in that window sends nothing.
+  const submittingRef = useRef(false);
 
   const handleUploadComplete = useCallback(
     (result: QuickStartUploadResult) => {
@@ -541,7 +544,7 @@ const AgentChatLayout = ({
   }, [messages, lastMessageCount, updateAgentChatState]);
 
   const handlePromptSubmit = async () => {
-    if (refusedFeature) return;
+    if (refusedFeature || submittingRef.current) return;
     const prompt = inputValue;
     const hasFiles = mode === 'quick_start' && attachedFiles.length > 0;
     if (!prompt.trim() && !hasFiles) return;
@@ -549,42 +552,47 @@ const AgentChatLayout = ({
     const filesAttachedCount = attachedFiles.length;
 
     let outcome: QuickStartUploadOutcome | null = null;
-    if (hasFiles) {
-      const filesToProcess = attachedFiles;
-      if (!discoveryTargetRef.current) discoveryTargetRef.current = newQuickStartProfileName(new Date());
-      const version = discoveryTargetRef.current;
-      setCompletedJobId(null);
-      setUploadError(null);
-      setAttachedFiles([]);
-      // Awaited so the note below says what happened: discovery can be refused at
-      // its start, and the agent must not be told it is running.
-      outcome = await startUpload(filesToProcess, version);
-      // Kept attached when it can be sent again unchanged.
-      if (!outcome.started && outcome.retryable) setAttachedFiles(filesToProcess);
-    }
-
     let messageToSend: string;
-    if (hasFiles && outcome) {
-      // The Quick Start agent reads this note, so it stays English.
-      const isSingle = filesAttachedCount === 1 && !attachedFiles[0]?.name.toLowerCase().endsWith('.zip');
-      const discoveryKind = isSingle ? 'single-document' : 'multi-document';
-      const note = outcome.started
-        ? `[${filesAttachedCount} document(s) attached — ${discoveryKind} Discovery is now running on them ` +
-          `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
-          `arrive; do not ask me to upload again.]`
-        : `[${filesAttachedCount} document(s) attached, but ${discoveryKind} Discovery did not start on them: ` +
-          `${outcome.reason}. Tell me plainly that it did not start and why` +
-          (outcome.retryable ? ', and that sending the documents again in a moment can succeed' : '') +
-          `; do not say it is running or that results will arrive.]`;
-      messageToSend = withPanelContext(
-        prompt.trim() || intl.formatMessage(uiMessages.attachedDocuments, { count: filesAttachedCount }),
-        note,
-      );
-    } else {
-      messageToSend = typedText(prompt);
+    submittingRef.current = true;
+    updateAgentChatState({ inputValue: '' });
+    try {
+      if (hasFiles) {
+        const filesToProcess = attachedFiles;
+        if (!discoveryTargetRef.current) discoveryTargetRef.current = newQuickStartProfileName(new Date());
+        const version = discoveryTargetRef.current;
+        setCompletedJobId(null);
+        setUploadError(null);
+        setAttachedFiles([]);
+        // Awaited so the note below says what happened: discovery can be refused at
+        // its start, and the agent must not be told it is running.
+        outcome = await startUpload(filesToProcess, version);
+        // Kept attached when it can be sent again unchanged.
+        if (!outcome.started && outcome.retryable) setAttachedFiles(filesToProcess);
+      }
+
+      if (hasFiles && outcome) {
+        // The Quick Start agent reads this note, so it stays English.
+        const isSingle = filesAttachedCount === 1 && !attachedFiles[0]?.name.toLowerCase().endsWith('.zip');
+        const discoveryKind = isSingle ? 'single-document' : 'multi-document';
+        const note = outcome.started
+          ? `[${filesAttachedCount} document(s) attached — ${discoveryKind} Discovery is now running on them ` +
+            `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
+            `arrive; do not ask me to upload again.]`
+          : `[${filesAttachedCount} document(s) attached, but ${discoveryKind} Discovery did not start on them: ` +
+            `${outcome.reason || 'the upload failed'}. Tell me plainly that it did not start and why` +
+            (outcome.retryable ? ', and that sending the documents again in a moment can succeed' : '') +
+            `; do not say it is running or that results will arrive.]`;
+        messageToSend = withPanelContext(
+          prompt.trim() || intl.formatMessage(uiMessages.attachedDocuments, { count: filesAttachedCount }),
+          note,
+        );
+      } else {
+        messageToSend = typedText(prompt);
+      }
+    } finally {
+      submittingRef.current = false;
     }
 
-    updateAgentChatState({ inputValue: '' });
     try {
       await sendMessage(messageToSend, { enableCodeIntelligence, enableExternalMcpAgents });
       // Scroll to the latest user message after sending

@@ -108,10 +108,10 @@ def _choose_email_row(
     """One user row from every ``EmailIndex`` row for an address, or None.
 
     Cognito does not make ``email`` unique, so an address can hold several rows.
-    The choice is the one ``_row_by_email`` in ``idp_common.config_scope`` makes,
-    so the test-set scope and the configuration-profile scope are read from the
-    same row: the row recording ``caller_sub``, then a row recording no sub, then
-    any other. Restated rather than imported because the object-read resolver
+    The choice among email rows is the one ``_row_by_email`` in
+    ``idp_common.config_scope`` makes: the row recording ``caller_sub``, then a row
+    recording no sub, then any other. (That module reads a ``SUB#`` pointer before
+    the email rows, and this one does not.) Restated rather than imported because the object-read resolver
     carries a byte-identical copy of this module and no ``idp_common``;
     ``test_testset_scope.py`` asserts the two choose identically.
     """

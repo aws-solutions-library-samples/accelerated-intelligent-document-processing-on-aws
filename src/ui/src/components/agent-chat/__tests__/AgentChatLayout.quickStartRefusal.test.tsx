@@ -95,6 +95,25 @@ describe('the note sent with attached documents', () => {
     expect(note).not.toContain('sending the documents again');
   });
 
+  it('sends the prompt once when Enter is pressed again while the upload starts', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    state.upload.startUpload.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderWithIntl(page);
+    attachAndSend([pdf('a.pdf'), pdf('b.pdf')]);
+    const box = createWrapper(document.body).findPromptInput()!.findNativeTextarea().getElement();
+    fireEvent.change(box, { target: { value: 'Set this up for these' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    finish({ started: true });
+
+    await sentNote();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(state.chat.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('says a retry can succeed when the refusal is retryable, and keeps the documents attached', async () => {
     state.upload.startUpload.mockResolvedValue({
       started: false,

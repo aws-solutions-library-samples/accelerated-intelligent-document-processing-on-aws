@@ -1729,6 +1729,8 @@ def _check_case_changed_identity(
 # an answer about the caller. The canonical choice is ``_row_by_email`` in
 # ``idp_common.config_scope``: every page, then ``min(items, key=rank)``.
 ROW_CHOOSING_CALLS = frozenset({"min", "max", "sorted"})
+# Not seen: a `for` loop that returns its first item, and a helper that returns the
+# page to a caller that picks from it, since only the querying function is read.
 PAGE_TOKEN = "LastEvaluatedKey"
 
 
@@ -1834,33 +1836,90 @@ def _check_email_row_choice(
                 and node.value is not None
             ):
                 assigned.setdefault(node.target.id, []).append(node.value)
+        for node in ast.walk(fn):
+            # Loop and comprehension targets are bound from what they iterate.
+            if isinstance(node, (ast.For, ast.comprehension)) and isinstance(
+                node.target, ast.Name
+            ):
+                assigned.setdefault(node.target.id, []).append(node.iter)
+        # Names holding the page exactly as the query returned it ...
         page_names = {
             name for name, values in assigned.items() if all(map(_reads_items, values))
         }
+        # ... and names holding anything computed from it (filtered, sorted, a row).
+        derived = {name for name, values in assigned.items() if any(map(_reads_items, values))}
+        changed = True
+        while changed:
+            changed = False
+            for name, values in assigned.items():
+                if name in derived:
+                    continue
+                if any(
+                    isinstance(n, ast.Name) and n.id in derived
+                    for value in values
+                    for n in ast.walk(value)
+                ):
+                    derived.add(name)
+                    changed = True
+
+        def as_returned(expr: ast.AST) -> bool:
+            return (
+                isinstance(expr, ast.Name) and expr.id in page_names
+            ) or _reads_items(expr)
+
+        def from_page(expr: ast.AST) -> bool:
+            return _reads_items(expr) or any(
+                isinstance(n, ast.Name) and n.id in derived for n in ast.walk(expr)
+            )
+
+        def first_row(node: ast.AST, line: int) -> None:
+            findings[line] = Finding(
+                "SCOPE8",
+                path,
+                line,
+                "the first row of an EmailIndex page is taken as the "
+                "caller's. Cognito does not make email unique, so an address "
+                "can hold several user rows, and DynamoDB's order is not an "
+                "answer about the caller. Call find_scope_row, or read every "
+                "page and choose with the rank _row_by_email uses.",
+            )
+
         picks_row = False
         for node in ast.walk(fn):
-            if (
-                isinstance(node, ast.Subscript)
-                and isinstance(node.slice, ast.Constant)
-                and node.slice.value == 0
+            operand = None
+            ranked = False
+            if isinstance(node, ast.Subscript) and (
+                (isinstance(node.slice, ast.Constant) and node.slice.value == 0)
+                or (
+                    isinstance(node.slice, ast.UnaryOp)
+                    and isinstance(node.slice.op, ast.USub)
+                    and isinstance(node.slice.operand, ast.Constant)
+                    and node.slice.operand.value == 1
+                )
             ):
-                picks_row = True
-                if (
-                    isinstance(node.value, ast.Name) and node.value.id in page_names
-                ) or _reads_items(node.value):
-                    line = getattr(node, "lineno", 1)
-                    findings[line] = Finding(
-                        "SCOPE8",
-                        path,
-                        line,
-                        "the first row of an EmailIndex page is taken as the "
-                        "caller's. Cognito does not make email unique, so an address "
-                        "can hold several user rows, and DynamoDB's order is not an "
-                        "answer about the caller. Call find_scope_row, or read every "
-                        "page and choose with the rank _row_by_email uses.",
-                    )
-            if isinstance(node, ast.Call) and _call_name(node) in ROW_CHOOSING_CALLS:
-                picks_row = True
+                operand = node.value
+            elif isinstance(node, ast.Call):
+                name = _call_name(node)
+                if name == "pop" and isinstance(node.func, ast.Attribute):
+                    operand = node.func.value
+                elif name == "next" and node.args:
+                    operand = node.args[0]
+                elif name in ROW_CHOOSING_CALLS and node.args:
+                    operand, ranked = node.args[0], True
+            elif (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], (ast.Tuple, ast.List))
+            ):
+                operand = node.value
+            if operand is None or not from_page(operand):
+                continue
+            picks_row = True
+            if not ranked and any(as_returned(n) for n in ast.walk(operand)):
+                if not (
+                    isinstance(operand, ast.Name) and operand.id not in page_names
+                ):
+                    first_row(node, getattr(node, "lineno", 1))
         mentions_page_token = any(
             isinstance(node, ast.Constant) and node.value == PAGE_TOKEN
             for node in ast.walk(fn)
@@ -2782,6 +2841,38 @@ def lookup(caller_email, caller_sub):
     return normalize_scope(row.get("allowedConfigVersions")) if row else None
 '''
 
+# More ways of taking a row as DynamoDB returned it.
+_NEXT_OF_THE_PAGE = '''
+def lookup(email):
+    resp = table.query(IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email))
+    items = resp.get("Items") or []
+    return next(iter(items), None)
+'''
+
+_LAST_ROW_OF_THE_PAGE = '''
+def lookup(email):
+    resp = table.query(IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email))
+    items = resp.get("Items") or []
+    return items[-1] if items else None
+'''
+
+_DESTRUCTURED_FIRST_ROW = '''
+def lookup(email):
+    resp = table.query(IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email))
+    first, *_ = resp.get("Items") or [None]
+    return first
+'''
+
+# An existence check with unrelated picks beside it is not a row choice.
+_COMPLIANT_EXISTENCE_CHECK_WITH_UNRELATED_PICKS = '''
+def create_user(email):
+    domain = email.split("@")[0]
+    ttl = max(300, 1)
+    existing = table.query(IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email))
+    if existing.get("Items"):
+        raise ValueError(domain + str(ttl) + str(sorted([3, 1])))
+'''
+
 # An existence check chooses no row, so one page answers it.
 _COMPLIANT_EXISTENCE_CHECK = '''
 def create_user(email):
@@ -2846,6 +2937,9 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         (_FIRST_ROW_OF_AN_EMAIL_PAGE, "SCOPE8"),
         (_FIRST_ROW_READ_DIRECTLY, "SCOPE8"),
         (_RANKED_FROM_ONE_PAGE, "SCOPE8"),
+        (_NEXT_OF_THE_PAGE, "SCOPE8"),
+        (_LAST_ROW_OF_THE_PAGE, "SCOPE8"),
+        (_DESTRUCTURED_FIRST_ROW, "SCOPE8"),
         (_LOWERED_EMAIL_CLAIM, "SCOPE7"),
         (_LOWERED_THROUGH_AN_ALIAS, "SCOPE7"),
         (_LOWERED_SUB_CLAIM, "SCOPE7"),
@@ -2887,6 +2981,9 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         "first-row-of-an-email-page",
         "first-row-read-directly",
         "ranked-from-one-page",
+        "next-of-the-page",
+        "last-row-of-the-page",
+        "destructured-first-row",
         "lowered-email-claim",
         "lowered-through-an-alias",
         "lowered-sub-claim",
@@ -3027,6 +3124,7 @@ def test_discovery_does_not_depend_on_a_spelling(source):
         _COMPLIANT_LOWERED_REQUEST_ARGUMENT,
         _COMPLIANT_RANKED_FROM_EVERY_PAGE,
         _COMPLIANT_EXISTENCE_CHECK,
+        _COMPLIANT_EXISTENCE_CHECK_WITH_UNRELATED_PICKS,
     ],
     ids=[
         "raises",
@@ -3042,6 +3140,7 @@ def test_discovery_does_not_depend_on_a_spelling(source):
         "lowered-request-argument",
         "ranked-from-every-page",
         "existence-check",
+        "existence-check-with-unrelated-picks",
     ],
 )
 def test_the_compliant_shapes_are_accepted(source):

@@ -78,10 +78,10 @@ export interface QuickStartUploadResult {
 
 /**
  * Whether discovery started on the attached documents. When it did not, `message` is
- * what the user is shown, `reason` the server's own words for the Quick Start agent
+ * what the user is shown, `reason` the server's own words for the Quick Start agent, when it gave any
  * (English), and `retryable` says that sending the documents again can succeed.
  */
-export type QuickStartUploadOutcome = { started: true } | { started: false; message: string; reason: string; retryable: boolean };
+export type QuickStartUploadOutcome = { started: true } | { started: false; message: string; reason?: string; retryable: boolean };
 
 /** The errorType of the refusal discovery answers with a 503 when it cannot confirm, for a moment, whether the profile may be processed. */
 export const POLICY_UNCONFIRMED_ERROR_TYPE = 'HookOnlyPolicyUnconfirmed';
@@ -276,7 +276,7 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
   const startUpload = useCallback(
     async (files: File[], configVersion: string): Promise<QuickStartUploadOutcome> => {
       if (!files.length) {
-        return { started: false, message: '', reason: 'no documents were attached', retryable: false };
+        return { started: false, message: '', retryable: false };
       }
       configVersionRef.current = configVersion;
       setUploading(true);
@@ -297,7 +297,7 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
         logger.error('startUpload failed', err);
         setStatus(null);
         onError?.(message);
-        return { started: false, message, reason: refusal.message || 'the upload failed', retryable };
+        return { started: false, message, reason: refusal.message, retryable };
       } finally {
         setUploading(false);
       }
