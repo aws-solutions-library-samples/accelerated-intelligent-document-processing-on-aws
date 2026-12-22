@@ -61,10 +61,14 @@ RETAINED_ROLE_LOGICAL_IDS = frozenset(
 )
 
 #: Lambda's description of a VPC network interface it created for a function:
-#: the function name, then a UUID.
+#: the function name, optionally followed by a UUID. The UUID is not always
+#: there: a Terraform VPC deployment's ImageBootstrapFunction interfaces read
+#: ``AWS Lambda VPC ENI-<function name>`` and nothing more (us-west-2,
+#: 2026-12-22), and a pattern that required it matched none of them, so the
+#: sweep reported a clean teardown with both still attached.
 LAMBDA_ENI_DESCRIPTION_RE = re.compile(
-    r"^AWS Lambda VPC ENI-(?P<function>.+)-"
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    r"^AWS Lambda VPC ENI-(?P<function>.+?)"
+    r"(?:-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$"
 )
 
 #: How long the ENI sweep waits for a recorded function's interfaces to detach.

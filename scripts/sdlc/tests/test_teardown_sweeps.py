@@ -334,6 +334,36 @@ def test_only_the_recorded_functions_available_enis_are_deleted(aws):
     assert {other, unrelated} <= left
 
 
+@pytest.mark.parametrize(
+    "description, function",
+    [
+        (f"AWS Lambda VPC ENI-{STACK}-Fn-{UUID}", f"{STACK}-Fn"),
+        # The shape Lambda wrote for a Terraform deployment's ImageBootstrapFunction
+        # in us-west-2: the function name, whose own suffix is hex, and no UUID.
+        (
+            "AWS Lambda VPC ENI-xv-1222-191849-ImageBootstrapFunction-102dca6f",
+            "xv-1222-191849-ImageBootstrapFunction-102dca6f",
+        ),
+        (f"AWS Lambda VPC ENI-{STACK}-Fn", f"{STACK}-Fn"),
+    ],
+)
+def test_a_lambda_eni_description_names_its_function_with_or_without_a_uuid(
+    description, function
+):
+    match = ts.LAMBDA_ENI_DESCRIPTION_RE.match(description)
+    assert match and match.group("function") == function
+
+
+def test_an_available_eni_with_no_uuid_in_its_description_is_deleted(aws):
+    mine = _eni(aws, f"AWS Lambda VPC ENI-{FUNCTION}")
+    other = _eni(aws, f"AWS Lambda VPC ENI-{OTHER_FUNCTION}")
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    findings = ts.sweep_lambda_enis(record, aws.ec2, log=lambda _m: None)
+    assert findings == []
+    left = _enis(aws)
+    assert mine not in left and other in left
+
+
 class _Ec2:
     """Lambda ENIs that detach after `polls` reads."""
 
