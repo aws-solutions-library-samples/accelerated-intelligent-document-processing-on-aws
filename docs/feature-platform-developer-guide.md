@@ -215,7 +215,15 @@ release pass `ssm` when the host publishes the set:
   `ssm:GetParameter`, which needs no CloudFormation access. When the parameter is
   there it passes `ssm`, whether the host is a CloudFormation or a Terraform
   deployment. When it is absent it passes `exports` to a CloudFormation host, and
-  refuses a Terraform host, which has no exports to read instead.
+  refuses a Terraform host, which has no exports to read instead. The read is made
+  as the identity running the command, on every host, a host of 0.6.18 included,
+  and also when `--role-arn` passes a CloudFormation service role. When that
+  identity may not make it, the command stops before it creates anything and names
+  the permission, the ARN and the identity. It does not fall back to `exports`,
+  because a denied read cannot tell a host that publishes no values from one whose
+  values it may not see, and on a Terraform host an extension reading exports
+  would install unable to read its values. See
+  [Permissions to install an extension](#permissions-to-install-an-extension).
 - The host's own install and update links pass `ssm` when the extension's
   catalog entry lists `hostValueSources: [exports, ssm]`. `idp-cli publish` writes
   it into an open-source extension's entry from the template's `HostValueSource`
@@ -235,12 +243,37 @@ the same value changes nothing, so moving an installed extension from `exports` 
 again, as a template body or a template URL, picks up a value that has changed
 since; and an update that reuses the stack's stored template (`UsePreviousTemplate`,
 the console's **Use current template**) does not, and reports no updates to perform.
-That principal
-(or the CloudFormation service role) needs `ssm:GetParameters` on
-`arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`. The
-extension's own roles need no SSM grant for values the template reads. A function
-that reads a value at run time needs `ssm:GetParameter` on that value's parameter
-only. A template may hold at most 60 dynamic references, so at most 60 pairs.
+The extension's own roles need no SSM grant for values the template reads. A
+function that reads a value at run time needs `ssm:GetParameter` on that value's
+parameter only. A template may hold at most 60 dynamic references, so at most 60
+pairs.
+
+#### Permissions to install an extension
+
+Two reads of the host's values happen during an install, by two different
+principals, and both are on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<MainStackName>/*`:
+
+| Who | Action | When |
+| --- | --- | --- |
+| The identity running `idp-feature-cli deploy` | `ssm:GetParameter` | Always, before anything is created, on every host and with or without `--role-arn`. Without it the command refuses, naming the permission, the ARN and the identity. With `--terraform` this identity also creates the extension, and Terraform reads each value with the same action |
+| The principal CloudFormation creates the stack as: the CloudFormation service role passed with `--role-arn` (or chosen in the console), or else the identity itself | `ssm:GetParameters` | When the extension is installed or updated with `HostValueSource=ssm`, to resolve its `{{resolve:ssm:...}}` references |
+
+So an identity that installs with a service role needs `ssm:GetParameter` itself,
+and the service role needs `ssm:GetParameters`; an identity that installs without
+one needs both. The example service role in
+[`iam-roles/cloudformation-management/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/README.md)
+holds `ssm:*`, and its `PassRolePolicy`, the policy for the identities that deploy
+with it, grants `ssm:GetParameter` on the hosts it may deploy. The other
+permissions an install needs are under
+[Iterate one extension against a running host](#iterate-one-extension-against-a-running-host-deploy) below.
+
+`idp-feature-cli deploy-pack` makes no read of its own: it creates the pack's
+wrapper stack, and any extension stack inside it is resolved by the principal
+CloudFormation creates the wrapper as. A host's **Install** and **Update** links
+open the CloudFormation console as the signed-in identity, so that identity, or
+the service role chosen on the console's permissions step, needs
+`ssm:GetParameters` for an extension the link installs with `HostValueSource=ssm`.
 
 The `RegisterFeature` custom resource lists the values the template reads in a
 `HostValues` property, and the deployer sends them with the registration, with the
@@ -1584,7 +1617,11 @@ host stack's CloudFormation service role with `--role-arn`, as `idp-cli deploy
 --role-arn` does for the host, and the host's `--permissions-boundary-arn` if that
 role requires one on every role it creates (the role in
 `iam-roles/cloudformation-management/` does). CloudFormation then creates, updates
-and deletes the feature stack with that role.
+and deletes the feature stack with that role. The identity running the command
+still reads the host's `/idp/<host>/ContractVersion` itself, so it needs
+`ssm:GetParameter` on `parameter/idp/<host>/*` as well as `iam:PassRole` of the
+service role; the `PassRolePolicy` that the example role's stack creates grants
+both. See [Permissions to install an extension](#permissions-to-install-an-extension).
 
 With `--from-code` it publishes the feature (version-free layout, version +
 artifact-prefix tokens baked into the template); either way it then

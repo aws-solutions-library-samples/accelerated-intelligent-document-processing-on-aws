@@ -1105,7 +1105,9 @@ def deploy_cmd(
     #    one of an earlier release is known by its stack.
     try:
         contract_version = host_values.published_contract_version(
-            boto3.client("ssm", region_name=region), host_stack_name
+            boto3.client("ssm", region_name=region),
+            host_stack_name,
+            sts=boto3.client("sts", region_name=region),
         )
     except host_values.HostValueSourceError as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -1353,7 +1355,10 @@ def _deploy_terraform(
     # 1. The host: its Parameter Store contract version, and nothing else.
     try:
         contract_version = host_values.published_contract_version(
-            boto3.client("ssm", region_name=region), host_stack_name
+            boto3.client("ssm", region_name=region),
+            host_stack_name,
+            sts=boto3.client("sts", region_name=region),
+            installer=host_values.INSTALLER_TERRAFORM,
         )
     except host_values.HostValueSourceError as exc:
         fail(str(exc))

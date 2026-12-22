@@ -542,10 +542,21 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   **Action:** after updating the main stack, update each extension again (from its page,
   or with `idp-feature-cli deploy`), so that it reads the parameters and no longer holds
   imports of the main stack's exports.
-- **The deploying principal needs `ssm:GetParameters`** on
-  `parameter/idp/<StackName>/*`, because CloudFormation resolves the values with its
-  credentials. The example CloudFormation service role grants it. **Action:** if you
-  install extensions with a role of your own, add the grant.
+- **The identity running `idp-feature-cli deploy` needs `ssm:GetParameter`** on
+  `arn:<partition>:ssm:<region>:<account>:parameter/idp/<StackName>/*`, on a v0.6.18
+  main stack as well as a v0.7.0 one, and also when it passes a CloudFormation
+  service role with `--role-arn`, because it reads `ContractVersion` itself before it
+  installs anything. Without the grant the command stops, naming the permission and
+  the identity, and installs nothing; an install that worked with v0.6.18's
+  `idp-feature-cli` can stop here. The `PassRolePolicy` of the example CloudFormation
+  service role's stack grants it for the stacks that role may deploy. **Action:**
+  add the grant to each identity that runs `idp-feature-cli deploy`, including CI
+  roles.
+- **The principal CloudFormation creates the extension as needs `ssm:GetParameters`**
+  on the same ARN, because CloudFormation resolves the values with its credentials:
+  the service role passed with `--role-arn`, or else the identity itself. The example
+  CloudFormation service role grants it. **Action:** if you install extensions with a
+  service role of your own, or with none, add the grant.
 - ⚠️ **An extension reading parameters does not stop a main-stack update that changes
   one.** An imported export cannot change value, so CloudFormation refused such an
   update; a parameter can, and the extension keeps the value it resolved until its stack
