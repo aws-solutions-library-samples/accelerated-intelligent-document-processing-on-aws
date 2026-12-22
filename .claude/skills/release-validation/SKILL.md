@@ -33,6 +33,7 @@ every tier has a row in the record — including any that could not run, with th
 | I | Terraform property parity | a Terraform deployment of the release stores what a CloudFormation deployment of it stores |
 | J | Migration from `genai-idp-terraform` | a deployment of the separate upstream Terraform implementation moves onto this release's module in place, keeping its data, users and passwords |
 | K | In-place Terraform upgrade `PREV → VERSION` | the Terraform customer's upgrade path: pointing an existing deployment at this release's module replaces no bucket, table, user pool or key, and loses no data |
+| N | In-place upgrade `PREV → VERSION` with an extension installed, before the publish | updating the main stack before its extension is refused and rolls back, and the documented order (extension, then main stack) keeps the extension, the data and the users |
 
 > **What "validated" means here.** `docs/release-validation/README.md` defines the
 > tier list and the record format; `docs/release-validation/v0.6.6.md` is the worked
@@ -619,6 +620,50 @@ offending count and the deploy session's refused calls. On GitLab it also
 runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
 see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
+### N. In-place upgrade `PREV → VERSION` with an extension installed (scripted, before the publish)
+
+Tier E upgrades a stack with no extension and compares extracted values. This tier is
+the other half of the customer path: a `PREV` stack with `PREV`'s published
+`docs-by-status` extension installed, upgraded in the order
+docs/migration-v0618-to-v070.md gives, with the wrong order tried first and required to
+be refused. It is scripted end to end by the same driver the weekly CloudFormation-upgrade
+schedule runs.
+
+```bash
+idp-cli publish --source-dir <absolute checkout at the release commit> \
+    --bucket-basename <your bucket> --prefix <prefix> --region <region>
+make stacktest-cfn-upgrade STACK_NAME=cfnupN TO_TEMPLATE_URL=<the idp-main.yaml it printed> \
+    REGION=<region> WORK_DIR=<a directory outside /tmp> \
+    [ROLE_ARN=<service role> PERMISSIONS_BOUNDARY_ARN=<the boundary it requires>]
+```
+
+⚠️ **Run it before `make release` publishes `VERSION`.** The driver deploys the newest
+published release (`PREV` until the publish) from its version-pinned
+`idp-main_<PREV>.yaml`, and installs the extension template the release bucket serves at
+`extensions/docs-by-status/template.yaml`, which is version-free: the publish of `VERSION`
+overwrites it. The driver refuses a template that is not `PREV`'s (its `InstalledVersion`
+against `PREV`'s catalog, and the artifacts it references), so after the publish the tier
+cannot start a `PREV` extension at all, and the record says NOT RUN with that reason, or
+cites the last run of the weekly schedule on the release commit. That is why this is a
+tier of its own rather than tier E's procedure: E runs after the publish, against both
+published templates, and compares extracted values section by section, which this driver
+does not; this tier needs `PREV`'s extension, which exists only before it.
+
+**Pass:** exit 0 and `result.json` status `PASS`, which means the stack and extension of
+`PREV` deployed and answered; `idp-cli upgrade check` refused the main stack's update,
+naming the extension stack as the importer of each export `VERSION` changes, and a direct
+`UpdateStack` was refused by `ImageBootstrapPreflight` with the same names and `Nothing was
+changed.`, before any function or custom resource but the image bootstrap's own, rolling
+back to `UPDATE_ROLLBACK_COMPLETE`; the extension and then the main stack updated; `idp-cli
+upgrade check` passes afterwards; Step 3 processed `lending_package.pdf`; and the extension,
+the seeded document, user and profile, the absence of the upgrade shim and both
+neutralisers all checked out. Record the per-phase table from `summary.txt` and its
+`Premature main-stack update:` line, and any note: a caller without
+`cloudformation:ListImports` gets a note that the check could not name the importers. A
+`VERSION` that changes no export `PREV`'s extension imports records that phase as not
+applicable. On GitLab it also runs on the weekly CloudFormation-upgrade schedule, while that
+schedule is active; see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+
 ## Operating a multi-hour run — what actually goes wrong
 
 The tiers above are the easy part. A full battery is **two days of wall clock** with
@@ -698,7 +743,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 
 | Deliverable | Path | Notes |
 |---|---|---|
-| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–M) gets a row, including the ones that were NOT RUN, with the reason |
+| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–N) gets a row, including the ones that were NOT RUN, with the reason |
 | Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
 | Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |

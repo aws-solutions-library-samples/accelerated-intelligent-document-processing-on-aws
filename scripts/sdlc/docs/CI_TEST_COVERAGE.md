@@ -1040,6 +1040,96 @@ The CloudTrail phase needs `cloudtrail:LookupEvents` on the build's role, which
 refuses the run, before anything is deployed, while the deployed stack predates that
 grant. A build that dies mid-run has no state-based reaper, as for the upgrade run.
 
+### Weekly CloudFormation-upgrade run: the newest release, with an extension, to this build's
+
+A weekly schedule carrying `IDP_RUN_CFN_UPGRADE=true`, "Weekly CloudFormation upgrade
+run (develop)", runs `scripts/sdlc/cfn_upgrade_test.py` (`make stacktest-cfn-upgrade`)
+**instead of** the primary suite, while that schedule is active. It is the customer
+path of [docs/migration-v0618-to-v070.md](../../../docs/migration-v0618-to-v070.md)
+("Upgrade order") run end to end with an extension installed: the one case a fresh
+deploy cannot show, and the one the CloudFormation in-place upgrade of tier E does not
+script. What it proves is in [docs/testing.md](../../../docs/testing.md) (the
+live-stack tiers) and in tier N of `.claude/skills/release-validation/SKILL.md`.
+
+**FROM is the newest published release, and its extension.**
+`resolve_cfn_upgrade_from` in `codebuild_deployment.py` reads the public release
+bucket's `idp-main-latest.json` for the run's Region once (the bucket of
+`idp_cli.cli.TEMPLATE_URLS`, imported rather than restated) and takes only its
+`version`: the stack is created from that version's own `idp-main_<version>.yaml`,
+which no publish overwrites, and a pointer whose `templateUrl` is not that key, or a
+template whose Description names another release, is refused. The extension is
+`docs-by-status` (the Sample: Document Status extension), located through that
+release's own catalog, `<version>/config_library/catalog.json`. Its template,
+`extensions/docs-by-status/template.yaml`, is version-free and every publish
+overwrites it, so the run refuses it unless its `InstalledVersion` is the catalog's
+`latestVersion` and it references that release's artifacts; the bytes it checked are
+copied beside the build's own artifacts and the extension is created from that copy,
+so the release bucket moving on mid-run cannot change what is installed. FROM is
+resolved once, before the publish, and passed to the driver as `--from-version`.
+**TO** is the `idp-main.yaml` this build published and the extension template the
+same publish wrote beside it.
+
+**What it does, and fails on.** It creates the stack, installs the extension with
+`idp-feature-cli deploy --template-url` (FeatureBucket the release bucket, where that
+release's UI bundle is), processes one document, creates an Admin in Cognito with the
+invitation suppressed, saves a profile of its own, and checks that the extension's API
+answers. Then it updates the main stack **first**: `idp-cli upgrade check` must refuse,
+naming the extension stack as the importer of each export the build's
+`ImageBootstrapPreflight` lists that the extension's template imports, and a direct
+`UpdateStack` with every previous value (what a console update submits) must fail first
+at `ImageBootstrapPreflight`, with a reason naming the same and ending `Nothing was
+changed.`, with no function or custom resource other than the image bootstrap's own
+completed before the rollback, and end `UPDATE_ROLLBACK_COMPLETE` with the stack still
+on FROM and the extension still answering. When the build changes no export the
+extension imports, that phase is recorded as not applicable. Then it updates the
+extension to the build's version (its own `UpgradeNeutraliser` must complete) and the
+main stack with `idp-cli deploy`, requires `idp-cli upgrade check` to pass after,
+runs the integration suite's Step 3 (`test_step3_default_config`, which processes
+`lending_package.pdf`), and verifies that the extension is registered at the build's
+version and counts at least the documents it counted before, that the seeded document,
+Admin and profile are still there, that no function named after the stack carries the
+upgrade shim, and that the main stack's `UpgradeNeutraliser` completed in this update
+and logged as many shimmed functions as the pre-update check said it would shim. It
+then deletes the extension and the stack (`cleanup_stack`, with the retained buckets
+and key) and fails on anything named after the run that is left.
+
+| Pipeline | `IDP_RUN_CFN_UPGRADE` | Runs |
+|---|---|---|
+| Every other pipeline, buttons included | not set, or ignored off a schedule | as before |
+| Weekly CloudFormation-upgrade schedule | `true` | the CloudFormation-upgrade driver only: no primary suite, no headless check, no probes; labelled `WEEKLY CLOUDFORMATION UPGRADE RUN` in the summary, the failure email and both Slack posts; leaves the UX review stack, the dependency audit, the edge sweep and the nightly story jobs alone |
+
+It is kept apart the way the Terraform runs are: inactive until the schedule on
+`develop` carrying the variable is created (Tuesday 06:00 America/New_York) and only
+while it is active; honoured on a scheduled pipeline only (`cfn_upgrade_requested`),
+and refused beside `IDP_RUN_PROBES`, `IDP_TEST_REGION`, `IDP_IAC=terraform`,
+`IDP_RUN_TERRAFORM_MIGRATION`, `IDP_RUN_TERRAFORM_UPGRADE` or
+`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION`, each of which refuses it in turn; carried to the
+build as `cfn_upgrade` in `ci_run_options.json` (`cfn_upgrade_mode`); not a merge gate,
+and in no shared gate (footnote ⁶); held to the `integration_deploy` resource group;
+labelled by `label_cfn_upgrade_run`, `failure_subject` and both Slack posts
+(`⏫ WEEKLY CLOUDFORMATION UPGRADE RUN`).
+
+**Credentials and time.** The build creates the run's `-iam` pre-stack with a boundary
+of its own, as a nightly does, and every stack the driver creates or updates, the
+extension's included, goes through that service role, with the boundary as both stacks'
+`PermissionsBoundaryArn`. The driver's own reads, seeding and checks run as the build.
+The pre-stack is deleted afterwards only once the stack is confirmed gone, since a
+retry of the stack's delete needs the role. A build whose timeout is below
+`CFN_UPGRADE_MIN_TIMEOUT_MINUTES` is refused before publish
+(`cfn_upgrade_timeout_shortfall`), and the driver's deadline leaves
+`CFN_UPGRADE_RESERVE_SECONDS` of the build's limit for its teardown and the `-iam`
+cleanup.
+
+⚠️ **Before the first scheduled run, update the CI account's codepipeline stack.**
+`idp-cli upgrade check` names an importer only when its caller may call
+`cloudformation:ListImports`, which supports no resource-level permission;
+`scripts/sdlc/cfn/codepipeline-s3.yml` grants it to the build's role. Until the deployed
+stack has the grant, the check reports that it could not list the importers, the run
+records that as a note in its summary rather than a finding, and only the stack's own
+`ImageBootstrapPreflight` refusal is checked for the extension's name. A build that dies
+mid-run leaves its stacks to the startup sweeps, which reap stacks, buckets, roles and
+policies by the run's `idp-MMDD-HHMMSS` name and age.
+
 ### Weekly load probe: real volume and concurrency against an existing stack
 
 The failures that occur in one call out of a few hundred, only under throttling, or
@@ -1340,6 +1430,7 @@ GitHub's own Merge button runs no code from this tree.
 | **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — |
 | **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — |
 | **Weekly Terraform no-CloudFormation schedule** (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the no-CloudFormation driver instead of the primary suite | — | — | — | — |
+| **Weekly CloudFormation-upgrade schedule** (`IDP_RUN_CFN_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the CloudFormation-upgrade driver instead of the primary suite⁶ | — | — | — | — |
 
 ¹ ⚠️ **THE DEPLOY IS NO LONGER A MERGE GATE.** This is the central trade in the
 current pipeline shape and it has to be read before a green MR pipeline is relied
@@ -2289,6 +2380,15 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 | Variable | Read by | What it holds |
 |---|---|---|
 | `EDGE_SWEEP_SLACK_WEBHOOK_URL` | `edge_sweep`, on the schedule | optional and masked: a Slack Workflow Builder webhook of its own for the night's summary, which is a bearer credential. Its workflow declares four Text variables, `status`, `commit`, `job_url` and `summary`, and puts `{{job_url}}` on a line of its own. Set it at environment scope `edge-sweep`, which only `edge_sweep` declares, and protect that environment where `develop` is a protected branch. The job also runs the model, so the script removes the variable from its own environment before any review starts and no review session inherits it. It is neither `SLACK_WEBHOOK_URL`, which reaches every job and whose workflow names the integration deploy, nor the stories' webhook, which is scoped to the digest |
+
+⁶ **The CloudFormation-upgrade run is GitLab-only, and is not a gate.** It is
+`integration_tests` on a schedule of its own, so it needs the AWS credentials only that
+job has, and GitHub has no copy of it, as it has none of `integration_tests`. Its
+driver and the dispatch are absent from `test_ci_gate_parity.py`'s `SHARED_GATES`; what
+both CIs run is its offline tests, `scripts/sdlc/tests/test_cfn_upgrade_test.py` and
+`scripts/sdlc/tests/test_weekly_cfn_upgrade.py`, inside the `scripts/sdlc/tests` suite.
+A red run fails that scheduled pipeline and posts to Slack like the other weekly runs,
+and blocks no merge.
 
 Notes:
 - **Every push runs fast_checks** (all nine jobs but `dep_audit`), so
