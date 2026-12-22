@@ -520,6 +520,31 @@ results (list rows concatenated in page order; scalars resolved first-non-null).
 This bounds each agent's context — preventing read-timeout / context-overflow
 failures a single huge request would hit — and runs shards in parallel.
 
+How the merge treats each kind of value:
+
+- **List rows** from every shard are kept, in page order, including a row that
+  holds a single value, such as a daily row whose date was read and whose
+  measurements were not. The rows the merge drops are made-up continuations: rows
+  at the end of a shard's list, after a row with at least two values, that hold
+  nothing at all or nothing but the next number of a row counter. A real last row
+  whose only legible value happens to be that next number is dropped too, so each
+  drop is recorded in the section's `metadata.shard_dropped_rows` with the field,
+  the shard, its pages, the count and the rows themselves. A row with no values
+  anywhere else in a list is kept.
+- **Nested objects** merge field by field, with the same rule as a top-level
+  scalar, so a shard that returned an object's keys with null values does not
+  hide the values a later shard found. Lists inside an object are concatenated in
+  page order, so a list that several shards each return in full, such as one
+  repeated in a page header, appears once per shard.
+- **Conflicts.** When two shards return different non-null values for the same
+  field, the value from the earlier pages is kept, because a section normally
+  states its value of record where it starts. The other value is recorded in
+  `metadata.shard_scalar_conflicts`, named by its dotted path (for example
+  `assemblies.bha_1.vibration_feet`).
+- **The processing report** shows how many shards ran. Their count and page
+  ranges are in `metadata.shard_trace`, and the report's extraction stage reads
+  "N shards (concurrent)" for a sharded section and "single agent" otherwise.
+
 > **"Shard," not "chunk."** A *shard* is a non-overlapping page range handed to
 > one concurrent extraction agent — the term carries the distributed-systems
 > sense of *partitioning for parallelism*. It is intentionally distinct from
