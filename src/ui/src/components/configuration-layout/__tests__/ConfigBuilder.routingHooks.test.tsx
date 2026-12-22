@@ -376,26 +376,59 @@ describe('a change of tab while the Routing Rules tab holds edits not yet in the
   const tabTo = (id: string): void => {
     act(() => wrapper().findTabs()!.findTabLinkById(id)!.click());
   };
-
-  it('keeps an open routing rule dialog and what was typed in it', async () => {
+  const visibleModal = () =>
+    wrapper()
+      .findAllModals()
+      .find((candidate) => candidate.isVisible());
+  const openRuleDialog = async (): Promise<void> => {
     renderPage();
     tabTo('routing');
     await act(async () => {});
     fireEvent.click(document.querySelector('[aria-label="Add routing rule to escalate"]')!);
-    const visibleModal = () =>
-      wrapper()
-        .findAllModals()
-        .find((candidate) => candidate.isVisible());
+    expect(visibleModal()).toBeTruthy();
+  };
+
+  it('hides an open routing rule dialog with its tab, and shows it again with what was typed in it', async () => {
+    await openRuleDialog();
     act(() => {
       fireEvent.change(visibleModal()!.findContent().findAll('input')[0].getElement(), { target: { value: 'kept-draft' } });
     });
 
     // A tab changes under the dialog when the page's URL does, as browser Back does.
     tabTo('configuration');
+    expect(visibleModal()).toBeUndefined();
     tabTo('routing');
 
     expect(visibleModal()).toBeTruthy();
     expect((visibleModal()!.findContent().findAll('input')[0].getElement() as HTMLInputElement).value).toBe('kept-draft');
+  });
+
+  it('closes a routing rule dialog that holds no change, which does not come back with its tab', async () => {
+    await openRuleDialog();
+
+    tabTo('configuration');
+    expect(visibleModal()).toBeUndefined();
+    tabTo('routing');
+
+    expect(visibleModal()).toBeUndefined();
+  });
+
+  it('cancels a confirmation open on the tab', async () => {
+    renderPage();
+    tabTo('routing');
+    await act(async () => {});
+    const menu = wrapper()
+      .findAllButtonDropdowns()
+      .find((candidate) => candidate.findNativeButton().getElement().getAttribute('aria-label') === 'More actions for escalate')!;
+    act(() => menu.openDropdown());
+    act(() => menu.findItemById('delete-table')!.click());
+    expect(visibleModal()!.findHeader().getElement().textContent).toBe('Delete routing table escalate?');
+
+    tabTo('configuration');
+    expect(visibleModal()).toBeUndefined();
+    tabTo('routing');
+
+    expect(visibleModal()).toBeUndefined();
   });
 
   it('keeps a table label being edited', async () => {

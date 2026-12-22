@@ -126,6 +126,11 @@ interface RoutingLayoutProps {
   openRule?: { tableId: string; ruleId: string } | null;
   /** Called once `openRule` has been handled, so the same rule can be asked for again. */
   onRuleOpened?: () => void;
+  /**
+   * False while another tab of the page is shown. The tab stays mounted, so its dialogs
+   * hide with it: a routing rule dialog with a change is kept for when the tab is shown again.
+   */
+  tabShown?: boolean;
 }
 
 const RoutingLayout = ({
@@ -146,6 +151,7 @@ const RoutingLayout = ({
   focusRequest = 0,
   openRule = null,
   onRuleOpened,
+  tabShown = true,
 }: RoutingLayoutProps): React.JSX.Element => {
   const intl = useIntl();
   const value = useMemo(() => readRouting(routing), [routing]);
@@ -270,6 +276,7 @@ const RoutingLayout = ({
                 canDelete={value.tables.length > 1}
                 openRule={index === openRuleTable ? openRule : null}
                 onRuleOpened={onRuleOpened}
+                tabShown={tabShown}
               />
             </div>
           ))}

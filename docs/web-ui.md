@@ -714,11 +714,15 @@ settings on the page, unsaved changes included, and changes nothing.
 - The review of a held document follows. **Complete** applies the corrections and runs
   policy rules and routing again. **Send back** processes the document again from
   classification. **Reject** ends it.
+- A routing rule that runs a document again has an arrow back to the step it starts
+  from, labelled with the profile and the settings it changes. A label too long for its
+  place is cut short: point at it to read it whole.
 - Steps, hooks and routing rules that are off are left out. **Show disabled** brings
   them back in their place, dashed. The browser keeps the choice.
 - Selecting a step or a hook opens its section in **Processing Settings**. Selecting a
   routing rule opens it on the **Routing Rules** tab. Browser **Back** returns to the
-  Workflow tab.
+  Workflow tab, and the routing rule closes. If you changed it, it waits for you, with
+  your change, on the **Routing Rules** tab.
 - A hook or routing table that the drawing leaves out is listed under it, with the
   reason.
 - A screen reader reads each step and routing rule, then the arrows between them as a

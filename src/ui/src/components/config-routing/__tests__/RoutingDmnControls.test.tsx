@@ -178,6 +178,26 @@ describe('importing', () => {
     expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
   });
 
+  it('cancels an import waiting to be confirmed when another tab of the page is shown', async () => {
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(IMPORTED), xml: null } } });
+    const onImport = vi.fn();
+    const page = (tabShown: boolean) => (
+      <IntlProvider locale="en">
+        <RoutingDmnControls ref={controls} routing={ROUTING} profileName="claims" onImport={onImport} tabShown={tabShown} />
+      </IntlProvider>
+    );
+    const { rerender } = render(page(true));
+    await choose(dmnFile());
+    await waitFor(() => expect(createWrapper(document.body).findModal()!.isVisible()).toBe(true));
+
+    rerender(page(false));
+    expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
+    rerender(page(true));
+
+    expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
+    expect(onImport).not.toHaveBeenCalled();
+  });
+
   it('counts one rule as one rule', async () => {
     graphql.mockResolvedValue({
       data: { convertRoutingDmn: { routing: JSON.stringify({ tables: [{ rules: [{ id: 'a' }] }] }), xml: null } },
