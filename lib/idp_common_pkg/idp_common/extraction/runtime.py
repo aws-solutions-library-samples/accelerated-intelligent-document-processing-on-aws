@@ -1468,11 +1468,12 @@ def collate_shard_assessments(
     if misaligned:
         logger.warning(
             "Discarding the per-shard confidence assessment: a shard before the "
-            "last one holds a different number of assessment rows than merged "
-            "data rows for %s (for example a shard persisted under an earlier "
-            "phantom-row rule), so every later row would be scored with another "
-            "row's confidence. The standalone Assessment step will score the "
-            "section instead.",
+            "last one has a different number of assessment rows than data rows "
+            "for %s, or keeps rows of it with no assessment list while a later "
+            "shard has one (for example a shard persisted under an earlier "
+            "phantom-row rule, or one whose assessment skipped the field), so "
+            "every later row would be scored with another row's confidence. The "
+            "standalone Assessment step will score the section instead.",
             sorted(misaligned),
         )
         return None
@@ -1487,42 +1488,61 @@ def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
     """Top-level list fields whose assessment would shift rows after the merge.
 
     ``entries`` are page-ordered ``{"shard": <assessment dict>, "data": <fields>}``.
-    For each list field, every shard that contributes rows except the last must
-    carry exactly one assessment row per data row the merge keeps (its rows less
-    its phantoms). A mismatch in the last such shard only lengthens or shortens
-    the tail, which reconciliation pads or truncates; a mismatch before it moves
-    every later shard's rows onto the wrong data. A shard before the last that
-    contributes rows but has no assessment list for the field at all (the key is
-    missing, null or not a list) shifts them in the same way, by its whole row
-    count, whenever a later shard does carry an assessment list for that field,
-    so it is misaligned too. A field no later shard assessed is unscored rather
-    than misplaced, and a shard whose rows were all phantoms shifts nothing.
+    The collation concatenates each shard's assessment list for a field and the
+    merge concatenates each shard's kept data rows (its rows less its phantoms),
+    so confidence row ``i`` belongs to data row ``i`` only while every shard
+    before the last contributes exactly as many assessment rows as data rows. A
+    mismatch in the last shard only lengthens or shortens the tail, which
+    reconciliation truncates or pads. Before it, a field is misaligned when a
+    shard:
+
+    - has an assessment list of a different length from its kept rows,
+      including a non-empty list for a field it holds no rows of; or
+    - keeps rows of the field but has no assessment list for it at all (the
+      key is missing, null or not a list) while a later shard has a non-empty
+      one, whose rows would then land on this shard's data.
+
+    A field no later shard has confidence rows for is unscored after the gap
+    rather than misplaced, so it is not refused.
     """
-    contributors: dict[str, list[tuple[int, Any]]] = {}
+    per_field: dict[str, list[tuple[int, Any]]] = {}
+    shards: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for entry in entries:
         data = entry.get("data")
-        if not isinstance(data, dict):
-            continue
+        data = data if isinstance(data, dict) else {}
         assessment = (entry.get("shard") or {}).get("assessment") or {}
-        for field, rows in data.items():
-            if not isinstance(rows, list) or not rows:
-                continue
+        assessment = assessment if isinstance(assessment, dict) else {}
+        shards.append((data, assessment))
+        for field in [*data, *assessment]:
+            if isinstance(data.get(field), list) or isinstance(
+                assessment.get(field), list
+            ):
+                per_field.setdefault(field, [])
+    for data, assessment in shards:
+        for field, column in per_field.items():
+            rows = data.get(field)
+            rows = rows if isinstance(rows, list) else []
             kept = len(rows) - len(_phantom_row_indices(rows))
-            contributors.setdefault(field, []).append((kept, assessment.get(field)))
+            column.append((kept, assessment.get(field)))
     misaligned: set[str] = set()
-    for field, shards in contributors.items():
-        for position, (kept, assessed) in enumerate(shards[:-1]):
+    for field, column in per_field.items():
+        # Shards that contribute nothing to this field at all occupy no index,
+        # so the "last" shard is the last one that contributes either side.
+        column = [
+            (kept, assessed)
+            for kept, assessed in column
+            if kept or (isinstance(assessed, list) and assessed)
+        ]
+        for position, (kept, assessed) in enumerate(column[:-1]):
             if isinstance(assessed, list):
                 if len(assessed) != kept:
                     misaligned.add(field)
                 continue
-            # No assessment list. It shifts something only when this shard keeps
-            # rows and a later shard has confidence rows that would land on them;
-            # a field no later shard assessed is merely unscored, not misplaced.
-            later_assessed = any(
-                isinstance(later, list) for _kept, later in shards[position + 1 :]
+            later_rows = any(
+                isinstance(later, list) and later
+                for _kept, later in column[position + 1 :]
             )
-            if kept and later_assessed:
+            if later_rows:
                 misaligned.add(field)
     return misaligned
 

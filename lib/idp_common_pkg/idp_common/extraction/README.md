@@ -2222,9 +2222,10 @@ Key behaviors:
   it, as a shard persisted under an earlier phantom rule can, because every
   later row would be scored with another row's confidence. It refuses for the
   same reason when such a shard keeps rows of a list field but has no assessment
-  list for that field at all while a later shard does. A field no later shard
-  assessed is collated as it is, because its rows are unscored rather than
-  scored with the wrong confidence. Nested lists inside an object are not
+  list for that field at all while a later shard has confidence rows for it,
+  and when it has confidence rows for a field it holds no rows of. A field no
+  later shard has confidence rows for is collated as it is, because its rows
+  are unscored rather than scored with the wrong confidence. Nested lists inside an object are not
   checked; their rows after a misaligned shard keep no confidence entry, and
   `reconcile_assessment_to_data`, which pads top-level lists only, does not add
   one.
