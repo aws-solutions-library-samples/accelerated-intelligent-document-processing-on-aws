@@ -1,7 +1,7 @@
 {
   "schema": "threat-composer/1.0",
   "projectName": "GenAI IDP Accelerator",
-  "description": "STRIDE threat model for the GenAI Intelligent Document Processing Accelerator (unified architecture: Pipeline + BDA modes). Generated from the Markdown corpus by scripts/build_threat_model.py \u2014 do not edit by hand.",
+  "description": "STRIDE threat model for the GenAI Intelligent Document Processing Accelerator (unified architecture: Pipeline + Blueprint modes). Generated from the Markdown corpus by scripts/build_threat_model.py \u2014 do not edit by hand.",
   "version": "3.30",
   "lastUpdated": "2026-12-22",
   "appliesToRelease": "v0.7.0",
@@ -1367,7 +1367,7 @@
       "title": "Original Content Survives Tokenization (tokenize-and-restore mode)",
       "stride": "Information Disclosure",
       "description": "A value can reach a model or a reviewer despite tokenization: a detection method misses it; it survives in one of the four OCR artifacts or in the page image; the original artifact survives as a noncurrent version in the versioned Output bucket; the configuration sends content to a model before OCR; or the tokenizer fails and the pipeline continues.",
-      "attackVector": "A document crafted to make detection miss values or to crash or time out the tokenizer; or a profile misconfigured to use BDA mode or a model-based OCR backend.",
+      "attackVector": "A document crafted to make detection miss values or to crash or time out the tokenizer; or a profile misconfigured to use Blueprint mode or a model-based OCR backend.",
       "impact": "PII reaches classification, extraction, assessment, summarization or rule-validation prompts, and the stored results.",
       "likelihood": "Medium (for detection misses); Low (for the others)",
       "severity": "High",

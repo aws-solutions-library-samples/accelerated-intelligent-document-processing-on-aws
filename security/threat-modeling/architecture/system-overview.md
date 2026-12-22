@@ -321,7 +321,7 @@ flowchart TD
 > load time. The content security policy does not change this: the bundle is
 > served from the SPA's own origin, which `script-src 'self'` admits.
 
-## 5. Authorization Model (v0.6.16)
+## 5. Authorization Model
 
 ### 5.1 The Web UI API edge
 

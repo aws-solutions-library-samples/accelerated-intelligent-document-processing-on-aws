@@ -186,7 +186,7 @@ flowchart TD
 | **Threat ID** | PII.T07 |
 | **Category** | STRIDE: Information Disclosure |
 | **Description** | A value can reach a model or a reviewer despite tokenization: a detection method misses it; it survives in one of the four OCR artifacts or in the page image; the original artifact survives as a noncurrent version in the versioned Output bucket; the configuration sends content to a model before OCR; or the tokenizer fails and the pipeline continues. |
-| **Attack Vector** | A document crafted to make detection miss values or to crash or time out the tokenizer; or a profile misconfigured to use BDA mode or a model-based OCR backend. |
+| **Attack Vector** | A document crafted to make detection miss values or to crash or time out the tokenizer; or a profile misconfigured to use Blueprint mode or a model-based OCR backend. |
 | **Impact** | PII reaches classification, extraction, assessment, summarization or rule-validation prompts, and the stored results. |
 | **Likelihood** | Medium (for detection misses); Low (for the others) |
 | **Severity** | High |

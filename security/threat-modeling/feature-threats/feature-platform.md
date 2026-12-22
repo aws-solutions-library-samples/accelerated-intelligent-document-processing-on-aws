@@ -272,6 +272,10 @@ flowchart TD
 
 ## 5. Open Items
 
+The **Status** column below is about each open *item* (work or a decision still
+outstanding), not the threat's generated status: every threat listed here is
+*Partially Mitigated*, *Mitigated* or *Accepted* in the risk register, and none is *Open*.
+
 | Item | Threat | Status |
 |------|--------|--------|
 | No SRI/digest/signature verification on `ui-bundle.js` at load | FEAT.T01, FEAT.T04 | **Open** — recommended primary fix |

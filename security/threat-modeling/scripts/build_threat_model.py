@@ -426,7 +426,7 @@ def build() -> dict[str, object]:
         "projectName": "GenAI IDP Accelerator",
         "description": (
             "STRIDE threat model for the GenAI Intelligent Document Processing "
-            "Accelerator (unified architecture: Pipeline + BDA modes). Generated "
+            "Accelerator (unified architecture: Pipeline + Blueprint modes). Generated "
             "from the Markdown corpus by scripts/build_threat_model.py — do not "
             "edit by hand."
         ),
