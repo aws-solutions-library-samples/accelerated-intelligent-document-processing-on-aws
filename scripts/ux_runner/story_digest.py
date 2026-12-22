@@ -782,6 +782,14 @@ def merge_runs(parts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         for context in sorted(contexts, key=lambda item: (item.key, item.attempt))
     ]
     merged["spend_usd"] = round(spend, 6)
+    # Each shard's cap is derived from the flows it planned, so the night's cap is
+    # their sum; None when a shard recorded none, as one from an older harness.
+    caps = [part.get("cap_usd") for part in parts]
+    merged["cap_usd"] = (
+        round(sum(float(cap) for cap in caps), 6)
+        if all(_is_number(cap) and cap >= 0 for cap in caps)
+        else None
+    )
     builds = {
         json.dumps(build)
         for part in parts

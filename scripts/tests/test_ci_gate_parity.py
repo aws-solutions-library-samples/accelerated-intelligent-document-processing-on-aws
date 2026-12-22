@@ -16,15 +16,16 @@ Nothing detected any of those; each was found by hand, months later. This test i
 the detector. It deliberately asserts on the *config files*, because the failure
 mode is a config edit, not a code change.
 
-⚠️ **Two different things are called "integration" here, and only one of them is
-GitLab-only.** The GitLab ``integration_tests`` *stage* deploys a stack through
-CodePipeline and is deliberately GitLab-only, because it needs AWS credentials.
-The pytest ``integration`` *marker tier* — ``make test-integration`` — is a
-different suite that stage never invokes, and it runs in **no** CI at all. The
-two were conflated in this very docstring, which is how the tier came to be
+⚠️ **Two different things are called "integration" here.** The GitLab
+``integration_tests`` *stage* deploys a stack through CodePipeline and is
+deliberately GitLab-only, because it needs AWS credentials. The pytest
+``integration`` *marker tier* — ``make test-integration`` — is a different suite
+that stage never invokes. It runs in one GitLab job of its own,
+``integration_marked_tests``, nightly and advisory, and on no merge request in
+either CI. The two were once conflated, which is how the tier came to be
 uncovered while an exemption cited the stage as its coverage (#1307). See
-:func:`test_the_integration_pytest_tier_runs_in_no_ci`, which measures the
-absence, and ``scripts/sdlc/docs/CI_TEST_COVERAGE.md``.
+:func:`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job`,
+which measures where it runs, and ``scripts/sdlc/docs/CI_TEST_COVERAGE.md``.
 
 **The structural weakness of a hardcoded list, and what is done about it.** The
 first two incidents in that list — SRT and the dependency audit — were the ones
@@ -364,17 +365,18 @@ GATES_DELIBERATELY_OUT_OF_CI = {
     ),
     # --- needs credentials, network, or a human -------------------------------
     "test-integration-all": (
-        "Runs the integration-marked suites, which call live AWS. NO CI runs "
-        "them — not GitLab either. GitLab's `integration_tests` stage is a "
-        "different thing with a similar name: it triggers a CodePipeline stack "
-        "deploy (scripts/sdlc/integration_test_deployment.py) and never invokes "
-        "`pytest -m integration`. So the only thing that runs this tier is a "
-        "person typing the target, which is how 14 of its 23 tests came to be "
-        "failing for tooling reasons with nothing reporting it (#1307). That is "
-        "a genuine residual, not a duplicate; it stays out of CI because it "
-        "needs credentials GitHub has no OIDC role for, and because it bills "
-        "Bedrock per run. `test_the_integration_pytest_tier_runs_in_no_ci` "
-        "below measures the claim rather than asserting the stage name."
+        "Runs the integration-marked suites, which call live AWS. GitLab runs "
+        "them in ONE job, `integration_marked_tests`, on the nightly develop "
+        "schedule only and advisory (`allow_failure: true`), so neither CI runs "
+        "them on a merge request and GitHub never does: it needs AWS "
+        "credentials GitHub has no OIDC role for, and it bills Bedrock per run. "
+        "GitLab's `integration_tests` stage is a different thing with a similar "
+        "name: it triggers a CodePipeline stack deploy "
+        "(scripts/sdlc/integration_test_deployment.py) and never invokes "
+        "`pytest -m integration`; reading it as this tier's coverage is how 14 "
+        "of its 23 tests came to be failing with nothing reporting it (#1307). "
+        "`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job` "
+        "below measures where it runs rather than asserting a job name."
     ),
     "check-retired-models": (
         "Asks Bedrock whether a model this repo offers has been retired. Needs AWS "
@@ -1806,9 +1808,15 @@ def test_integration_tests_stay_gitlab_only() -> None:
     )
 
 
+#: The one CI job that runs the pytest `integration` marker tier: GitLab, on the
+#: nightly develop schedule (and a manual button on a develop push), advisory.
+INTEGRATION_TIER_JOB = "integration_marked_tests"
+
+
 @pytest.mark.unit
-def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
-    """The ``-m integration`` tier is run by no CI, and that must stay measured.
+def test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job() -> None:
+    """The ``-m integration`` tier runs in one GitLab job, nightly and advisory,
+    and nowhere else, and that must stay measured.
 
     The reason this is worth a test rather than a comment: the two things are
     easy to conflate by name. GitLab's `integration_tests` stage runs
@@ -1818,10 +1826,13 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
     23 tests were failing on tooling faults, and the first thing to notice was a
     release validation months later (#1307).
 
-    So: assert the absence directly, over every CI configuration and every
-    buildspec. If a CI starts running the tier, this test fails and the
-    `test-integration-all` exemption above must be rewritten — which is the
-    point. It is an inverted ratchet: the exemption is only honest while this
+    So: find every invocation directly, over every CI configuration and every
+    buildspec, and require that the only one is
+    :data:`INTEGRATION_TIER_JOB`, a GitLab job admitted on the scheduled
+    develop pipeline and as a manual button, never on a merge request, with
+    ``allow_failure: true``. If another job or a GitHub workflow starts running
+    the tier, this test fails and the `test-integration-all` registry entry above
+    must be rewritten, which is the point: that entry is only honest while this
     holds.
 
     ⚠️ **The universe is derived, not listed.** An absence measured over a
@@ -1886,19 +1897,50 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
         '-m "integration"',
         "-m 'integration'",
     )
+
+    def hits(text: str) -> list[str]:
+        return [needle for needle in invocations if needle in _uncommented(text)]
+
+    # Outside .gitlab-ci.yml, any invocation is an offender. Inside it, each job is
+    # read on its own, so the invocation is attributed to the job that holds it.
     found = {
-        p.relative_to(REPO_ROOT).as_posix(): [
-            needle for needle in invocations if needle in _uncommented(p.read_text())
-        ]
+        p.relative_to(REPO_ROOT).as_posix(): hits(p.read_text())
         for p in present
+        if p != GITLAB
     }
-    offenders = {path: hits for path, hits in found.items() if hits}
+    loaded = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    for name, body in loaded.items():
+        if not isinstance(body, dict):
+            continue
+        lines = [
+            line
+            for key in ("before_script", "script", "after_script")
+            for line in _flatten(body.get(key))
+        ]
+        found[f".gitlab-ci.yml:{name}"] = hits("\n".join(lines))
+    offenders = {
+        where: needles
+        for where, needles in found.items()
+        if needles and where != f".gitlab-ci.yml:{INTEGRATION_TIER_JOB}"
+    }
     assert not offenders, (
-        "the pytest `integration` tier is now invoked from CI "
-        f"({offenders}). That is a real improvement, but the "
-        "`test-integration-all` entry in GATES_DELIBERATELY_OUT_OF_CI says the "
-        "opposite — rewrite it, and delete this test or invert it."
+        "the pytest `integration` tier is invoked from CI outside "
+        f"{INTEGRATION_TIER_JOB} ({offenders}). Rewrite the `test-integration-all` "
+        "entry in GATES_DELIBERATELY_OUT_OF_CI and this test to say where it runs."
     )
+    # Non-vacuity: the one job does run it, advisory, and never on a merge request.
+    job = loaded[INTEGRATION_TIER_JOB]
+    assert found[f".gitlab-ci.yml:{INTEGRATION_TIER_JOB}"] == ["test-integration"]
+    assert job["allow_failure"] is True
+    assert "make test-integration-all" in _flatten(job["script"])
+    admitting = [rule for rule in job["rules"] if rule.get("when") != "never"]
+    assert [rule.get("when") for rule in admitting] == ["on_success", "manual"]
+    assert '$CI_PIPELINE_SOURCE == "schedule"' in admitting[0]["if"]
+    assert '$CI_PIPELINE_SOURCE == "push"' in admitting[1]["if"]
+    for rule in job["rules"]:
+        assert "merge_request" not in rule.get("if", ""), rule
+    assert job["rules"][-1] == {"when": "never"}
+    assert INTEGRATION_TIER_JOB not in _github_ci_text()
 
 
 # --------------------------------------------------------------------------- #
@@ -2397,6 +2439,24 @@ def test_a_terraform_check_step_is_invoked_by_terraform_check(target: str) -> No
     trusted: dropping the step from that recipe would take it out of both CIs
     with every gate green, because the exemption would still read as true."""
     assert f"$(MAKE) --no-print-directory {target}" in _recipe("terraform-check")
+
+
+#: The longest GitHub `Terraform Checks` run measured, in minutes (December 2026).
+TERRAFORM_CHECKS_LONGEST_MINUTES = 35.9
+
+
+@pytest.mark.unit
+def test_the_terraform_checks_timeout_leaves_margin_over_its_longest_run() -> None:
+    """At 40 minutes a 35.9-minute run left a slow runner or registry no margin, so
+    the job's timeout must hold its longest measured run with at least half again
+    to spare. GitLab's `terraform_checks` sets no timeout of its own, which takes
+    the project's default; if it gains one, it must match GitHub's."""
+    job = yaml.safe_load(GITHUB_TESTS.read_text())["jobs"]["terraform_checks"]
+    minutes = job["timeout-minutes"]
+    assert minutes >= 1.5 * TERRAFORM_CHECKS_LONGEST_MINUTES, minutes
+    gitlab = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))["terraform_checks"]
+    if "timeout" in gitlab:
+        assert gitlab["timeout"] in (f"{minutes}m", f"{minutes // 60}h"), gitlab
 
 
 # --------------------------------------------------------------------------- #

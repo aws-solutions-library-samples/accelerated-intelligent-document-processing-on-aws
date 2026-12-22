@@ -2413,6 +2413,120 @@ def test_a_shard_runs_its_round_robin_share_of_the_nightly_set(
     assert record["docs"]["ref"] == HEAD and record["docs"]["source"] == "git"
 
 
+#: A Saturday and a Friday, as the pipeline's creation time GitLab sets.
+SATURDAY = "2026-12-19T03:00:00Z"
+FRIDAY = "2026-12-18T03:00:00Z"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("created", "tiers"),
+    [(SATURDAY, stories.TIERS), (FRIDAY, ("p0",))],
+    ids=["full-set-weekday", "any-other-day"],
+)
+def test_on_the_full_set_weekday_a_shard_runs_its_share_of_every_tier(
+    harness: StoryHarness, created: str, tiers: tuple[str, ...]
+) -> None:
+    """The weekday is read from the pipeline's creation, which every shard shares,
+    and on it the shard's share is of every tier, inside the longer deadline."""
+    harness.environ.update(CI_PIPELINE_CREATED_AT=created)
+    night = _night(harness, UPDATED_ROW, "--full-set-weekday", "sat")
+    argv = harness.argv(*night, "--shard", "2/9", "--reruns", "0", story="")
+    assert runner.main(argv, harness.runtime()) == 0
+    record = harness.record()
+    catalogue = stories.load_catalogue()
+    keys = stories.flow_keys(catalogue, tiers=tiers)
+    shard = [str(key) for key in stories.shard(keys, 2, 9)]
+    assert sorted({flow["key"] for flow in record["flows"]}) == shard
+    assert record["cap_usd"] == stories.job_budget_usd(catalogue, len(shard))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("created", "started"),
+    [(SATURDAY, True), (FRIDAY, False)],
+    ids=["full-set-weekday", "any-other-day"],
+)
+def test_the_full_set_night_keeps_to_the_longer_deadline(
+    harness: StoryHarness, created: str, started: bool
+) -> None:
+    """An hour into the job, the p0 deadline (55 minutes) has passed and the full
+    set's (115) has not: a flow starts on the full-set night and on no other."""
+    hour_ago = datetime.now(timezone.utc) - timedelta(minutes=60)
+    harness.environ.update(
+        CI_PIPELINE_CREATED_AT=created,
+        CI_JOB_STARTED_AT=hour_ago.isoformat().replace("+00:00", "Z"),
+    )
+    night = _night(harness, UPDATED_ROW, "--full-set-weekday", "sat")
+    argv = harness.argv(*night, "--shard", "1/9", "--reruns", "0", story="")
+    assert runner.main(argv, harness.runtime()) == 0
+    flows = harness.record()["flows"]
+    assert flows
+    ran = [flow for flow in flows if flow.get("session") is not None]
+    assert bool(ran) is started, flows
+    if not started:
+        assert {flow.get("not_run_reason") for flow in flows} == {"time"}, flows
+
+
+@pytest.mark.unit
+def test_the_full_set_weekday_is_the_pipelines_day_not_the_clocks() -> None:
+    args = runner.parse_args(["--all", "--full-set-weekday", "Saturday"])
+    assert args.full_set_weekday == "sat"
+    assert runner.run_tier(args, {"CI_PIPELINE_CREATED_AT": SATURDAY}) == "all"
+    assert runner.run_tier(args, {"CI_PIPELINE_CREATED_AT": FRIDAY}) == "p0"
+    # Just before midnight UTC on Friday is still Friday, wherever the job runs.
+    late = {"CI_PIPELINE_CREATED_AT": "2026-12-18T23:59:59+00:00"}
+    assert runner.run_tier(args, late) == "p0"
+    off = runner.parse_args(["--all", "--full-set-weekday="])
+    assert runner.run_tier(off, {"CI_PIPELINE_CREATED_AT": SATURDAY}) == "p0"
+    with pytest.raises(SystemExit):
+        runner.parse_args(["--all", "--full-set-weekday", "someday"])
+
+
+@pytest.mark.unit
+def test_a_shards_dollar_cap_covers_every_flow_it_planned_and_one_rerun() -> None:
+    """Each CI job's cap is its flows at flow_usd plus one extended_flow_usd re-run,
+    for every job shape CI runs, and the catalogue's job_usd ceiling sits above
+    all of them, so it never stops a planned flow."""
+    catalogue = stories.load_catalogue()
+    limits, runs = catalogue.limits, catalogue.runs
+    shapes = {
+        "nightly p0 shard": stories.flows_per_shard(catalogue, runs.deadline_minutes),
+        "weekly full-set shard": stories.flows_per_shard(
+            catalogue, runs.full_set_deadline_minutes
+        ),
+        "merge request": runs.mr_flows,
+    }
+    for what, flows in shapes.items():
+        derived = flows * limits.flow_usd + runs.extended_flow_usd
+        assert stories.job_budget_usd(catalogue, flows) == derived, what
+        assert derived <= runs.job_usd, f"the job_usd ceiling cuts a {what}"
+    assert stories.job_budget_usd(catalogue, 1000) == runs.job_usd
+
+
+@pytest.mark.unit
+def test_a_nightly_shard_runs_its_third_flow_that_a_flat_ten_dollar_cap_stopped(
+    harness: StoryHarness,
+) -> None:
+    """Three flows that each spend most of their own cap: under the flat 10 USD
+    job cap the third could not start, since 10 - 2 x 3.5 is less than flow_usd."""
+    harness.cost_usd = 3.5
+    argv = harness.argv(
+        *_night(harness, UPDATED_ROW, "--shard", "1/7", "--reruns", "0"), story=""
+    )
+    assert runner.main(argv, harness.runtime()) == 0
+    record = harness.record()
+    catalogue = stories.load_catalogue()
+    planned = stories.shard(stories.flow_keys(catalogue), 1, 7)
+    assert len(planned) == 3
+    assert 2 * harness.cost_usd + catalogue.limits.flow_usd > 10
+    assert record["cap_usd"] == stories.job_budget_usd(catalogue, 3) == 18.0
+    flows = record["flows"]
+    assert len(flows) == 3
+    assert all(flow.get("not_run_reason") is None for flow in flows), flows
+    assert all(flow["session"] is not None for flow in flows), flows
+
+
 @pytest.mark.unit
 def test_a_review_stack_still_updating_skips_the_shard_at_the_precheck(
     harness: StoryHarness, capsys: pytest.CaptureFixture[str]
@@ -3201,7 +3315,7 @@ def test_the_scheduled_digest_compares_with_the_nights_it_read_and_posts_once(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _shard_runs(harness)
+    dirs = _shard_runs(harness)
     composed: list[story_digest.SlackFacts] = []
     compose = story_digest.slack_payload
 
@@ -3255,7 +3369,12 @@ def test_the_scheduled_digest_compares_with_the_nights_it_read_and_posts_once(
         history=read[0],
         titles={story.id: story.title for story in catalogue.stories},
         permissions={story.id: story.rbac for story in catalogue.stories if story.rbac},
-        cap_usd=2 * catalogue.runs.job_usd,
+        # The night's cap is the sum of the caps the shards recorded, each derived
+        # from the flows that shard planned.
+        cap_usd=sum(
+            json.loads((d / story_verdict.RUN_FILE).read_text("utf-8"))["cap_usd"]
+            for d in dirs
+        ),
     )
     ((webhook, payload),) = posted
     (sent,) = composed

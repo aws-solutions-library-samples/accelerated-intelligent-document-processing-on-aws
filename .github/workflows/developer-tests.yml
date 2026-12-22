@@ -472,7 +472,10 @@ jobs:
   #
   # The timeout leaves room for the offline plan, which runs one plan per pinned
   # Terraform release and template variant, four at a time; the gate prints the
-  # plan step's wall time on its "== offline plan:" line.
+  # plan step's wall time on its "== offline plan:" line. It is 60 minutes because
+  # the job's longest run had reached 35.9 minutes by December 2026, against the
+  # 40 it had, which left a slow runner or a slow registry no margin. GitLab's
+  # terraform_checks sets no timeout of its own and takes the project's default.
   #
   # This is also the only job with those binaries, so `make terraform-check` runs the
   # tests that need a real Terraform here (`make terraform-binary-tests`), with a
@@ -484,7 +487,7 @@ jobs:
   terraform_checks:
     name: Terraform Checks (offline translate + validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     permissions:
       contents: read
