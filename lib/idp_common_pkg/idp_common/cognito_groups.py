@@ -33,13 +33,20 @@ exactly and case-sensitively against the names that grant access:
 * A value of an unexpected type yields no groups.
 
 Cognito group names cannot contain whitespace, so splitting on a space never
-divides a real name. They can contain commas and brackets, and two encodings
-above cannot represent such a name unambiguously: the REST authorizer's
-comma-joined string divides a name containing a comma, the HTTP API string for
-a name that starts with ``[`` or ends with ``]`` is not well formed and yields
-nothing, and the HTTP API string for a name that starts with a double quote can
-read as the JSON-encoded list form. Only an administrator can create a group, so
-keep group names to letters, digits, hyphens and underscores.
+divides a real name. They can contain commas, brackets and quotes, which the two
+string encodings above cannot always represent unambiguously:
+
+* The REST authorizer's comma-joined string divides a name containing a comma.
+  A REST string whose first name starts with ``[`` and last name ends with
+  ``]`` reads as the bracketed form (``[Admin]`` as one group reads as
+  ``Admin``), and one with only one of the two yields no groups at all, by the
+  rule that a bracket which is not well formed is never unwrapped.
+* The HTTP API string for a name that starts with ``[`` or ends with ``]`` is
+  not well formed and yields nothing, and for a name that starts with a double
+  quote it can read as the JSON-encoded list form.
+
+Only an administrator can create a group, so keep group names to letters,
+digits, hyphens and underscores.
 """
 
 from __future__ import annotations
@@ -52,7 +59,7 @@ from typing import Any, List, Optional
 _ASCII_WHITESPACE = " \t\r\n"
 
 # The REST API Cognito authorizer's separators.
-_REST_SEPARATORS = re.compile(r"[,\n ]+")
+_REST_SEPARATORS = re.compile(r"[,\r\n ]+")
 
 # The HTTP API JWT authorizer's separator.
 _HTTP_API_SEPARATOR = re.compile(r" +")

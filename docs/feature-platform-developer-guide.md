@@ -1138,11 +1138,13 @@ with `idp_common.document_scope.caller_groups(claims)`, which accepts that form,
 list and the REST API's comma-joined form, and matches names exactly. A string that
 opens or closes a bracket without being well formed yields no groups.
 
-The agent tools in `idp_common.agents` that read on a user's behalf, the analytics
-agent's `run_athena_query` and the Error Analyzer's tools, apply that user's limits
-themselves, and refuse every call when no caller is recorded. Record the caller around the agent run with
-`caller_scope(claims)` from `idp_common.agents.common.caller_context`, passing the
-verified claims:
+The agent tools in `idp_common.agents` that read documents, log lines or reporting
+rows on a user's behalf apply that user's limits themselves, and refuse every call
+when no caller is recorded. Those are the analytics agent's `run_athena_query` and
+every Error Analyzer tool except `analyze_system_performance`, which returns only
+aggregate figures and applies no caller check. Record the caller around the agent
+run with `caller_scope(claims)` from `idp_common.agents.common.caller_context`,
+passing the verified claims:
 
 ```python
 from idp_common.agents.common.caller_context import caller_scope
@@ -1161,8 +1163,12 @@ with the job when that user created it, for example their `email`, `sub` and
 the tools unrestricted: with no `email` or `sub` claim the caller's scope cannot be
 looked up, so every call is refused.
 
-The function that runs the tools needs, beyond what the tools themselves read:
+The function that runs the tools needs, in addition to the Athena, log and trace
+access of the tools you use:
 
+- **The host's encryption key**: `kms:Decrypt` on the host value
+  `CustomerManagedEncryptionKeyArn`, because the tables below are encrypted with
+  it. Without it every read below fails, and every non-Admin call is refused.
 - **Users table read** (host values `UsersTableName` and `UsersTableArn`):
   `dynamodb:GetItem` on the table and `dynamodb:Query` on its `EmailIndex`, with
   `USERS_TABLE_NAME` set. This is the lookup of a non-Admin caller's
@@ -1171,7 +1177,8 @@ The function that runs the tools needs, beyond what the tools themselves read:
   `dynamodb:GetItem` and `dynamodb:Scan` on the table, with
   `CONFIGURATION_TABLE_NAME` set. The scan is `list_config_versions`, which
   resolving the active configuration profile falls back to when the stack's
-  active-profile pointer cannot be read.
+  active-profile pointer is absent (a stack deployed before the pointer existed)
+  or cannot be read.
 - **For callers without Test Studio** (any role other than Admin, Author and
   Annotator), `run_athena_query` also leaves out the rows of Test Studio runs,
   which needs `dynamodb:Query` on the tracking table's `TypeDateIndex`

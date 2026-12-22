@@ -625,11 +625,13 @@ resolve the claims of the user who owns the work, at least `email` or `sub` plus
 `cognito:groups`; empty claims leave the scope impossible to look up, so every call
 is refused.
 
-The function needs `dynamodb:GetItem` on the users table and `dynamodb:Query` on
-its `EmailIndex` (`USERS_TABLE_NAME`), and `dynamodb:GetItem` and `dynamodb:Scan` on
-the configuration table (`CONFIGURATION_TABLE_NAME`): the scan is
+The function needs `kms:Decrypt` on the stack's customer managed key (host value
+`CustomerManagedEncryptionKeyArn`), which encrypts the tables below,
+`dynamodb:GetItem` on the users table and `dynamodb:Query` on its `EmailIndex`
+(`USERS_TABLE_NAME`), and `dynamodb:GetItem` and `dynamodb:Scan` on the
+configuration table (`CONFIGURATION_TABLE_NAME`): the scan is
 `ConfigurationManager.list_config_versions`, which resolving the active profile
-falls back to when the active-profile pointer cannot be read. For a caller without
+falls back to when the active-profile pointer is absent or cannot be read. For a caller without
 Test Studio, `run_athena_query` also reads the tracking table's `TypeDateIndex`
 (`dynamodb:Query`, `TRACKING_TABLE_NAME`) and the newest execution of the index
 backfill state machine (`states:ListExecutions`,

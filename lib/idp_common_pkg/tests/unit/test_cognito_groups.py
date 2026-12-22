@@ -32,6 +32,8 @@ WELL_FORMED = [
     pytest.param("Admin,Reviewer", ["Admin", "Reviewer"], id="rest-comma"),
     pytest.param("Admin, Reviewer", ["Admin", "Reviewer"], id="rest-comma-space"),
     pytest.param("Admin\nReviewer", ["Admin", "Reviewer"], id="rest-newline"),
+    pytest.param("Admin\r\nReviewer", ["Admin", "Reviewer"], id="rest-crlf"),
+    pytest.param("Admin,x", ["Admin", "x"], id="rest-divides-name-with-comma"),
     pytest.param("[]", [], id="http-empty"),
     pytest.param("[ ]", [], id="http-empty-space"),
     pytest.param("[Admin]", ["Admin"], id="http-one"),
@@ -39,6 +41,7 @@ WELL_FORMED = [
     pytest.param("[Admin  Reviewer]", ["Admin", "Reviewer"], id="http-double-space"),
     pytest.param(" [Admin] ", ["Admin"], id="http-padded"),
     pytest.param("[Admin,Reviewer]", ["Admin,Reviewer"], id="http-name-with-comma"),
+    pytest.param("[Admin\tReviewer]", ["Admin\tReviewer"], id="http-tab-not-split"),
     pytest.param('["Admin","Reviewer"]', ["Admin", "Reviewer"], id="json-two"),
     pytest.param('["Admin"]', ["Admin"], id="json-one"),
 ]
