@@ -17,6 +17,7 @@ shows up as a truncated call rather than as a clean one.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -340,3 +341,115 @@ def test_a_deadline_after_the_first_scope_leaves_a_scored_prefix(monkeypatch):
         ), name
     assert result["split_stats"]["deadline_reached"] is True
     assert result["split_stats"]["unrecoverable_rows"] == 13 + 6
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def time(self) -> float:
+        return self.now
+
+
+class SlowCapHonestModel(CapHonestModel):
+    """Every call takes 60 seconds of fake clock time."""
+
+    def __init__(self, clock: _FakeClock) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def assess_results(self, **kw):
+        self.clock.now += 60.0
+        return super().assess_results(**kw)
+
+
+@pytest.mark.unit
+def test_the_next_scope_is_priced_at_one_call_not_at_the_last_scope(monkeypatch):
+    """The first scope (25 scalars and a 60-row list) takes five 60-second calls.
+    With 250 seconds left beyond the reserve when ``budget`` comes up, the next
+    call fits, so ``budget`` must start and score a prefix of four 12-row batches.
+    Priced at the whole previous scope (300 s), it scored none of its rows."""
+    clock = _FakeClock()
+    monkeypatch.setattr(mod, "time", SimpleNamespace(time=clock.time))
+    section: dict[str, Any] = {f"S{i}": "v" for i in range(25)}  # 1,000
+    section["items"] = _rows("i", 60, 2)  # 4,800, sliced at 12: five calls
+    section["terms"] = {f"t{j}": "v" for j in range(70)}  # 2,800: its own scope
+    section["budget"] = _rows("b", 70, 4)
+    svc = SlowCapHonestModel(clock)
+    deadline = clock.now + mod._DEADLINE_SAFETY_RESERVE_SECONDS + 300 + 60 + 250
+    result = _run(svc, section, deadline_epoch=deadline)
+
+    assert [len(c["budget"]) for c in svc.calls if "budget" in c] == [12, 12, 12, 12]
+    rows = result["assessment"]["budget"]
+    assert all(r["c0"]["confidence"] == 0.9 for r in rows[:48])
+    assert all(
+        r["c0"]["confidence"] is None
+        and r["c0"]["confidence_reason"] == _UNASSESSED_DEADLINE_REASON
+        for r in rows[48:]
+    )
+    assert result["split_stats"]["deadline_reached"] is True
+
+
+class InventsKeys(CapHonestModel):
+    """Also answers about a field it was not asked about, with a low score."""
+
+    def assess_results(self, *, extraction_results, **kw):
+        core = super().assess_results(extraction_results=extraction_results, **kw)
+        if "S0" not in extraction_results and core.enhanced_assessment:
+            core.enhanced_assessment["S0"] = {"confidence": 0.1}
+        return core
+
+
+@pytest.mark.unit
+def test_a_scope_cannot_overwrite_a_field_another_scope_scored():
+    """A model can return keys it was not asked about. Only a scope's own fields
+    are taken from its answer, so a later scope cannot overwrite S0's real score."""
+    svc = InventsKeys()
+    result = _run(svc, _grant_award_section())
+    assert sum("S0" in c for c in svc.calls) == 1
+    assert result["assessment"]["S0"]["confidence"] == 0.9
+
+
+class PrimaryNeverScoresRows(CapHonestModel):
+    """The primary model drops every row; the escalation model scores them."""
+
+    def __init__(self, escalation_model: str) -> None:
+        super().__init__()
+        self.escalation_model = escalation_model
+        self.escalation_rows: list[int] = []
+
+    def assess_results(self, *, extraction_results, model_id_override=None, **kw):
+        if model_id_override == self.escalation_model:
+            self.escalation_rows.append(len(extraction_results.get("budget", [])))
+            return super().assess_results(extraction_results=extraction_results, **kw)
+        core = super().assess_results(extraction_results=extraction_results, **kw)
+        core.enhanced_assessment.pop("budget", None)
+        return core
+
+    def _resolve_confidence_escalation_model(self, class_label: str):
+        return self.escalation_model
+
+
+@pytest.mark.unit
+def test_a_smaller_cap_escalation_model_keeps_the_one_row_floor():
+    """Nova Pro fits 170 scalars beside a row; Claude 3 Haiku (8,192) does not.
+    The escalation batch keeps the one-row floor rather than falling back to the
+    primary model's 14-row batch, which would plan escalation calls past its cap."""
+    haiku = "us.anthropic.claude-3-haiku-20240307-v1:0"
+    section: dict[str, Any] = {f"S{i}": "v" for i in range(170)}  # 6,800
+    section["budget"] = _rows("b", 20, 3)
+    svc = PrimaryNeverScoresRows(haiku)
+    assess_results_batched(
+        svc,
+        class_label="GrantAward",
+        extraction_results=section,
+        document_text="...",
+        page_images=[],
+        batch_size=0,
+        confidence_model_id=NOVA_PRO,
+        geometry_mode="ocr_only",
+        escalation_enabled=True,
+        escalation_model=haiku,
+        max_escalation_rounds=1,
+    )
+    assert svc.escalation_rows and set(svc.escalation_rows) == {1}

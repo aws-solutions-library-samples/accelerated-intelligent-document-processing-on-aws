@@ -311,6 +311,47 @@ def test_integrated_retry_sends_the_rows_alone_when_the_rest_does_not_fit():
     assert all(r["rate"]["confidence"] == 0.9 for r in out["Items"])
 
 
+class _EscalatesToHaiku(_ScoresWhateverItIsAsked):
+    def _resolve_confidence_escalation_model(self, class_label: str):
+        return "us.anthropic.claude-3-haiku-20240307-v1:0"
+
+
+def test_integrated_retry_keeps_the_one_row_floor_for_a_smaller_escalation_cap():
+    """Nova Pro fits 170 scalars beside a row; the 8,192-token escalation model
+    does not. Its batch must stay at one row rather than become 0, which the
+    ladder reads as "use the primary model's batch size"."""
+    from idp_common.assessment import batching
+
+    svc = _svc()
+    svc._document_text = "doc"
+    svc._page_images = []
+    svc.config.extraction.geometry.mode = "ocr_only"
+    svc.config.extraction.confidence.model = "us.amazon.nova-pro-v1:0"
+    section_info = SimpleNamespace(class_label="invoice")
+    scalars = {f"F{i}": f"v{i}" for i in range(170)}
+    extracted = {"Items": [{"a": "1", "b": "2", "c": str(i)} for i in range(20)]}
+    extracted.update(scalars)
+    merged = {
+        "Items": [{"a": {"confidence": None}} for _ in range(20)],
+        **{k: {"confidence": 0.9} for k in scalars},
+    }
+    real = batching._retry_missing_rows
+    with (
+        patch(
+            "idp_common.assessment.service.AssessmentService",
+            return_value=_EscalatesToHaiku(),
+        ),
+        patch.object(batching, "_retry_missing_rows", wraps=real) as ladder,
+    ):
+        svc._retry_missing_integrated_rows(
+            merged_assessment=merged,
+            extracted_fields=extracted,
+            section_info=section_info,
+        )
+    assert ladder.call_args.kwargs["batch_size"] == 14
+    assert ladder.call_args.kwargs["escalation_batch_size"] == 1
+
+
 def test_integrated_recovers_a_scalar_only_class():
     """#1474 on the integrated path. The early return here was taken whenever no
     LIST field had missing rows, and its own comment named the consequence —

@@ -8314,13 +8314,19 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
             if split_stats["derived_batch_size"] is None:
                 split_stats["derived_batch_size"] = batch_size
+            # A smaller-cap escalation model can find the fixed part does not fit
+            # even where the primary did. Keep the one-row floor there rather than
+            # letting the ladder fall back to the PRIMARY model's batch size.
             esc_batch = (
-                compute_token_aware_batch_size(
-                    escalation_model,
-                    rows,
-                    geometry_mode,
-                    configured_batch_size,
-                    fixed_results=fixed_results,
+                max(
+                    1,
+                    compute_token_aware_batch_size(
+                        escalation_model,
+                        rows,
+                        geometry_mode,
+                        configured_batch_size,
+                        fixed_results=fixed_results,
+                    ),
                 )
                 if escalation_one_call is not None
                 else batch_size

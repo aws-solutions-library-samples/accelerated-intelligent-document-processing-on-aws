@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any, Callable
@@ -2506,9 +2507,37 @@ def _deadline_placeholders(scope: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+class _CallTimer:
+    """Delegates to a confidence service and records its slowest single call.
+
+    The separate-scope path prices the next scope at ONE call, the rule every
+    other dispatch here follows. A scope can make many calls (a list sliced into
+    batches, recovery rungs), so timing the whole scope would price the next one
+    at several calls and refuse work the remaining time could hold.
+    """
+
+    def __init__(self, service: Any) -> None:
+        self._service = service
+        self._lock = threading.Lock()
+        self.slowest = 0.0
+
+    def assess_results(self, **kwargs: Any) -> Any:
+        started = time.time()
+        try:
+            return self._service.assess_results(**kwargs)
+        finally:
+            elapsed = time.time() - started
+            with self._lock:
+                self.slowest = max(self.slowest, elapsed)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._service, name)
+
+
 def _assess_in_separate_scopes(
     assess_scope: Callable[[dict[str, Any]], dict[str, Any]],
     *,
+    slowest_call: Callable[[], float],
     extraction_results: dict[str, Any],
     sliced_key: str,
     confidence_model_id: str | None,
@@ -2537,8 +2566,9 @@ def _assess_in_separate_scopes(
     Recursion terminates: every scope holds fewer top-level fields than the
     section, and a scope holding only a list has no fixed part to overflow.
 
-    The wall-clock guard is checked before each scope at the price of one call
-    (the largest one measured so far, as on the batch path). A refused scope and
+    The wall-clock guard is checked before each scope at the price of one call:
+    the slowest single call measured so far (``slowest_call``), as on the batch
+    path, never the duration of a whole earlier scope. A refused scope and
     every scope after it come back as unscored placeholders carrying the deadline
     reason, with ``deadline_reached`` set.
     """
@@ -2571,10 +2601,9 @@ def _assess_in_separate_scopes(
     deadline_stop = False
     skipped_rows = 0
     scope_count = 0
-    slowest = 0.0
     for scope in scopes:
         if deadline_stop or not _deadline_allows(
-            deadline_epoch, max(_ESTIMATED_MODEL_CALL_SECONDS, slowest)
+            deadline_epoch, max(_ESTIMATED_MODEL_CALL_SECONDS, slowest_call())
         ):
             if not deadline_stop:
                 logger.warning(
@@ -2588,9 +2617,7 @@ def _assess_in_separate_scopes(
             skipped_rows += sum(len(v) for v in scope.values() if isinstance(v, list))
             scope_count += 1
             continue
-        started = time.time()
         out = assess_scope(scope)
-        slowest = max(slowest, time.time() - started)
         scope_assessment = out.get("assessment") or {}
         for key in scope:
             if key in scope_assessment:
@@ -2777,10 +2804,11 @@ def assess_results_batched(
         # its own, each through this same function so every scope keeps the
         # batching, retry and escalation rungs. Each field is in exactly one scope.
         if effective_batch_size == CONFIDENCE_DOES_NOT_FIT:
+            timed_service = _CallTimer(assessment_service)
 
             def _assess_scope(scope: dict[str, Any]) -> dict[str, Any]:
                 return assess_results_batched(
-                    assessment_service,
+                    timed_service,
                     class_label=class_label,
                     extraction_results=scope,
                     document_text=document_text,
@@ -2802,6 +2830,7 @@ def assess_results_batched(
 
             return _assess_in_separate_scopes(
                 _assess_scope,
+                slowest_call=lambda: timed_service.slowest,
                 extraction_results=extraction_results,
                 sliced_key=sliced_key,
                 confidence_model_id=confidence_model_id,
