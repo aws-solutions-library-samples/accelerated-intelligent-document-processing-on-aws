@@ -177,6 +177,13 @@ def test_every_action_the_gitlab_role_holds_was_audited_into_this_test():
         ("CloudWatchLogsAccessPolicy", "logs:GetLogEvents"),
         ("CloudWatchLogsAccessPolicy", "logs:DescribeLogStreams"),
         ("CloudWatchLogsAccessPolicy", "logs:DescribeLogGroups"),
+        # The nightly pytest integration tier (integration_marked_tests); its shape
+        # is pinned by test_the_integration_tier_grant_reaches_models_and_ocr_only.
+        ("ModelsAndOcrForIntegrationTier", "bedrock:InvokeModel"),
+        ("ModelsAndOcrForIntegrationTier", "bedrock:InvokeModelWithResponseStream"),
+        ("ModelsAndOcrForIntegrationTier", "bedrock-mantle:CreateInference"),
+        ("ModelsAndOcrForIntegrationTier", "textract:DetectDocumentText"),
+        ("ModelsAndOcrForIntegrationTier", "textract:AnalyzeDocument"),
     }
     granted = {
         (policy, action)
@@ -226,3 +233,43 @@ def test_the_summary_read_reaches_the_summaries_only():
     assert len(reads) == 1
     resources = [str(r) for r in reads[0]["Resource"]]
     assert resources and all(r.endswith("/deploy/summaries/*") for r in resources)
+
+
+@pytest.mark.unit
+def test_the_integration_tier_grant_reaches_models_and_ocr_only():
+    """The nightly integration tier's grant: Bedrock invoke on the Sonnet and Nova
+    families only, the mantle Responses call, and Textract's two synchronous
+    actions, the only ones whose resource is "*" because none narrower exists."""
+    (policy,) = [
+        p for p in _policies() if p["PolicyName"] == "ModelsAndOcrForIntegrationTier"
+    ]
+    statements = {st["Sid"]: st for st in _statements(policy["PolicyDocument"])}
+    assert set(statements) == {
+        "InvokeSonnetAndNovaForIntegrationTier",
+        "InvokeOpenAiResponsesForIntegrationTier",
+        "TextractSyncOcrForIntegrationTier",
+    }
+    for statement in statements.values():
+        assert statement["Effect"] == "Allow"
+        assert set(statement) == {"Sid", "Effect", "Action", "Resource"}
+    invoke = statements["InvokeSonnetAndNovaForIntegrationTier"]
+    assert invoke["Action"] == [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+    ]
+    families = ("anthropic.claude-sonnet-*", "amazon.nova-*")
+    for resource in invoke["Resource"]:
+        assert resource.endswith(families), resource
+        assert "*:" not in resource.rsplit("/", 1)[1], resource
+    assert statements["InvokeOpenAiResponsesForIntegrationTier"]["Action"] == [
+        "bedrock-mantle:CreateInference"
+    ]
+    assert statements["TextractSyncOcrForIntegrationTier"]["Action"] == [
+        "textract:DetectDocumentText",
+        "textract:AnalyzeDocument",
+    ]
+    for sid in (
+        "InvokeOpenAiResponsesForIntegrationTier",
+        "TextractSyncOcrForIntegrationTier",
+    ):
+        assert statements[sid]["Resource"] == "*", sid
