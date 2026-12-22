@@ -36,6 +36,13 @@ def expanded_resources(path: Path, region: str = "us-east-1") -> Dict[str, Any]:
     from cfnlint.decode import decode  # noqa: PLC0415
     from cfnlint.template.transforms._sam import Transform  # noqa: PLC0415
 
+    if not callable(getattr(Transform, "_replace_local_codeuri", None)):
+        raise RuntimeError(
+            "cfnlint.template.transforms._sam.Transform has no _replace_local_codeuri: "
+            "the pinned cfn-lint (CFN_LINT_VERSION in the Makefile) changed the private "
+            "method this check overrides to keep REST API definitions; update it"
+        )
+
     class _KeepRestApiDefinitions(Transform):
         def _replace_local_codeuri(self) -> None:
             resources = self._template.get("Resources", {})

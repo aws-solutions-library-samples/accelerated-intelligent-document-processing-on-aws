@@ -357,8 +357,12 @@ def test_a_new_name_lets_the_function_change_package_type(template, monkeypatch)
     monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.8.0")
     _name_the_api_function(template, "${MainStackName}-docs-by-status-api-g2")
     contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
-    # The same package type under the same name is no replacement, and passes too.
-    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.0.0")
+    # The same package type under the same name is no replacement, and passes too:
+    # a release holding this very template, name and all.
+    _release(template, Path(template).read_text(encoding="utf-8"), "v1.1.0")
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.1.0")
+    released = contract.released_documents(template)
+    assert len(released) == 1 and contract._function_names(template, released[0][1])
     contract.test_a_function_that_changes_package_type_takes_a_new_name(template)
 
 
@@ -445,4 +449,29 @@ def test_an_out_of_tree_template_with_a_cycle_fails_the_cycle_check(tmp_path):
     with pytest.raises(AssertionError, match="UpgradeNeutraliser"):
         contract.test_the_template_has_no_dependency_cycle_once_sam_expands_it(
             str(cyclic.resolve())
+        )
+
+
+def test_imports_a_parser_drops_still_fail_through_the_raw_text(template, monkeypatch):
+    """If the parser lost the imports, the pair check would see none and pass; the
+    raw-text count beside it disagrees and fails."""
+    real = contract.image_inventory.load_template
+
+    def drop_imports(value):
+        if isinstance(value, dict):
+            return {
+                k: drop_imports(v) for k, v in value.items() if "ImportValue" not in k
+            }
+        if isinstance(value, list):
+            return [drop_imports(v) for v in value]
+        return value
+
+    monkeypatch.setattr(
+        contract.image_inventory,
+        "load_template",
+        lambda *args, **kwargs: drop_imports(real(*args, **kwargs)),
+    )
+    with pytest.raises(AssertionError, match="parsed"):
+        contract.test_no_extension_template_imports_a_host_export_outside_a_pair(
+            template
         )

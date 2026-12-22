@@ -1302,6 +1302,30 @@ def test_no_extension_template_imports_a_host_export_outside_a_pair(template):
         f"{template}: these Fn::ImportValue are not in a HostValuesFromSsm pair: "
         f"{unpaired}"
     )
+    # The same imports counted on the raw text, in key or tag position and outside
+    # comments, so a spelling the parser mis-models cannot hide one from both.
+    parsed = sum(1 for node in _walk(document) if _arg(node, "ImportValue") is not None)
+    written = len(_WRITTEN_IMPORT.findall(_without_comments(template_path(template))))
+    assert parsed == written, (
+        f"{template}: {written} host imports written, {parsed} parsed; the parser "
+        "and the text disagree, so the pair check above cannot be trusted"
+    )
+
+
+#: ``Fn::ImportValue`` as a mapping key (quoted or not) or ``!ImportValue`` as a tag.
+_WRITTEN_IMPORT = re.compile(r"""(?:['"]?Fn::ImportValue['"]?\s*:|!ImportValue\b)""")
+
+
+def _without_comments(path: Path) -> str:
+    return "\n".join(
+        line
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+
+def template_path(template: str) -> Path:
+    return REPO / template
 
 
 def test_a_feature_with_functions_registers_the_values_it_reads():
