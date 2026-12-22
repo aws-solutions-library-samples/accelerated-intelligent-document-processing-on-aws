@@ -2595,6 +2595,10 @@
     "message": "Règles d’acheminement",
     "sourceHash": "2cf589794a6f8d04"
   },
+  "configuration.builder.workflowTab": {
+    "message": "Flux de travail",
+    "sourceHash": "2e2d5c5649b718b5"
+  },
   "configuration.layout.backToProfiles": {
     "message": "Aller aux profils de configuration",
     "sourceHash": "ff3661bc657320f3"
@@ -3234,6 +3238,274 @@
   "configuration.toolsPanel.savingAndActions": {
     "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
     "sourceHash": "02ec09b99d60c5b7"
+  },
+  "configuration.workflow.blueprintDetail": {
+    "message": "OCR, classification et extraction",
+    "sourceHash": "f353bf70164ceaa3"
+  },
+  "configuration.workflow.complete": {
+    "message": "Terminé",
+    "sourceHash": "143b270a32602d41"
+  },
+  "configuration.workflow.connection": {
+    "message": "De {from} à {to}",
+    "sourceHash": "ba318cc195ceff48"
+  },
+  "configuration.workflow.connectionDisabled": {
+    "message": "{connection} (désactivé)",
+    "sourceHash": "2938a44ffe950679"
+  },
+  "configuration.workflow.connectionLabelled": {
+    "message": "De {from} à {to} : {label}",
+    "sourceHash": "ace98896a32c0160"
+  },
+  "configuration.workflow.connectionsLabel": {
+    "message": "Liaisons",
+    "sourceHash": "dc273117482b4429"
+  },
+  "configuration.workflow.defaultOutcome": {
+    "message": "Résultat par défaut",
+    "sourceHash": "0c9a76a100d19a0b"
+  },
+  "configuration.workflow.defaultOutcomeDetail": {
+    "message": "Aucune règle d’acheminement ne correspond",
+    "sourceHash": "2bd9ed73cbffa159"
+  },
+  "configuration.workflow.description": {
+    "message": "Dessiné à partir des paramètres de cette page. Les modifications non enregistrées sont incluses.",
+    "sourceHash": "1bb2d3cd44099762"
+  },
+  "configuration.workflow.diagramLabel": {
+    "message": "Parcours du document pendant le traitement",
+    "sourceHash": "f3bfe81be84b7def"
+  },
+  "configuration.workflow.disabled": {
+    "message": "Désactivé",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configuration.workflow.drawFailed": {
+    "message": "Le flux de travail n’a pas pu être dessiné à partir de ces paramètres.",
+    "sourceHash": "fcc0a6c2eff4cd65"
+  },
+  "configuration.workflow.edgeAllMet": {
+    "message": "remplies",
+    "sourceHash": "6efcbfb1f9f195ce"
+  },
+  "configuration.workflow.edgeComplete": {
+    "message": "Terminer",
+    "sourceHash": "143b270a32602d41"
+  },
+  "configuration.workflow.edgeNoMatch": {
+    "message": "aucune correspondance",
+    "sourceHash": "9bc94ab9b39bfff4"
+  },
+  "configuration.workflow.edgeNoReview": {
+    "message": "Aucune révision",
+    "sourceHash": "61231fe7fa8d6690"
+  },
+  "configuration.workflow.edgeOverrides": {
+    "message": "Remplacements : {keys}",
+    "sourceHash": "0ff8745405fc4c82"
+  },
+  "configuration.workflow.edgeProfile": {
+    "message": "Profil {profile}",
+    "sourceHash": "c93f77aec5dc14d1"
+  },
+  "configuration.workflow.edgeProfileOverrides": {
+    "message": "Profil {profile}, remplacements : {keys}",
+    "sourceHash": "c18533bca5ae92ef"
+  },
+  "configuration.workflow.edgeReject": {
+    "message": "Rejeter",
+    "sourceHash": "ab604a360777735f"
+  },
+  "configuration.workflow.edgeRunAgain": {
+    "message": "Les règles de politique et l’acheminement s’exécutent de nouveau",
+    "sourceHash": "e62ffa553f170e3e"
+  },
+  "configuration.workflow.edgeSendBack": {
+    "message": "Renvoyer : traité de nouveau à partir de la classification",
+    "sourceHash": "635baef5735a38d8"
+  },
+  "configuration.workflow.edgeSendBackBlueprint": {
+    "message": "Renvoyer : traité de nouveau depuis le début",
+    "sourceHash": "5cd2026b18d64e98"
+  },
+  "configuration.workflow.everyDocument": {
+    "message": "N’importe quel document",
+    "sourceHash": "ca6fdae8a27c70c0"
+  },
+  "configuration.workflow.firstMatch": {
+    "message": "La première correspondance décide",
+    "sourceHash": "5072ab97e1c1b827"
+  },
+  "configuration.workflow.forEachSection": {
+    "message": "Une fois par section",
+    "sourceHash": "485ffcd5678ed47a"
+  },
+  "configuration.workflow.header": {
+    "message": "Parcours du document pendant le traitement",
+    "sourceHash": "f3bfe81be84b7def"
+  },
+  "configuration.workflow.holdDetail": {
+    "message": "Acheminement des révisions activé · file d’attente « Default » activée · hors Studio de test",
+    "sourceHash": "13c39298632fe7d2"
+  },
+  "configuration.workflow.holdOutcome": {
+    "message": "Non remplies → Aucune révision",
+    "sourceHash": "edd33d11125f78d7"
+  },
+  "configuration.workflow.holdTitle": {
+    "message": "Conditions de mise en attente",
+    "sourceHash": "72944ed3588a57cc"
+  },
+  "configuration.workflow.hook": {
+    "message": "Point d’ancrage",
+    "sourceHash": "536ff5051d2541c9"
+  },
+  "configuration.workflow.integratedConfidence": {
+    "message": "Confiance évaluée dans l’appel d’extraction",
+    "sourceHash": "0281b291143d4349"
+  },
+  "configuration.workflow.legendDecision": {
+    "message": "Décision",
+    "sourceHash": "640ae4baf96061fe"
+  },
+  "configuration.workflow.legendDisabled": {
+    "message": "Désactivé",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configuration.workflow.legendHook": {
+    "message": "Point d’ancrage de pipeline",
+    "sourceHash": "daf858551c7bdd38"
+  },
+  "configuration.workflow.legendLabel": {
+    "message": "Légende",
+    "sourceHash": "7482e374b5bddc0a"
+  },
+  "configuration.workflow.legendQueue": {
+    "message": "File d’attente de révision",
+    "sourceHash": "3e1654beab977bad"
+  },
+  "configuration.workflow.legendStep": {
+    "message": "Étape",
+    "sourceHash": "8e6a6cca7aae1d1e"
+  },
+  "configuration.workflow.notDrawnHeader": {
+    "message": "Non représentés",
+    "sourceHash": "fc433777b0e920f3"
+  },
+  "configuration.workflow.notInBlueprintMode": {
+    "message": "{name} suit {step}, une étape que le mode Plans n’a pas; il ne s’exécute donc pas.",
+    "sourceHash": "e340418181562abc"
+  },
+  "configuration.workflow.ocr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "configuration.workflow.ocrBda": {
+    "message": "Bedrock Data Automation",
+    "sourceHash": "5abb5985c31e1e88"
+  },
+  "configuration.workflow.ocrBedrock": {
+    "message": "Modèle Bedrock",
+    "sourceHash": "64d5c2d6c14615b4"
+  },
+  "configuration.workflow.ocrNone": {
+    "message": "Aucun texte, images de page seulement",
+    "sourceHash": "86f887a02001359d"
+  },
+  "configuration.workflow.ocrTextract": {
+    "message": "Textract",
+    "sourceHash": "c76b7c21f468b2e1"
+  },
+  "configuration.workflow.ocrTextractInsights": {
+    "message": "Textract Insights",
+    "sourceHash": "a3aaee0523c15b1a"
+  },
+  "configuration.workflow.pageByPage": {
+    "message": "Page par page",
+    "sourceHash": "43fb6510f0901fa5"
+  },
+  "configuration.workflow.placements": {
+    "message": "{count, plural, one {Au plus # placement consécutif} other {Au plus # placements consécutifs}}",
+    "sourceHash": "4dd3e158e65e3ef6"
+  },
+  "configuration.workflow.policies": {
+    "message": "{count, plural, one {# politique} other {# politiques}}",
+    "sourceHash": "2c4de1bf23a43c9c"
+  },
+  "configuration.workflow.postprocessingHook": {
+    "message": "Point d’ancrage de post-traitement",
+    "sourceHash": "e3af28962266ec0f"
+  },
+  "configuration.workflow.preprocessingHook": {
+    "message": "Point d’ancrage de prétraitement",
+    "sourceHash": "56e70d4cb014c699"
+  },
+  "configuration.workflow.rejected": {
+    "message": "Rejeté",
+    "sourceHash": "aea4a04a80426ed8"
+  },
+  "configuration.workflow.reviewQueue": {
+    "message": "File d’attente de révision",
+    "sourceHash": "3e1654beab977bad"
+  },
+  "configuration.workflow.reviewer": {
+    "message": "Décision du réviseur",
+    "sourceHash": "f9e337a8aab4dce8"
+  },
+  "configuration.workflow.routingTable": {
+    "message": "Table d’acheminement",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "configuration.workflow.ruleTitle": {
+    "message": "{position, number} · {label}",
+    "sourceHash": "a78d7822840f4701"
+  },
+  "configuration.workflow.showDisabled": {
+    "message": "Afficher les éléments désactivés",
+    "sourceHash": "6e8028129f4aff16"
+  },
+  "configuration.workflow.splitThenClassify": {
+    "message": "Séparer, puis classifier",
+    "sourceHash": "16fbd13214338923"
+  },
+  "configuration.workflow.toContinue": {
+    "message": "→ Continuer",
+    "sourceHash": "1b8fe5aefca10411"
+  },
+  "configuration.workflow.toNoReview": {
+    "message": "→ Aucune révision",
+    "sourceHash": "8096ed2c8dd03c33"
+  },
+  "configuration.workflow.toOther": {
+    "message": "→ {type}",
+    "sourceHash": "1e5ad5370a3d8258"
+  },
+  "configuration.workflow.toOverride": {
+    "message": "→ Modifier les étapes suivantes",
+    "sourceHash": "deefe5e93cc501b0"
+  },
+  "configuration.workflow.toQueue": {
+    "message": "→ {queue}",
+    "sourceHash": "f6f88cf451c9e6d1"
+  },
+  "configuration.workflow.toRunFrom": {
+    "message": "→ Exécuter de nouveau à partir de {step}",
+    "sourceHash": "0441a6a5db3a432b"
+  },
+  "configuration.workflow.unknownStage": {
+    "message": "La table d’acheminement {table} s’exécute à {stage}, un point que cette vue ne représente pas encore.",
+    "sourceHash": "981227ac60b047b1"
+  },
+  "configuration.workflow.upload": {
+    "message": "Téléversement",
+    "sourceHash": "865e89de78d94c74"
+  },
+  "configuration.workflow.wholePacket": {
+    "message": "Paquet entier",
+    "sourceHash": "90d32887b62e8dc0"
   },
   "discovery.policyGroup.constraint": {
     "message": "Jusqu’à {maxLength} caractères : lettres, chiffres, espaces, traits de soulignement, traits d’union et points. Les règles sont ajoutées au groupe, jamais remplacées.",

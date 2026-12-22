@@ -30,6 +30,7 @@ import useUserRole from '../../hooks/use-user-role';
 import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import useAppContext from '../../contexts/app';
 import ConfigBuilder from './ConfigBuilder';
+import { DEFAULT_CONFIG_TAB, SETTINGS_TAB, configTabSearch, isConfigTab, readConfigTab, type ConfigTabOptions } from './config-tabs';
 import { routingRefusal } from '../config-routing/routing-types';
 import PromptPreview from './PromptPreview';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
@@ -427,33 +428,31 @@ const ConfigurationLayout = (): React.JSX.Element => {
     setExportFileName(currentVersionName || 'configuration'); // Update export filename when version changes
   }, [currentVersion?.description, currentVersionName]);
 
-  // Handle URL query parameter for version selection
-  // ConfigBuilder tab state - lifted up to preserve across refreshes
-  const [configBuilderActiveTab, setConfigBuilderActiveTab] = useState('configuration');
+  // The editor's tab is the URL's `?tab=` (config-tabs.ts), so a tab change is a history
+  // entry and browser Back and Forward move between tabs. Only the query changes, so the
+  // page, and the unsaved edits in it, stay as they are.
+  const { tab: configBuilderActiveTab, section: configBuilderSection, requested: requestedTab } = readConfigTab(location.search);
   // Preview prompts: what each step's prompt includes, from the values in the editor.
   const [showPromptPreview, setShowPromptPreview] = useState(false);
-  // Open the tab a `?tab=` link names. The prompt preview was a tab; a link that still
-  // names it opens the Preview prompts dialog over Processing Settings.
-  const openTabParam = (tab: string) => {
-    if (tab === PROMPT_PREVIEW_TAB_PARAM) {
-      setConfigBuilderActiveTab('configuration');
-      setShowPromptPreview(true);
-    } else {
-      setConfigBuilderActiveTab(tab);
-    }
+
+  // Shows a tab, and a section of Processing Settings, as a new history entry.
+  const changeConfigBuilderTab = (tab: string, options: ConfigTabOptions = {}): void => {
+    if (!isConfigTab(tab)) return;
+    const search = configTabSearch(location.search, tab, options);
+    if (search !== location.search) navigate({ pathname: location.pathname, search });
   };
 
-  // Open the tab, and highlight the class, that a `?tab=` / `?highlight=` link names,
-  // also when the link changes while the page is open.
+  // Highlight the class a `?highlight=` link names, also when the link changes while the
+  // page is open. A `?tab=` the page does not have is put right in place, with no new
+  // history entry. The prompt preview was a tab: a link that still names it opens the
+  // Preview prompts dialog over Processing Settings.
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const tabParam = params.get('tab');
     setHighlightClassName(params.get('highlight'));
-    if (tabParam) {
-      openTabParam(tabParam);
-      // Store in ref so the mergedConfig useEffect can respect it
-      urlTabParamRef.current = tabParam;
-    }
+    if (requestedTab === null || isConfigTab(requestedTab)) return;
+    const tab = requestedTab === PROMPT_PREVIEW_TAB_PARAM ? SETTINGS_TAB : DEFAULT_CONFIG_TAB;
+    if (requestedTab === PROMPT_PREVIEW_TAB_PARAM) setShowPromptPreview(true);
+    navigate({ pathname: location.pathname, search: configTabSearch(location.search, tab) }, { replace: true });
   }, [location.search]);
 
   const {
@@ -509,8 +508,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
   const [syncFromBdaMode, setSyncFromBdaMode] = useState<string>('replace'); // 'replace' or 'merge'
 
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
-  // Track URL tab param to prevent mergedConfig useEffect from overriding it
-  const urlTabParamRef = useRef<string | null>(null);
 
   // Compute whether there are unsaved changes by comparing formValues with mergedConfig
   const hasUnsavedChanges = useMemo(() => {
@@ -567,17 +564,6 @@ const ConfigurationLayout = (): React.JSX.Element => {
       // Clear schemas first to ensure clean state
       setExtractionSchema(null);
       setRuleSchema(null);
-
-      // Switch to configuration tab when version changes — unless a URL tab param was specified
-      // Check URL directly each time to handle async version loading (multiple mergedConfig updates)
-      const currentHash = window.location.hash;
-      const currentUrlParams = new URLSearchParams(currentHash.split('?')[1] || '');
-      const currentTabParam = currentUrlParams.get('tab');
-      if (currentTabParam) {
-        openTabParam(currentTabParam);
-      } else {
-        setConfigBuilderActiveTab('configuration');
-      }
 
       const formData = JSON.parse(JSON.stringify(mergedConfig));
       setFormValues(formData);
@@ -2272,9 +2258,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   extractionSchema={extractionSchema}
                   currentVersionName={currentVersionName}
                   activeTabId={configBuilderActiveTab}
-                  onTabChange={setConfigBuilderActiveTab}
+                  activeSectionId={configBuilderSection}
+                  onTabChange={changeConfigBuilderTab}
                   showRuleSchema
                   showRoutingTab
+                  showWorkflowTab
                   routing={formValues.routing}
                   routingReadOnly={!isAdmin}
                   classes={formValues.classes}

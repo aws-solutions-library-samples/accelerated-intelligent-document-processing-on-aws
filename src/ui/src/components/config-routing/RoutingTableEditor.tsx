@@ -733,6 +733,10 @@ interface RoutingTableEditorProps {
   showPlacements: boolean;
   /** False for the only table of the profile. */
   canDelete: boolean;
+  /** A routing rule of this table to open in its dialog: the Workflow tab asks for one. */
+  openRule?: { tableId: string; ruleId: string } | null;
+  /** Called once `openRule` has been handled, so the same rule can be asked for again. */
+  onRuleOpened?: () => void;
   /** False while another tab of the page is shown: the table's dialogs hide with its tab. */
   tabShown?: boolean;
 }
@@ -764,6 +768,8 @@ const RoutingTableEditor = ({
   blueprintMode = false,
   showPlacements,
   canDelete,
+  openRule = null,
+  onRuleOpened,
   tabShown = true,
 }: RoutingTableEditorProps): React.JSX.Element => {
   const intl = useIntl();
@@ -773,6 +779,13 @@ const RoutingTableEditor = ({
   const label = tableLabel(table);
 
   const [editing, setEditing] = useState<{ index: number | null; serverError: string | null } | null>(null);
+  // Open the routing rule the Workflow tab asked for.
+  useEffect(() => {
+    if (!openRule) return;
+    const index = rules.findIndex((rule) => rule.id === openRule.ruleId);
+    if (index >= 0) setEditing({ index, serverError: null });
+    onRuleOpened?.();
+  }, [openRule]);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [deletingTable, setDeletingTable] = useState(false);
   // The label being edited; null while it is shown.

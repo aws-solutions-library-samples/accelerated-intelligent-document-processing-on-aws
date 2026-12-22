@@ -122,6 +122,10 @@ interface RoutingLayoutProps {
   /** A table to bring into view, by id; `focusRequest` changes each time it is asked for. */
   focusTableId?: string | null;
   focusRequest?: number;
+  /** A routing rule to open in its dialog, by table and rule id: the Workflow tab asks for one. */
+  openRule?: { tableId: string; ruleId: string } | null;
+  /** Called once `openRule` has been handled, so the same rule can be asked for again. */
+  onRuleOpened?: () => void;
   /**
    * False while another tab of the page is shown. The tab stays mounted, so its dialogs
    * hide with it: a routing rule dialog with a change is kept for when the tab is shown again.
@@ -145,6 +149,8 @@ const RoutingLayout = ({
   serverError = null,
   focusTableId = null,
   focusRequest = 0,
+  openRule = null,
+  onRuleOpened,
   tabShown = true,
 }: RoutingLayoutProps): React.JSX.Element => {
   const intl = useIntl();
@@ -183,6 +189,13 @@ const RoutingLayout = ({
     element?.scrollIntoView?.({ block: 'start' });
     element?.focus({ preventScroll: true });
   }, [focusTableId, focusRequest]);
+
+  // The routing rule the Workflow tab asked for is opened by the editor of its table, the
+  // first with that id. With no such table there is nothing to open.
+  const openRuleTable = openRule ? value.tables.findIndex((table) => table.id === openRule.tableId) : -1;
+  useEffect(() => {
+    if (openRule && openRuleTable < 0) onRuleOpened?.();
+  }, [openRule]);
 
   const ordered = tablesInRunOrder(value);
   const problems = placementProblems(value, blueprintMode);
@@ -261,6 +274,8 @@ const RoutingLayout = ({
                 blueprintMode={blueprintMode}
                 showPlacements={index === placementsAt}
                 canDelete={value.tables.length > 1}
+                openRule={index === openRuleTable ? openRule : null}
+                onRuleOpened={onRuleOpened}
                 tabShown={tabShown}
               />
             </div>

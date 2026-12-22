@@ -1,0 +1,257 @@
+/* Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. */
+/* SPDX-License-Identifier: MIT-0 */
+
+/* The Workflow tab's diagram: SVG shapes and edges, with the text of each node on top. */
+
+.workflow-diagram {
+  overflow: auto;
+  border: 1px solid #e9ebed;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.workflow-canvas {
+  position: relative;
+}
+
+.workflow-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.workflow-shape {
+  fill: #ffffff;
+  stroke: #414d5c;
+  stroke-width: 1.4;
+}
+
+/* A hook is solid and blue, so it is not taken for a step that is off, which is dashed and grey. */
+.workflow-shape-hook {
+  fill: #f2f8fd;
+  stroke: #0972d3;
+}
+
+.workflow-shape-queue,
+.workflow-shape-rule {
+  stroke-width: 1.2;
+}
+
+.workflow-section {
+  fill: none;
+  stroke: #9ba7b6;
+  stroke-dasharray: 3 3;
+}
+
+.workflow-edge {
+  fill: none;
+  stroke: #414d5c;
+  stroke-width: 1.4;
+}
+
+.workflow-arrow {
+  fill: #414d5c;
+}
+
+.workflow-shape.workflow-disabled,
+.workflow-edge.workflow-disabled {
+  stroke: #8d99a8;
+  stroke-dasharray: 5 4;
+}
+
+.workflow-shape.workflow-disabled {
+  fill: #ffffff;
+}
+
+.workflow-arrow.workflow-disabled {
+  fill: #8d99a8;
+}
+
+.workflow-section-label,
+.workflow-edge-label {
+  position: absolute;
+  font-size: 12px;
+  line-height: 16px;
+  color: #5f6b7a;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.workflow-edge-label {
+  padding: 0 4px;
+  background: #ffffff;
+}
+
+/* A label cut short at the width its track leaves it, with its whole text on hover. */
+.workflow-edge-label-fit {
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+
+.workflow-edge-label-middle {
+  transform: translate(-50%, -50%);
+}
+
+.workflow-edge-label-start {
+  transform: translate(0, -50%);
+}
+
+.workflow-edge-label-end {
+  transform: translate(-100%, -50%);
+}
+
+.workflow-node {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #000716;
+  font: inherit;
+  font-size: 13px;
+  line-height: 16px;
+  text-align: center;
+}
+
+button.workflow-node {
+  cursor: pointer;
+}
+
+button.workflow-node:hover .workflow-node-title {
+  text-decoration: underline;
+}
+
+button.workflow-node:focus-visible {
+  outline: 2px solid #0972d3;
+  outline-offset: 2px;
+}
+
+.workflow-node-decision {
+  padding: 4px 22px;
+}
+
+.workflow-node-hook {
+  font-size: 12px;
+  line-height: 15px;
+}
+
+.workflow-node-rule {
+  align-items: stretch;
+  text-align: left;
+  padding: 4px 12px;
+  border-radius: 4px;
+}
+
+.workflow-line {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-node-title {
+  font-weight: 700;
+}
+
+/* A node with at most one line under its title has room for a title on two lines. */
+.workflow-node-roomy .workflow-node-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+.workflow-node-hook .workflow-node-title {
+  font-weight: 400;
+}
+
+.workflow-node-detail {
+  font-size: 12px;
+  color: #5f6b7a;
+}
+
+.workflow-node-row {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.workflow-node-row .workflow-node-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.workflow-node-outcome {
+  flex: 0 1 auto;
+  max-width: 55%;
+  font-weight: 700;
+}
+
+/* The hold conditions: the outcome goes under the title when the two do not fit on one
+   line, and the conditions take two lines. */
+.workflow-node-tall .workflow-node-row {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.workflow-node-tall .workflow-node-outcome {
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.workflow-node-tall .workflow-node-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* The connections, for a screen reader: hidden from view, as the edges are drawn. */
+.workflow-connections {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.workflow-node.workflow-disabled .workflow-node-title,
+.workflow-node.workflow-disabled .workflow-node-outcome {
+  color: #8d99a8;
+}
+
+.workflow-node.workflow-disabled .workflow-node-detail {
+  font-style: italic;
+}
+
+.workflow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: #5f6b7a;
+}
+
+.workflow-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
