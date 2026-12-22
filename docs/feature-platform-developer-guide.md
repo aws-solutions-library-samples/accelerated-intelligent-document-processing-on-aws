@@ -2028,8 +2028,8 @@ top-level template.
 An IAM role's name cannot be changed, so a role created under any other name, such
 as one of another workload or of the host, can never be registered for an extension
 this way. The roles the check accepts are the ones the extension's own deployment
-generates, apart from the cut-name case above, which is what the stack check
-establishes for a CloudFormation install. The two checks differ in what a principal who sends the
+generates, as the stack check accepts the roles of the extension's own stack for a
+CloudFormation install, apart from the cut-name case above. The two checks differ in what a principal who sends the
 registration itself would need to defeat them: the stack check accepts any role that
 principal puts into a CloudFormation stack it then names, and the name check any role
 it creates under the generated name with `iam:CreateRole`, without CloudFormation.
