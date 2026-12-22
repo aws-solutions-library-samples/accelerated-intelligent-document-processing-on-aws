@@ -35,7 +35,7 @@ import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 import useQuickStartUpload from './useQuickStartUpload';
-import type { QuickStartUploadResult } from './useQuickStartUpload';
+import type { QuickStartUploadOutcome, QuickStartUploadResult } from './useQuickStartUpload';
 import PlotDisplay from '../document-agents-layout/PlotDisplay';
 import TableDisplay from '../document-agents-layout/TableDisplay';
 import AgentChatHistoryDropdown from './AgentChatHistoryDropdown';
@@ -548,6 +548,7 @@ const AgentChatLayout = ({
 
     const filesAttachedCount = attachedFiles.length;
 
+    let outcome: QuickStartUploadOutcome | null = null;
     if (hasFiles) {
       const filesToProcess = attachedFiles;
       if (!discoveryTargetRef.current) discoveryTargetRef.current = newQuickStartProfileName(new Date());
@@ -555,18 +556,26 @@ const AgentChatLayout = ({
       setCompletedJobId(null);
       setUploadError(null);
       setAttachedFiles([]);
-      startUpload(filesToProcess, version);
+      // Awaited so the note below says what happened: discovery can be refused at
+      // its start, and the agent must not be told it is running.
+      outcome = await startUpload(filesToProcess, version);
+      // Kept attached when it can be sent again unchanged.
+      if (!outcome.started && outcome.retryable) setAttachedFiles(filesToProcess);
     }
 
     let messageToSend: string;
-    if (hasFiles) {
+    if (hasFiles && outcome) {
       // The Quick Start agent reads this note, so it stays English.
       const isSingle = filesAttachedCount === 1 && !attachedFiles[0]?.name.toLowerCase().endsWith('.zip');
       const discoveryKind = isSingle ? 'single-document' : 'multi-document';
-      const note =
-        `[${filesAttachedCount} document(s) attached — ${discoveryKind} Discovery is now running on them ` +
-        `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
-        `arrive; do not ask me to upload again.]`;
+      const note = outcome.started
+        ? `[${filesAttachedCount} document(s) attached — ${discoveryKind} Discovery is now running on them ` +
+          `in the background. Acknowledge it's processing and that you'll summarize the results when they ` +
+          `arrive; do not ask me to upload again.]`
+        : `[${filesAttachedCount} document(s) attached, but ${discoveryKind} Discovery did not start on them: ` +
+          `${outcome.reason}. Tell me plainly that it did not start and why` +
+          (outcome.retryable ? ', and that sending the documents again in a moment can succeed' : '') +
+          `; do not say it is running or that results will arrive.]`;
       messageToSend = withPanelContext(
         prompt.trim() || intl.formatMessage(uiMessages.attachedDocuments, { count: filesAttachedCount }),
         note,

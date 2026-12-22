@@ -262,7 +262,15 @@ ignores. `registration.host_values(request.properties)` is the custom resource's
 extension reads, which `idp-feature-cli validate` checks against the template.
 `registration.artifact(stack_id=..., bucket=..., prefix=..., version=...)` is where the
 stack came from (bucket, version-free prefix and version) and the stack's parameters,
-read with `DescribeStacks` on the stack itself, a NoEcho one by key only; when they
-cannot be read the field carries no parameters rather than failing the registration.
-An installer that re-applies extensions after a host update reads both.
+read with `DescribeStacks` on the stack itself through the contract's `client()`, a
+NoEcho one by key only; when they cannot be read the field carries no parameters rather
+than failing the registration, and a Terraform bridge stack id is not read at all. The
+values are bounded to `MAX_RECORDED_CHARACTERS` (48 KB, under the 64 KB the host's
+`registerFeature` accepts), so the registration never fails on size: past it the
+longest values are left out whole, never shortened, and their keys listed in
+`omitted`. A consumer that applies the stack again from this record must refuse when
+`omitted` names a parameter, rather than let the template's default stand in for it.
+`idp-cli`'s re-apply after a host update does not depend on it: it reads every
+parameter from the live stack, at its previous value, and reads `hostValues` and
+`artifact.deployer` from the registration.
 `tests/unit/cfn/test_registration.py` holds its rules.

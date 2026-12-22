@@ -109,3 +109,111 @@ def test_a_terraform_install_reads_nothing_from_cloudformation():
         "deployer": "terraform",
     }
     assert cfn.asked == []
+
+
+def test_the_default_client_is_the_contracts_bounded_one(monkeypatch):
+    """The contract's client has short timeouts, so a CloudFormation that cannot be
+    reached is a prompt omission instead of a hang; it is asked for the stack's
+    Region."""
+    from idp_common.cfn import custom_resource
+
+    cfn = _Cfn([{"Parameters": [{"ParameterKey": "K", "ParameterValue": "v"}]}])
+    asked = []
+
+    def client(service, region=""):
+        asked.append((service, region))
+        return cfn
+
+    monkeypatch.setattr(custom_resource, "client", client)
+    assert registration.stack_parameters(STACK) == {"values": {"K": "v"}, "noEcho": []}
+    assert asked == [("cloudformation", "us-east-1")]
+
+
+def test_a_client_that_cannot_be_built_is_an_omission_not_a_failure(monkeypatch):
+    from idp_common.cfn import custom_resource
+
+    def client(service, region=""):
+        raise RuntimeError("no endpoint")
+
+    monkeypatch.setattr(custom_resource, "client", client)
+    assert registration.stack_parameters(STACK) is None
+
+
+def test_a_terraform_bridge_stack_id_is_never_read(monkeypatch):
+    """The bridge's stack id names no stack, and the account may deny every
+    cloudformation: action, so not even a client is built for it."""
+    from idp_common.cfn import custom_resource
+
+    def client(service, region=""):
+        raise AssertionError("no CloudFormation client may be built")
+
+    monkeypatch.setattr(custom_resource, "client", client)
+    cfn = _Cfn([{"Parameters": [{"ParameterKey": "K", "ParameterValue": "v"}]}])
+    terraform = (
+        "arn:aws:cloudformation:us-east-1:123456789012:stack/x-feature-y/terraform"
+    )
+    assert registration.stack_parameters(terraform) is None
+    assert registration.stack_parameters(terraform, cfn) is None
+    assert cfn.asked == []
+
+
+def _long_stack(count, length):
+    return _Cfn(
+        [
+            {
+                "Parameters": [
+                    {"ParameterKey": f"P{i:03d}", "ParameterValue": "v" * length}
+                    for i in range(count)
+                ]
+                + [
+                    {"ParameterKey": "MainStackName", "ParameterValue": "IDP"},
+                    {"ParameterKey": "Secret", "ParameterValue": "****"},
+                ]
+            }
+        ]
+    )
+
+
+def test_parameters_within_the_bound_are_recorded_whole():
+    record = registration.stack_parameters(STACK, _long_stack(10, 4096))
+    assert "omitted" not in record
+    assert len(record["values"]) == 11
+
+
+def test_parameters_past_the_bound_are_omitted_by_key_never_shortened():
+    """200 values of 4,096 characters, CloudFormation's own limits, are about 800 KB.
+    The record stays within the bound, keeps every value it records exactly as the
+    stack holds it, and names each value it left out."""
+    record = registration.stack_parameters(STACK, _long_stack(199, 4096))
+    values, omitted = record["values"], record["omitted"]
+    total = sum(len(k) + len(v) for k, v in values.items())
+
+    assert total <= registration.MAX_RECORDED_CHARACTERS
+    assert all(v == "v" * 4096 for k, v in values.items() if k.startswith("P"))
+    assert values["MainStackName"] == "IDP"
+    assert record["noEcho"] == ["Secret"]
+    assert set(values) | set(omitted) == {f"P{i:03d}" for i in range(199)} | {
+        "MainStackName"
+    }
+    assert not set(values) & set(omitted)
+    assert omitted == sorted(omitted)
+
+
+def test_the_longest_values_are_omitted_first():
+    cfn = _Cfn(
+        [
+            {
+                "Parameters": [
+                    {"ParameterKey": f"L{i}", "ParameterValue": "x" * 4096}
+                    for i in range(12)
+                ]
+                + [
+                    {"ParameterKey": f"S{i}", "ParameterValue": "y" * 100}
+                    for i in range(20)
+                ]
+            }
+        ]
+    )
+    record = registration.stack_parameters(STACK, cfn)
+    assert all(k.startswith("L") for k in record["omitted"])
+    assert all(f"S{i}" in record["values"] for i in range(20))

@@ -43,6 +43,14 @@ the copies had drifted into two fail-open shapes:
    to spell the check with raw truthiness (which a scope of ``[""]`` defeats) and one to
    omit it entirely. Nothing compared the spellings.
 
+4. **The first row of an email page was taken as the caller's.** Cognito does not
+   make ``email`` unique, so an address can hold several user rows, and DynamoDB's
+   order (or a row on a later page) is not an answer about the caller. The host reads
+   every page and chooses by rank — the row recording the caller's ``sub``, then one
+   recording none, then any other — and every consumer must find the same row, so
+   ``SCOPE8`` refuses ``items[0]`` on a page as returned and a row chosen from one
+   page.
+
 What is **not** a defect, and must not be "fixed" into one: an **empty page** still
 means unrestricted. Scoping is opt-in per user, so most users have no row, and
 denying there would lock every ordinary user out of the UI. The distinction this
@@ -254,6 +262,10 @@ IDENTITY_CLAIMS = FALLBACK_FORBIDDEN_CLAIMS | {SCOPE_KEY_CLAIM}
 LOOKUP_CALL_NAMES = frozenset(
     {
         "resolve_allowed_config_versions",
+        # The row lookup ``resolve_allowed_config_versions`` performs, exposed for a
+        # consumer that applies its own mode rules (the pii-anonymizer feature API)
+        # and for the profile read in ``user_management``.
+        "find_scope_row",
         "_get_user_allowed_config_versions",
         "_caller_allowed_versions",
         "_allowed_config_versions_for_event",
@@ -1712,6 +1724,165 @@ def _check_case_changed_identity(
     return [findings[line] for line in sorted(findings)]
 
 
+# SCOPE8. Cognito does not make ``email`` unique, so an ``EmailIndex`` page for one
+# address can hold several user rows, and the order DynamoDB returns them in is not
+# an answer about the caller. The canonical choice is ``_row_by_email`` in
+# ``idp_common.config_scope``: every page, then ``min(items, key=rank)``.
+ROW_CHOOSING_CALLS = frozenset({"min", "max", "sorted"})
+PAGE_TOKEN = "LastEvaluatedKey"
+
+
+def _names_the_email_index(node: ast.AST, bindings: Mapping[str, str]) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value == SCOPE_INDEX_NAME
+    if isinstance(node, ast.Name):
+        return (
+            node.id == SCOPE_INDEX_CONSTANT
+            or bindings.get(node.id) == SCOPE_INDEX_NAME
+        )
+    if isinstance(node, ast.Attribute):
+        return node.attr == SCOPE_INDEX_CONSTANT
+    return False
+
+
+def _queries_the_email_index(fn: ast.AST, bindings: Mapping[str, str]) -> bool:
+    """Whether a function issues a ``query`` naming ``EmailIndex``.
+
+    The index may be named as a keyword or in a dict literal later splatted into
+    the call, which is how every paging loop here spells it.
+    """
+    queries = False
+    names_index = False
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call) and _call_name(node) == "query":
+            queries = True
+            for keyword in node.keywords:
+                if keyword.arg == "IndexName" and _names_the_email_index(
+                    keyword.value, bindings
+                ):
+                    names_index = True
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if (
+                    isinstance(key, ast.Constant)
+                    and key.value == "IndexName"
+                    and _names_the_email_index(value, bindings)
+                ):
+                    names_index = True
+    return queries and names_index
+
+
+def _reads_items(node: ast.AST) -> bool:
+    """Whether an expression reads a query response's ``Items``."""
+    for child in ast.walk(node):
+        if (
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Attribute)
+            and child.func.attr == "get"
+            and child.args
+            and isinstance(child.args[0], ast.Constant)
+            and child.args[0].value == "Items"
+        ):
+            return True
+        if (
+            isinstance(child, ast.Subscript)
+            and isinstance(child.slice, ast.Constant)
+            and child.slice.value == "Items"
+        ):
+            return True
+    return False
+
+
+def _check_email_row_choice(
+    path: str, tree: ast.AST, bindings: Mapping[str, str] = CLAIM_CONSTANTS
+) -> list[Finding]:
+    """SCOPE8 — a row taken from ``EmailIndex`` is chosen by rank from every page.
+
+    Two shapes, both of which let the order DynamoDB happens to return rows in decide
+    *which user record* a caller's scope is read from:
+
+    * ``items[0]`` (or ``resp.get("Items")[0]``) on a page as returned, which takes
+      whichever row for the address came first;
+    * a function that picks one row from the index (``[0]``, ``min``, ``max`` or
+      ``sorted``) without reading ``LastEvaluatedKey``, which never sees a row on a
+      later page.
+
+    The host and every consumer must find the same row for the same caller, so the
+    choice is the canonical one or a call to it (``find_scope_row``). A function that
+    only tests whether a page is empty (an existence check) picks no row and is not
+    examined.
+
+    ⚠️ Syntactic, like every rule here. It cannot establish that the ``key=`` given to
+    ``min`` is the canonical rank; the per-site suites and the equality tests in
+    ``test_testset_scope.py`` and the anonymizer's suite assert that.
+    """
+    findings: dict[int, Finding] = {}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not _queries_the_email_index(fn, bindings):
+            continue
+        assigned: dict[str, list[ast.AST]] = {}
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        assigned.setdefault(target.id, []).append(node.value)
+            elif (
+                isinstance(node, (ast.AnnAssign, ast.AugAssign))
+                and isinstance(node.target, ast.Name)
+                and node.value is not None
+            ):
+                assigned.setdefault(node.target.id, []).append(node.value)
+        page_names = {
+            name for name, values in assigned.items() if all(map(_reads_items, values))
+        }
+        picks_row = False
+        for node in ast.walk(fn):
+            if (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.slice, ast.Constant)
+                and node.slice.value == 0
+            ):
+                picks_row = True
+                if (
+                    isinstance(node.value, ast.Name) and node.value.id in page_names
+                ) or _reads_items(node.value):
+                    line = getattr(node, "lineno", 1)
+                    findings[line] = Finding(
+                        "SCOPE8",
+                        path,
+                        line,
+                        "the first row of an EmailIndex page is taken as the "
+                        "caller's. Cognito does not make email unique, so an address "
+                        "can hold several user rows, and DynamoDB's order is not an "
+                        "answer about the caller. Call find_scope_row, or read every "
+                        "page and choose with the rank _row_by_email uses.",
+                    )
+            if isinstance(node, ast.Call) and _call_name(node) in ROW_CHOOSING_CALLS:
+                picks_row = True
+        mentions_page_token = any(
+            isinstance(node, ast.Constant) and node.value == PAGE_TOKEN
+            for node in ast.walk(fn)
+        )
+        if picks_row and not mentions_page_token:
+            line = getattr(fn, "lineno", 1)
+            findings.setdefault(
+                line,
+                Finding(
+                    "SCOPE8",
+                    path,
+                    line,
+                    "this function chooses a row from an EmailIndex query but reads "
+                    f"only the first page (no {PAGE_TOKEN}). A row for the address "
+                    "on a later page is never considered, so the choice depends on "
+                    "page size. Call find_scope_row, or loop on "
+                    f"{PAGE_TOKEN} before choosing.",
+                ),
+            )
+    return [findings[line] for line in sorted(findings)]
+
+
 def scan(root: Path) -> tuple[list[Path], list[Finding]]:
     """Every module that resolves a caller's scope, and every rule it breaks.
 
@@ -1745,6 +1916,9 @@ def scan(root: Path) -> tuple[list[Path], list[Finding]]:
         findings.extend(_check_failure_denies(rel, tree, bindings, resolvers))
         findings.extend(
             _check_case_changed_identity(rel, tree, _string_bindings(tree, path))
+        )
+        findings.extend(
+            _check_email_row_choice(rel, tree, _string_bindings(tree, path))
         )
 
     return discovered, findings
@@ -1861,6 +2035,14 @@ def test_no_identity_claim_changes_case_before_a_scope_lookup(scanned):
     offenders = _enforced(findings, {"SCOPE7"})
 
     assert not offenders, "\n".join(["claim case:", *map(str, offenders)])
+
+
+def test_every_email_lookup_chooses_its_row_by_rank_from_every_page(scanned):
+    """SCOPE8. See `_check_email_row_choice` for why DynamoDB's order is no answer."""
+    _, findings = scanned
+    offenders = _enforced(findings, {"SCOPE8"})
+
+    assert not offenders, "\n".join(["email row choice:", *map(str, offenders)])
 
 
 def test_no_module_repoints_a_claim_constant(scanned):
@@ -2322,12 +2504,7 @@ def lookup(caller_email, caller_sub):
             if row is not None and not normalize_scope(row.get("allowedConfigVersions")):
                 row = None
         if row is None and caller_email:
-            resp = users_table.query(
-                IndexName="EmailIndex",
-                KeyConditionExpression=Key("email").eq(caller_email),
-            )
-            items = resp.get("Items") or []
-            row = items[0] if items else None
+            row = find_scope_row(users_table, caller_email, caller_sub)
     except Exception as e:
         raise ScopeLookupError(str(e)) from e
     return normalize_scope(row.get("allowedConfigVersions")) if row else None
@@ -2517,18 +2694,103 @@ def lookup(caller_email, caller_sub):
             if row is not None and not normalize_scope(row.get("allowedConfigVersions")):
                 row = None
         if row is None and caller_email:
-            resp = users_table.query(
-                IndexName="EmailIndex",
-                KeyConditionExpression=Key("email").eq(caller_email),
-                Limit=1,
-            )
-            items = resp.get("Items") or []
-            row = items[0] if items else None
+            items, page = [], {}
+            while True:
+                resp = users_table.query(
+                    IndexName="EmailIndex",
+                    KeyConditionExpression=Key("email").eq(caller_email),
+                    **page,
+                )
+                items.extend(resp.get("Items") or [])
+                if not resp.get("LastEvaluatedKey"):
+                    break
+                page = {"ExclusiveStartKey": resp["LastEvaluatedKey"]}
+            row = min(items, key=rank) if items else None
     except Exception as e:
         raise ScopeLookupError(str(e)) from e
     if row is None and not caller_email:
         raise ScopeLookupError("no email, and no row records this caller's sub")
     return row.get("allowedConfigVersions") if row else None
+'''
+
+
+# SCOPE8 shapes. The first is the anonymizer's lookup as it stood before it called
+# the host's: one page, first row.
+_FIRST_ROW_OF_AN_EMAIL_PAGE = '''
+def lookup(caller_email):
+    users_table = _dynamodb.Table(USERS_TABLE_NAME)
+    try:
+        resp = users_table.query(
+            IndexName="EmailIndex",
+            KeyConditionExpression=Key("email").eq(caller_email),
+        )
+        items = resp.get("Items", [])
+        row = items[0] if items else None
+    except Exception as e:
+        raise ScopeLookupError(str(e)) from e
+    return normalize_scope(row.get("allowedConfigVersions")) if row else None
+'''
+
+# The test-set axis as it stood: the first row's allowedTestSets, read directly.
+_FIRST_ROW_READ_DIRECTLY = '''
+def get_allowed_test_sets(email, users_table):
+    try:
+        response = users_table.query(
+            IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
+        )
+        stored = response.get("Items")[0].get("allowedTestSets")
+    except Exception as e:
+        raise ScopeLookupError(str(e)) from e
+    return stored
+'''
+
+# Ranked, but over one page.
+_RANKED_FROM_ONE_PAGE = '''
+def lookup(caller_email, caller_sub):
+    users_table = _dynamodb.Table(USERS_TABLE_NAME)
+    try:
+        items = users_table.query(
+            IndexName=USERS_TABLE_SCOPE_INDEX,
+            KeyConditionExpression=Key("email").eq(caller_email),
+        ).get("Items") or []
+        row = min(items, key=rank) if items else None
+    except Exception as e:
+        raise ScopeLookupError(str(e)) from e
+    return normalize_scope(row.get("allowedConfigVersions")) if row else None
+'''
+
+# The canonical shape: every page, then the rank.
+_COMPLIANT_RANKED_FROM_EVERY_PAGE = '''
+def lookup(caller_email, caller_sub):
+    users_table = _dynamodb.Table(USERS_TABLE_NAME)
+    try:
+        items = []
+        kwargs = {
+            "IndexName": USERS_TABLE_SCOPE_INDEX,
+            "KeyConditionExpression": Key("email").eq(caller_email),
+        }
+        while True:
+            response = users_table.query(**kwargs)
+            items.extend(response.get("Items") or [])
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
+        row = min(items, key=rank) if items else None
+    except Exception as e:
+        raise ScopeLookupError(str(e)) from e
+    return normalize_scope(row.get("allowedConfigVersions")) if row else None
+'''
+
+# An existence check chooses no row, so one page answers it.
+_COMPLIANT_EXISTENCE_CHECK = '''
+def create_user(email):
+    users_table = _dynamodb.Table(USERS_TABLE_NAME)
+    existing = users_table.query(
+        IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
+    )
+    if existing.get("Items"):
+        raise ValueError("exists")
 '''
 
 
@@ -2541,6 +2803,9 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         + _check_failure_denies("snippet.py", tree, tables, resolvers)
         + _check_pointer_guard("snippet.py", tree, _string_bindings(tree, source_path))
         + _check_case_changed_identity(
+            "snippet.py", tree, _string_bindings(tree, source_path)
+        )
+        + _check_email_row_choice(
             "snippet.py", tree, _string_bindings(tree, source_path)
         )
     )
@@ -2578,6 +2843,9 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         (_A_REPOINTED_SUB_CLAIM_CONSTANT_USED_CORRECTLY, "SCOPE5"),
         (_AN_ANNOTATED_REPOINTED_CLAIM_CONSTANT, "SCOPE5"),
         (_A_POINTER_READER_WITH_NO_GUARD, "SCOPE6"),
+        (_FIRST_ROW_OF_AN_EMAIL_PAGE, "SCOPE8"),
+        (_FIRST_ROW_READ_DIRECTLY, "SCOPE8"),
+        (_RANKED_FROM_ONE_PAGE, "SCOPE8"),
         (_LOWERED_EMAIL_CLAIM, "SCOPE7"),
         (_LOWERED_THROUGH_AN_ALIAS, "SCOPE7"),
         (_LOWERED_SUB_CLAIM, "SCOPE7"),
@@ -2616,6 +2884,9 @@ def _findings_for(source: str, source_path: Path | None = None) -> list[Finding]
         "repointed-sub-claim-constant-used-correctly",
         "annotated-repointed-claim-constant",
         "pointer-reader-with-no-guard",
+        "first-row-of-an-email-page",
+        "first-row-read-directly",
+        "ranked-from-one-page",
         "lowered-email-claim",
         "lowered-through-an-alias",
         "lowered-sub-claim",
@@ -2754,6 +3025,8 @@ def test_discovery_does_not_depend_on_a_spelling(source):
         _COMPLIANT_LOWERED_FOR_DISPLAY_ONLY,
         _COMPLIANT_STRIPPED_ONLY,
         _COMPLIANT_LOWERED_REQUEST_ARGUMENT,
+        _COMPLIANT_RANKED_FROM_EVERY_PAGE,
+        _COMPLIANT_EXISTENCE_CHECK,
     ],
     ids=[
         "raises",
@@ -2767,6 +3040,8 @@ def test_discovery_does_not_depend_on_a_spelling(source):
         "lowered-for-display-only",
         "stripped-only",
         "lowered-request-argument",
+        "ranked-from-every-page",
+        "existence-check",
     ],
 )
 def test_the_compliant_shapes_are_accepted(source):
@@ -2784,13 +3059,17 @@ def test_an_empty_page_returning_unrestricted_is_not_a_finding():
     """Deliberate, and must stay: scoping is opt-in per user."""
     source = '''
 def lookup(email):
-    resp = table.query(
-        IndexName="EmailIndex", KeyConditionExpression=Key("email").eq(email)
-    )
-    items = resp.get("Items") or []
+    items = []
+    kwargs = {"IndexName": "EmailIndex", "KeyConditionExpression": Key("email").eq(email)}
+    while True:
+        resp = table.query(**kwargs)
+        items.extend(resp.get("Items") or [])
+        if not resp.get("LastEvaluatedKey"):
+            break
+        kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
     if not items:
         return None  # no scope row for this user -> unrestricted
-    return items[0].get("allowedConfigVersions")
+    return min(items, key=rank).get("allowedConfigVersions")
 '''
     assert _findings_for(source) == []
 

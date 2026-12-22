@@ -82,6 +82,17 @@ def caller_email(event: Optional[Dict[str, Any]]) -> str:
     )
 
 
+def caller_sub(event: Optional[Dict[str, Any]]) -> str:
+    """Caller's Cognito ``sub``, from the ``sub`` claim and no other.
+
+    Used only to choose among several user rows sharing the caller's address,
+    never as a lookup key.
+    """
+    identity = (event or {}).get("identity") or {}
+    claims = identity.get("claims") or {}
+    return str(claims.get("sub") or "").strip()
+
+
 def is_direct_invoke(event: Optional[Dict[str, Any]]) -> bool:
     """True for a trusted service-to-service invoke (no Cognito identity).
 
@@ -91,7 +102,34 @@ def is_direct_invoke(event: Optional[Dict[str, Any]]) -> bool:
     return (event or {}).get("identity") is None
 
 
-def get_allowed_test_sets(email: str, users_table: Any = None) -> Optional[List[str]]:
+def _choose_email_row(
+    items: List[Dict[str, Any]], caller_sub: str = ""
+) -> Optional[Dict[str, Any]]:
+    """One user row from every ``EmailIndex`` row for an address, or None.
+
+    Cognito does not make ``email`` unique, so an address can hold several rows.
+    The choice is the one ``_row_by_email`` in ``idp_common.config_scope`` makes,
+    so the test-set scope and the configuration-profile scope are read from the
+    same row: the row recording ``caller_sub``, then a row recording no sub, then
+    any other. Restated rather than imported because the object-read resolver
+    carries a byte-identical copy of this module and no ``idp_common``;
+    ``test_testset_scope.py`` asserts the two choose identically.
+    """
+    if not items:
+        return None
+
+    def rank(row: Dict[str, Any]) -> int:
+        recorded = str(row.get("cognitoSub") or "").strip()
+        if caller_sub and recorded == caller_sub:
+            return 0
+        return 1 if not recorded else 2
+
+    return min(items, key=rank)
+
+
+def get_allowed_test_sets(
+    email: str, users_table: Any = None, caller_sub: str = ""
+) -> Optional[List[str]]:
     """The test sets this user is restricted to, or None if unrestricted.
 
     Returns None — meaning "no restriction" — when the users table isn't
@@ -99,12 +137,20 @@ def get_allowed_test_sets(email: str, users_table: Any = None) -> Optional[List[
     ``allowedTestSets``. That default is safe here only because
     ``assert_can_access_test_set`` requires an *explicit* scope for Annotators;
     an unscoped Annotator is denied everything rather than granted everything.
+
+    Every ``EmailIndex`` page for the address is read, and ``caller_sub`` (the
+    caller's Cognito ``sub``, when known) picks among several rows as
+    :func:`_choose_email_row` describes.
     """
     if not email:
         return None
+    caller_sub = str(caller_sub or "").strip()
 
     now = time.time()
-    cached = _scope_cache.get(email)
+    # Both identifiers key the cache: the row chosen for an address depends on
+    # whose sub is asking.
+    cache_key = f"{caller_sub}\x00{email}"
+    cached = _scope_cache.get(cache_key)
     if cached:
         ttl = (
             _SCOPE_CACHE_TTL_SECONDS
@@ -127,21 +173,29 @@ def get_allowed_test_sets(email: str, users_table: Any = None) -> Optional[List[
         try:
             from boto3.dynamodb.conditions import Key
 
-            response = table.query(
-                IndexName="EmailIndex",
-                KeyConditionExpression=Key("email").eq(email),
-            )
-            items = response.get("Items") or []
-            if items:
-                stored = items[0].get("allowedTestSets")
-                if stored:
-                    scope = [str(s) for s in stored]
+            items: List[Dict[str, Any]] = []
+            page: Dict[str, Any] = {}
+            while True:
+                response = table.query(
+                    IndexName="EmailIndex",
+                    KeyConditionExpression=Key("email").eq(email),
+                    **page,
+                )
+                items.extend(response.get("Items") or [])
+                last_key = response.get("LastEvaluatedKey")
+                if not last_key:
+                    break
+                page = {"ExclusiveStartKey": last_key}
+            row = _choose_email_row(items, caller_sub)
+            stored = (row or {}).get("allowedTestSets")
+            if stored:
+                scope = [str(s) for s in stored]
         except Exception as e:  # noqa: BLE001
             # Fails closed: Annotators are denied when scope is None, so a lookup
             # failure removes access rather than granting it.
             logger.warning("Could not look up test-set scope for %s: %s", email, e)
 
-    _scope_cache[email] = {"scope": scope, "timestamp": now}
+    _scope_cache[cache_key] = {"scope": scope, "timestamp": now}
     return scope
 
 
@@ -179,7 +233,9 @@ def assert_can_access_test_set(
     email = caller_email(event)
 
     if ANNOTATOR_GROUP in groups:
-        allowed = get_allowed_test_sets(email, users_table)
+        allowed = get_allowed_test_sets(
+            email, users_table, caller_sub=caller_sub(event)
+        )
         if not allowed:
             logger.warning(
                 "Forbidden: annotator %s has no allowedTestSets scope", email

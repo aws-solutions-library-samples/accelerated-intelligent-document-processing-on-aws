@@ -19,6 +19,7 @@ const messages = defineMessages<{
   analyzing: NoMessageValues;
   packaging: NoMessageValues;
   uploadFailed: NoMessageValues;
+  policyUnconfirmed: NoMessageValues;
 }>({
   discoveryFailed: {
     id: 'agentChat.quickStartUpload.discoveryFailed',
@@ -40,6 +41,12 @@ const messages = defineMessages<{
     id: 'agentChat.quickStartUpload.uploadFailed',
     defaultMessage: 'Upload failed',
     description: 'Error under the Quick Start input when uploading the attached documents failed with no error message.',
+  },
+  policyUnconfirmed: {
+    id: 'agentChat.quickStartUpload.policyUnconfirmed',
+    defaultMessage: "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
+    description:
+      'Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed.',
   },
 });
 
@@ -67,6 +74,33 @@ export interface QuickStartUploadResult {
   clustersFound: number;
   configVersion: string;
 }
+
+/**
+ * Whether discovery started on the attached documents. When it did not, `message` is
+ * what the user is shown, `reason` the server's own words for the Quick Start agent
+ * (English), and `retryable` says that sending the documents again can succeed.
+ */
+export type QuickStartUploadOutcome = { started: true } | { started: false; message: string; reason: string; retryable: boolean };
+
+/** The errorType of the refusal discovery answers with a 503 when it cannot confirm, for a moment, whether the profile may be processed. */
+export const POLICY_UNCONFIRMED_ERROR_TYPE = 'HookOnlyPolicyUnconfirmed';
+
+/**
+ * The message and errorType of a failed request. The REST client rejects with the
+ * dispatcher's body, `{ errors: [{ message, errorType }] }`, not with an Error, so that
+ * shape is read first, as the Discovery panel does.
+ */
+export const refusalOf = (err: unknown): { message?: string; errorType?: string } => {
+  const first = (err as { errors?: { message?: unknown; errorType?: unknown }[] } | null | undefined)?.errors?.[0];
+  if (first) {
+    return {
+      message: typeof first.message === 'string' && first.message ? first.message : undefined,
+      errorType: typeof first.errorType === 'string' ? first.errorType : undefined,
+    };
+  }
+  if (err instanceof Error && err.message) return { message: err.message };
+  return {};
+};
 
 interface UseQuickStartUploadArgs {
   onComplete?: (result: QuickStartUploadResult) => void;
@@ -239,8 +273,10 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
   );
 
   const startUpload = useCallback(
-    async (files: File[], configVersion: string) => {
-      if (!files.length) return;
+    async (files: File[], configVersion: string): Promise<QuickStartUploadOutcome> => {
+      if (!files.length) {
+        return { started: false, message: '', reason: 'no documents were attached', retryable: false };
+      }
       configVersionRef.current = configVersion;
       setUploading(true);
       setStatus({ jobId: null, status: 'PREPARING', currentStep: intl.formatMessage(messages.packaging) });
@@ -250,11 +286,17 @@ const useQuickStartUpload = ({ onComplete, onError }: UseQuickStartUploadArgs = 
         } else {
           await startMultiDocUpload(files, configVersion);
         }
+        return { started: true };
       } catch (err) {
-        const message = err instanceof Error ? err.message : intl.formatMessage(messages.uploadFailed);
+        const refusal = refusalOf(err);
+        const retryable = refusal.errorType === POLICY_UNCONFIRMED_ERROR_TYPE;
+        const message = retryable
+          ? intl.formatMessage(messages.policyUnconfirmed)
+          : refusal.message || intl.formatMessage(messages.uploadFailed);
         logger.error('startUpload failed', err);
         setStatus(null);
         onError?.(message);
+        return { started: false, message, reason: refusal.message || 'the upload failed', retryable };
       } finally {
         setUploading(false);
       }
