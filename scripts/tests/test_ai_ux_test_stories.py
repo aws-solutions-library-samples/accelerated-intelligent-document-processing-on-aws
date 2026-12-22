@@ -1583,7 +1583,9 @@ def test_the_spend_is_the_larger_of_the_clis_figure_and_the_usage_at_pinned_rate
     }
     assert harness.main(*ONE_FLOW) == 0
     (flow,) = harness.record()["flows"]
-    pinned = round(10_000 * 4e-6 + 20_000 * 2e-5 + 1_000_000 * 2e-7 + 50_000 * 5e-6, 6)
+    pinned = round(
+        10_000 * 4.4e-6 + 20_000 * 2.2e-5 + 1_000_000 * 2.2e-7 + 50_000 * 5.5e-6, 6
+    )
     assert flow["session"]["cost_usd"] == 0.01
     assert flow["session"]["cost_usd_pinned"] == pinned
     assert flow["session"]["counted_usd"] == pinned
