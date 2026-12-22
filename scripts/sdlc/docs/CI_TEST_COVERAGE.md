@@ -2248,8 +2248,11 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   in flight the dollar cap can be passed by up to three reviews. The nightly job sets
   its edge and dollar caps on its command line, at the weekly full sweep's values,
   so a busy night reviews every edge it touched; `edge_sweep.py --help` shows the
-  script's own, much smaller defaults, which apply only when it runs without them.
-  The first nightly run (2026-12-02), which reviewed four edges, cost $14.72.
+  script's own, much smaller nightly defaults, which apply only when it runs without
+  them. The edge cap is `--max-edges all`, every edge the map holds at the swept
+  head, so an edge added to the map is admitted with no new number, and the dollar
+  cap is $500. The night of 2026-12-22 reviewed twelve edges for $29.62, about $2.47
+  an edge, so a full sweep of the whole map costs a small fraction of the cap.
 - **No summary line in a digest.** The only nightly digest is the first-time-user
   stories' (⁴), whose document has a validated schema of its own and whose Slack
   post lists flows; a foreign line there means changing that harness. The sweep

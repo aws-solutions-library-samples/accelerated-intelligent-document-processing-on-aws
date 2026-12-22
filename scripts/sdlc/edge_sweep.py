@@ -89,8 +89,10 @@ held, and image or embedded-resource markup is broken so that it cannot render.
 Bounds
 ------
 ``--max-edges`` and ``--max-usd`` (``--full-max-edges`` and ``--full-max-usd`` for
-the full sweep), ``--timeout`` per review, and ``--deadline-minutes`` for the run: a
-review starts only while the budget is unspent and one more full ``--timeout`` fits
+the full sweep), ``--timeout`` per review, and ``--deadline-minutes`` for the run.
+An edge cap of ``all`` admits every edge the map holds at the swept head, so a map
+that grows needs no new number; it is the full sweep's default and what the nightly
+job passes. A review starts only while the budget is unspent and one more full ``--timeout`` fits
 before the deadline, so the job's own timeout is never the bound that fires. Up to
 ``--concurrency`` reviews run at once, and a bound stops new ones from starting while
 those already running finish and count, so the dollar cap can be passed by up to
@@ -264,7 +266,7 @@ class Memory:
 
 @dataclass(frozen=True)
 class Bounds:
-    max_edges: int
+    max_edges: int | None  # None: every edge the map holds
     max_usd: float
     deadline_seconds: float
     review_seconds: int
@@ -501,7 +503,7 @@ def make_plan(
     edge_names: Iterable[str],
     touches: Sequence[Touch],
     scope: str,
-    max_edges: int,
+    max_edges: int | None,
     unchanged: Iterable[str] = (),
 ) -> Plan:
     """The review order: touched edges by rank, then in ``all`` scope the rest by name.
@@ -519,7 +521,7 @@ def make_plan(
         ranked += sorted(rest - held) + sorted(rest & held)
     else:
         carried = tuple(sorted(held & set(edge_names)))
-    cap = max(max_edges, 0)
+    cap = len(ranked) if max_edges is None else max(max_edges, 0)
     return Plan(
         scope,
         tuple(ranked[:cap]),
@@ -1556,6 +1558,21 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _edge_cap(value: str) -> int | None:
+    """A whole number of edges, or ``all`` (``None``) for every edge the map holds."""
+    if value.strip().lower() == "all":
+        return None
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is neither a whole number nor 'all'"
+        ) from error
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"{value!r} is below 0")
+    return number
+
+
 def _weekday_arg(value: str) -> str:
     try:
         return weekday(value)
@@ -1595,10 +1612,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default="",
         help="on this UTC weekday (mon..sun) the scope is all",
     )
-    parser.add_argument("--max-edges", type=int, default=4)
+    parser.add_argument(
+        "--max-edges",
+        type=_edge_cap,
+        default=4,
+        help="edges reviewed at most, or 'all' (default: 4)",
+    )
     parser.add_argument("--max-usd", type=float, default=12.0)
-    parser.add_argument("--full-max-edges", type=int, default=30)
-    parser.add_argument("--full-max-usd", type=float, default=50.0)
+    parser.add_argument(
+        "--full-max-edges",
+        type=_edge_cap,
+        default=None,
+        help="the same for the full sweep (default: all)",
+    )
+    parser.add_argument("--full-max-usd", type=float, default=500.0)
     parser.add_argument(
         "--timeout", type=int, default=900, help="seconds per review (default: 900)"
     )
