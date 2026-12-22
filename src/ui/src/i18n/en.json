@@ -10967,6 +10967,62 @@
     "defaultMessage": "Test Sets",
     "description": "Side navigation link, in the Test Studio section, to the Test Sets tab."
   },
+  "navigation.updateStack.acknowledge": {
+    "defaultMessage": "Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again, or the update may fail.} other {{names} may keep old host values until they are applied again, or the update may fail.}}",
+    "description": "Checkbox in the Update available popover that shows the link to the CloudFormation console once ticked. {names} is the list of the display names of the extensions in the warning above, such as \"Alpha and Beta\"; {count} is how many there are."
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "defaultMessage": "Update in the console anyway.",
+    "description": "Checkbox in the Update available popover, shown when the list of installed extensions failed to load, that shows the link to the CloudFormation console once ticked."
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "defaultMessage": "Names the extensions this update affects:",
+    "description": "Label above a command line (idp-cli upgrade check) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.checkingExtensions": {
+    "defaultMessage": "Checking installed extensions",
+    "description": "Loading indicator in the Update available popover, for Admin users, while the list of installed extensions is read; the link to the CloudFormation console appears once it is."
+  },
+  "navigation.updateStack.commandCopied": {
+    "defaultMessage": "Command copied",
+    "description": "Confirmation shown after a command line of the Update available popover is copied to the clipboard."
+  },
+  "navigation.updateStack.copyCommand": {
+    "defaultMessage": "Copy command",
+    "description": "Screen-reader label of the copy button next to a command line in the Update available popover."
+  },
+  "navigation.updateStack.copyFailed": {
+    "defaultMessage": "Could not copy the command",
+    "description": "Error shown when a command line of the Update available popover could not be copied to the clipboard."
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "defaultMessage": "Updates the stack and applies the extensions again:",
+    "description": "Label above a command line (idp-cli deploy ... --wait) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "defaultMessage": "After an update in the console, applies again the extensions that hold an old value:",
+    "description": "Label above a command line (idp-cli upgrade reapply-extensions) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.staleBody": {
+    "defaultMessage": "An update made in the console does not apply {count, plural, one {this extension} other {these extensions}} again. An extension in Parameter Store mode keeps the old value of anything the update changes. One that imports the main stack's exports makes such an update fail.",
+    "description": "Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. \"Parameter Store\" is an AWS product name and stays as it is; \"exports\" are CloudFormation stack exports."
+  },
+  "navigation.updateStack.staleHeader": {
+    "defaultMessage": "Extensions that read host values",
+    "description": "Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool)."
+  },
+  "navigation.updateStack.staleItem": {
+    "defaultMessage": "<strong>{name}</strong>: {values}",
+    "description": "One item of the list in the warning of the Update available popover. {name} is the display name of an installed extension; {values} is the list of the host value names it reads, such as \"UserPoolId and UserPoolClientId\", whose names stay in English; <strong> puts the name in bold."
+  },
+  "navigation.updateStack.unknownBody": {
+    "defaultMessage": "Whether this update affects any installed extension is not known. This command names the extensions it affects:",
+    "description": "Text of the warning in the Update available popover when the list of installed extensions failed to load. A command line follows it."
+  },
+  "navigation.updateStack.unknownHeader": {
+    "defaultMessage": "Installed extensions could not be read",
+    "description": "Header of a warning in the Update available popover, for Admin users, when the list of installed extensions failed to load."
+  },
   "policySchema.specificity.alertBody": {
     "defaultMessage": "A policy rule should state a general requirement that any document of this type can be checked against. Reword the rule, or mark it as reviewed if the values are limits the policy states.",
     "description": "Explanation in the warning about a document-specific policy rule, in the rule inspector of the Policy Schema tab."

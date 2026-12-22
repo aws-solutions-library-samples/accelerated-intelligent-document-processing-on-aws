@@ -420,8 +420,10 @@ requires an assigned group — is the only group gate on it.
 Two mechanical details matter when reading resolver code. The REST authorizer
 places claims at `requestContext.authorizer.claims` (not where an AppSync-era
 resolver would look) and flattens `cognito:groups` into a **comma-joined
-string**; `idp_common.api_adapter._coerce_groups` restores it to a list, so that
-one function is load-bearing for every group check in the system. And the
+string**; `idp_common.api_adapter._coerce_groups` restores it to a list with the
+parser in `idp_common.cognito_groups`, which `document_scope.caller_groups`
+also uses, so that one parser is load-bearing for every group check in the
+system. And the
 CloudFormation logical id of the REST API is `HttpApi` even though its resource
 type is `AWS::ApiGateway::RestApi` — a name to read carefully rather than a
 second API.

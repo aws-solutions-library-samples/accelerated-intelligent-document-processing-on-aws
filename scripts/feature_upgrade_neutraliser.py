@@ -227,14 +227,167 @@ def _references(value: Any, names: set[str]) -> set[str]:
     return found & names
 
 
-def after_neutraliser(resources: dict[str, Any]) -> set[str]:
-    """The resources that wait for the neutraliser, and everything that depends on one."""
-    names = set(resources)
-    edges = {}
+#: The event property, per SAM event type, naming a resource that SAM rewrites to
+#: refer to the function or state machine the event belongs to: an ``HttpApi`` or
+#: ``Api`` event writes its route's integration into the API's definition, an ``S3``
+#: event the bucket's notification configuration, a ``Cognito`` event the pool's
+#: trigger. The other event types generate resources of the function's own (a
+#: permission, a rule, a mapping).
+SAM_EVENT_TARGETS = {
+    "HttpApi": "ApiId",
+    "Api": "RestApiId",
+    "S3": "Bucket",
+    "Cognito": "UserPool",
+}
+#: The SAM resource types whose ``Events`` SAM expands.
+SAM_EVENT_SOURCES = ("AWS::Serverless::Function", "AWS::Serverless::StateMachine")
+#: The API SAM creates for an ``HttpApi`` or ``Api`` event that names none, and the
+#: SAM resource type whose ``Globals`` section applies to it.
+SAM_IMPLICIT_APIS = {
+    "HttpApi": ("ServerlessHttpApi", "AWS::Serverless::HttpApi"),
+    "Api": ("ServerlessRestApi", "AWS::Serverless::Api"),
+}
+#: The Globals section that applies to each SAM resource type
+#: (``samtranslator.plugins.globals.globals.Globals.supported_properties``).
+SAM_GLOBALS = {
+    "AWS::Serverless::Function": "Function",
+    "AWS::Serverless::Api": "Api",
+    "AWS::Serverless::HttpApi": "HttpApi",
+    "AWS::Serverless::SimpleTable": "SimpleTable",
+    "AWS::Serverless::StateMachine": "StateMachine",
+    "AWS::Serverless::LayerVersion": "LayerVersion",
+    "AWS::Serverless::CapacityProvider": "CapacityProvider",
+    "AWS::Serverless::WebSocketApi": "WebSocketApi",
+}
+
+
+#: The one custom resource the neutraliser may need: its image is copied by it.
+NEUTRALISER_OWN_PREREQUISITES = frozenset({"ImageBootstrap"})
+
+
+class NeutraliserCycle(ValueError):
+    """The template's ordering cannot be written safely: it would close a
+    dependency cycle, or create a custom resource before the neutraliser."""
+
+
+def _events(body: dict[str, Any]) -> list[dict[str, Any]]:
+    if body.get("Type") not in SAM_EVENT_SOURCES:
+        return []
+    events = (body.get("Properties") or {}).get("Events") or {}
+    if not isinstance(events, dict):
+        return []
+    return [e for e in events.values() if isinstance(e, dict)]
+
+
+def implicit_apis(resources: dict[str, Any]) -> dict[str, str]:
+    """``{name: SAM resource type}`` of the APIs SAM creates for events naming none."""
+    found: dict[str, str] = {}
+    for body in resources.values():
+        for event in _events(body if isinstance(body, dict) else {}):
+            kind = str(event.get("Type"))
+            key = SAM_EVENT_TARGETS.get(kind)
+            if kind in SAM_IMPLICIT_APIS and not (event.get("Properties") or {}).get(
+                key
+            ):
+                name, api_type = SAM_IMPLICIT_APIS[kind]
+                found[name] = api_type
+    return {n: t for n, t in found.items() if n not in resources}
+
+
+def dependency_edges(
+    resources: dict[str, Any], globals_: dict[str, Any] | None = None
+) -> dict[str, set[str]]:
+    """``{resource: the resources it depends on}``, as CloudFormation will see them.
+
+    What the source template says (``Ref``, ``Fn::GetAtt``, ``Fn::Sub``,
+    ``DependsOn``), plus what SAM adds when it expands it: the ``Globals`` that apply
+    to a resource's type, the edges :data:`SAM_EVENT_TARGETS` describes, from an
+    event's target to the function or state machine it belongs to, and the APIs SAM
+    creates for events that name none (:data:`SAM_IMPLICIT_APIS`), which other
+    resources may refer to by their generated names. Without those, an API the
+    neutraliser waits for can depend, once expanded, on a function that waits for the
+    neutraliser, which CloudFormation refuses as a circular dependency.
+    """
+    implicit = implicit_apis(resources)
+    names = set(resources) | set(implicit)
+    globals_ = globals_ or {}
+    edges: dict[str, set[str]] = {}
+
+    def inherited(resource_type: str) -> set[str]:
+        section = SAM_GLOBALS.get(resource_type)
+        return _references(globals_.get(section) or {}, names) if section else set()
+
     for name, body in resources.items():
-        depends = (body or {}).get("DependsOn") or []
+        body = body if isinstance(body, dict) else {}
+        depends = body.get("DependsOn") or []
         depends = [depends] if isinstance(depends, str) else list(depends)
-        edges[name] = (_references(body, names) | set(depends)) - {name}
+        edges.setdefault(name, set())
+        edges[name] |= (
+            _references(body, names)
+            | (set(depends) & names)
+            | inherited(str(body.get("Type")))
+        ) - {name}
+    for name, api_type in implicit.items():
+        edges.setdefault(name, set())
+        edges[name] |= inherited(api_type) - {name}
+    for name, body in resources.items():
+        for event in _events(body if isinstance(body, dict) else {}):
+            kind = str(event.get("Type"))
+            key = SAM_EVENT_TARGETS.get(kind)
+            target = (event.get("Properties") or {}).get(key) if key else None
+            if key and not target and kind in SAM_IMPLICIT_APIS:
+                referenced = {SAM_IMPLICIT_APIS[kind][0]}
+            else:
+                referenced = _references({"x": target}, names)
+            for api in referenced - {name}:
+                edges.setdefault(api, set()).add(name)
+    return edges
+
+
+def neutraliser_prerequisites(
+    resources: dict[str, Any], globals_: dict[str, Any] | None = None
+) -> set[str]:
+    """The neutraliser's function, role and log group and all they depend on.
+
+    None of these can be ordered after the neutraliser: ``UpgradeNeutraliser``
+    (which depends on every other resource by design) is the one left out.
+    """
+    edges = dependency_edges(resources, globals_)
+    found: set[str] = set()
+    pending = [
+        n for n in NEUTRALISER_RESOURCES if n in resources and n != "UpgradeNeutraliser"
+    ]
+    while pending:
+        name = pending.pop()
+        if name not in found:
+            found.add(name)
+            pending.extend(edges.get(name, set()) - found)
+    return found
+
+
+def created_before_it(document: dict[str, Any]) -> list[str]:
+    """The custom resources the neutraliser itself needs, so created before it.
+
+    Recorded in the block (``Metadata.IdpUpgradeNeutraliser.CreatedBeforeIt``): such a
+    custom resource cannot wait for the neutraliser, even when it is new since a
+    released version, without closing a cycle.
+    """
+    resources = document.get("Resources") or {}
+    needed = neutraliser_prerequisites(resources, document.get("Globals"))
+    return sorted(
+        n
+        for n in needed
+        if str((resources.get(n) or {}).get("Type") or "").startswith("Custom::")
+        or (resources.get(n) or {}).get("Type") == "AWS::CloudFormation::CustomResource"
+    )
+
+
+def after_neutraliser(
+    resources: dict[str, Any], globals_: dict[str, Any] | None = None
+) -> set[str]:
+    """The resources that wait for the neutraliser, and everything that depends on one,
+    over :func:`dependency_edges` (so including the edges SAM adds)."""
+    edges = dependency_edges(resources, globals_)
     later = {n for n, b in resources.items() if waits_for(b)}
     changed = True
     while changed:
@@ -268,7 +421,7 @@ def block(
     retention = "!Ref LogRetentionDays" if "LogRetentionDays" in params else "30"
     # A renamed custom resource waits for the neutraliser instead (see waits_for), and
     # so does whatever refers to one; naming those here would close a cycle.
-    later = after_neutraliser(resources)
+    later = after_neutraliser(resources, document.get("Globals"))
     resources = {n: b for n, b in resources.items() if n not in later}
     unconditional = sorted(
         n for n, b in resources.items() if not (b or {}).get("Condition")
@@ -436,6 +589,48 @@ def block(
             ],
         ]
     lines.append(END)
+    # The neutraliser's own resources exist only once the block does: read the
+    # template with this draft of it, so what they depend on (Globals included) is
+    # in view, refuse an ordering that would close a cycle, and record the custom
+    # resources the neutraliser needs.
+    drafted = image_inventory.load_text(_with_block(text, "\n".join(lines) + "\n"))
+    drafted_resources = drafted.get("Resources") or {}
+    needed = neutraliser_prerequisites(drafted_resources, drafted.get("Globals"))
+    waiting = after_neutraliser(drafted_resources, drafted.get("Globals"))
+    closing = sorted(waiting & needed)
+    remedy = (
+        " Stop the neutraliser's function depending on them: a value under "
+        "Globals.Function reaches every function in the template, the neutraliser's "
+        "included, so move it into the functions that read it."
+    )
+    if closing:
+        raise NeutraliserCycle(
+            f"{template}: {', '.join(closing)} wait for the upgrade neutraliser (or "
+            "depend on something that does), and the neutraliser's own function, role "
+            "or log group depends on them, so CloudFormation would refuse the "
+            "template as a circular dependency." + remedy
+        )
+    created = created_before_it(drafted)
+    unexpected = [n for n in created if n not in NEUTRALISER_OWN_PREREQUISITES]
+    if unexpected:
+        raise NeutraliserCycle(
+            f"{template}: the neutraliser's own function, role or log group depends on "
+            f"the custom resource(s) {', '.join(unexpected)}, so they would be created "
+            "before the neutraliser runs, and a custom resource created then acts "
+            "(re-registers, for one) before the previous release's Deletes are made "
+            "harmless, which a rollback does not undo." + remedy
+        )
+    if created:
+        at = lines.index("    Type: Custom::IdpUpgradeNeutraliser") + 1
+        lines[at:at] = [
+            "    Metadata:",
+            "      IdpUpgradeNeutraliser:",
+            "        # The custom resources the neutraliser itself needs (through its",
+            "        # function, role or log group), so they are created before it and",
+            "        # cannot wait for it, even when they are new since a release.",
+            "        CreatedBeforeIt:",
+            *[f"          - {n}" for n in created],
+        ]
     return "\n".join(lines) + "\n"
 
 
@@ -627,7 +822,11 @@ def main(argv: list[str] | None = None) -> int:
     released = released_or_snapshot()
     stale = []
     for template in extension_templates():
-        want = rendered(template, released)
+        try:
+            want = rendered(template, released)
+        except NeutraliserCycle as error:
+            print(str(error), file=sys.stderr)
+            return 1
         path = REPO_ROOT / template
         if path.read_text(encoding="utf-8") != want:
             stale.append(template)
@@ -669,13 +868,21 @@ def _main_templates(args: argparse.Namespace) -> int:
                 )
                 return 1
             released = released_or_snapshot() if released is None else released
-            want = rendered(relative, released)
+            try:
+                want = rendered(relative, released)
+            except NeutraliserCycle as error:
+                print(str(error), file=sys.stderr)
+                return 1
         else:
             resolve_checkout(args.platform_checkout, dict(os.environ))
             backers = released_backers_at(path, args.released_ref) | set(
                 args.released_backer
             )
-            want = rendered_out_of_tree(path, backers)
+            try:
+                want = rendered_out_of_tree(path, backers)
+            except NeutraliserCycle as error:
+                print(str(error), file=sys.stderr)
+                return 1
         if path.read_text(encoding="utf-8") != want:
             stale.append(str(template))
             if args.write:

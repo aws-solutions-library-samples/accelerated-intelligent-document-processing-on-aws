@@ -106,12 +106,20 @@ idp-feature-cli show-schema
 
 `deploy` decides where the extension reads the host's values
 (`idp_feature_sdk.host_values.choose_source`): it reads
-`/idp/<host>/ContractVersion` with `ssm:GetParameter`, so the deploying principal
-needs that grant on `parameter/idp/<host>/*` even against a host of 0.6.18, and it
-reads the template's parameters (locally with `--from-code`, with
-`cloudformation:ValidateTemplate` with `--template-url`). It passes
-`HostValueSource=ssm` to a host that publishes the values, `exports` to a
+`/idp/<host>/ContractVersion` with `ssm:GetParameter`, so the identity running it
+needs that grant on `arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/*`
+even against a host of 0.6.18, and also when `--role-arn` passes a CloudFormation
+service role, which does not make this read. Without the grant it stops before
+creating anything, naming the permission, the ARN and the identity
+(`host_values.access_denied_message`); it does not fall back to exports, which a
+Terraform host does not have. It also reads the template's parameters (locally
+with `--from-code`, with `cloudformation:ValidateTemplate` with `--template-url`).
+It passes `HostValueSource=ssm` to a host that publishes the values, `exports` to a
 CloudFormation host that does not, and refuses a Terraform host that does not.
+CloudFormation then resolves the values with `ssm:GetParameters`, as the service
+role when one is passed and otherwise as the identity. The full list is under
+"Permissions to install an extension" in
+[the developer guide](../../docs/feature-platform-developer-guide.md#permissions-to-install-an-extension).
 
 ### `deploy` vs `publish` vs `deploy-pack`
 

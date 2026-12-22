@@ -771,3 +771,114 @@ def test_unsigned_read_is_attempted_before_signed(monkeypatch, mock_stack, load_
     assert order[0] == "unsigned"
     assert "signed" in order
     assert feature["latestVersion"] == "0.2.0"
+
+
+# ---------------------------------------------------------------------------
+# hostValues / hostValueSource: which host values an extension reads and how.
+# The web UI's Update-available popover warns about extensions that read them
+# from Parameter Store (HostValueSource=ssm), because a console update of the
+# host does not apply those extensions again.
+# ---------------------------------------------------------------------------
+
+
+def _row(feature_id: str, **extra):
+    row = {
+        "featureId": feature_id,
+        "displayName": feature_id.title(),
+        "installedVersion": "1.0.0",
+        "stackName": f"idp-feature-{feature_id}",
+        "stackRegion": "us-east-1",
+        "uiBundlePath": f"features/{feature_id}/v1.0.0/",
+        "installedAt": "2026-01-01T00:00:00Z",
+    }
+    row.update(extra)
+    return row
+
+
+def _artifact(values):
+    return {
+        "bucket": "artifacts",
+        "prefix": "features/x",
+        "version": "1.0.0",
+        "templateKey": "features/x/template.yaml",
+        "parameters": {"values": values, "noEcho": []},
+    }
+
+
+def test_host_values_and_source_are_returned_when_recorded(
+    monkeypatch, installed_features_table, load_lambda
+):
+    _seed(
+        installed_features_table,
+        [
+            _row(
+                "alpha",
+                hostValues=["UserPoolClientId", "UserPoolId"],
+                artifact=_artifact({"HostValueSource": "ssm", "Other": "x"}),
+            )
+        ],
+    )
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    (feature,) = mod.handler(make_appsync_event("listInstalledFeatures"), None)
+    assert feature["hostValues"] == ["UserPoolClientId", "UserPoolId"]
+    assert feature["hostValueSource"] == "ssm"
+
+
+def test_host_values_and_source_are_null_for_a_row_that_does_not_say(
+    monkeypatch, installed_features_table, load_lambda
+):
+    """A row written by an extension published before 0.7.0 has neither field."""
+    _seed(installed_features_table, [_row("alpha")])
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    (feature,) = mod.handler(make_appsync_event("listInstalledFeatures"), None)
+    assert feature["hostValues"] is None
+    assert feature["hostValueSource"] is None
+
+
+def test_host_value_source_is_null_when_the_extension_does_not_declare_it(
+    monkeypatch, installed_features_table, load_lambda
+):
+    _seed(
+        installed_features_table,
+        [_row("alpha", hostValues=[], artifact=_artifact({"Other": "x"}))],
+    )
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    (feature,) = mod.handler(make_appsync_event("listInstalledFeatures"), None)
+    assert feature["hostValues"] == []
+    assert feature["hostValueSource"] is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"hostValues": "UserPoolId", "artifact": "not-a-map"},
+        {"hostValues": {"UserPoolId": "x"}, "artifact": {"parameters": "x"}},
+        {"artifact": {"parameters": {"values": "x"}}},
+        {"artifact": {"parameters": {"values": {"HostValueSource": 1}}}},
+        {"artifact": {"bucket": "artifacts"}},
+    ],
+    ids=[
+        "string-and-scalar",
+        "map-and-bad-params",
+        "bad-values",
+        "non-string",
+        "no-params",
+    ],
+)
+def test_malformed_shapes_read_as_null_and_never_raise(
+    monkeypatch, installed_features_table, load_lambda, extra
+):
+    _seed(installed_features_table, [_row("alpha", **extra)])
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    (feature,) = mod.handler(make_appsync_event("listInstalledFeatures"), None)
+    assert feature["hostValues"] is None
+    assert feature["hostValueSource"] is None
+
+
+def test_non_string_host_value_members_are_dropped(
+    monkeypatch, installed_features_table, load_lambda
+):
+    _seed(installed_features_table, [_row("alpha", hostValues=["UserPoolId", 3])])
+    mod = _preload(monkeypatch, installed_features_table, load_lambda)
+    (feature,) = mod.handler(make_appsync_event("listInstalledFeatures"), None)
+    assert feature["hostValues"] == ["UserPoolId"]

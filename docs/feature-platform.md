@@ -914,6 +914,29 @@ The default brings up:
 - the `InstalledFeatures` DDB table + feature-platform Lambdas,
 - `catalog.json` in the ConfigurationBucket, listing the [bundled extensions](#bundled-extensions).
 
+### Permissions to install an extension
+
+An extension reads the host's values (its User Pool, bucket names, key and so on)
+from Parameter Store at `/idp/<stack name>/<Name>`, so installing one reads them
+twice, as two principals, both on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<stack name>/*`:
+
+- The identity running `idp-feature-cli deploy` needs `ssm:GetParameter`. It reads
+  `/idp/<stack name>/ContractVersion` before anything is created, on every host and
+  also when it passes a CloudFormation service role with `--role-arn`. Without the
+  grant the command stops and names the permission, the ARN and the identity; it
+  does not install the extension against the host's exports instead.
+- The principal CloudFormation creates the extension as needs `ssm:GetParameters`
+  to resolve the values: the service role passed with `--role-arn` or chosen in the
+  console, or else the identity itself. This applies to an install from the web
+  UI's **Install** and **Update** links too, which open the console as the
+  signed-in identity.
+
+The example service role in `iam-roles/cloudformation-management/` holds `ssm:*`,
+and the `PassRolePolicy` its stack creates for deploying identities grants the
+first read. The details are in
+[Permissions to install an extension](feature-platform-developer-guide.md#permissions-to-install-an-extension).
+
 ### An extension as the home page
 
 Two optional parameters make an installed extension the home page of the web
@@ -997,6 +1020,37 @@ Upgrading a stack that already has the platform **on** needs no special step,
 whatever extensions are installed: from 0.6.10 the nested platform stack keeps
 producing exactly the export names it produced before, so nothing is withdrawn
 from under an installed extension.
+
+### Updating a host whose extensions read Parameter Store
+
+An extension installed with `HostValueSource=ssm` reads the host's values (its
+buckets, User Pool and client, key and so on) from Parameter Store when its stack is
+created or updated, and keeps them. A host update that replaces one of those
+resources changes the value, CloudFormation does not refuse it, and the extension
+keeps the old value until its stack is applied again. Update the host with
+`idp-cli`, which handles it:
+
+- `idp-cli upgrade check --stack-name <host> --template-url <url>` names the host
+  values the update changes and every installed extension that reads one, from a
+  change set of the update that it creates and deletes. A value is reported as
+  `will change`, `may change` or `removed`, with its new value where the change set
+  states it and "new value unknown until deploy" otherwise.
+- `idp-cli deploy --stack-name <host> --template-url <url> --wait` runs the same
+  check, refuses the update when an affected extension cannot be applied again
+  afterwards, and after the update applies each affected extension again with the
+  template its stack runs now and its current parameters, and reports each result.
+  `--allow-stale-extensions` updates anyway and prints which extensions and values
+  stay stale. `idp-cli deploy --terraform` does the same from the Terraform plan.
+- After an update made in the CloudFormation console (the web UI's **Update**
+  link), run `idp-cli upgrade reapply-extensions --stack-name <host>`. It finds every
+  extension holding a value other than the one the host publishes now and applies
+  it again. The web UI's link lists the extensions that read host values and is
+  shown only after an Admin acknowledges that they may keep old values.
+
+Never uninstall and reinstall an extension to pick up a new value: that deletes the
+data its stack holds. What the check can and cannot predict, and the permissions it
+needs, are in the
+[developer guide](feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value).
 
 ### Turning the platform off
 

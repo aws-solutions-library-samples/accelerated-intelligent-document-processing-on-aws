@@ -424,8 +424,8 @@ an invocation that brings its own `identity` is not taken as the caller.
 Two mechanical details are load-bearing when reading resolver code: the REST
 authorizer places claims at `requestContext.authorizer.claims` and flattens
 `cognito:groups` into a comma-joined string, which
-`idp_common.api_adapter._coerce_groups` restores to a list before any group
-comparison; and the REST API's CloudFormation logical id is `HttpApi` although
+`idp_common.api_adapter._coerce_groups` (the parser in
+`idp_common.cognito_groups`) restores to a list before any group comparison; and the REST API's CloudFormation logical id is `HttpApi` although
 its type is `AWS::ApiGateway::RestApi`.
 
 **Trust boundary crossings**: TB1→TB2 (browser to CloudFront/Cognito), TB2→TB3 (JWT to API Gateway → dispatcher → resolvers).

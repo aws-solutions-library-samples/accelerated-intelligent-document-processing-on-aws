@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import sys
 from pathlib import Path
 
@@ -46,6 +47,7 @@ from repo_files import tracked_paths
 pytestmark = pytest.mark.unit
 
 _ADAPTER_REL = Path("lib/idp_common_pkg/idp_common/api_adapter.py")
+_PARSER_REL = Path("lib/idp_common_pkg/idp_common/cognito_groups.py")
 
 # Exception names that, caught around a normalize_event call, mean the refusal is
 # turned into an authorization denial rather than escaping. CallerIdentityRefused
@@ -108,6 +110,16 @@ def adapter():
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    # The adapter's group parse lives in ``idp_common.cognito_groups``, which the
+    # by-path module reaches through an ordinary import. Assert that import is this
+    # checkout's too, or the behaviour below would be checked against another
+    # tree's parser.
+    parser_file = Path(inspect.getfile(module.groups_from_claim)).resolve()
+    expected = (_REPO / _PARSER_REL).resolve()
+    assert parser_file == expected, (
+        f"api_adapter imported groups_from_claim from {parser_file}, not this "
+        f"checkout's {expected}; pin PYTHONPATH to this checkout's lib/* roots"
+    )
     return module
 
 
@@ -158,6 +170,40 @@ def test_an_assertion_that_contradicts_the_verified_claims_is_refused(adapter):
     event["identity"] = {"claims": {"cognito:groups": ["Admin"]}}
     with pytest.raises(PermissionError):
         adapter.normalize_event(event)
+
+
+@pytest.mark.parametrize(
+    "asserted",
+    [42, {"Admin": True}, "[Admin", "Admin]", "[Viewer][Admin]", b"Admin"],
+    ids=["int", "dict", "unclosed", "unopened", "two-brackets", "bytes"],
+)
+def test_an_asserted_group_claim_that_cannot_be_read_is_refused(adapter, asserted):
+    """Read as "no groups", such a claim would pass the contradiction check."""
+    event = _gateway_shaped(["Viewer"])
+    event["arguments"] = {}
+    event["identity"] = {"claims": {"cognito:groups": asserted}}
+    with pytest.raises(PermissionError):
+        adapter.normalize_event(event)
+
+
+@pytest.mark.parametrize("asserted", [None, "", [], "[]", "[ ]", ["Viewer"]])
+def test_an_asserted_empty_or_matching_group_claim_is_not_refused(adapter, asserted):
+    event = _gateway_shaped(["Viewer"])
+    event["arguments"] = {}
+    event["identity"] = {"claims": {"cognito:groups": asserted}}
+    out = adapter.normalize_event(event)
+    assert out["identity"]["claims"]["cognito:groups"] == ["Viewer"]
+
+
+def test_an_asserted_claim_identical_to_an_unreadable_verified_one_is_not_refused(
+    adapter,
+):
+    """Restating the token's own claim contradicts nothing, however it reads."""
+    event = _gateway_shaped(["[Viewer"])
+    event["arguments"] = {}
+    event["identity"] = {"claims": {"cognito:groups": "[Viewer"}}
+    out = adapter.normalize_event(event)
+    assert out["identity"]["claims"]["cognito:groups"] == []
 
 
 def test_the_verified_claims_are_what_the_group_check_ends_up_reading(adapter):

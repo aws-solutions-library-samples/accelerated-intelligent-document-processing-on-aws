@@ -233,9 +233,9 @@ def _repository(resources: Dict[str, Any]) -> str:
 #: test_feature_stack_host_contract.py``). Their paths follow the out-of-tree rules
 #: (``Stacks`` names the project-relative template, the neutraliser's source is
 #: ``${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser``), and their released
-#: versions are read from ``IDP_EXTENSION_CONTRACT_RELEASED_REFS``, comma-separated
-#: git refs of their own repository, as ``feature_upgrade_neutraliser.py
-#: --released-ref`` reads them.
+#: versions are read from ``IDP_EXTENSION_CONTRACT_RELEASED_REFS``: git refs
+#: of their own repository, as ``feature_upgrade_neutraliser.py --released-ref``
+#: reads them, one list for all or one per template (:func:`released_refs`).
 OUT_OF_TREE_VARIABLE = "IDP_EXTENSION_CONTRACT_TEMPLATES"
 RELEASED_REFS_VARIABLE = "IDP_EXTENSION_CONTRACT_RELEASED_REFS"
 OUT_OF_TREE = [
@@ -284,8 +284,9 @@ def renamed_custom_resources(template: str) -> Set[str]:
     """
     if not is_out_of_tree(template):
         return {e["to"] for e in _neutralise_entries() if e["template"] == template}
-    refs = [r.strip() for r in os.environ.get(RELEASED_REFS_VARIABLE, "").split(",")]
-    current = custom_resources(image_inventory.load_template(template, REPO))
+    refs = released_refs(template)
+    document = image_inventory.load_template(template, REPO)
+    current = custom_resources(document)
     path = Path(template)
     top = git_revisions.git(path.parent, "rev-parse", "--show-toplevel").strip()
     relative = path.relative_to(Path(top).resolve()).as_posix()
@@ -295,6 +296,155 @@ def renamed_custom_resources(template: str) -> Set[str]:
         if old is not None:
             released |= custom_resources(image_inventory.load_text(old))
     return (current - released) - set(fun.NEUTRALISER_RESOURCES) if released else set()
+
+
+def neutraliser_prerequisites(
+    resources: Dict[str, Any], globals_: Optional[Dict[str, Any]] = None
+) -> Set[str]:
+    """The neutraliser's own resources and all they depend on (the generator's
+    :func:`feature_upgrade_neutraliser.neutraliser_prerequisites`, SAM-aware)."""
+    return fun.neutraliser_prerequisites(resources, globals_)
+
+
+def released_refs(template: str) -> List[str]:
+    """The git refs holding released versions of an out-of-tree ``template``.
+
+    ``IDP_EXTENSION_CONTRACT_RELEASED_REFS`` is either one comma-separated list
+    for every template (``v1.2.0,v1.3.0``), or ``;``-separated entries
+    ``<template path>=<ref>[,<ref>]`` giving each template its own (a monorepo's
+    extensions are tagged separately); an entry without ``=`` is the list for a
+    template no entry names. A path is resolved from the working directory.
+    """
+    shared: List[str] = []
+    own: Dict[str, List[str]] = {}
+    for entry in os.environ.get(RELEASED_REFS_VARIABLE, "").split(";"):
+        if not entry.strip():
+            continue
+        name, sep, refs = entry.partition("=")
+        values = [r.strip() for r in (refs if sep else name).split(",") if r.strip()]
+        if sep:
+            own[str(Path(name.strip()).expanduser().resolve())] = values
+        else:
+            shared.extend(values)
+    return own.get(str(Path(template).resolve()), shared)
+
+
+def released_refs_entries() -> List[str]:
+    """The template paths ``IDP_EXTENSION_CONTRACT_RELEASED_REFS`` names."""
+    return [
+        str(Path(entry.partition("=")[0].strip()).expanduser().resolve())
+        for entry in os.environ.get(RELEASED_REFS_VARIABLE, "").split(";")
+        if "=" in entry
+    ]
+
+
+def test_every_released_refs_entry_names_a_template_under_test():
+    """A mistyped path would otherwise give its template no released versions."""
+    unknown = sorted(set(released_refs_entries()) - set(OUT_OF_TREE))
+    assert not unknown, (
+        f"{RELEASED_REFS_VARIABLE} names templates not in "
+        f"{OUT_OF_TREE_VARIABLE}: {unknown}"
+    )
+
+
+def test_every_template_under_test_has_released_refs_when_they_are_set():
+    """With only per-template entries, a template none names would get no released
+    versions, and every check against them would compare nothing. ``<path>=`` with
+    no refs says so on purpose (an extension not released yet)."""
+    if not os.environ.get(RELEASED_REFS_VARIABLE, "").strip():
+        pytest.skip(f"{RELEASED_REFS_VARIABLE} is not set")
+    named = set(released_refs_entries())
+    unnamed = sorted(
+        t
+        for t in OUT_OF_TREE
+        if str(Path(t).resolve()) not in named and not released_refs(t)
+    )
+    assert not unnamed, (
+        f"{RELEASED_REFS_VARIABLE} gives no released refs to {unnamed}: name each "
+        "(<path>= for one not released yet) or add a shared list"
+    )
+
+
+def released_documents(template: str) -> List[tuple]:
+    """``[(ref, parsed template)]`` for each released version of ``template``.
+
+    In this checkout, each supported release tag that holds it
+    (``feature_upgrade_neutraliser.released_tags``); outside it, each ref of
+    :func:`released_refs` in the template's own repository.
+    """
+    if is_out_of_tree(template):
+        path = Path(template)
+        top = Path(
+            git_revisions.git(path.parent, "rev-parse", "--show-toplevel").strip()
+        )
+        relative = path.resolve().relative_to(top.resolve()).as_posix()
+        refs = released_refs(template)
+    else:
+        top, relative, refs = REPO, template, fun.released_tags()
+    found = []
+    for ref in refs:
+        text = git_revisions.show_at(top, ref, relative)
+        if text is not None:
+            found.append((ref, image_inventory.load_text(text)))
+    return found
+
+
+def _function_names(template: str, document: Dict[str, Any]) -> Dict[str, tuple]:
+    """``{FunctionName as written: (logical id, packaging)}`` for each named function."""
+    resources = document.get("Resources") or {}
+    named = {}
+    for record in image_inventory.functions_in(template, document):
+        name = ((resources.get(record.logical_id) or {}).get("Properties") or {}).get(
+            "FunctionName"
+        )
+        if name is None:
+            continue
+        text = _sub_text(name)
+        named[text if text is not None else json.dumps(name, sort_keys=True)] = (
+            record.logical_id,
+            record.packaging,
+        )
+    return named
+
+
+def _package_type(packaging: str) -> str:
+    """Lambda's ``PackageType``: inline code and a code location are both ``Zip``."""
+    return "Image" if packaging == "image" else "Zip"
+
+
+def replaced_named_functions(template: str) -> List[str]:
+    """Functions replaced from a released version while keeping its fixed name.
+
+    Changing a function's package type (a zip function becoming a container image)
+    makes CloudFormation replace it, and it cannot replace a resource with a fixed
+    name: the update fails with "CloudFormation cannot update a stack when a
+    custom-named resource requires replacing" and rolls back. A function moved to a
+    new logical id under the released name fails too, because the new resource is
+    created before the old one is deleted and the name is still taken. A new name
+    (an ``-img`` suffix, as the host gave its own functions that became images) is
+    what lets either happen.
+    """
+    current = _function_names(template, image_inventory.load_template(template, REPO))
+    found = []
+    for ref, document in released_documents(template):
+        for name, (logical_id, packaging) in _function_names(
+            template, document
+        ).items():
+            if name not in current:
+                continue
+            now_id, now_packaging = current[name]
+            if _package_type(now_packaging) != _package_type(packaging):
+                found.append(
+                    f"{now_id} keeps the FunctionName {name!r} that {logical_id} had "
+                    f"at {ref}, as a {_package_type(packaging)} function rather than "
+                    f"{_package_type(now_packaging)}"
+                )
+            elif now_id != logical_id:
+                found.append(
+                    f"{now_id} keeps the FunctionName {name!r} that {logical_id} had "
+                    f"at {ref}, under a new logical id"
+                )
+    return sorted(set(found))
 
 
 #: ``host_functions`` names -> the logical id an older host gave the function.
@@ -825,13 +975,36 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
         ordered.add(_arg(branches[1], "Ref"))
     # Its own function, role and log group come first through ServiceToken; the
     # renamed custom resources come after it.
-    renamed = renamed_custom_resources(template)
+    document = image_inventory.load_template(template, REPO)
+    # A custom resource the neutraliser itself needs cannot wait for it, and the
+    # generator records each one; the record must be exactly what it computes, so a
+    # wait that is merely missing still fails below.
+    recorded = set(
+        ((neutraliser.get("Metadata") or {}).get("IdpUpgradeNeutraliser") or {}).get(
+            "CreatedBeforeIt"
+        )
+        or []
+    )
+    assert recorded == set(fun.created_before_it(document)), (
+        f"{template}: CreatedBeforeIt records {sorted(recorded)}, and the custom "
+        f"resources the neutraliser needs are {fun.created_before_it(document)}; "
+        "run python3 scripts/feature_upgrade_neutraliser.py --write"
+    )
+    # And it may name only the image bootstrap: any other custom resource created
+    # before the neutraliser would act before the previous release's Deletes are
+    # made harmless. The generator refuses that; this catches a hand-edited record.
+    assert recorded <= fun.NEUTRALISER_OWN_PREREQUISITES, (
+        f"{template}: CreatedBeforeIt names {sorted(recorded)}; only "
+        f"{sorted(fun.NEUTRALISER_OWN_PREREQUISITES)} may be created before the "
+        "neutraliser. Stop its function depending on the others (a value under "
+        "Globals.Function reaches it too)"
+    )
+    renamed = renamed_custom_resources(template) - recorded
     waiting = {n for n, b in resources.items() if fun.waits_for(b)}
     if is_out_of_tree(template):
         # Its renames are not recorded here: one new since a released version must
         # wait, and one renamed in an earlier release may still. Only a custom
         # resource waits, or the ordering below would close a cycle.
-        document = image_inventory.load_template(template, REPO)
         assert renamed <= waiting <= custom_resources(document), (
             f"{template}: the custom resources new since its released versions, "
             f"{sorted(renamed)}, must wait for the neutraliser, and only custom "
@@ -846,7 +1019,7 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
     others = (
         set(resources)
         - set(fun.NEUTRALISER_RESOURCES)
-        - fun.after_neutraliser(resources)
+        - fun.after_neutraliser(resources, document.get("Globals"))
     )
     assert ordered == others, (
         f"{template}: the neutraliser must wait for every other resource; missing "
@@ -1083,23 +1256,86 @@ def test_every_extension_template_reads_host_values_through_the_contract(templat
     assert not problems, f"{template}: " + "; ".join(problems)
 
 
+_SSM_HOST_VALUE = re.compile(
+    r"^\{\{resolve:ssm:/idp/\$\{MainStackName\}/[A-Za-z0-9]+\}\}$"
+)
+
+
+def import_nodes_outside_a_pair(document: Dict[str, Any]) -> List[str]:
+    """The ``Fn::ImportValue`` / ``!ImportValue`` nodes of a parsed template that
+    are not the export branch of a host-value pair.
+
+    A pair is ``!If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/
+    <Name>}}', {Fn::ImportValue: ...}]``. Counted on the parsed document, so the
+    words "Fn::ImportValue" in a description or a comment are not an import, and
+    either spelling of a real one is.
+    """
+    paired: Set[int] = set()
+    for node in _walk(document):
+        branches = _arg(node, "If")
+        if not (isinstance(branches, list) and len(branches) == 3):
+            continue
+        condition, ssm, export = branches
+        text = _sub_text(ssm)
+        if (
+            condition == "HostValuesFromSsm"
+            and text is not None
+            and _SSM_HOST_VALUE.match(text)
+            and _arg(export, "ImportValue") is not None
+        ):
+            paired.add(id(export))
+    found = []
+    for node in _walk(document):
+        argument = _arg(node, "ImportValue")
+        if argument is not None and id(node) not in paired:
+            text = _sub_text(argument)
+            found.append(text if text is not None else json.dumps(argument))
+    return found
+
+
 @pytest.mark.parametrize("template", FEATURES)
 def test_no_extension_template_imports_a_host_export_outside_a_pair(template):
-    """The in-repo form of the rule, counted on the raw text, so a spelling the
-    checker's parser misses still fails here: every host import is a pair's."""
-    text = (REPO / template).read_text(encoding="utf-8")
-    imports = len(re.findall(r"Fn::ImportValue", text))
-    pairs = len(
-        re.findall(
-            r"HostValuesFromSsm, !Sub '\{\{resolve:ssm:/idp/\$\{MainStackName\}/"
-            r"[A-Za-z0-9]+\}\}', \{ 'Fn::ImportValue'",
-            text,
-        )
+    """Every host import is the export branch of a host-value pair."""
+    document = image_inventory.load_template(template, REPO)
+    unpaired = import_nodes_outside_a_pair(document)
+    assert not unpaired, (
+        f"{template}: these Fn::ImportValue are not in a HostValuesFromSsm pair: "
+        f"{unpaired}"
     )
-    comments = len(re.findall(r"#.*Fn::ImportValue", text))
-    assert imports - comments == pairs, (
-        f"{template}: {imports - comments} Fn::ImportValue against {pairs} pairs"
+    # The same imports counted on the raw text, in key or tag position and outside
+    # comments, so a spelling the parser mis-models cannot hide one from both.
+    parsed = sum(1 for node in _walk(document) if _arg(node, "ImportValue") is not None)
+    written = len(_WRITTEN_IMPORT.findall(_without_comments(template_path(template))))
+    assert parsed == written, (
+        f"{template}: {written} host imports written, {parsed} parsed; the parser "
+        "and the text disagree, so the pair check above cannot be trusted"
     )
+
+
+#: ``Fn::ImportValue`` as a mapping key (quoted or not) or ``!ImportValue`` as a tag.
+_WRITTEN_IMPORT = re.compile(r"""(?:['"]?Fn::ImportValue['"]?\s*:|!ImportValue\b)""")
+
+
+def _without_comments(path: Path) -> str:
+    """The template's text with each comment removed, from a ``#`` that starts a
+    line or follows whitespace outside quotes (YAML's rule) to the end of the line."""
+    kept = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        quote = None
+        for at, char in enumerate(line):
+            if quote:
+                quote = None if char == quote else quote
+            elif char in "'\"":
+                quote = char
+            elif char == "#" and (at == 0 or line[at - 1].isspace()):
+                line = line[:at]
+                break
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def template_path(template: str) -> Path:
+    return REPO / template
 
 
 def test_a_feature_with_functions_registers_the_values_it_reads():
@@ -1107,6 +1343,36 @@ def test_a_feature_with_functions_registers_the_values_it_reads():
         document = host_values.load_template(REPO / template)
         registered = host_values.registered_host_values(document)
         assert list(registered) == ["RegisterFeatureResourceG2"], template
+
+
+@pytest.mark.parametrize("template", FEATURES)
+def test_a_function_that_changes_package_type_takes_a_new_name(template):
+    found = replaced_named_functions(template)
+    assert not found, (
+        f"{template}: CloudFormation cannot replace a function with a fixed name, and "
+        "a change of package type or logical id replaces it; give each a new "
+        f"FunctionName (an -img suffix, say): {found}"
+    )
+
+
+@pytest.mark.parametrize("template", FEATURES)
+def test_the_template_has_no_dependency_cycle_once_sam_expands_it(template):
+    """The backstop for an edge SAM adds that the neutraliser's ordering does not
+    model: CloudFormation would refuse the expanded template outright."""
+    import sam_cycles  # noqa: PLC0415
+
+    found = sam_cycles.template_cycles(REPO / template)
+    assert not found, (
+        f"{template}: once SAM expands it, these resources depend on each other in a "
+        f"circle, which CloudFormation refuses: {found}"
+    )
+
+
+def test_this_clone_has_the_release_tags_the_name_check_reads():
+    """In a clone without tags the check above would compare nothing."""
+    if not fun.released_tags():
+        pytest.skip("no release tags in this clone; fetch them to run the name check")
+    assert any(released_documents(t) for t in feature_templates())
 
 
 def _write() -> int:

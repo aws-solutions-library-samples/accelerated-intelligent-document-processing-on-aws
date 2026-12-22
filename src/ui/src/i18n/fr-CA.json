@@ -10967,6 +10967,62 @@
     "message": "Jeux de tests",
     "sourceHash": "559683ef410c3f27"
   },
+  "navigation.updateStack.acknowledge": {
+    "message": "Mettre à jour dans la console quand même. {count, plural, one {{names} peut conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elle soit appliquée de nouveau, ou la mise à jour peut échouer.} other {{names} peuvent conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elles soient appliquées de nouveau, ou la mise à jour peut échouer.}}",
+    "sourceHash": "d4d77ee555e4d348"
+  },
+  "navigation.updateStack.acknowledgeUnknown": {
+    "message": "Mettre à jour dans la console quand même.",
+    "sourceHash": "be1c9bdfecba829d"
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "message": "Indique les extensions que cette mise à jour touche :",
+    "sourceHash": "1a20a15d3ae05d1e"
+  },
+  "navigation.updateStack.checkingExtensions": {
+    "message": "Vérification des extensions installées",
+    "sourceHash": "d4c3f1c170ca17a7"
+  },
+  "navigation.updateStack.commandCopied": {
+    "message": "Commande copiée",
+    "sourceHash": "e5c02424e511e1ef"
+  },
+  "navigation.updateStack.copyCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "9a01feecae675f2f"
+  },
+  "navigation.updateStack.copyFailed": {
+    "message": "Impossible de copier la commande",
+    "sourceHash": "a70ef9447420334c"
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "message": "Met à jour la pile et applique de nouveau les extensions :",
+    "sourceHash": "16177f3f02016bf5"
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "message": "Après une mise à jour dans la console, applique de nouveau les extensions qui conservent une ancienne valeur :",
+    "sourceHash": "7fa3e8b825e012ab"
+  },
+  "navigation.updateStack.staleBody": {
+    "message": "Une mise à jour effectuée dans la console n’applique pas de nouveau {count, plural, one {cette extension} other {ces extensions}}. Une extension en mode Parameter Store conserve l’ancienne valeur de tout ce que la mise à jour change. Une extension qui importe les exportations de la pile principale fait échouer une telle mise à jour.",
+    "sourceHash": "1f8d0458ed73075d"
+  },
+  "navigation.updateStack.staleHeader": {
+    "message": "Extensions qui lisent des valeurs de l’hôte",
+    "sourceHash": "35d61e236953fe1b"
+  },
+  "navigation.updateStack.staleItem": {
+    "message": "<strong>{name}</strong> : {values}",
+    "sourceHash": "a378bd38265cb18e"
+  },
+  "navigation.updateStack.unknownBody": {
+    "message": "Il est impossible de savoir si cette mise à jour touche une extension installée. Cette commande indique les extensions qu’elle touche :",
+    "sourceHash": "29640b19a126e49a"
+  },
+  "navigation.updateStack.unknownHeader": {
+    "message": "Impossible de lire les extensions installées",
+    "sourceHash": "cdec8255ef9d708e"
+  },
   "policySchema.specificity.alertBody": {
     "message": "Une règle de politique doit énoncer une exigence générale applicable à tout document de ce type. Reformulez la règle, ou marquez-la comme vérifiée si les valeurs sont des limites énoncées par la politique.",
     "sourceHash": "7763704080d60519"
