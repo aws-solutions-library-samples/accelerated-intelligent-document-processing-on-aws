@@ -172,7 +172,7 @@ Adding an exclusion, or lifting one of these, fails that guard until this table 
 the registry agree — it is checked in both directions, so a row that outlives the
 exclusion it describes fails too.
 
-### The `integration`-marked tier runs in no CI
+### The `integration`-marked tier runs nightly on GitLab, and on no merge request
 
 Separate from the directory exclusions above, the tests marked
 `@pytest.mark.integration` are deselected from every suite on this page. **The
@@ -187,9 +187,31 @@ there would silently change collection for every suite that resolves to it.
 Those tests call live AWS — real Bedrock, Textract, S3 and DynamoDB rather than
 `moto` — and within `idp_common` they are the only ones that do. (Layers 5 to 7
 below need AWS too, but none of them is a marked pytest suite.) They run with
-`make test-integration-all`, or per-package with `make test-integration`, and
-**nothing else runs them**: not `make test`, not GitHub, not GitLab. A person
-typing the target is the whole of their coverage.
+`make test-integration-all`, or per-package with `make test-integration`. In CI
+**one job runs them**: GitLab's `integration_marked_tests`, which runs
+`make test-integration-all` on the scheduled `develop` pipeline, with a manual
+button on a push to `develop`, using the CI account's credentials. It is advisory
+(`allow_failure: true`) and is to be made blocking after a week of green runs. No
+merge-request pipeline runs the tier on either platform, and GitHub never does,
+because it needs AWS credentials and bills Bedrock per run. `make test` does not
+run it either.
+
+That job deploys no stack and creates no AWS resource, so not every test in the
+tier runs there, and which ones do not is fixed:
+
+| Skips in the nightly job | Why |
+|---|---|
+| The SDK's stack-bound tests in `lib/idp_sdk/tests/integration` (all but the two that create and validate a config file) | they drive a deployed stack named by `IDP_STACK_NAME`, which the job does not set; with it unset each one skips and says so. Release validation runs them against its reference stack |
+| `test_remote_arm64_builder_live.py` | it needs Docker with buildx on the host and creates a CodeBuild project, a role and a log group, so it runs only with `IDP_REMOTE_ARM64_LIVE_BUCKET` set |
+
+Everything else runs: the Bedrock service-tier and OpenAI Responses tests, the
+rule-discovery smoke test, the two agentic extraction tests (S3 in moto, Bedrock
+and Textract real), and the ConfBench catalogue check against HuggingFace
+(`CONFBENCH_NETWORK_TESTS=1`). The job sets `IDP_INTEGRATION_REQUIRE_MODEL_ACCESS=1`,
+which makes the OpenAI and global-profile tests fail on an access error rather
+than skip, because the CI account has those models enabled. The models, the
+regions and the role's grant are in footnote ⁶ of
+[`CI_TEST_COVERAGE.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md).
 
 ⚠️ **GitLab's `integration_tests` job is a different thing with a similar name.**
 It is the deploy-driven smoke suite in [layer 5](#5-integration-smoke-suite-ci-only)
@@ -199,17 +221,19 @@ failing on tooling faults until a release validation found them
 ([#1307](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1307)):
 the tier was uncovered, and the exemption recording that it was local-only cited
 the stage as the reason it did not need to be. `test_ci_gate_parity.py`'s
-`test_the_integration_pytest_tier_runs_in_no_ci` now measures the absence instead
-of asserting the stage name, so if a CI starts running the tier, the stale
-exemption fails rather than the claim going quietly out of date.
+`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job` measures
+where the tier runs instead of asserting a job name: if any other job or
+workflow starts running it, that test fails, and so does a change that makes the
+nightly job blocking on a merge request.
 
 Two consequences worth keeping in mind when adding one of these tests. The marker,
 not the directory, is what makes a test part of this tier — `make test-integration`
 runs `pytest -m "integration"` over its whole *package* tree, so an
 integration-marked test
-under `tests/unit/` is in it. And because nothing gates them, a broken one stays
-broken: a test whose seams are all mocked needs no credentials and belongs in the
-default gate, where something will notice.
+under `tests/unit/` is in it. And because the nightly job reports rather than
+gates, a broken one is noticed a night later at the earliest, by whoever reads
+that job: a test whose seams are all mocked needs no credentials and belongs in
+the default gate, where a merge request notices it.
 
 ### Making sure a run tests this checkout
 

@@ -287,7 +287,7 @@ def scoped_resolver(resolver, monkeypatch):
     monkeypatch.setattr(
         testset_scope,
         "get_allowed_test_sets",
-        lambda email, users_table=None: [entry["args"]["testSetId"]],
+        lambda email, users_table=None, **_: [entry["args"]["testSetId"]],
     )
     monkeypatch.setattr(
         config_scope, "resolve_allowed_config_versions", lambda *a, **k: None

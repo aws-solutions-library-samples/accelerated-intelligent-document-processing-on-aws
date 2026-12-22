@@ -578,10 +578,10 @@ pointer can only ever *tighten*. **Every** reader enforces the same invariant fr
 side — a pointer that resolves an unscoped row is treated as stale, logged, and the email
 join is tried instead — and *every* is load-bearing: the claim is about the deployment,
 not about one module, so a single reader that believed such a pointer would make it
-untrue. The implementations, across five spellings, are
-`resolve_allowed_config_versions` and the vendored `config_scope` copies that inherit
-it byte-for-byte; the Chat-with-Document processor and its vendored twin; the
-PII-anonymizer feature API; and `getMyProfile`. Rule **SCOPE6** in
+untrue. The implementations, across two spellings, are `find_scope_row` in
+`idp_common.config_scope` — which `resolve_allowed_config_versions`, the vendored
+`config_scope` copies (byte-for-byte), the PII-anonymizer feature API and `getMyProfile`
+all reach — and the Chat-with-Document processor with its vendored twin. Rule **SCOPE6** in
 `scripts/tests/test_scope_lookup_fail_closed.py` holds it as a class — any module that
 reads the pointer key space and does not normalise the row it finds fails the gate —
 because per-reader tests alone are what allowed one of them to spell the check with raw
@@ -645,15 +645,15 @@ their own code instead:
 | Artifact | Files | Why it is not an import |
 |---|---|---|
 | Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` in their images — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
-| `src/lambda/user_management` | 1 | Has `idp_common` in its image and imports the key builders from it, but resolves its own-profile lookup in its own code, stating both key rules there, and is the **writer** for the `sub` pointer |
-| `feature-platform/pii-anonymizer/feature-api` | 1 | Ships as its own stack, and its image does not include `idp_common`. States both key rules, the scope normaliser and the glob matcher |
+| `src/lambda/user_management` | 1 | Finds its own-profile row with `find_scope_row`, but derives the caller's claims in its own code, and is the **writer** for the `sub` pointer |
+| `feature-platform/pii-anonymizer/feature-api` | 1 | Finds the row with `find_scope_row`, and reads the host's isolation mode and grant source from Parameter Store, so it judges the row in its own code: it states the claim rules, the scope normaliser and the glob matcher |
 | The Chat-with-Document processor | 2 | Imports the matcher but implements its own lookup, and is vendored into the chat-streaming bundle |
 
 The vendored `config_scope.py` copies (in `list_documents_gsi_resolver`,
 `list_documents_range_resolver` and `get_file_contents_resolver`) are byte-identical by
 construction. The **restatements** are not, and are not claimed to be: the
-PII-anonymizer copy omits the canonical lookup's per-container cache, which is
-performance rather than policy. Its matcher is behaviourally identical to
+PII-anonymizer feature API omits the canonical lookup's per-container cache, which is
+performance rather than policy, though the row it finds is the canonical lookup's. Its matcher is behaviourally identical to
 `scope_allows` today — both delegate to `fnmatchcase` under the same
 normalise-and-deny-unnamed rules — and nothing mechanical holds it there.
 
