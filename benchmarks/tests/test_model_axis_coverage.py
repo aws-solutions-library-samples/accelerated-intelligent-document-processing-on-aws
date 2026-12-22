@@ -123,7 +123,7 @@ class TestEveryNamedModelIsReal:
     def test_the_sweep_is_not_vacuous(self, axis_models):
         """Pin the size of what is being swept, EXACTLY.
 
-        A floor (``>= 12`` against an actual 19) is not a pin: five models could
+        A floor (``>= 12``) is not a pin: several models could
         vanish from the axes with this still green, while the two checks below
         quietly ran over fewer of them. That is the shape that hides, so the count is
         asserted exactly and this test is meant to be updated deliberately when an

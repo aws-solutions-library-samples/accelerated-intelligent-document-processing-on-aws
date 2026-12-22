@@ -237,6 +237,11 @@ axes:
     #     extraction.agentic.shard_token_budget is pinned. pricing.yaml has one
     #     prompt-length band for it and so does the AWS price list, so nothing is
     #     under-reported.
+    # Before launching this arm, run `aws bedrock get-account-data-retention --region
+    # <region>`: its model card requires an account data-retention mode, calls were
+    # refused where the mode was `inherit`, and the refusal is a generic
+    # ValidationException, so every run of the arm fails with no cause shown (see
+    # "Opus 5.6 needs a Bedrock data-retention mode" in the bedrock README).
     opus56:       {extraction.model: us.anthropic.claude-opus-5-6}
     # OpenAI GPT-6 Astra. Converse (NOT the bedrock-mantle path GPT-5.x uses), so
     # it works in both simple and advanced mode. 1.05M context, 128K output.

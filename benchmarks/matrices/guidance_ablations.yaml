@@ -442,7 +442,14 @@ ablations:
     # which both reject. Their sampling parameters are stripped, as on the 5.5 Claude
     # rows. Thinking cannot be disabled on either, but no accelerator path disables
     # it on any model, so every Claude row runs at its model's default. Run only the new rows with
-    # `run_guidance_ablation.py EX-02 --only 5.6 ...`.
+    # `run_guidance_ablation.py EX-02 --only 5.6 ...`. Until they are measured,
+    # render_guidance.py prints them as rows of dashes under a `notes` and `takeaway`
+    # written for the six measured models, so re-render this page only after the runs
+    # land, and then rewrite both. `interim:` is not the marker for this: it also adds
+    # "Measured on each dataset's preset", which is false here. When the notes are
+    # rewritten, say that the Opus 5.6 and Opus 5.5 `us.` rows are priced from
+    # different price-list bands (see the opus56 entry in config_matrix.yaml), so
+    # their cost gap is not a model difference.
     values: ["Amazon Nova 2 Lite", "Claude Haiku 5.5", "Claude Sonnet 5.5", "Claude Sonnet 5.6", "Claude Opus 5.5", "Claude Opus 5.6", "OpenAI GPT-6 Astra", "xAI Grok 4.6"]
     set: [{"extraction.model": "us.amazon.nova-2-lite-v1:0"}, {"extraction.model": "us.anthropic.claude-haiku-5-5"}, {"extraction.model": "us.anthropic.claude-sonnet-5-5"}, {"extraction.model": "us.anthropic.claude-sonnet-5-6"}, {"extraction.model": "us.anthropic.claude-opus-5-5"}, {"extraction.model": "us.anthropic.claude-opus-5-6"}, {"extraction.model": "us.openai.gpt-6-astra"}, {"extraction.model": "us.xai.grok-4.6"}]
     baseline: recommended
@@ -644,6 +651,7 @@ ablations:
     # Claude Sonnet 5.6 (#2808) beside Sonnet 5.5. There is no Opus row to put Opus
     # 5.6 beside. Scoring uses no forced tool, so nothing here is one 5.6 rejects;
     # its thinking cannot be disabled, but scoring never disables it on any model.
+    # Re-render this page only after its runs land (see the note on EX-02).
     values: ["Amazon Nova Lite (preset default)", "Amazon Nova 2 Lite", "Claude Haiku 5.5", "Claude Sonnet 5.5", "Claude Sonnet 5.6"]
     set: [{"extraction.confidence.model": "us.amazon.nova-lite-v1:0"}, {"extraction.confidence.model": "us.amazon.nova-2-lite-v1:0"}, {"extraction.confidence.model": "us.anthropic.claude-haiku-5-5"}, {"extraction.confidence.model": "us.anthropic.claude-sonnet-5-5"}, {"extraction.confidence.model": "us.anthropic.claude-sonnet-5-6"}]
     baseline: recommended
