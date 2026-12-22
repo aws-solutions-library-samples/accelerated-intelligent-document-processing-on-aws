@@ -378,19 +378,26 @@ def test_a_terraform_pack_needs_a_host_module(aws_env):
     assert "--host-module-url or --host-template-url" in result.output
 
 
-def test_an_extension_with_workflow_service_roles_gets_no_module(tmp_path):
-    """Its registration would be refused by the host's ListStackResources check,
-    so publish --terraform refuses before translating or building anything."""
+def test_an_extension_with_workflow_service_roles_gets_a_module(tmp_path, monkeypatch):
+    """A Terraform host checks such an extension's registration by the deployment's
+    name (register_feature's _terraform_role_check), so publish --terraform
+    translates it like any other extension."""
     from types import SimpleNamespace
 
+    from idp_feature_sdk import terraform as tf_module
     from idp_feature_sdk.publisher import FeaturePublisher
 
+    translated = []
+    monkeypatch.setattr(tf_module, "find_checkout", lambda project, given: tmp_path)
+    monkeypatch.setattr(
+        tf_module, "translate", lambda *args, **kwargs: translated.append(args)
+    )
     manifest = SimpleNamespace(
         workflowServiceRoles=["designer"],
         template=SimpleNamespace(path="template.yaml"),
     )
-    with pytest.raises(RuntimeError, match="workflowServiceRoles"):
-        FeaturePublisher(tmp_path)._precheck_terraform(manifest, None)
+    assert FeaturePublisher(tmp_path)._precheck_terraform(manifest, None) == tmp_path
+    assert len(translated) == 1
 
 
 # --------------------------------------------------- the remaining branches

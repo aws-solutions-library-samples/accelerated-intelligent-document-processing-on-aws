@@ -21,9 +21,17 @@ with a ValueError naming the reason; nothing is dropped silently:
 * each key is a plain IAM role ARN in this function's own account (no wildcard, no
   assumed-role session ARN);
 * each value is a non-empty list of distinct service roles;
-* each role is an `AWS::IAM::Role` resource of the registering stack (`stackId`),
-  checked with `cloudformation:ListStackResources`, where a role's physical id is its
-  name. A role in a nested stack of the feature stack is not found;
+* each role belongs to the registering deployment. For a CloudFormation install it is
+  an `AWS::IAM::Role` resource of the registering stack (`stackId`), checked with
+  `cloudformation:ListStackResources`, where a role's physical id is its name; a role
+  in a nested stack of the feature stack is not found. A Terraform install has no
+  stack: the custom-resource bridge sends `arn:...:stack/<name>/terraform`, which
+  names none. On a Terraform host (`HOST_DEPLOYMENT_TOOL=terraform`) such a
+  registration's roles must instead carry the deployment's name, `<name>-`, as the
+  prefix of their role name, which is the name the extension's Terraform module gives
+  every role it creates from the template (`_terraform_role_check`). On a
+  CloudFormation host a `/terraform` registration that nominates roles is rejected,
+  because every install route that host supports can be held to the stack check;
 * the service roles requested are within the set the extension's catalog entry
   declares (`workflowServiceRoles` in `catalog.json`, read as `listCatalogFeatures`
   reads it). With that list the registration is stored `approved`; with no catalog
@@ -43,7 +51,9 @@ Environment:
     INSTALLED_FEATURES_TABLE   DynamoDB table name
     CONFIGURATION_BUCKET       The stack's ConfigurationBucket (catalog.json lives here)
     CATALOG_KEY                Key of the catalog manifest (default config_library/catalog.json)
-    LOG_LEVEL                  Logging level (default INFO)
+    HOST_DEPLOYMENT_TOOL       What deployed the host: cloudformation (default) or
+                               terraform, which only the host's Terraform module sets
+    LOG_LEVEL                 Logging level (default INFO)
 """
 
 import json
@@ -64,6 +74,7 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
 _INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 _CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
 _CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
+_HOST_DEPLOYMENT_TOOL = os.environ.get("HOST_DEPLOYMENT_TOOL", "cloudformation")
 
 _dynamodb = boto3.resource("dynamodb")
 _s3 = boto3.client("s3")
@@ -76,6 +87,13 @@ _ROLE_ARN = re.compile(
     r"^arn:(aws[a-z-]*):iam::(\d{12}):role/((?:[\w+=,.@-]+/)*)([\w+=,.@-]{1,64})$"
 )
 _APPROVED, _PENDING = "approved", "pending"
+#: The stack id the Terraform custom-resource bridge sends (terraform/bridge/index.py),
+#: which names no stack: idp_common.cfn.custom_resource.TERRAFORM_STACK_ID_SUFFIX.
+_TERRAFORM_STACK_ID_SUFFIX = "/terraform"
+_TERRAFORM_STACK_ID = re.compile(
+    r"^arn:(aws[a-z-]*):cloudformation:[a-z0-9-]+:(\d{12}):"
+    r"stack/([A-Za-z][A-Za-z0-9-]{0,127})/terraform$"
+)
 
 # Required top-level fields on the `input` payload.
 _REQUIRED_FIELDS = (
@@ -325,6 +343,81 @@ def _stack_role_names(stack_id: str) -> set:
         ) from exc
 
 
+def _check_stack_roles(stack_id: str, principals: Dict[str, List[str]]) -> None:
+    """A CloudFormation install: every role is an AWS::IAM::Role of the stack."""
+    stack_roles = _stack_role_names(stack_id)
+    missing = sorted(
+        arn for arn in principals if _ROLE_ARN.match(arn).group(4) not in stack_roles
+    )
+    if missing:
+        raise ValueError(
+            "workflowServicePrincipals names roles that are not AWS::IAM::Role "
+            f"resources of the registering stack: {', '.join(missing)}"
+        )
+
+
+def _terraform_role_check(
+    payload: Dict[str, Any], principals: Dict[str, List[str]], account: str
+) -> None:
+    """A Terraform install: every role carries the deployment's name.
+
+    A Terraform install has no stack to list. What stands in for the stack's
+    resource list is the deployment's name, which the bridge puts in the stack id
+    and which the extension's module gives, as the prefix `<name>-`, to every role
+    it creates from the template without a RoleName
+    (`substr("<name>-<LogicalId>", 0, 55)-<hash>`, terraform/translator). An IAM role
+    cannot be renamed, so a role created under another name, such as a role of
+    another workload, never qualifies. Only a host deployed with Terraform accepts
+    this: on a CloudFormation host the stack check is available for every install
+    route the host supports, so a `/terraform` registration there is held to it.
+    """
+    stack_id = payload["stackId"]
+    if _HOST_DEPLOYMENT_TOOL != "terraform":
+        raise ValueError(
+            f"workflowServicePrincipals cannot be checked for {payload['featureId']}: "
+            f"it was installed with Terraform (stack id {stack_id}), and this host "
+            "was deployed with CloudFormation, which accepts service principals only "
+            "from an extension installed as a CloudFormation stack, whose roles it "
+            "checks against the stack's resources; the registration is rejected. "
+            "Install the extension with CloudFormation (idp-feature-cli deploy "
+            "without --terraform, or the Extensions page)"
+        )
+    match = _TERRAFORM_STACK_ID.match(stack_id)
+    if not match:
+        raise ValueError(
+            f"stack id {stack_id!r} is not the one the Terraform custom-resource "
+            "bridge sends (arn:<partition>:cloudformation:<region>:<account>:"
+            "stack/<name>/terraform), so workflowServicePrincipals cannot be checked; "
+            "the registration is rejected"
+        )
+    partition, stack_account, name = match.groups()
+    if stack_account != account:
+        raise ValueError(
+            f"stack id {stack_id} is not in this account ({account}), so "
+            "workflowServicePrincipals cannot be checked; the registration is rejected"
+        )
+    prefix = f"{name}-"
+    outside = []
+    for arn in principals:
+        role = _ROLE_ARN.match(arn)
+        role_name = role.group(4)
+        if role.group(1) != partition or not (
+            role_name.startswith(prefix) and len(role_name) > len(prefix)
+        ):
+            outside.append(arn)
+    if outside:
+        raise ValueError(
+            "workflowServicePrincipals names roles that are not roles of the "
+            f"registering Terraform deployment {name!r}: {', '.join(sorted(outside))}. "
+            f"On a Terraform host a nominated role's name must start with {prefix!r}, "
+            "the prefix the extension's Terraform module gives every role it creates "
+            "from the template. Leave RoleName unset on the role in the extension's "
+            "template, or start it with ${AWS::StackName}-, and keep the deployment's "
+            "name short enough for the prefix to fit in the generated role name (54 "
+            "characters or fewer, or 43 for a role the template retains on delete)"
+        )
+
+
 def _catalog_service_roles(feature_id: str) -> Optional[List[str]]:
     """The `workflowServiceRoles` the feature's catalog entry declares, or None.
 
@@ -369,16 +462,12 @@ def _service_role_fields(
     raw = payload.get("workflowServicePrincipals")
     if raw is None:
         return {}
-    principals = _validate_principals(raw, _own_account(context))
-    stack_roles = _stack_role_names(payload["stackId"])
-    missing = sorted(
-        arn for arn in principals if _ROLE_ARN.match(arn).group(4) not in stack_roles
-    )
-    if missing:
-        raise ValueError(
-            "workflowServicePrincipals names roles that are not AWS::IAM::Role "
-            f"resources of the registering stack: {', '.join(missing)}"
-        )
+    account = _own_account(context)
+    principals = _validate_principals(raw, account)
+    if str(payload["stackId"]).endswith(_TERRAFORM_STACK_ID_SUFFIX):
+        _terraform_role_check(payload, principals, account)
+    else:
+        _check_stack_roles(payload["stackId"], principals)
     requested = set().union(*principals.values())
     declared = _catalog_service_roles(payload["featureId"])
     fields: Dict[str, Any] = {"workflowServicePrincipals": principals}

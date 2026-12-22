@@ -1435,7 +1435,9 @@ feature, put the same `workflowServiceRoles` list on its entry in
 `extensions-marketplace.yaml`). At install, the feature's `registerFeature` call passes
 `workflowServicePrincipals`, a map from each calling role's ARN to the service roles it
 needs. The host checks that every role is an `AWS::IAM::Role` of the feature's own stack
-(not a nested stack of it) and that every service role is in the catalog entry's list.
+(not a nested stack of it), or, for a Terraform install on a Terraform host, that its
+name starts with the deployment's name (see [Terraform hosts](#terraform-hosts---terraform)),
+and that every service role is in the catalog entry's list.
 A registration within the list takes effect at once; for a feature installed from source,
 whose catalog entry carries no list, it waits for an Admin to approve it. The checks, the
 statuses and the Admin operations are described in
@@ -1988,6 +1990,46 @@ module is the template with these differences:
   parameters, which are in the extension's Terraform root configuration (a host
   before this release drops the field).
 
+**Workflow API service principals.** An extension that declares
+`workflowServiceRoles` registers its calling roles as `workflowServicePrincipals`
+(see [Workflow API: who the caller is](workflows-api.md#who-the-caller-is)). For a
+CloudFormation install the host checks each role against the registering stack's
+`AWS::IAM::Role` resources with `cloudformation:ListStackResources`. A Terraform
+install has no stack to list, so a host deployed with Terraform checks each role by
+the deployment's name instead, the `<name>` in the `/terraform` stack id above:
+
+- the role is in the host's account and partition, and its name, without the path,
+  starts with `<name>-`. That is the name the module gives every role it creates
+  from the template without a `RoleName`, `<name>-<LogicalId>` cut to 55
+  characters followed by a hash, and a `RoleName` that starts with
+  `${AWS::StackName}-` gives the same prefix;
+- the service roles requested are within the catalog entry's
+  `workflowServiceRoles`, and a registration with no catalog list is stored
+  `pending` for an Admin to approve, exactly as for a CloudFormation install.
+
+A role that fails the check rejects the whole registration, and the apply fails
+with a message naming the role and the prefix it needed. To fix it, leave
+`RoleName` unset on that role in the extension's template, or start it with
+`${AWS::StackName}-`, and keep the deployment's name short enough for the prefix to
+fit in the generated name: 54 characters or fewer, or 43 for a role the template
+retains on delete, whose generated name is shorter. The default name,
+`<host>-feature-<featureId>`, fits for any host and extension of ordinary length.
+
+An IAM role's name cannot be changed, so a role created under any other name, such
+as a role of another workload, can never be registered this way. The check cannot
+tell a role the module created from one that someone with `iam:CreateRole` created
+by hand under the deployment's name. The CloudFormation check has the matching
+limit: it accepts any role a principal with CloudFormation access puts into the
+named stack, and neither binds the registration to the principal that sends it.
+What decides which service roles an extension gets is the catalog entry and, for an
+extension with no catalog list, an Admin's approval. So keep `iam:CreateRole` on
+`<host>-feature-*` names, like `lambda:InvokeFunction` on the host's
+`<host>-fp-register-feature`, to the identities that install extensions. A host
+deployed with CloudFormation does not accept this check, and rejects a `/terraform`
+registration that names service principals with a message saying to install the
+extension with CloudFormation, so every registration on such a host is still held
+to the stack check.
+
 **Deploying.** `idp-feature-cli deploy --terraform` installs or updates one
 extension:
 
@@ -2086,12 +2128,10 @@ those calls.
 
 **Limits.**
 
-- An extension that declares `workflowServiceRoles` for the
-  [Workflow API](workflows-api.md#who-the-caller-is) cannot be installed this way:
-  its registration sends `workflowServicePrincipals`, which the host checks with
-  `cloudformation:ListStackResources` on the registering stack, and a Terraform
-  install has no stack. `publish --terraform` refuses such an extension, so no
-  module of it exists to deploy. No extension in this repository declares them.
+- An extension that registers Workflow API service principals can be installed
+  this way only on a host deployed with Terraform, and only with roles named under
+  the deployment's name (see "Workflow API service principals" above). On a host
+  deployed with CloudFormation, install it with CloudFormation.
 - `deploy --terraform --template-url` refuses a module pointer that names another
   version than the extension's `latest.json`, which is what a later `publish`
   without `--terraform` leaves; publish again with `--terraform`, or name the
