@@ -2397,6 +2397,8 @@ integration_marked_tests:
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
       when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"
       when: on_success
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
