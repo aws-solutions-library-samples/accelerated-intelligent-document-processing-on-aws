@@ -30,12 +30,16 @@ FP_CS = "arn:aws:cloudformation:us-west-2:123456789012:changeSet/fp/2"  # arn-pa
 
 ROOT_TEMPLATE = {
     "Resources": {
+        "UserPool": {"Type": "AWS::Cognito::UserPool"},
         "UserPoolClient": {"Type": "AWS::Cognito::UserPoolClient"},
         "CloudFrontDistribution": {"Type": "AWS::CloudFront::Distribution"},
         "FeaturePlatformStack": {
             "Type": "AWS::CloudFormation::Stack",
             "Properties": {
-                "Parameters": {"UserPoolClientId": {"Ref": "UserPoolClient"}}
+                "Parameters": {
+                    "UserPoolClientId": {"Ref": "UserPoolClient"},
+                    "UserPoolId": {"Ref": "UserPool"},
+                }
             },
         },
         "HostValueApplicationWebUrlParameter": {
@@ -107,6 +111,8 @@ class FakeCfn:
         self.final_status = "UPDATE_COMPLETE"
         self.created: List[Dict[str, Any]] = []
         self.deleted: List[str] = []
+        self.declared: Optional[set] = None
+        self.validated: List[str] = []
         self.rehearsal_status = (
             "FAILED",
             "The submitted information didn't contain changes.",
@@ -163,6 +169,17 @@ class FakeCfn:
         self.stacks[kwargs["StackName"]]["StackStatus"] = "UPDATE_IN_PROGRESS"
         return {"StackId": kwargs["StackName"]}
 
+    def validate_template(self, TemplateBody=None, TemplateURL=None):  # noqa: N803
+        self.validated.append(TemplateURL or "body")
+        declared = self.declared
+        if declared is None:
+            declared = {
+                p["ParameterKey"]
+                for s in self.stacks.values()
+                for p in s.get("Parameters") or []
+            }
+        return {"Parameters": [{"ParameterKey": k} for k in sorted(declared)]}
+
     def describe_stack_events(self, StackName):  # noqa: N803
         return {
             "StackEvents": [
@@ -204,6 +221,7 @@ class FakeSsm:
     ):
         self.values = values
         self.history = history or {}
+        self.versions: Dict[str, int] = {}
 
     def get_paginator(self, name):
         if name == "get_parameters_by_path":
@@ -211,7 +229,11 @@ class FakeSsm:
                 lambda Path, Recursive: [
                     {
                         "Parameters": [
-                            {"Name": f"{Path}{k}", "Value": v}
+                            {
+                                "Name": f"{Path}{k}",
+                                "Value": v,
+                                "Version": self.versions.get(k, 1),
+                            }
                             for k, v in self.values.items()
                         ]
                     }
@@ -243,7 +265,12 @@ def _cfn_with(root_changes, fp_changes, fp_template=FP_TEMPLATE):
         ROOT_CS: root_changes,
         FP_CS: {"Status": "CREATE_COMPLETE", "Changes": fp_changes},
     }
-    cfn.templates = {ROOT_CS: json.dumps(ROOT_TEMPLATE), FP_CS: fp_template}
+    cfn.templates = {
+        ROOT_CS: json.dumps(ROOT_TEMPLATE),
+        FP_CS: fp_template,
+        ROOT_ID: json.dumps(ROOT_TEMPLATE),
+        FP_ID: FP_TEMPLATE,
+    }
     return cfn
 
 
@@ -299,29 +326,114 @@ def test_dependencies(value, expected):
 # --------------------------------------------------------------------------- #
 
 
-def test_a_value_the_nested_change_set_modifies_is_reported():
-    cfn = _cfn_with(
-        _root_change_set([]),
-        [
-            _change(
-                "HostValueUserPoolClientIdParameter",
-                ResourceType="AWS::SSM::Parameter",
-                Details=[
-                    {
-                        "Target": {"Attribute": "Properties", "Name": "Value"},
-                        "Evaluation": "Dynamic",
-                        "ChangeSource": "ParameterReference",
-                        "CausingEntity": "UserPoolClientId",
-                    }
-                ],
-            )
+def _noise(logical_id):
+    """A nested host-value parameter's entry as CloudFormation reports it on a host
+    update that changes one parameter of the nested stack (measured): Action
+    Dynamic, a Static ParameterReference and a Dynamic DirectModification of Value,
+    whether or not the value changes."""
+    return _change(
+        logical_id,
+        action="Dynamic",
+        ResourceType="AWS::SSM::Parameter",
+        Replacement="False",
+        Details=[
+            {
+                "Target": {"Attribute": "Properties", "Name": "Value"},
+                "Evaluation": "Static",
+                "ChangeSource": "ParameterReference",
+                "CausingEntity": logical_id.replace("HostValue", "").replace(
+                    "Parameter", ""
+                ),
+            },
+            {
+                "Target": {"Attribute": "Properties", "Name": "Value"},
+                "Evaluation": "Dynamic",
+                "ChangeSource": "DirectModification",
+            },
         ],
     )
-    prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
+
+
+def _measured_client_rename():
+    """The change set of renaming UserPoolClient's logical id, as measured: the root
+    adds UserPoolClientXd and removes UserPoolClient, and the nested stack's entry
+    names the cause but not the parameter it feeds."""
+    root_template = json.loads(json.dumps(ROOT_TEMPLATE))
+    root_template["Resources"]["UserPoolClientXd"] = root_template["Resources"].pop(
+        "UserPoolClient"
+    )
+    root_template["Resources"]["FeaturePlatformStack"]["Properties"]["Parameters"][
+        "UserPoolClientId"
+    ] = {"Ref": "UserPoolClientXd"}
+    cfn = _cfn_with(
+        _root_change_set(
+            [
+                {
+                    "Target": {"Attribute": "Properties", "Name": "Parameters"},
+                    "Evaluation": "Dynamic",
+                    "ChangeSource": "DirectModification",
+                },
+                {
+                    "Target": {"Attribute": "Properties", "Name": "Parameters"},
+                    "Evaluation": "Static",
+                    "ChangeSource": "ResourceReference",
+                    "CausingEntity": "UserPoolClientXd",
+                },
+            ],
+            extra=[
+                _change("UserPoolClientXd", action="Add"),
+                _change("UserPoolClient", action="Remove"),
+            ],
+        ),
+        [
+            _noise("HostValueUserPoolClientIdParameter"),
+            _noise("HostValueUserPoolIdParameter"),
+        ],
+    )
+    cfn.templates[ROOT_CS] = json.dumps(root_template)
+    return cfn
+
+
+def test_the_measured_change_set_names_only_the_value_that_changes():
+    prediction = drift.changes_from_change_set(
+        _measured_client_rename(), ROOT_CS, ROOT_ID, HOST
+    )
     assert set(prediction.changes) == {"UserPoolClientId"}
     change = prediction.changes["UserPoolClientId"]
-    assert change.certainty == drift.MAY_CHANGE
+    assert change.certainty == drift.WILL_CHANGE
+    assert "UserPoolClientXd" in change.reason
     assert "new value unknown until deploy" in change.text()
+    assert prediction.complete
+
+
+def test_a_value_reading_an_attribute_of_a_modified_resource_may_change():
+    cfn = _cfn_with(
+        _root_change_set(
+            [],
+            extra=[
+                _change(
+                    "CloudFrontDistribution",
+                    ResourceType="AWS::CloudFront::Distribution",
+                )
+            ],
+        ),
+        [],
+    )
+    change = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST).changes[
+        "ApplicationWebUrl"
+    ]
+    assert change.certainty == drift.MAY_CHANGE
+
+
+def test_a_ref_of_a_resource_modified_in_place_is_no_change():
+    cfn = _cfn_with(
+        _root_change_set(
+            [], extra=[_change("UserPool", ResourceType="AWS::Cognito::UserPool")]
+        ),
+        [_noise("HostValueUserPoolIdParameter")],
+    )
+    prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
+    assert prediction.changes == {}
     assert prediction.complete
 
 
@@ -344,21 +456,31 @@ def test_a_value_mirroring_a_replaced_resource_will_change_even_with_no_entry_of
     assert "replaced" in prediction.changes["ApplicationWebUrl"].reason
 
 
-def test_a_nested_stack_parameter_the_parent_changes_reaches_the_value_it_feeds():
+def test_a_conditionally_replaced_resource_makes_the_nested_value_it_feeds_may_change():
     cfn = _cfn_with(
-        _root_change_set(
-            [
-                {
-                    "Target": {"Attribute": "Parameters", "Name": "UserPoolClientId"},
-                    "Evaluation": "Static",
-                }
-            ]
-        ),
+        _root_change_set([], extra=[_change("UserPool", Replacement="Conditional")]),
         [],
     )
     prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
-    assert prediction.changes["UserPoolClientId"].certainty == drift.WILL_CHANGE
-    assert "UserPoolId" not in prediction.changes
+    assert prediction.changes["UserPoolId"].certainty == drift.MAY_CHANGE
+    assert "UserPoolClientId" not in prediction.changes
+
+
+def test_a_stack_parameter_the_update_changes_reaches_the_values_it_feeds():
+    template = json.loads(json.dumps(ROOT_TEMPLATE))
+    template["Resources"]["FeaturePlatformStack"]["Properties"]["Parameters"][
+        "UserPoolId"
+    ] = {"Ref": "ExistingUserPoolId"}
+    cfn = _cfn_with(_root_change_set([]), [])
+    cfn.templates[ROOT_CS] = json.dumps(template)
+    prediction = drift.changes_from_change_set(
+        cfn,
+        ROOT_CS,
+        ROOT_ID,
+        HOST,
+        incoming={"ExistingUserPoolId": (drift.WILL_CHANGE, "it changes")},
+    )
+    assert prediction.changes["UserPoolId"].certainty == drift.WILL_CHANGE
 
 
 def test_a_literal_value_reports_its_new_value():
@@ -372,6 +494,7 @@ def test_a_literal_value_reports_its_new_value():
                         {
                             "Target": {"Attribute": "Properties", "Name": "Value"},
                             "Evaluation": "Static",
+                            "ChangeSource": "DirectModification",
                         }
                     ],
                 )
@@ -379,11 +502,49 @@ def test_a_literal_value_reports_its_new_value():
         ),
         [],
     )
+    running = json.loads(json.dumps(ROOT_TEMPLATE))
+    running["Resources"]["HostValueHostVersionParameter"]["Properties"]["Value"] = (
+        "0.7.0"
+    )
+    cfn.templates[ROOT_ID] = json.dumps(running)
     change = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST).changes[
         "HostVersion"
     ]
+    assert change.certainty == drift.WILL_CHANGE
     assert change.new_value == "0.7.1"
     assert "'0.7.1'" in change.text()
+
+
+def test_a_static_value_detail_cloudformation_reports_is_not_trusted_over_the_templates():
+    """The same update measured with Static DirectModification on every nested
+    host-value parameter in one change set and Dynamic in two others; the templates
+    show the expressions are unchanged, so nothing is reported."""
+    static_noise = _noise("HostValueUserPoolIdParameter")
+    static_noise["ResourceChange"]["Details"][1]["Evaluation"] = "Static"
+    cfn = _cfn_with(_root_change_set([]), [static_noise])
+    prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
+    assert prediction.changes == {}
+    assert prediction.complete
+
+
+def test_a_changed_value_expression_may_change():
+    running = json.loads(json.dumps(FP_TEMPLATE))
+    running["Resources"]["HostValueUserPoolIdParameter"]["Properties"]["Value"] = {
+        "Ref": "OldUserPoolId"
+    }
+    cfn = _cfn_with(_root_change_set([]), [])
+    cfn.templates[FP_ID] = running
+    change = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST).changes[
+        "UserPoolId"
+    ]
+    assert change.certainty == drift.MAY_CHANGE and "expression" in change.reason
+
+
+def test_an_unreadable_running_template_makes_the_answer_uncertain():
+    cfn = _cfn_with(_root_change_set([]), [])
+    cfn.templates[FP_ID] = _client_error("AccessDenied")
+    prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
+    assert not prediction.complete and "runs now cannot be read" in prediction.gaps[0]
 
 
 def test_a_removed_parameter_is_reported_removed():
@@ -406,7 +567,10 @@ def test_an_unchanged_nested_stack_changes_nothing_and_the_answer_is_certain():
             "Changes": [_change("Other", ResourceType="AWS::Lambda::Function")],
         }
     }
-    cfn.templates = {ROOT_CS: json.dumps(ROOT_TEMPLATE)}
+    cfn.templates = {
+        ROOT_CS: json.dumps(ROOT_TEMPLATE),
+        ROOT_ID: json.dumps(ROOT_TEMPLATE),
+    }
     prediction = drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST)
     assert prediction.changes == {}
     assert prediction.complete
@@ -434,7 +598,10 @@ def test_a_modified_nested_stack_without_a_nested_change_set_is_a_gap():
             ],
         }
     }
-    cfn.templates = {ROOT_CS: json.dumps(ROOT_TEMPLATE)}
+    cfn.templates = {
+        ROOT_CS: json.dumps(ROOT_TEMPLATE),
+        ROOT_ID: json.dumps(ROOT_TEMPLATE),
+    }
     assert not drift.changes_from_change_set(cfn, ROOT_CS, ROOT_ID, HOST).complete
 
 
@@ -780,6 +947,51 @@ def test_reapply_reads_the_template_with_the_original_stage_and_passes_a_small_o
     assert json.loads(cfn.updates[0]["TemplateBody"]) == {"Resources": {}}
 
 
+def test_pin_versions_pins_each_published_reference_and_replaces_an_earlier_pin():
+    body = (
+        "A: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId}}'\n"
+        "B: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolId:1}}'\n"
+        "C: !Sub '{{resolve:ssm:/idp/${MainStackName}/NotPublished}}'\n"
+        "D: !Sub '{{resolve:ssm:/other/${MainStackName}/UserPoolId}}'\n"
+    )
+    text, pinned = drift.pin_versions(body, {"UserPoolClientId": 3, "UserPoolId": 2})
+    assert pinned == ["UserPoolClientId", "UserPoolId"]
+    assert "/UserPoolClientId:3}}" in text
+    assert "/UserPoolId:2}}" in text and "/UserPoolId:1}}" not in text
+    assert "/NotPublished}}" in text
+    assert "{{resolve:ssm:/other/${MainStackName}/UserPoolId}}" in text
+
+
+def test_reapply_submits_the_template_with_its_references_pinned(monkeypatch):
+    """A !Sub reference is resolved again only when its text changes (measured), so
+    the submitted template must carry the current version of each value it reads."""
+    monkeypatch.setattr(drift.time, "sleep", lambda _s: None)
+    body = "Value: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId}}'\n"
+    cfn = _reapply_cfn(body)
+    result = drift.reapply(
+        cfn,
+        FakeS3(),
+        "bucket",
+        "us-west-2",
+        _extension(),
+        ["UserPoolClientId"],
+        pins={"UserPoolClientId": 2},
+    )
+    assert result.outcome == "updated" and result.pinned == ["UserPoolClientId"]
+    assert "/UserPoolClientId:2}}" in cfn.updates[0]["TemplateBody"]
+
+
+def test_rehearse_pins_as_the_reapply_will(monkeypatch):
+    monkeypatch.setattr(drift.time, "sleep", lambda _s: None)
+    cfn = _reapply_cfn("{}")
+    ext = _extension()
+    ext.template_body = "V: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolId}}'\n"
+    assert (
+        drift.rehearse(cfn, FakeS3(), "b", "us-west-2", ext, {"UserPoolId": 7}) is None
+    )
+    assert "/UserPoolId:7}}" in cfn.created[0]["TemplateBody"]
+
+
 def test_reapply_can_switch_the_source(monkeypatch):
     monkeypatch.setattr(drift.time, "sleep", lambda _s: None)
     cfn = _reapply_cfn("{}")
@@ -787,6 +999,28 @@ def test_reapply_can_switch_the_source(monkeypatch):
     assert {"ParameterKey": "HostValueSource", "ParameterValue": "ssm"} in cfn.updates[
         0
     ]["Parameters"]
+
+
+def test_switching_the_source_is_refused_when_the_template_does_not_declare_it():
+    cfn = _reapply_cfn("{}")
+    cfn.declared = {"MainStackName", "Secret"}
+    result = drift.reapply(
+        cfn, FakeS3(), "bucket", "us-west-2", _extension(), source="ssm"
+    )
+    assert (
+        result.outcome == "refused" and "declares no HostValueSource" in result.detail
+    )
+    assert cfn.updates == []
+
+
+def test_only_parameters_the_template_declares_are_submitted(monkeypatch):
+    monkeypatch.setattr(drift.time, "sleep", lambda _s: None)
+    cfn = _reapply_cfn("{}")
+    cfn.declared = {"MainStackName", "HostValueSource"}
+    drift.reapply(cfn, FakeS3(), "bucket", "us-west-2", _extension())
+    keys = [p["ParameterKey"] for p in cfn.updates[0]["Parameters"]]
+    assert keys == ["MainStackName", "HostValueSource"]
+    assert cfn.validated == ["body"]
 
 
 def test_reapply_reports_nothing_to_update_and_failures():
@@ -890,3 +1124,23 @@ def test_a_value_with_no_history_before_the_last_apply_is_unknown():
         ssm, HOST, [_extension(names=("UserPoolId",), last_applied=applied)]
     )
     assert stale == [] and unknown == ["UserPoolId"]
+
+
+def test_a_pinned_reference_is_stale_exactly_when_its_version_is_not_the_current_one():
+    """The history comparison is fooled by an update that resolved nothing again
+    (measured: resubmitting a !Sub reference unchanged); a pinned version is not."""
+    applied = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    ssm = FakeSsm({"UserPoolClientId": "new", "UserPoolId": "p"})
+    ssm.versions = {"UserPoolClientId": 2, "UserPoolId": 1}
+    body = (
+        "A: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId:1}}'\n"
+        "B: !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolId:1}}'\n"
+    )
+    ext = _extension(names=("UserPoolClientId", "UserPoolId"), last_applied=applied)
+    ext.template_body = body
+    ((_, stale, unknown),) = drift.stale_extensions(ssm, HOST, [ext])
+    assert stale == ["UserPoolClientId"] and unknown == []
+    ext.template_body = body.replace("UserPoolClientId:1", "UserPoolClientId:2")
+    assert drift.stale_extensions(ssm, HOST, [ext]) == []
+    assert drift.pinned_versions("x/UserPoolId:3}} y/UserPoolId:2}}") == {}
+    assert drift.pinned_versions(body) == {"UserPoolClientId": 1, "UserPoolId": 1}

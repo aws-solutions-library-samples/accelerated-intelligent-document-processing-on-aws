@@ -42,6 +42,7 @@ def client(monkeypatch):
         c.upgrade, "_host_value_clients", lambda: (cfn, "ssm", "ddb", "s3")
     )
     monkeypatch.setattr(c.upgrade, "_staging_bucket", lambda: "bucket")
+    monkeypatch.setattr(drift, "versions", lambda ssm, host: {"UserPoolClientId": 2})
     return c
 
 
@@ -66,9 +67,14 @@ def test_reapply_after_an_update_follows_the_values_not_the_prediction(
     )
     calls: List[Dict[str, Any]] = []
 
-    def fake_reapply(cfn, s3, bucket, region, extension, names, source=None):
+    def fake_reapply(cfn, s3, bucket, region, extension, names, source=None, pins=None):
         calls.append(
-            {"feature": extension.feature_id, "names": names, "bucket": bucket}
+            {
+                "feature": extension.feature_id,
+                "names": names,
+                "bucket": bucket,
+                "pins": pins,
+            }
         )
         return drift.ReapplyResult(
             extension.feature_id, extension.stack_name, "updated", names=names
@@ -83,6 +89,7 @@ def test_reapply_after_an_update_follows_the_values_not_the_prediction(
     results = client.upgrade.reapply_extensions(stack_name="H", plan=plan)
     assert [c["feature"] for c in calls] == ["reads-changed", "missed"]
     assert calls[0]["names"] == ["UserPoolClientId"] and calls[0]["bucket"] == "bucket"
+    assert calls[0]["pins"] == {"UserPoolClientId": 2}
     assert all(r.ok for r in results)
 
 
@@ -104,7 +111,7 @@ def test_reapply_of_stale_extensions_uses_the_history(client, monkeypatch):
     monkeypatch.setattr(
         drift,
         "reapply",
-        lambda cfn, s3, bucket, region, extension, names, source=None: (
+        lambda cfn, s3, bucket, region, extension, names, source=None, pins=None: (
             seen.append(names) or drift.ReapplyResult("a", "s", "updated")
         ),
     )

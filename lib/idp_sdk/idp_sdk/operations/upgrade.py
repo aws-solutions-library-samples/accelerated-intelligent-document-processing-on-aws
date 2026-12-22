@@ -166,8 +166,19 @@ class UpgradeOperation:
             change_set = stack_id = None
         if change_set and stack_id:
             try:
+                # The stack parameters this update gives a new value.
+                changed = {
+                    key: (drift.WILL_CHANGE, f"the stack parameter {key} changes")
+                    for key, value in (parameters or {}).items()
+                    if current.get(key) != value
+                }
                 drift.changes_from_change_set(
-                    cfn, change_set, stack_id, name, _prediction=plan.prediction
+                    cfn,
+                    change_set,
+                    stack_id,
+                    name,
+                    incoming=changed,
+                    _prediction=plan.prediction,
                 )
             finally:
                 drift.delete_change_set(cfn, change_set, stack_id)
@@ -189,11 +200,12 @@ class UpgradeOperation:
             if ready:
                 bucket = self._staging_bucket()
                 region = self._client._region or cfn.meta.region_name
+                pins = drift.versions(ssm, plan.host)
                 with ThreadPoolExecutor(min(4, len(ready))) as pool:
                     problems = list(
                         pool.map(
                             lambda a: drift.rehearse(
-                                cfn, s3, bucket, region, a.extension
+                                cfn, s3, bucket, region, a.extension, pins
                             ),
                             ready,
                         )
@@ -307,10 +319,18 @@ class UpgradeOperation:
         results = []
         bucket = self._staging_bucket() if chosen else None
         region = self._client._region or cfn.meta.region_name
+        pins = drift.versions(ssm, name) if chosen else {}
         for extension, names in chosen:
             results.append(
                 drift.reapply(
-                    cfn, s3, bucket, region, extension, names, source=host_value_source
+                    cfn,
+                    s3,
+                    bucket,
+                    region,
+                    extension,
+                    names,
+                    source=host_value_source,
+                    pins=pins,
                 )
             )
         return results

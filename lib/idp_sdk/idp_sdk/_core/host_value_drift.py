@@ -194,52 +194,64 @@ def _sub_text(node: Any) -> Optional[str]:
     return None
 
 
-def dependencies(value: Any) -> Set[str]:
-    """The parameters and resources a property value refers to (pseudo-parameters
-    and condition names excluded)."""
-    out: Set[str] = set()
+def references(value: Any) -> Dict[str, Set[str]]:
+    """``name -> {"ref", "attr"}``: the parameters and resources a property value
+    refers to, and whether it takes the name's ``Ref`` or reads one of its attributes
+    (``GetAtt``, ``${Name.Attribute}``). Pseudo-parameters are left out, and so is
+    the condition an ``Fn::If`` names; both of its branches are read."""
+    out: Dict[str, Set[str]] = {}
+
+    def add(name: Any, kind: str) -> None:
+        if isinstance(name, str) and name and not name.startswith("AWS::"):
+            out.setdefault(name, set()).add(kind)
+
+    def merge(other: Dict[str, Set[str]]) -> None:
+        for name, kinds in other.items():
+            out.setdefault(name, set()).update(kinds)
+
     found = _intrinsic(value)
     if found is not None:
         function, argument = found
-        if function == "Ref" and isinstance(argument, str):
-            out.add(argument)
-            return {d for d in out if not d.startswith("AWS::")}
-        if function == "GetAtt":
-            target = argument.split(".", 1)[0] if isinstance(argument, str) else None
-            if isinstance(argument, list) and argument:
-                target = argument[0]
-            if isinstance(target, str):
-                out.add(target)
-            return out
-        if function == "Sub":
-            text, variables = (
-                (argument, {}) if isinstance(argument, str) else (None, {})
-            )
+        if function == "Ref":
+            add(argument, "ref")
+        elif function == "GetAtt":
+            if isinstance(argument, str):
+                add(argument.split(".", 1)[0], "attr")
+            elif isinstance(argument, list) and argument:
+                add(argument[0], "attr")
+        elif function == "Sub":
+            text: Any = argument
+            variables: Any = {}
             if isinstance(argument, list) and argument:
                 text = argument[0]
                 variables = argument[1] if len(argument) > 1 else {}
-            for match in _SUB_VARIABLE.finditer(text or ""):
-                variable = match.group("var").split(".", 1)[0]
-                if variable not in (variables or {}) and not variable.startswith(
-                    "AWS::"
-                ):
-                    out.add(variable)
+            for match in _SUB_VARIABLE.finditer(text if isinstance(text, str) else ""):
+                variable = match.group("var")
+                head = variable.split(".", 1)[0]
+                if isinstance(variables, dict) and head in variables:
+                    continue
+                add(head, "attr" if "." in variable else "ref")
             if isinstance(variables, dict):
                 for item in variables.values():
-                    out |= dependencies(item)
-            return out
-        if function == "If" and isinstance(argument, list):
+                    merge(references(item))
+        elif function == "If" and isinstance(argument, list):
             for item in argument[1:]:
-                out |= dependencies(item)
-            return out
-        return dependencies(argument)
+                merge(references(item))
+        else:
+            merge(references(argument))
+        return out
     if isinstance(value, dict):
         for item in value.values():
-            out |= dependencies(item)
+            merge(references(item))
     elif isinstance(value, list):
         for item in value:
-            out |= dependencies(item)
+            merge(references(item))
     return out
+
+
+def dependencies(value: Any) -> Set[str]:
+    """The parameters and resources a property value refers to."""
+    return set(references(value))
 
 
 @dataclass
@@ -309,8 +321,61 @@ def _describe_change_set(cfn: Any, change_set: str, stack: str) -> Dict[str, Any
     return {**first, "Changes": changes}
 
 
-def _verdict(evaluation: Optional[str]) -> str:
-    return WILL_CHANGE if evaluation == "Static" else MAY_CHANGE
+#: ``(certainty, why)`` of one thing a value refers to.
+Cause = Tuple[str, str]
+
+
+def _strongest(causes: Iterable[Cause]) -> Optional[Cause]:
+    best: Optional[Cause] = None
+    for cause in causes:
+        if best is None or _RANK[cause[0]] > _RANK[best[0]]:
+            best = cause
+    return best
+
+
+def _cause(
+    name: str,
+    kinds: Set[str],
+    by_id: Dict[str, Dict[str, Any]],
+    incoming: Dict[str, Cause],
+) -> Optional[Cause]:
+    """How a value referring to ``name`` (``kinds``: ``ref`` and/or ``attr``) is
+    affected by the change set's entries for its stack, or None when it is not.
+
+    A ``Ref`` of a resource modified in place keeps its physical id, so it is no
+    change; an attribute of one may change; a removed, added or replaced resource
+    gives a new value."""
+    if name in incoming:
+        return incoming[name]
+    change = by_id.get(name)
+    if not change:
+        return None
+    action = change.get("Action")
+    replacement = change.get("Replacement")
+    if action == "Remove":
+        return WILL_CHANGE, f"{name}, which it refers to, is removed"
+    if action == "Add":
+        return WILL_CHANGE, f"{name}, which it refers to, is created by the update"
+    if replacement == "True":
+        return WILL_CHANGE, f"{name}, which it refers to, is replaced"
+    if replacement == "Conditional" or action == "Dynamic":
+        return MAY_CHANGE, f"{name}, which it refers to, may be replaced"
+    if action == "Modify" and "attr" in kinds:
+        return MAY_CHANGE, f"{name}, an attribute of which it reads, is modified"
+    return None
+
+
+def _value_cause(
+    value: Any, by_id: Dict[str, Dict[str, Any]], incoming: Dict[str, Cause]
+) -> Optional[Cause]:
+    return _strongest(
+        c
+        for c in (
+            _cause(name, kinds, by_id, incoming)
+            for name, kinds in sorted(references(value).items())
+        )
+        if c is not None
+    )
 
 
 def changes_from_change_set(
@@ -318,42 +383,51 @@ def changes_from_change_set(
     change_set_id: str,
     stack_id: str,
     host: str,
-    incoming: Optional[Dict[str, str]] = None,
+    incoming: Optional[Dict[str, Cause]] = None,
     _prediction: Optional[Prediction] = None,
 ) -> Prediction:
     """Read a change set of a host update (created with ``IncludeNestedStacks``) and
     every nested change set below it.
 
-    For each host-value parameter of each changing stack (from the template the
-    change set would deploy, ``GetTemplate(ChangeSetName=...)``) a value changes when:
+    The answer is worked out from what each host-value parameter's value refers to,
+    in the template the change set would deploy (``GetTemplate(ChangeSetName=...)``),
+    and from the change set's entries for those things, because the entry of the
+    parameter itself is not reliable: measured on a host update that changed one
+    nested-stack parameter, every host-value parameter of that nested stack carried a
+    ``Static`` ``ParameterReference`` detail on its ``Value``, and most an
+    ``Action`` of ``Dynamic``, whether its value changed or not, while the parent's
+    entry for the nested stack named the cause (``CausingEntity``) but not which
+    parameter it fed. So a value:
 
-    * the parameter's own change is a ``Remove``, a replacement, or a ``Modify`` whose
-      details name its ``Value``; ``Static`` evaluation is ``will change`` and
-      ``Dynamic`` is ``may change``;
-    * a resource its value refers to is replaced (``will change``, or ``may change``
-      for a conditional replacement), or modified while the value reads one of its
-      attributes (``may change``);
-    * a stack parameter its value refers to is changed by the parent stack's change
-      set (``incoming``: parameter name -> evaluation).
+    * is ``removed`` when its parameter is removed;
+    * ``will change`` when its literal changes (a ``Static`` ``DirectModification``
+      of ``Value``, whose new value is then known), when a resource it refers to is
+      removed, added or replaced, or when a stack parameter it refers to does;
+    * ``may change`` when such a resource may be replaced, or is modified in place
+      while the value reads one of its attributes.
 
-    A stack the change set does not modify changes nothing, so its values are
-    certain. A nested change set or template that cannot be read is recorded in
-    ``gaps`` and makes the answer uncertain.
+    A nested stack's parameters are worked out the same way, from the values the
+    parent passes them (``incoming``: parameter -> cause); the root's from
+    ``incoming`` as the caller gives it (the stack parameters the update changes). A
+    stack the change set does not modify changes nothing. A nested change set or
+    template that cannot be read is recorded in ``gaps`` and makes the answer
+    uncertain.
     """
     prediction = _prediction if _prediction is not None else Prediction()
     incoming = incoming or {}
     described = _describe_change_set(cfn, change_set_id, stack_id)
+    document: Optional[Dict[str, Any]]
     try:
         template = cfn.get_template(
             StackName=stack_id, ChangeSetName=change_set_id, TemplateStage="Original"
         ).get("TemplateBody")
-        parameters = host_parameters(_load(template))
+        document = _load(template)
     except (ClientError, BotoCoreError, ValueError) as error:
-        parameters = None
+        document = None
         prediction.gaps.append(
             f"the template of {stack_id} in the change set cannot be read "
-            f"({_error_text(error) if isinstance(error, Exception) else error}); "
-            "a value that stack publishes may change without being named here"
+            f"({_error_text(error)}); a value that stack publishes, or passes to a "
+            "nested stack, may change without being named here"
         )
         prediction.uncertain_names = None
     by_id = {
@@ -363,98 +437,64 @@ def changes_from_change_set(
         or {}
         for c in described.get("Changes") or []
     }
+    resources = (document or {}).get("Resources") or {}
+    # The template the stack runs now, to tell a changed Value expression from an
+    # unchanged one: CloudFormation's own detail for it is not stable (the same
+    # update measured as Dynamic in two change sets and Static in a third).
+    current: Optional[Dict[str, Any]] = None
+    if document is not None:
+        try:
+            current = _load(
+                cfn.get_template(StackName=stack_id, TemplateStage="Original").get(
+                    "TemplateBody"
+                )
+            )
+        except (ClientError, BotoCoreError, ValueError) as error:
+            prediction.gaps.append(
+                f"the template {stack_id} runs now cannot be read "
+                f"({_error_text(error)}); a value whose expression the update changes "
+                "may change without being named here"
+            )
+            prediction.uncertain_names = None
+    current_resources = (current or {}).get("Resources") or {}
 
-    for logical_id, parameter in (parameters or {}).items():
-        own = by_id.get(logical_id)
-        if own:
-            action = own.get("Action")
-            if action == "Remove":
-                _merge(
-                    prediction.changes,
-                    ValueChange(parameter.name, REMOVED, f"{logical_id} is removed"),
-                )
-                continue
-            if action == "Dynamic":
+    for logical_id, parameter in host_parameters(document or {}).items():
+        own = by_id.get(logical_id) or {}
+        if own.get("Action") == "Remove":
+            _merge(
+                prediction.changes,
+                ValueChange(parameter.name, REMOVED, f"{logical_id} is removed"),
+            )
+            continue
+        if own.get("Replacement") == "True":
+            _merge(
+                prediction.changes,
+                ValueChange(
+                    parameter.name,
+                    WILL_CHANGE,
+                    f"{logical_id} is replaced",
+                    parameter.literal,
+                ),
+            )
+        value = ((resources.get(logical_id) or {}).get("Properties") or {}).get("Value")
+        before = current_resources.get(logical_id)
+        if current is not None and isinstance(before, dict):
+            old = (before.get("Properties") or {}).get("Value")
+            if old != value:
+                literal = parameter.literal is not None
                 _merge(
                     prediction.changes,
                     ValueChange(
                         parameter.name,
-                        MAY_CHANGE,
-                        f"CloudFormation cannot tell yet what happens to {logical_id}",
+                        WILL_CHANGE if literal else MAY_CHANGE,
+                        f"the update changes {logical_id}'s Value "
+                        + ("literal" if literal else "expression"),
+                        parameter.literal,
                     ),
                 )
-            elif action == "Modify":
-                if own.get("Replacement") in ("True", "Conditional"):
-                    _merge(
-                        prediction.changes,
-                        ValueChange(
-                            parameter.name,
-                            WILL_CHANGE
-                            if own.get("Replacement") == "True"
-                            else MAY_CHANGE,
-                            f"{logical_id} is replaced",
-                            parameter.literal,
-                        ),
-                    )
-                for detail in own.get("Details") or []:
-                    target = detail.get("Target") or {}
-                    if (
-                        target.get("Attribute") == "Properties"
-                        and target.get("Name") == "Value"
-                    ):
-                        certainty = _verdict(detail.get("Evaluation"))
-                        cause = (
-                            detail.get("CausingEntity")
-                            or detail.get("ChangeSource")
-                            or "the template"
-                        )
-                        _merge(
-                            prediction.changes,
-                            ValueChange(
-                                parameter.name,
-                                certainty,
-                                f"{logical_id}'s Value changes ({cause})",
-                                parameter.literal if certainty == WILL_CHANGE else None,
-                            ),
-                        )
-        for dependency in sorted(parameter.dependencies):
-            if dependency in incoming:
-                _merge(
-                    prediction.changes,
-                    ValueChange(
-                        parameter.name,
-                        _verdict(incoming[dependency]),
-                        f"the stack parameter {dependency} it mirrors changes",
-                    ),
-                )
-                continue
-            mirrored = by_id.get(dependency)
-            if not mirrored:
-                continue
-            replacement = mirrored.get("Replacement")
-            if mirrored.get("Action") == "Remove":
-                certainty, why = (
-                    WILL_CHANGE,
-                    f"{dependency}, which it mirrors, is removed",
-                )
-            elif replacement == "True":
-                certainty, why = (
-                    WILL_CHANGE,
-                    f"{dependency}, which it mirrors, is replaced",
-                )
-            elif replacement == "Conditional" or mirrored.get("Action") == "Dynamic":
-                certainty, why = (
-                    MAY_CHANGE,
-                    f"{dependency}, which it mirrors, may be replaced",
-                )
-            elif mirrored.get("Action") == "Modify":
-                certainty, why = (
-                    MAY_CHANGE,
-                    f"{dependency}, which it mirrors, is modified",
-                )
-            else:
-                continue
-            _merge(prediction.changes, ValueChange(parameter.name, certainty, why))
+        cause = _value_cause(value, by_id, incoming)
+        if cause is not None:
+            _merge(prediction.changes, ValueChange(parameter.name, *cause))
 
     for logical_id, change in by_id.items():
         if change.get("ResourceType") != "AWS::CloudFormation::Stack":
@@ -468,21 +508,27 @@ def changes_from_change_set(
             )
             prediction.uncertain_names = None
             continue
+        if change.get("Action") == "Add":
+            continue  # a new nested stack publishes no value an extension has read
         if not nested_set or not nested_stack:
-            if change.get("Action") == "Modify":
-                prediction.gaps.append(
-                    f"the change set holds no nested change set for {logical_id}; a "
-                    "value it publishes may change without being named here"
-                )
-                prediction.uncertain_names = None
+            prediction.gaps.append(
+                f"the change set holds no nested change set for {logical_id}; a "
+                "value it publishes may change without being named here"
+            )
+            prediction.uncertain_names = None
             continue
-        passed = {}
-        for detail in change.get("Details") or []:
-            target = detail.get("Target") or {}
-            if target.get("Attribute") == "Parameters" and target.get("Name"):
-                name = str(target["Name"])
-                if passed.get(name) != "Static":
-                    passed[name] = detail.get("Evaluation") or "Dynamic"
+        passed: Dict[str, Cause] = {}
+        if document is not None:
+            given = ((resources.get(logical_id) or {}).get("Properties") or {}).get(
+                "Parameters"
+            ) or {}
+            for name, value in given.items() if isinstance(given, dict) else []:
+                cause = _value_cause(value, by_id, incoming)
+                if cause is not None:
+                    passed[str(name)] = (
+                        cause[0],
+                        f"the parent passes {name} from {cause[1]}",
+                    )
         try:
             changes_from_change_set(
                 cfn, nested_set, nested_stack, host, passed, _prediction=prediction
@@ -1034,13 +1080,33 @@ def _template_argument(
     return {"TemplateURL": url}, key
 
 
+class SourceNotDeclared(ValueError):
+    """The extension's template has no HostValueSource parameter to set."""
+
+
 def _parameters_for(
-    cfn: Any, extension: Extension, source: Optional[str]
+    cfn: Any, extension: Extension, source: Optional[str], template: Dict[str, str]
 ) -> List[Dict[str, Any]]:
+    """Every parameter of the stack at its previous value (``source`` sets
+    ``HostValueSource`` instead), limited to the ones the template declares, which
+    ``validate_template`` reads; the template is the one the stack runs, so that
+    drops nothing unless the stack and its template disagree."""
+    declared = {
+        p.get("ParameterKey")
+        for p in cfn.validate_template(**template).get("Parameters") or []
+    }
+    if source and SOURCE_PARAMETER not in declared:
+        raise SourceNotDeclared(
+            f"the template {extension.stack_name} runs declares no "
+            f"{SOURCE_PARAMETER} parameter, so it reads host values through exports "
+            "only; update it to a release of the extension that declares it first"
+        )
     stack = cfn.describe_stacks(StackName=extension.stack_id)["Stacks"][0]
     out: List[Dict[str, Any]] = []
     for parameter in stack.get("Parameters") or []:
         key = parameter["ParameterKey"]
+        if key not in declared:
+            continue
         if key == SOURCE_PARAMETER and source:
             out.append({"ParameterKey": key, "ParameterValue": source})
         else:
@@ -1057,6 +1123,9 @@ class ReapplyResult:
     outcome: str
     detail: str = ""
     names: List[str] = field(default_factory=list)
+    #: The host-value references pinned to their current version in the template
+    #: submitted (see pin_versions).
+    pinned: List[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -1070,15 +1139,22 @@ class ReapplyResult:
 
 
 def rehearse(
-    cfn: Any, s3: Any, bucket: Optional[str], region: str, extension: Extension
+    cfn: Any,
+    s3: Any,
+    bucket: Optional[str],
+    region: str,
+    extension: Extension,
+    pins: Optional[Dict[str, int]] = None,
 ) -> Optional[str]:
     """Check that the extension can be applied again, without changing it: stage its
-    running template and create (then delete) a change set of the update the re-apply
-    would make. That exercises ``GetTemplate``, the staging bucket, the template's
-    validity and ``CreateChangeSet`` with the stack's role, and CloudFormation
-    resolving the host values with the caller's credentials. Returns why it cannot,
-    or None."""
+    running template, with its host-value references pinned to ``pins`` as the
+    re-apply will pin them, and create (then delete) a change set of that update.
+    That exercises ``GetTemplate``, the staging bucket, the template's validity,
+    ``CreateChangeSet`` with the stack's role, and CloudFormation resolving the pinned
+    references with the caller's credentials. Returns why it cannot, or None."""
     body = extension.template_body or ""
+    if pins:
+        body, _ = pin_versions(body, pins)
     key = None
     try:
         template, key = _template_argument(s3, bucket, region, extension, body)
@@ -1086,7 +1162,7 @@ def rehearse(
             StackName=extension.stack_id,
             ChangeSetName=f"idp-reapply-rehearsal-{int(time.time())}",
             ChangeSetType="UPDATE",
-            Parameters=_parameters_for(cfn, extension, None),
+            Parameters=_parameters_for(cfn, extension, None, template),
             Capabilities=CAPABILITIES,
             Description="idp-cli pre-flight: rehearsal of the host-value re-apply",
             **template,
@@ -1134,11 +1210,14 @@ def reapply(
     names: Optional[List[str]] = None,
     source: Optional[str] = None,
     wait_seconds: int = 3600,
+    pins: Optional[Dict[str, int]] = None,
 ) -> ReapplyResult:
-    """Update the extension's stack with the template it runs now and every
-    parameter at its previous value (``source`` sets ``HostValueSource`` instead),
-    and wait for it. The template is read again here, so a change made since the
-    pre-flight is kept, never reverted."""
+    """Update the extension's stack with the template it runs now, its host-value
+    references pinned to ``pins`` (each parameter's current version, see
+    :func:`pin_versions`), and every parameter at its previous value (``source`` sets
+    ``HostValueSource`` instead), and wait for it. Without the pins CloudFormation
+    would not resolve a ``!Sub`` reference again. The template is read again here,
+    so a change made since the pre-flight is kept, never reverted."""
     result = ReapplyResult(
         extension.feature_id, extension.stack_name, "failed", names=list(names or [])
     )
@@ -1155,13 +1234,23 @@ def reapply(
     key = None
     try:
         body = template_body(cfn, extension.stack_id)
+        if pins:
+            body, pinned = pin_versions(body, pins)
+            if pinned:
+                result.pinned = pinned
         template, key = _template_argument(s3, bucket, region, extension, body)
         cfn.update_stack(
             StackName=extension.stack_id,
-            Parameters=_parameters_for(cfn, extension, source),
+            Parameters=_parameters_for(cfn, extension, source, template),
             Capabilities=CAPABILITIES,
             **template,
         )
+    except SourceNotDeclared as error:
+        result.outcome = "refused"
+        result.detail = str(error)
+        if key and bucket:
+            _delete_object(s3, bucket, key)
+        return result
     except ClientError as error:
         if "No updates are to be performed" in str(error):
             result.outcome = "unchanged"
@@ -1233,6 +1322,61 @@ def snapshot(ssm: Any, host: str) -> Dict[str, str]:
     return out
 
 
+def versions(ssm: Any, host: str) -> Dict[str, int]:
+    """``name -> version`` of every host value the host publishes now."""
+    out: Dict[str, int] = {}
+    for page in ssm.get_paginator("get_parameters_by_path").paginate(
+        Path=f"{ROOT}/{host}/", Recursive=False
+    ):
+        for parameter in page.get("Parameters") or []:
+            name = _name_of(host, str(parameter.get("Name") or ""))
+            if name is not None and parameter.get("Version") is not None:
+                out[name] = int(parameter["Version"])
+    return out
+
+
+_PINNABLE = re.compile(
+    r"(\{\{resolve:ssm:/idp/\$\{MainStackName\}/)(?P<name>[A-Za-z0-9]+)(?::(?P<version>\d+))?(\}\})"
+)
+
+
+def pin_versions(body: str, current: Dict[str, int]) -> Tuple[str, List[str]]:
+    """Pin every host-value reference in a template to its parameter's current
+    version: ``{{resolve:ssm:/idp/${MainStackName}/<Name>}}`` (or an earlier pin)
+    becomes ``...<Name>:<version>}}``. Returns the text and the names pinned.
+
+    This is what makes the re-apply resolve a changed value. CloudFormation resolves
+    a reference again on an update only when the text of the resource carrying it
+    changes, and every extension template builds its references with ``!Sub``:
+    measured, resubmitting the same template left a ``!Sub`` reference at its old
+    value, under the SAM transform and without it, while the same template with the
+    reference pinned to the new version updated it, and pinned to the version it
+    already held changed nothing. A name the host does not publish is left as it is.
+    """
+    pinned: Set[str] = set()
+
+    def pin(match: "re.Match[str]") -> str:
+        name = match.group("name")
+        if name not in current:
+            return match.group(0)
+        pinned.add(name)
+        return f"{match.group(1)}{name}:{current[name]}{match.group(4)}"
+
+    return _PINNABLE.sub(pin, body), sorted(pinned)
+
+
+def pinned_versions(body: str) -> Dict[str, int]:
+    """``name -> version`` of every host-value reference a template pins. A name
+    pinned to different versions in two places takes the lowest, the stalest."""
+    out: Dict[str, int] = {}
+    for match in _PINNABLE.finditer(body or ""):
+        if match.group("version") is None:
+            continue
+        name, version = match.group("name"), int(match.group("version"))
+        out[name] = min(version, out.get(name, version))
+    return out
+
+
 def changed_names(before: Dict[str, str], after: Dict[str, str]) -> Set[str]:
     return {n for n in set(before) | set(after) if before.get(n) != after.get(n)}
 
@@ -1257,24 +1401,34 @@ def stale_extensions(
     ssm: Any, host: str, extensions: List[Extension]
 ) -> List[Tuple[Extension, List[str], List[str]]]:
     """``(extension, stale names, unknown names)`` for every extension reading
-    Parameter Store whose stack was last applied while a value it reads held
-    something other than what the host publishes now.
+    Parameter Store that holds a value other than the one the host publishes now.
 
-    A name is unknown when its history holds no version from before that moment
-    (SSM keeps the last 100 versions). An update that reused the stack's stored
-    template moved ``last_applied`` without resolving anything again, which this
-    cannot see."""
+    A reference the running template pins to a version (every re-apply pins them,
+    :func:`pin_versions`) is stale exactly when that version is not the parameter's
+    current one. For one that is not pinned, the value the parameter held when the
+    stack was last updated is read from its history and compared; that is unknown
+    when the history holds no version from before that moment (SSM keeps the last
+    100), and it is wrong after an update that did not resolve the reference again
+    (one that reused the stored template, or resubmitted it unchanged), which moves
+    that moment without changing the value the stack holds."""
     current = snapshot(ssm, host)
+    current_versions = versions(ssm, host)
     out = []
     for extension in extensions:
         if extension.source != SOURCE_SSM or not extension.host_values:
             continue
-        if extension.last_applied is None:
-            continue
+        pinned = pinned_versions(extension.template_body or "")
         stale, unknown = [], []
         for name in extension.host_values:
             if name not in current:
                 stale.append(name)
+                continue
+            if name in pinned:
+                if pinned[name] != current_versions.get(name):
+                    stale.append(name)
+                continue
+            if extension.last_applied is None:
+                unknown.append(name)
                 continue
             known, value = value_at(
                 ssm, parameter_name(host, name), extension.last_applied

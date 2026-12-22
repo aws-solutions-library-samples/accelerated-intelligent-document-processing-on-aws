@@ -304,20 +304,39 @@ value it resolved until its stack is next updated with its template submitted.
    the prediction, so a value the change set said may change but did not costs
    nothing, and one the prediction missed is still re-applied.
 
-**What the pre-flight can predict.** For each host-value parameter a change set
-shows, a value is reported as `will change` when the parameter's own `Value` changes
-with `Static` evaluation, when a resource it mirrors is replaced, or when the parent
-stack changes the nested-stack parameter it mirrors with `Static` evaluation. It is
-`may change` when CloudFormation evaluates the change as `Dynamic` (the new value
-depends on an attribute it cannot know before the update) or a mirrored resource is
-modified or conditionally replaced, and `removed` when the parameter is removed. The
-new value is reported only where the change set or plan states it: a literal value
-such as `HostVersion`, or a known value in a Terraform plan. Everywhere else it is
-reported as "new value unknown until deploy". A Terraform plan marks a value it
-cannot know as unknown, and that is reported as `will change`. A value is reported
-unchanged only when every stack the change set modifies, and every nested change set
-below it, was read; when part of it cannot be read the report says so and names the
-extensions whose values are therefore not known until after the update.
+**What the pre-flight can predict.** A change set's entry for a host-value parameter
+in a nested stack does not say whether its value changes. On a host update that
+replaced the User Pool client, every host-value parameter of the Feature Platform's
+nested stack carried a `Static` `ParameterReference` detail on its `Value`, and most
+an action of `Dynamic`, whether its value changed or not; the `Value`'s
+`DirectModification` detail was `Dynamic` in two change sets of that update and
+`Static` in a third. The parent's entry for the nested stack named the cause (the new
+client) but not which parameter it fed. So the pre-flight works each value out from
+what it refers to, in the template the change set would deploy, and uses the change
+set only for what happens to those things:
+
+- `removed`: its parameter is removed.
+- `will change`: a resource it refers to is removed, added or replaced; a stack
+  parameter it refers to is given a new value (by the update, or by the parent stack
+  from such a resource); or its `Value` is a literal that differs from the one in the
+  template the stack runs now, in which case the new value is reported.
+- `may change`: a resource it refers to may be replaced, or is modified in place
+  while the value reads one of its attributes (`GetAtt`, `${Name.Attribute}`), which
+  includes an output of a nested stack the update modifies; or its `Value` expression
+  differs from the one the stack runs now.
+- no change: a `Ref` of a resource modified in place, which keeps its physical id.
+
+The new value is reported only where it is known: a literal such as `HostVersion`, or
+a known value in a Terraform plan. Everywhere else it is "new value unknown until
+deploy". A Terraform plan marks a value it cannot know as unknown, and that is
+reported as `will change`. An `Fn::If` is read as both of its branches, because the
+condition is not evaluated. A value is reported unchanged only when every stack the
+change set modifies, the nested change set below it, and the template that stack runs
+now were all read; when one cannot be, the report says so and names the extensions
+whose values are therefore not known until after the update. On the measured update
+it reported `UserPoolClientId` as `will change` and two values read from a nested
+stack's outputs (`ApplicationWebUrl`, `HttpApiFieldFunctionMapParameterName`) as
+`may change`, and only `UserPoolClientId` changed.
 
 **What it cannot predict.** It knows only the extensions the host's
 `InstalledFeatures` table records, so a stack that reads `/idp/<host>/<Name>`
