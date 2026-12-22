@@ -111,6 +111,11 @@ ends the conversation.
    deployed with — it becomes active straight away. Otherwise the agent asks
    before making it the active profile, because the active profile is what every
    new document on the stack is processed with.
+
+   While `default` is [hook-only](lambda-hook-inference.md#hook-only-profiles),
+   attaching several files or a zip is refused, even when the active profile is
+   not hook-only, because the new `quickstart-…` profile has nothing stored yet and
+   so follows `default`. A single attached document is not refused when it starts.
 5. **Save and choose processing options.** When you approve the schema, the agent
    saves it as a new configuration profile. For that profile it then decides three
    things from your description and any examples, and tells you in one sentence

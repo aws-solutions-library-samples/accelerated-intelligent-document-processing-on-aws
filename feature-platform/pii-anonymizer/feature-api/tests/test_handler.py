@@ -656,11 +656,25 @@ def test_a_stale_pointer_at_an_unscoped_row_does_not_widen_the_scope(mod):
     re-identification key. It is treated as stale instead.
     """
     audit = _make_table()
-    _make_users_table()
+    users = _make_users_table()
     _seed_mapping_doc(audit, _make_mapping_table(), "doc10.pdf", "secret-v1")
-    # An unscoped row with a pointer, plus the scoped row the email join should find.
-    _put_user("viewer@x", None, user_id="u-unscoped", sub=_SUB)
-    _put_user("viewer@x", ["other-v1"], user_id="u-scoped")
+    # A pointer at an unscoped row recording no sub, plus the scoped row recording
+    # this caller's sub, which the email join chooses (as the host does) once the
+    # pointer is discarded. Believing the pointer would answer "unrestricted".
+    _put_user("viewer@x", None, user_id="u-unscoped")
+    users.put_item(
+        Item={"PK": f"SUB#{_SUB}", "SK": f"SUB#{_SUB}", "userId": "u-unscoped"}
+    )
+    users.put_item(
+        Item={
+            "PK": "USER#u-scoped",
+            "SK": "USER#u-scoped",
+            "userId": "u-scoped",
+            "email": "viewer@x",
+            "allowedConfigVersions": ["other-v1"],
+            "cognitoSub": _SUB,
+        }
+    )
 
     resp = _get_with_claims(
         mod,
@@ -935,3 +949,142 @@ def test_a_row_recording_another_accounts_sub(mod, monkeypatch, source, mode, st
         {"email": "shared@x", "sub": "sub-first-account", "cognito:groups": "[Viewer]"},
     )
     assert first["statusCode"] == 200
+
+
+# ---- The row chosen for an address held by several user records ----------------
+#
+# Cognito does not make ``email`` unique, and the host's grant writer gives each
+# account sharing an address a row of its own, so an ``EmailIndex`` page can hold
+# several rows. The host chooses one by rank from every page (``_row_by_email`` in
+# ``idp_common.config_scope``); this route must choose the same one, whatever order
+# DynamoDB returns them in. moto returns one fixed order, so these tests use a table
+# double that serves exactly the pages given, and compare the answer with the host's
+# own ``resolve_allowed_config_versions`` on the same table.
+
+
+class _PagedUsersTable:
+    """A UsersTable double serving ``pages`` from ``EmailIndex`` and ``items`` by key."""
+
+    def __init__(self, pages, items=None):
+        self.pages = pages
+        self.items = items or {}
+        self.queries = []
+
+    def get_item(self, Key):  # noqa: N803 - boto3's keyword
+        item = self.items.get(Key["PK"])
+        return {"Item": item} if item else {}
+
+    def query(self, **kwargs):
+        self.queries.append(kwargs)
+        index = (kwargs.get("ExclusiveStartKey") or {}).get("page", 0)
+        response = {"Items": list(self.pages[index])}
+        if index + 1 < len(self.pages):
+            response["LastEvaluatedKey"] = {"page": index + 1}
+        return response
+
+
+class _Resource:
+    def __init__(self, table):
+        self.table = table
+
+    def Table(self, _name):  # noqa: N802 - boto3's method name
+        return self.table
+
+
+def _row(user_id, allowed=None, sub=None):
+    row = {"PK": f"USER#{user_id}", "SK": f"USER#{user_id}", "userId": user_id}
+    row["email"] = "shared@x"
+    if allowed is not None:
+        row["allowedConfigVersions"] = allowed
+    if sub:
+        row["cognitoSub"] = sub
+    return row
+
+
+def _both_answers(mod, monkeypatch, table, sub):
+    """(this route's scope, the host's scope) for one caller on one table."""
+    from idp_common import config_scope
+
+    monkeypatch.delenv("TENANT_ISOLATION_MODE", raising=False)
+    monkeypatch.delenv("TENANT_GRANT_SOURCE", raising=False)
+    monkeypatch.setattr(mod, "_dynamodb", _Resource(table))
+    mine = mod._caller_allowed_versions("shared@x", sub)
+    host = config_scope.resolve_allowed_config_versions(
+        "shared@x",
+        users_table_name=_USERS_TABLE,
+        dynamodb=_Resource(table),
+        caller_sub=sub,
+    )
+    return mine, host
+
+
+_SCOPED_NO_SUB = _row("u-scoped", ["secret-v1"])
+_UNSCOPED_MINE = _row("u-mine", None, sub=_SUB)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [[_SCOPED_NO_SUB, _UNSCOPED_MINE], [_UNSCOPED_MINE, _SCOPED_NO_SUB]],
+    ids=["scoped-row-first", "own-row-first"],
+)
+def test_the_row_recording_the_callers_sub_wins_in_either_order(mod, monkeypatch, page):
+    """No pointer (the caller's row is unscoped, so the writer made none), two rows.
+
+    The host reads the row recording this caller's sub, which carries no restriction,
+    so the caller is unrestricted. Taking DynamoDB's first row would apply the other
+    record's scope in one order and not the other.
+    """
+    mine, host = _both_answers(mod, monkeypatch, _PagedUsersTable([page]), _SUB)
+
+    assert host is None
+    assert mine == host
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        [_row("u-other", ["other-v1"], sub="sub-other"), _row("u-free", ["secret-v1"])],
+        [_row("u-free", ["secret-v1"]), _row("u-other", ["other-v1"], sub="sub-other")],
+    ],
+    ids=["other-account-first", "unclaimed-row-first"],
+)
+def test_a_row_recording_no_sub_beats_one_recording_another(mod, monkeypatch, page):
+    mine, host = _both_answers(mod, monkeypatch, _PagedUsersTable([page]), _SUB)
+
+    assert host == ["secret-v1"]
+    assert mine == host
+
+
+def test_a_missing_pointer_falls_back_to_the_ranked_email_choice(mod, monkeypatch):
+    """A ``SUB#`` pointer naming a deleted row: the email leg decides, by rank."""
+    table = _PagedUsersTable(
+        [
+            [
+                _row("u-other", ["other-v1"], sub="sub-other"),
+                _row("u-own", ["mine-v1"], sub=_SUB),
+            ]
+        ],
+        items={
+            f"SUB#{_SUB}": {"PK": f"SUB#{_SUB}", "SK": f"SUB#{_SUB}", "userId": "gone"}
+        },
+    )
+    mine, host = _both_answers(mod, monkeypatch, table, _SUB)
+
+    assert host == ["mine-v1"]
+    assert mine == host
+
+
+def test_every_email_page_is_read_before_a_row_is_chosen(mod, monkeypatch):
+    """The caller's own row is on the second page."""
+    table = _PagedUsersTable(
+        [
+            [_row("u-other", ["other-v1"], sub="sub-other")],
+            [_row("u-own", ["mine-v1"], sub=_SUB)],
+        ]
+    )
+    mine, host = _both_answers(mod, monkeypatch, table, _SUB)
+
+    assert host == ["mine-v1"]
+    assert mine == host
+    # Two pages for each of the two lookups.
+    assert len(table.queries) == 4
