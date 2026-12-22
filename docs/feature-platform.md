@@ -945,7 +945,10 @@ CloudFormation console. Install, Update and Uninstall open a dialog with two tab
   dialog follows a run already in progress. The runner refuses a plan that deletes or
   replaces a resource holding data. It manages only extensions it installed itself:
   an extension installed another way is updated and uninstalled the way it was
-  installed. A run that fails part way leaves its state, so starting the same
+  installed. An install or update whose apply fails is planned and applied once
+  more after 30 seconds before the run is recorded as failed, because IAM can refuse
+  to pass a role the apply created a few seconds earlier, and Terraform does not
+  retry that refusal. A run that fails part way leaves its state, so starting the same
   action again (the dialog offers it) continues from where it stopped; an install
   started again after an uninstall failed part way re-applies the extension, which
   can then be uninstalled.

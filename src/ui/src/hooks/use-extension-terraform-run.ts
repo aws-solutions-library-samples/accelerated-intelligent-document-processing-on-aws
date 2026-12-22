@@ -17,10 +17,17 @@ export const EXTENSION_TERRAFORM_RUN_POLL_MS = 3000;
 
 /**
  * How many more reads a run gets after the first read that reports it finished, at
- * most. A task that fails within seconds ends before CloudWatch Logs has taken in
- * its lines, so the read that first says FAILED can carry none of them.
+ * most, while its log is still growing.
  */
-export const EXTENSION_TERRAFORM_RUN_TRAILING_READS = 5;
+export const EXTENSION_TERRAFORM_RUN_TRAILING_READS = 20;
+
+/**
+ * How many reads in a row of a finished run must add nothing before reading stops.
+ * The runner records the run finished seconds before CloudWatch Logs has taken in
+ * its last lines (measured at about four seconds), and those lines are usually the
+ * error, so one empty read is not the end of the log.
+ */
+export const EXTENSION_TERRAFORM_RUN_QUIET_READS = 4;
 
 /** A run in one of these states will not change again; only its log may still grow. */
 export const isTerminalRunStatus = (status: string | null | undefined): boolean => status === 'SUCCEEDED' || status === 'FAILED';
@@ -78,6 +85,8 @@ export default function useExtensionTerraformRun(
   // Lines read so far, and reads that reported the run finished, for the drain rule.
   const lineCountRef = useRef(0);
   const terminalReadsRef = useRef(0);
+  // Reads in a row of the finished run that added no line.
+  const quietReadsRef = useRef(0);
   // Bumped on attach, detach and unmount; an answer from an older generation is dropped.
   const generationRef = useRef(0);
 
@@ -108,15 +117,15 @@ export default function useExtensionTerraformRun(
       // start the log again from the top.
       if (next.nextLogToken) logTokenRef.current = next.nextLogToken;
       const page = next.logLines ?? [];
-      const linesBefore = lineCountRef.current;
       lineCountRef.current += page.length;
       if (page.length > 0) setLogLines((lines) => [...lines, ...page]);
       if (isTerminalRunStatus(next.status)) {
         terminalReadsRef.current += 1;
-        // Stop once a read of the finished run adds nothing to a log that has lines,
-        // or after the trailing reads; a log that never arrives ends at the cap.
-        const nothingNew = page.length === 0 && linesBefore > 0;
-        if (nothingNew || terminalReadsRef.current > EXTENSION_TERRAFORM_RUN_TRAILING_READS) setDrained(true);
+        quietReadsRef.current = page.length === 0 ? quietReadsRef.current + 1 : 0;
+        // Stop once several reads in a row of the finished run add nothing, or at the
+        // trailing cap while lines still arrive.
+        const quiet = quietReadsRef.current >= EXTENSION_TERRAFORM_RUN_QUIET_READS;
+        if (quiet || terminalReadsRef.current > EXTENSION_TERRAFORM_RUN_TRAILING_READS) setDrained(true);
       }
       setRun(next);
       setHasRead(true);
@@ -137,6 +146,7 @@ export default function useExtensionTerraformRun(
     logTokenRef.current = null;
     lineCountRef.current = 0;
     terminalReadsRef.current = 0;
+    quietReadsRef.current = 0;
     setDrained(false);
     setRun(seed ?? null);
     setLogLines([]);
@@ -152,6 +162,7 @@ export default function useExtensionTerraformRun(
     logTokenRef.current = null;
     lineCountRef.current = 0;
     terminalReadsRef.current = 0;
+    quietReadsRef.current = 0;
     setDrained(false);
     setHasRead(false);
     setAttached(false);

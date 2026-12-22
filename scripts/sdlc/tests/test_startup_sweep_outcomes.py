@@ -56,6 +56,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import botocore.session
+import cloudformation_reachable
 import pytest
 from botocore.exceptions import ClientError
 
@@ -2631,7 +2632,8 @@ def test_every_bucket_of_the_stack_is_declared_unnamed_in_template_yaml():
     """Where the names the premise below is computed over come from.
 
     Every bucket declaration in `template.yaml` is read, none of them carries a
-    `BucketName`, and no nested stack it deploys declares a bucket, so
+    `BucketName`, and no nested stack it deploys declares a bucket a
+    CloudFormation deployment can create, so
     CloudFormation names each bucket the stack has after the stack itself.
     """
     declared = re.findall(BUCKET_DECLARATION, IDP_TEMPLATE.read_text(encoding="utf-8"))
@@ -2657,7 +2659,7 @@ def test_every_bucket_of_the_stack_is_declared_unnamed_in_template_yaml():
     declaring = [
         str(path.relative_to(IDP_TEMPLATE.parent))
         for path in nested
-        if re.search(BUCKET_DECLARATION, path.read_text(encoding="utf-8"))
+        if _buckets_a_cloudformation_deployment_can_create(path)
     ]
     assert declaring == [], (
         f"{declaring} declare a bucket, which CloudFormation names after a stack "
@@ -2665,6 +2667,51 @@ def test_every_bucket_of_the_stack_is_declared_unnamed_in_template_yaml():
         f"name where it would run past S3's limit, so nothing here says whether "
         f"the bucket sweep's match reaches it"
     )
+
+
+def _buckets_a_cloudformation_deployment_can_create(nested_template):
+    """The buckets of a nested template a CloudFormation deployment can create.
+
+    A bucket whose condition rests on a parameter `template.yaml` never passes,
+    compared with a value other than its default, exists only where something
+    other than CloudFormation sets that parameter (see `cloudformation_reachable`).
+    The feature platform's extension state bucket is the one today: only the
+    Terraform module sets `HostDeploymentTool`, and every
+    SWEEP_EXEMPT_STACK_NAMES member is a stack CloudFormation deploys.
+    """
+    document = cloudformation_reachable.load(nested_template)
+    unreachable = cloudformation_reachable.unreachable_resources(
+        nested_template, document
+    )
+    return [
+        logical_id
+        for logical_id, resource in (document.get("Resources") or {}).items()
+        if isinstance(resource, dict)
+        and resource.get("Type") == "AWS::S3::Bucket"
+        and logical_id not in unreachable
+    ]
+
+
+def test_a_bucket_only_a_terraform_host_creates_is_read_as_such():
+    """The premise the nested-template check above rests on, shown to hold and fail."""
+    feature_platform = (
+        IDP_TEMPLATE.parent / "feature-platform/main-stack-extensions/template.yaml"
+    )
+    text = feature_platform.read_text(encoding="utf-8")
+    assert re.search(BUCKET_DECLARATION, text), (
+        "the feature platform declares no bucket"
+    )
+    assert _buckets_a_cloudformation_deployment_can_create(feature_platform) == []
+    conditions = {
+        "IsTerraformHost": {"!Equals": [{"!Ref": "HostDeploymentTool"}, "terraform"]},
+        "Both": {
+            "Fn::And": [{"Condition": "IsTerraformHost"}, {"!Equals": ["a", "a"]}]
+        },
+    }
+    is_false = cloudformation_reachable.condition_is_false
+    assert is_false(conditions, "Both", {"HostDeploymentTool": "cloudformation"})
+    assert not is_false(conditions, "Both", {})
+    assert not is_false(conditions, "Both", {"HostDeploymentTool": "terraform"})
 
 
 def _members_the_bucket_match_misses(cbd):

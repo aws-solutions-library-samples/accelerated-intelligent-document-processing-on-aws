@@ -34,6 +34,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -44,6 +45,9 @@ from botocore.exceptions import ClientError
 from idp_sdk import IDPClient
 
 LOCK = "LOCK"
+#: An install or update is applied at most this many times (see Run._apply).
+APPLY_ATTEMPTS = 2
+APPLY_RETRY_SECONDS = 30
 
 
 def log(message: str) -> None:
@@ -66,6 +70,7 @@ class Run:
         self.names = self.terraform.host_extension_names(self.host, env["FEATURE_ID"])
         self.feature_id = env["FEATURE_ID"]
         self.state_bucket = env["STATE_BUCKET"]
+        self.sleep = time.sleep
         self.s3 = boto3.client("s3", region_name=self.region)
         self.table = boto3.resource("dynamodb", region_name=self.region).Table(
             env["RUNS_TABLE"]
@@ -154,6 +159,32 @@ class Run:
             )
         return data, metadata
 
+    def _apply(self, module: Any, previous: Optional[bytes], common: Dict[str, Any]):
+        """Apply the module, once more after a pause if the first apply fails.
+
+        IAM is eventually consistent: a role the apply has just created, with
+        the tag the runner may pass it by, can be refused to ``iam:PassRole`` for
+        some seconds afterwards, and Terraform's provider does not retry that
+        refusal. A second plan and apply does only what the first left undone,
+        under the same guard against deleting a resource that holds data, so a
+        failure that persists costs one more plan and is then recorded.
+        """
+        for attempt in range(1, APPLY_ATTEMPTS + 1):
+            try:
+                return self.terraform.host_extension_apply(
+                    module, previous_module=previous, **common
+                )
+            except Exception as exc:  # noqa: BLE001 - re-raised on the last attempt
+                if attempt == APPLY_ATTEMPTS:
+                    raise
+                log(
+                    f"apply failed ({exc}); applying once more in "
+                    f"{APPLY_RETRY_SECONDS}s, since a role this apply created may "
+                    "not be passable yet"
+                )
+                self.sleep(APPLY_RETRY_SECONDS)
+        raise AssertionError("unreachable")
+
     def execute(self, work: Path) -> str:
         boundary = self.env.get("PERMISSIONS_BOUNDARY_ARN") or None
         common = {
@@ -190,9 +221,7 @@ class Run:
         # An update after an install that failed part way has no installed module
         # yet; it applies like an install, guarding what the new release protects.
         module = self.published_module()
-        values = self.terraform.host_extension_apply(
-            module, previous_module=previous, **common
-        )
+        values = self._apply(module, previous, common)
         self.s3.put_object(
             Bucket=self.state_bucket,
             Key=self.names["installedModuleKey"],

@@ -38,9 +38,11 @@ class _Terraform:
     )
     host_extension_names = staticmethod(TerraformOperation.host_extension_names)
 
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, failures=None):
         self.calls = []
         self.fail = fail
+        # How many applies fail before one succeeds; None is every one.
+        self.failures = failures
 
     def host_extension_module(self, entry, **kwargs):
         self.calls.append(("module", entry["featureId"], kwargs["artifact_bucket"]))
@@ -57,7 +59,8 @@ class _Terraform:
         self.calls.append(
             ("apply", module.version, kwargs["previous_module"], kwargs["state_bucket"])
         )
-        if self.fail:
+        applies = sum(1 for call in self.calls if call[0] == "apply")
+        if self.fail and (self.failures is None or applies <= self.failures):
             raise RuntimeError(self.fail)
         return {"MainStackName": HOST, "FeatureBucket": "artifacts"}
 
@@ -206,15 +209,46 @@ def test_an_installed_module_that_does_not_match_its_sha256_is_refused(aws):
     assert "does not match" in _run(aws)["message"]
 
 
-def test_a_failed_apply_is_recorded_and_frees_the_lock(aws):
+@pytest.fixture
+def pauses(monkeypatch):
+    import time
+
+    slept = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    return slept
+
+
+def test_a_failed_apply_is_recorded_and_frees_the_lock(aws, pauses):
     _pending(aws)
     terraform = _Terraform(fail="plan deletes aws_dynamodb_table.jobs")
     assert _load().main(_env("install"), SimpleNamespace(terraform=terraform)) == 1
+    applies = [call for call in terraform.calls if call[0] == "apply"]
+    assert len(applies) == 2 and pauses == [30]
     run = _run(aws)
     assert run["status"] == "FAILED" and "aws_dynamodb_table.jobs" in run["message"]
     assert "Item" not in aws.table.get_item(
         Key={"featureId": "sample-feature", "runId": "LOCK"}
     )
+
+
+def test_an_apply_refused_once_succeeds_on_the_second(aws, pauses):
+    """A role the apply just created can be refused to iam:PassRole for a while."""
+    _pending(aws)
+    terraform = _Terraform(fail="not authorized to perform: iam:PassRole", failures=1)
+    assert _load().main(_env("install"), SimpleNamespace(terraform=terraform)) == 0
+    applies = [call for call in terraform.calls if call[0] == "apply"]
+    assert len(applies) == 2 and pauses == [30]
+    assert _run(aws)["status"] == "SUCCEEDED"
+
+
+def test_an_uninstall_is_destroyed_once(aws, pauses):
+    _pending(aws, "uninstall")
+    terraform = _Terraform()
+    terraform.host_extension_destroy = lambda data, **kwargs: (_ for _ in ()).throw(
+        RuntimeError("destroy failed")
+    )
+    assert _load().main(_env("uninstall"), SimpleNamespace(terraform=terraform)) == 1
+    assert pauses == []
 
 
 def test_a_task_that_does_not_hold_the_lock_does_nothing(aws):

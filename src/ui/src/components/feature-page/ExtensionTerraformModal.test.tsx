@@ -199,11 +199,11 @@ describe('ExtensionTerraformModal runner tab', () => {
     expect(screen.getByText(/Docs By Status is installed\. The list of extensions has been refreshed\./)).toBeInTheDocument();
     expect(onSucceeded).toHaveBeenCalledTimes(1);
 
-    // One more read of the finished run finds nothing new, and reading stops.
-    await waitFor(() => expect(reads.length).toBe(3));
+    // Four more reads of the finished run find nothing new, and reading stops.
+    await waitFor(() => expect(reads.length).toBe(6));
     expect(reads[2]).toEqual({ featureId: 'docs-by-status', runId: 'run-1', logToken: 't2' });
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(reads.length).toBe(3);
+    expect(reads.length).toBe(6);
     expect(screen.getByTestId('terraform-run-log').textContent).toBe('Initializing...\nPlanning...\nApply complete!');
     expect(onSucceeded).toHaveBeenCalledTimes(1);
   });
@@ -235,15 +235,47 @@ describe('ExtensionTerraformModal runner tab', () => {
 
     expect(await screen.findByText('The run failed')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('terraform-run-log').textContent).toBe('Error: AccessDenied\nexit 1'));
-    await waitFor(() => expect(reads.length).toBe(3));
+    await waitFor(() => expect(reads.length).toBe(6));
     expect(reads[2]).toEqual({ featureId: 'docs-by-status', runId: 'run-1', logToken: 't1' });
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(reads.length).toBe(3);
+    expect(reads.length).toBe(6);
     // Finished means finished: the not-yet-finished note never shows during the trailing reads.
     expect(screen.queryByText(/Closing this window does not stop the run/)).not.toBeInTheDocument();
   });
 
-  it('stops reading a finished run whose log never arrives after the trailing reads', async () => {
+  it('shows the last lines of a run whose error reached the log after the run finished', async () => {
+    const reads: Array<Record<string, unknown>> = [];
+    const failed = { status: 'FAILED', finishedAt: '2026-12-22T10:00:05Z', message: 'terraform apply failed' };
+    routeApi({
+      getExtensionTerraformConfiguration: () => ({ data: { getExtensionTerraformConfiguration: configuration() } }),
+      startExtensionTerraformRun: () => ({ data: { startExtensionTerraformRun: run({ status: 'PENDING' }) } }),
+      getExtensionTerraformRun: (variables) => {
+        reads.push(variables);
+        // 1: running, with lines. 2 and 3: finished, its last lines not taken in yet.
+        // 4: the error arrives. Later: nothing new.
+        if (reads.length === 1) {
+          return { data: { getExtensionTerraformRun: run({ logLines: ['Creating...'], nextLogToken: 't1' }) } };
+        }
+        if (reads.length === 4) {
+          return { data: { getExtensionTerraformRun: run({ ...failed, logLines: ['Error: AccessDenied'], nextLogToken: 't2' }) } };
+        }
+        return { data: { getExtensionTerraformRun: run({ ...failed, logLines: [], nextLogToken: reads.length < 4 ? 't1' : 't2' }) } };
+      },
+    });
+    renderModal();
+
+    await screen.findByTestId('terraform-file-main.tf');
+    openRunTab();
+    fireEvent.click(screen.getByRole('button', { name: 'Install in this account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the installation' }));
+
+    await waitFor(() => expect(screen.getByTestId('terraform-run-log').textContent).toBe('Creating...\nError: AccessDenied'));
+    await waitFor(() => expect(reads.length).toBe(8));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reads.length).toBe(8);
+  });
+
+  it('stops reading a finished run whose log never arrives after the quiet reads', async () => {
     let reads = 0;
     routeApi({
       getExtensionTerraformConfiguration: () => ({
@@ -257,10 +289,10 @@ describe('ExtensionTerraformModal runner tab', () => {
     renderModal();
 
     expect(await screen.findByText('The run failed')).toBeInTheDocument();
-    // The first read that says FAILED, then five more.
-    await waitFor(() => expect(reads).toBe(6));
+    // Four reads in a row that say FAILED and add nothing.
+    await waitFor(() => expect(reads).toBe(4));
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(reads).toBe(6);
+    expect(reads).toBe(4);
     expect(screen.getByText('No log output yet.')).toBeInTheDocument();
   });
 
