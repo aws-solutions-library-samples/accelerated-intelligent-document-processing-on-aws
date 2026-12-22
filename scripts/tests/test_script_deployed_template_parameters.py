@@ -173,6 +173,19 @@ DEPLOYERS = [
         "::test_every_parameter_sent_is_declared_by_its_template",
         id="continuum_pentest→proxy-template",
     ),
+    pytest.param(
+        "scripts/sdlc/cfn_upgrade_test.py",
+        "template.yaml",
+        # The upgrade is a console-style update: every parameter the stack has
+        # that the build's template still declares, with UsePreviousValue, built
+        # by previous_value_parameters from the declared names it reads from the
+        # build's published template. Its test asserts a name the new template
+        # does not declare is never sent.
+        False,
+        "scripts/sdlc/tests/test_cfn_upgrade_test.py"
+        "::test_a_console_update_keeps_every_parameter_the_new_template_still_declares",
+        id="cfn_upgrade_test→root-template",
+    ),
 ]
 
 # Sites whose only check is the by-name one, with the reason. Asserted to be exactly
