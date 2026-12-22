@@ -1454,6 +1454,27 @@ is stale. `--platform-checkout` (or `IDP_PLATFORM_CHECKOUT`) must name the check
 the script belongs to, so that the block and the function it builds come from one
 release.
 
+The neutraliser waits for every resource except those ordered after it: a custom
+resource with `DependsOn: UpgradeNeutraliser`, and everything that depends on one.
+The script reads those dependencies as CloudFormation will see them once SAM has
+expanded the template, so it counts the `Globals` that apply to each SAM resource and
+the dependencies SAM adds for a function's events: an `HttpApi` or `Api` event
+(`ApiId`, `RestApiId`) makes the API depend on the function, as an `S3` event does
+the bucket and a `Cognito` event the user pool. A function that reads a value from a
+custom resource that waits for the neutraliser therefore takes its API with it, and
+the neutraliser does not wait for the API, which would be a circular dependency.
+
+Some custom resources cannot wait at all, because the neutraliser's own function,
+role or log group depends on them: `ImageBootstrap`, which delivers the neutraliser's
+image, or a custom resource whose value `Globals.Function` gives every function. The
+script refuses to write a block in which one of them waits, names it, and asks for its
+`DependsOn: UpgradeNeutraliser` to be removed. It then records them in the block,
+under `Metadata.IdpUpgradeNeutraliser.CreatedBeforeIt`, and the host contract test
+accepts exactly those as new custom resources that do not wait.
+`scripts/tests/test_extension_template_cycles.py` expands every extension template
+with the SAM translator and fails on any dependency cycle, and `make cfn-lint`
+(whose SAM transform reports one as `E3004`) does the same for a template it reads.
+
 #### What the extension's repository shares (`${IDP_EXTENSION_ROOT}`)
 
 Several extensions in one repository usually share code and data that lives outside

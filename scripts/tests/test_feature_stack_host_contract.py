@@ -286,9 +286,7 @@ def renamed_custom_resources(template: str) -> Set[str]:
         return {e["to"] for e in _neutralise_entries() if e["template"] == template}
     refs = released_refs(template)
     document = image_inventory.load_template(template, REPO)
-    current = custom_resources(document) - neutraliser_prerequisites(
-        document.get("Resources") or {}
-    )
+    current = custom_resources(document)
     path = Path(template)
     top = git_revisions.git(path.parent, "rev-parse", "--show-toplevel").strip()
     relative = path.relative_to(Path(top).resolve()).as_posix()
@@ -300,32 +298,12 @@ def renamed_custom_resources(template: str) -> Set[str]:
     return (current - released) - set(fun.NEUTRALISER_RESOURCES) if released else set()
 
 
-def neutraliser_prerequisites(resources: Dict[str, Any]) -> Set[str]:
-    """The neutraliser's own resources and everything they depend on, transitively.
-
-    None of these can wait for the neutraliser, which would be a cycle:
-    ``UpgradeNeutraliserFunction``'s image arrives through ``ImageBootstrap``, so a
-    new ``ImageBootstrap`` is not a custom resource that must run after it.
-    """
-    names = set(resources)
-    found: Set[str] = set()
-    # The function, its role and its log group: not UpgradeNeutraliser itself,
-    # which depends on every other resource by design.
-    pending = [
-        n
-        for n in fun.NEUTRALISER_RESOURCES
-        if n in resources and n != "UpgradeNeutraliser"
-    ]
-    while pending:
-        name = pending.pop()
-        if name in found:
-            continue
-        found.add(name)
-        body = resources.get(name) or {}
-        pending.extend(
-            (fun._references(body, names) | (_depends_on(body) & names)) - found
-        )
-    return found
+def neutraliser_prerequisites(
+    resources: Dict[str, Any], globals_: Optional[Dict[str, Any]] = None
+) -> Set[str]:
+    """The neutraliser's own resources and all they depend on (the generator's
+    :func:`feature_upgrade_neutraliser.neutraliser_prerequisites`, SAM-aware)."""
+    return fun.neutraliser_prerequisites(resources, globals_)
 
 
 def released_refs(template: str) -> List[str]:
@@ -897,13 +875,27 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
         ordered.add(_arg(branches[1], "Ref"))
     # Its own function, role and log group come first through ServiceToken; the
     # renamed custom resources come after it.
-    renamed = renamed_custom_resources(template)
+    document = image_inventory.load_template(template, REPO)
+    # A custom resource the neutraliser itself needs cannot wait for it, and the
+    # generator records each one; the record must be exactly what it computes, so a
+    # wait that is merely missing still fails below.
+    recorded = set(
+        ((neutraliser.get("Metadata") or {}).get("IdpUpgradeNeutraliser") or {}).get(
+            "CreatedBeforeIt"
+        )
+        or []
+    )
+    assert recorded == set(fun.created_before_it(document)), (
+        f"{template}: CreatedBeforeIt records {sorted(recorded)}, and the custom "
+        f"resources the neutraliser needs are {fun.created_before_it(document)}; "
+        "run python3 scripts/feature_upgrade_neutraliser.py --write"
+    )
+    renamed = renamed_custom_resources(template) - recorded
     waiting = {n for n, b in resources.items() if fun.waits_for(b)}
     if is_out_of_tree(template):
         # Its renames are not recorded here: one new since a released version must
         # wait, and one renamed in an earlier release may still. Only a custom
         # resource waits, or the ordering below would close a cycle.
-        document = image_inventory.load_template(template, REPO)
         assert renamed <= waiting <= custom_resources(document), (
             f"{template}: the custom resources new since its released versions, "
             f"{sorted(renamed)}, must wait for the neutraliser, and only custom "
@@ -918,7 +910,7 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
     others = (
         set(resources)
         - set(fun.NEUTRALISER_RESOURCES)
-        - fun.after_neutraliser(resources)
+        - fun.after_neutraliser(resources, document.get("Globals"))
     )
     assert ordered == others, (
         f"{template}: the neutraliser must wait for every other resource; missing "

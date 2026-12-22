@@ -192,7 +192,10 @@ def test_the_image_bootstrap_new_since_a_zip_release_need_not_wait(
     _release(template, ZIP_RELEASE, "v0.9.0")
     monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.9.0")
     renamed = contract.renamed_custom_resources(template)
-    assert renamed == {"RegisterFeatureResourceG2"}
+    # New since the zip release, both; ImageBootstrap is exempted by the record.
+    assert renamed == {"ImageBootstrap", "RegisterFeatureResourceG2"}
+    recorded = contract._resources(template)["UpgradeNeutraliser"]["Metadata"]
+    assert recorded["IdpUpgradeNeutraliser"]["CreatedBeforeIt"] == ["ImageBootstrap"]
     assert "ImageBootstrap" in contract.neutraliser_prerequisites(
         contract._resources(template)
     )
@@ -214,7 +217,10 @@ def test_released_refs_take_a_list_per_template(template, monkeypatch, tmp_path)
     assert contract.released_refs(other) == ["x"]
     assert contract.released_refs(str(tmp_path / "third.yaml")) == ["v1.0.0"]
     # The per-template list is the one the check reads.
-    assert contract.renamed_custom_resources(template) == {"RegisterFeatureResourceG2"}
+    assert contract.renamed_custom_resources(template) == {
+        "ImageBootstrap",
+        "RegisterFeatureResourceG2",
+    }
     monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.0.0,v0.8.0")
     assert contract.released_refs(template) == ["v1.0.0", "v0.8.0"]
 
@@ -255,5 +261,52 @@ def test_import_pairs_are_counted_on_the_parsed_template(template):
         path.write_text(unpaired, encoding="utf-8")
         with pytest.raises(AssertionError, match="UserPoolId"):
             contract.test_no_extension_template_imports_a_host_export_outside_a_pair(
+                template
+            )
+
+
+def test_a_recorded_custom_resource_need_not_wait_and_a_false_record_fails(
+    tmp_path_factory, monkeypatch
+):
+    """SettingsG2 is new since the release and cannot wait (the neutraliser's own
+    function reads it, through Globals), so the generator records it; the check then
+    accepts it. A record the generator would not write fails."""
+    from test_extension_template_cycles import shaped_sample
+
+    monkeypatch.delenv("IDP_PLATFORM_CHECKOUT", raising=False)
+    repo = tmp_path_factory.mktemp("ext-repo")
+    path = shaped_sample(repo / "features" / "sample-feature", through_globals=True)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "    # Renamed in this release, so it waits for the upgrade neutraliser.\n"
+            "    DependsOn: UpgradeNeutraliser\n",
+            "",
+        ),
+        encoding="utf-8",
+    )
+    assert fun.main(["--write", "--template", str(path)]) == 0
+    subprocess.run([*GIT, "init", "-q", "."], cwd=repo, check=True)
+    subprocess.run([*GIT, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*GIT, "commit", "-qm", "current"], cwd=repo, check=True)
+    template = str(path.resolve())
+    _release(template, ZIP_RELEASE, "v0.9.0")
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.9.0")
+    assert {"SettingsG2", "ImageBootstrap"} <= contract.renamed_custom_resources(
+        template
+    )
+    contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
+        template
+    )
+    good = path.read_text(encoding="utf-8")
+    for false_record in (
+        good.replace("          - SettingsG2\n", ""),
+        good.replace(
+            "          - SettingsG2\n",
+            "          - SettingsG2\n          - RegisterFeatureResourceG2\n",
+        ),
+    ):
+        path.write_text(false_record, encoding="utf-8")
+        with pytest.raises(AssertionError, match="CreatedBeforeIt records"):
+            contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
                 template
             )
