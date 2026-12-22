@@ -439,7 +439,9 @@ def _merge_shard_results(
         logger.info(
             "Shard merge dropped %d phantom list row(s): %s",
             sum(d["count"] for d in dropped),
-            dropped,
+            # Field, shard, pages and count only: the rows hold document content,
+            # which belongs in the section metadata, not in the log.
+            [{k: v for k, v in d.items() if k != "rows"} for d in dropped],
         )
         merged_metering["_shard_dropped_rows"] = dropped
     if results:

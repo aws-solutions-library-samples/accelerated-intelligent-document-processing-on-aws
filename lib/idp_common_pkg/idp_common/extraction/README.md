@@ -2181,8 +2181,8 @@ Key behaviors:
   > each agent's work stays bounded. Raise `shard_token_budget` for
   > large-context (`:1m`) models if you want fewer, larger shards.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
-  row lives on one page, so splits fall between rows; list fields are
-  concatenated in page order on merge (no row loss/duplication).
+  row lives on one page, so splits fall between rows; top-level list fields
+  are concatenated in page order on merge.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and
   page-1 scalar context survive the split.
@@ -2195,7 +2195,10 @@ Key behaviors:
   so a shard that returns an object's keys with null values (the shard transport
   model allows null leaves, #782 and #1078) does not hide a later shard's values.
   A conflict names the leaf's dotted path. Lists inside an object concatenate in
-  page order. When in-shard assessment ran, `collate_shard_assessments` passes
+  page order, so a list that several shards each return in full (one repeated
+  in a page header) appears once per shard, and they are not phantom-filtered:
+  the phantom rule and its assessment prune apply to top-level list fields
+  only. When in-shard assessment ran, `collate_shard_assessments` passes
   each shard's data to `merge_assessment_dicts`, so each leaf's confidence comes
   from the shard whose value was kept.
 - **Phantom rows.** `_phantom_row_indices` judges each shard's list as a whole.
@@ -2218,8 +2221,6 @@ Key behaviors:
   different number of assessment rows than the data rows the merge keeps from
   it, as a shard persisted under an earlier phantom rule can, because every
   later row would be scored with another row's confidence.
-- **Lists inside an object concatenate**, so a list that several shards each
-  return in full (one repeated in a page header) appears once per shard.
 
 > If a single shard's input *still* exceeds the model context window, extraction
 > raises a clear, actionable error (enable table parsing / lower

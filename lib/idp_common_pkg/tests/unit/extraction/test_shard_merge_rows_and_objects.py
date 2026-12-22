@@ -201,6 +201,21 @@ class TestRealSparseRowsSurvive:
             }
         ]
 
+    def test_the_drop_log_carries_no_row_values(self, caplog):
+        """The rows are document content: the metadata keeps them, the log not."""
+        rows = [
+            Txn(RowID=1, Symbol="SECRETSYM", Account="ACCT-998877", Qty="5"),
+            Txn(RowID=2),
+        ]
+        with caplog.at_level("INFO", logger="idp_common.extraction.runtime"):
+            _merged, metering, _ = merge_shard_results(
+                [(Ledger(transactions=rows), {})], Ledger
+            )
+        assert metering["_shard_dropped_rows"][0]["rows"] == [rows[1].model_dump()]
+        logged = [r.getMessage() for r in caplog.records if "phantom" in r.getMessage()]
+        assert logged, "the drop must still be logged"
+        assert all("'rows'" not in m and "RowID" not in m for m in logged)
+
     def test_a_trailing_all_null_row_after_a_dense_row_is_dropped(self):
         rows = [Txn(RowID=1, Symbol="A", Account="X"), Txn()]
         merged, _, _ = merge_shard_results([(Ledger(transactions=rows), {})], Ledger)
@@ -640,7 +655,7 @@ class TestTheReportShowsTheShards:
         assert "_shard_process_trace" not in result.metering
 
 
-class TestTheReviewRoundCases:
+class TestInlineAssessmentAndCollationAlignment:
     def test_integrated_inline_assessment_is_pruned_with_the_data(self):
         """The extraction agent's inline confidence goes through the same prune."""
         real = {"RowID": 1, "Symbol": "AAPL", "Account": "X", "Qty": "5"}
