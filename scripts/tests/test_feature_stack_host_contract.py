@@ -233,9 +233,9 @@ def _repository(resources: Dict[str, Any]) -> str:
 #: test_feature_stack_host_contract.py``). Their paths follow the out-of-tree rules
 #: (``Stacks`` names the project-relative template, the neutraliser's source is
 #: ``${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser``), and their released
-#: versions are read from ``IDP_EXTENSION_CONTRACT_RELEASED_REFS``, comma-separated
-#: git refs of their own repository, as ``feature_upgrade_neutraliser.py
-#: --released-ref`` reads them.
+#: versions are read from ``IDP_EXTENSION_CONTRACT_RELEASED_REFS``: git refs
+#: of their own repository, as ``feature_upgrade_neutraliser.py --released-ref``
+#: reads them, one list for all or one per template (:func:`released_refs`).
 OUT_OF_TREE_VARIABLE = "IDP_EXTENSION_CONTRACT_TEMPLATES"
 RELEASED_REFS_VARIABLE = "IDP_EXTENSION_CONTRACT_RELEASED_REFS"
 OUT_OF_TREE = [
@@ -284,8 +284,11 @@ def renamed_custom_resources(template: str) -> Set[str]:
     """
     if not is_out_of_tree(template):
         return {e["to"] for e in _neutralise_entries() if e["template"] == template}
-    refs = [r.strip() for r in os.environ.get(RELEASED_REFS_VARIABLE, "").split(",")]
-    current = custom_resources(image_inventory.load_template(template, REPO))
+    refs = released_refs(template)
+    document = image_inventory.load_template(template, REPO)
+    current = custom_resources(document) - neutraliser_prerequisites(
+        document.get("Resources") or {}
+    )
     path = Path(template)
     top = git_revisions.git(path.parent, "rev-parse", "--show-toplevel").strip()
     relative = path.relative_to(Path(top).resolve()).as_posix()
@@ -295,6 +298,75 @@ def renamed_custom_resources(template: str) -> Set[str]:
         if old is not None:
             released |= custom_resources(image_inventory.load_text(old))
     return (current - released) - set(fun.NEUTRALISER_RESOURCES) if released else set()
+
+
+def neutraliser_prerequisites(resources: Dict[str, Any]) -> Set[str]:
+    """The neutraliser's own resources and everything they depend on, transitively.
+
+    None of these can wait for the neutraliser, which would be a cycle:
+    ``UpgradeNeutraliserFunction``'s image arrives through ``ImageBootstrap``, so a
+    new ``ImageBootstrap`` is not a custom resource that must run after it.
+    """
+    names = set(resources)
+    found: Set[str] = set()
+    # The function, its role and its log group: not UpgradeNeutraliser itself,
+    # which depends on every other resource by design.
+    pending = [
+        n
+        for n in fun.NEUTRALISER_RESOURCES
+        if n in resources and n != "UpgradeNeutraliser"
+    ]
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        body = resources.get(name) or {}
+        pending.extend(
+            (fun._references(body, names) | (_depends_on(body) & names)) - found
+        )
+    return found
+
+
+def released_refs(template: str) -> List[str]:
+    """The git refs holding released versions of an out-of-tree ``template``.
+
+    ``IDP_EXTENSION_CONTRACT_RELEASED_REFS`` is either one comma-separated list
+    for every template (``v1.2.0,v1.3.0``), or ``;``-separated entries
+    ``<template path>=<ref>[,<ref>]`` giving each template its own (a monorepo's
+    extensions are tagged separately); an entry without ``=`` is the list for a
+    template no entry names. A path is resolved from the working directory.
+    """
+    shared: List[str] = []
+    own: Dict[str, List[str]] = {}
+    for entry in os.environ.get(RELEASED_REFS_VARIABLE, "").split(";"):
+        if not entry.strip():
+            continue
+        name, sep, refs = entry.partition("=")
+        values = [r.strip() for r in (refs if sep else name).split(",") if r.strip()]
+        if sep:
+            own[str(Path(name.strip()).expanduser().resolve())] = values
+        else:
+            shared.extend(values)
+    return own.get(str(Path(template).resolve()), shared)
+
+
+def released_refs_entries() -> List[str]:
+    """The template paths ``IDP_EXTENSION_CONTRACT_RELEASED_REFS`` names."""
+    return [
+        str(Path(entry.partition("=")[0].strip()).expanduser().resolve())
+        for entry in os.environ.get(RELEASED_REFS_VARIABLE, "").split(";")
+        if "=" in entry
+    ]
+
+
+def test_every_released_refs_entry_names_a_template_under_test():
+    """A mistyped path would otherwise give its template no released versions."""
+    unknown = sorted(set(released_refs_entries()) - set(OUT_OF_TREE))
+    assert not unknown, (
+        f"{RELEASED_REFS_VARIABLE} names templates not in "
+        f"{OUT_OF_TREE_VARIABLE}: {unknown}"
+    )
 
 
 #: ``host_functions`` names -> the logical id an older host gave the function.
@@ -1083,22 +1155,51 @@ def test_every_extension_template_reads_host_values_through_the_contract(templat
     assert not problems, f"{template}: " + "; ".join(problems)
 
 
+_SSM_HOST_VALUE = re.compile(
+    r"^\{\{resolve:ssm:/idp/\$\{MainStackName\}/[A-Za-z0-9]+\}\}$"
+)
+
+
+def import_nodes_outside_a_pair(document: Dict[str, Any]) -> List[str]:
+    """The ``Fn::ImportValue`` / ``!ImportValue`` nodes of a parsed template that
+    are not the export branch of a host-value pair.
+
+    A pair is ``!If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/
+    <Name>}}', {Fn::ImportValue: ...}]``. Counted on the parsed document, so the
+    words "Fn::ImportValue" in a description or a comment are not an import, and
+    either spelling of a real one is.
+    """
+    paired: Set[int] = set()
+    for node in _walk(document):
+        branches = _arg(node, "If")
+        if not (isinstance(branches, list) and len(branches) == 3):
+            continue
+        condition, ssm, export = branches
+        text = _sub_text(ssm)
+        if (
+            condition == "HostValuesFromSsm"
+            and text is not None
+            and _SSM_HOST_VALUE.match(text)
+            and _arg(export, "ImportValue") is not None
+        ):
+            paired.add(id(export))
+    found = []
+    for node in _walk(document):
+        argument = _arg(node, "ImportValue")
+        if argument is not None and id(node) not in paired:
+            text = _sub_text(argument)
+            found.append(text if text is not None else json.dumps(argument))
+    return found
+
+
 @pytest.mark.parametrize("template", FEATURES)
 def test_no_extension_template_imports_a_host_export_outside_a_pair(template):
-    """The in-repo form of the rule, counted on the raw text, so a spelling the
-    checker's parser misses still fails here: every host import is a pair's."""
-    text = (REPO / template).read_text(encoding="utf-8")
-    imports = len(re.findall(r"Fn::ImportValue", text))
-    pairs = len(
-        re.findall(
-            r"HostValuesFromSsm, !Sub '\{\{resolve:ssm:/idp/\$\{MainStackName\}/"
-            r"[A-Za-z0-9]+\}\}', \{ 'Fn::ImportValue'",
-            text,
-        )
-    )
-    comments = len(re.findall(r"#.*Fn::ImportValue", text))
-    assert imports - comments == pairs, (
-        f"{template}: {imports - comments} Fn::ImportValue against {pairs} pairs"
+    """Every host import is the export branch of a host-value pair."""
+    document = image_inventory.load_template(template, REPO)
+    unpaired = import_nodes_outside_a_pair(document)
+    assert not unpaired, (
+        f"{template}: these Fn::ImportValue are not in a HostValuesFromSsm pair: "
+        f"{unpaired}"
     )
 
 

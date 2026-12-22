@@ -1526,7 +1526,23 @@ template the bootstrap's `Stacks` must be the project-relative `template.yaml`, 
 neutraliser's source `${IDP_PLATFORM_CHECKOUT}/src/lambda/upgrade_neutraliser`, and
 each custom resource it declares that a released version (each ref of
 `IDP_EXTENSION_CONTRACT_RELEASED_REFS` that holds the template) did not must wait for
-the neutraliser, as a renamed one in this checkout must.
+the neutraliser, as a renamed one in this checkout must. The neutraliser's own
+prerequisites are the exception, because waiting would be a cycle: `ImageBootstrap`,
+new to an extension whose released versions were zip packages, delivers the
+neutraliser's own image.
+
+`IDP_EXTENSION_CONTRACT_RELEASED_REFS` takes one comma-separated list for every
+template, or, for a repository whose extensions are tagged separately, `;`-separated
+`<template path>=<ref>[,<ref>]` entries, one per template; an entry without `=` is the
+list for any template no entry names. A path is resolved from the working directory,
+and one that names no template in `IDP_EXTENSION_CONTRACT_TEMPLATES` fails the run:
+
+```bash
+IDP_EXTENSION_CONTRACT_RELEASED_REFS="features/my-ext/template.yaml=my-ext/v1.2.0,my-ext/v1.3.0;features/other/template.yaml=other/v0.4.0"
+```
+
+Host imports are counted on the parsed template, so the words `Fn::ImportValue` in a
+description are not an import, and both spellings of a real one are.
 
 The least-privilege check finds the host functions a deployer calls by reading the
 names its code directory spells as string literals (`"register-feature"`), so

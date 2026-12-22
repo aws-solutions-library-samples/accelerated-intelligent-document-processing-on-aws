@@ -78,6 +78,7 @@ CHECKS = [
     contract.test_the_ui_deployer_code_resolves_rather_than_reading_an_arn,
     contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag,
     contract.test_the_neutraliser_may_change_only_this_stacks_target_functions,
+    contract.test_no_extension_template_imports_a_host_export_outside_a_pair,
 ]
 
 
@@ -154,3 +155,105 @@ def test_a_grant_that_matches_a_wider_deployer_passes(template):
         contract.test_the_ui_deployer_finds_the_host_functions_at_run_time(template)
     _grant(template, "apply-feature-config-preset")
     contract.test_the_ui_deployer_finds_the_host_functions_at_run_time(template)
+
+
+# --------------------------------------------------------------------------- #
+# Released versions from a zip release, YAML-aware import pairs, refs per template
+# --------------------------------------------------------------------------- #
+
+#: A released version from before the extension's functions were images: one
+#: custom resource of the old name, and no image bootstrap.
+ZIP_RELEASE = """\
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  RegisterFeatureResource:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: arn
+"""
+
+
+def _release(template: str, text: str, tag: str) -> None:
+    """Commit ``text`` as the template at ``tag``, then restore the current one."""
+    path = Path(template)
+    repo = path.parent.parent.parent
+    current = path.read_text(encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
+    subprocess.run([*GIT, "commit", "-qam", tag], cwd=repo, check=True)
+    subprocess.run([*GIT, "tag", tag], cwd=repo, check=True)
+    path.write_text(current, encoding="utf-8")
+
+
+def test_the_image_bootstrap_new_since_a_zip_release_need_not_wait(
+    template, monkeypatch
+):
+    """New since the zip release, but the neutraliser's own image arrives through
+    it, so requiring it to wait for the neutraliser would be a cycle."""
+    _release(template, ZIP_RELEASE, "v0.9.0")
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v0.9.0")
+    renamed = contract.renamed_custom_resources(template)
+    assert renamed == {"RegisterFeatureResourceG2"}
+    assert "ImageBootstrap" in contract.neutraliser_prerequisites(
+        contract._resources(template)
+    )
+    contract.test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(
+        template
+    )
+
+
+def test_released_refs_take_a_list_per_template(template, monkeypatch, tmp_path):
+    _release(template, ZIP_RELEASE, "own/v0.9.0")
+    repo = Path(template).parent.parent.parent
+    subprocess.run([*GIT, "tag", "own/v0.9.1"], cwd=repo, check=True)
+    other = str(tmp_path / "elsewhere" / "template.yaml")
+    monkeypatch.setenv(
+        contract.RELEASED_REFS_VARIABLE,
+        f"v1.0.0; {template}=own/v0.9.0, own/v0.9.1 ;{other}=x",
+    )
+    assert contract.released_refs(template) == ["own/v0.9.0", "own/v0.9.1"]
+    assert contract.released_refs(other) == ["x"]
+    assert contract.released_refs(str(tmp_path / "third.yaml")) == ["v1.0.0"]
+    # The per-template list is the one the check reads.
+    assert contract.renamed_custom_resources(template) == {"RegisterFeatureResourceG2"}
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, "v1.0.0,v0.8.0")
+    assert contract.released_refs(template) == ["v1.0.0", "v0.8.0"]
+
+
+def test_a_refs_entry_naming_no_template_under_test_fails(template, monkeypatch):
+    monkeypatch.setattr(contract, "OUT_OF_TREE", [template])
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, f"{template}=v1.0.0")
+    contract.test_every_released_refs_entry_names_a_template_under_test()
+    monkeypatch.setenv(contract.RELEASED_REFS_VARIABLE, f"{template}x=v1.0.0")
+    with pytest.raises(AssertionError, match="names templates not in"):
+        contract.test_every_released_refs_entry_names_a_template_under_test()
+
+
+def test_import_pairs_are_counted_on_the_parsed_template(template):
+    path = Path(template)
+    text = path.read_text(encoding="utf-8")
+    described = text.replace(
+        "Resources:\n",
+        "Resources:\n  Note:\n    Type: AWS::SSM::Parameter\n    Properties:\n"
+        "      Description: 'Fn::ImportValue is never used directly here'\n"
+        "      Type: String\n      Value: x\n",
+        1,
+    )
+    path.write_text(described, encoding="utf-8")
+    contract.test_no_extension_template_imports_a_host_export_outside_a_pair(template)
+    for spelled in (
+        "!ImportValue NAME",
+        "{ 'Fn::ImportValue': NAME }",
+    ):
+        unpaired = text.replace(
+            "Resources:\n",
+            "Resources:\n  Direct:\n    Type: AWS::SSM::Parameter\n    Properties:\n"
+            "      Type: String\n      Value: "
+            + spelled.replace("NAME", "{ 'Fn::Sub': '${MainStackName}-UserPoolId' }")
+            + "\n",
+            1,
+        )
+        path.write_text(unpaired, encoding="utf-8")
+        with pytest.raises(AssertionError, match="UserPoolId"):
+            contract.test_no_extension_template_imports_a_host_export_outside_a_pair(
+                template
+            )
