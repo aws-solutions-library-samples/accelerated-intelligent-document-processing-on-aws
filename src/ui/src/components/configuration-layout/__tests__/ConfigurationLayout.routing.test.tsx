@@ -12,6 +12,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
 type BuilderProps = Record<string, unknown> & { onRoutingChange: (routing: unknown) => void; formValues: Record<string, unknown> };
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   builder: [] as Record<string, unknown>[],
   versions: [{ versionName: 'default', isActive: true }] as Record<string, unknown>[],
+  history: null as { onRestored: () => void } | null,
 }));
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: state.graphql }) }));
@@ -60,7 +62,12 @@ vi.mock('../ConfigBuilder', () => ({
 }));
 vi.mock('../PromptPreview', () => ({ default: () => null }));
 vi.mock('../ConfigurationVersionsTable', () => ({ default: () => null }));
-vi.mock('../ConfigRevisionHistoryPanel', () => ({ default: () => null }));
+vi.mock('../ConfigRevisionHistoryPanel', () => ({
+  default: (props: { onRestored: () => void }) => {
+    state.history = props;
+    return null;
+  },
+}));
 vi.mock('../ConfigurationComparison', () => ({ default: () => null }));
 vi.mock('../../common/CreateConfigProfileModal', () => ({ default: () => null }));
 
@@ -109,6 +116,7 @@ const builder = (): BuilderProps => state.builder.at(-1) as BuilderProps;
 
 beforeEach(() => {
   state.builder = [];
+  state.history = null;
   state.isAdmin = true;
   state.settings = {};
   state.versions = [{ versionName: 'default', isActive: true }];
@@ -233,6 +241,54 @@ describe('a save the server refuses', () => {
     expect(builder().formValues.routing).toEqual(changed);
     expect(screen.getByText('Error saving configuration')).toBeTruthy();
     expect(screen.getByText(REFUSAL)).toBeTruthy();
+  });
+
+  // A reload drops the edits the refusal was about, so it drops the refusal too.
+  const expectNoRefusal = (): void => {
+    expect(screen.queryByText('Error saving configuration')).toBeNull();
+    expect(screen.queryByText(REFUSAL)).toBeNull();
+    expect(builder().routingServerError).toBeNull();
+    expect(builder().formValues.routing).toEqual(ROUTING);
+  };
+
+  it('is cleared, on the page and on the Routing Rules tab, when the edits are discarded', async () => {
+    state.graphql.mockReset().mockImplementation(answer(REFUSAL));
+    await editAndSave();
+    expect(builder().routingServerError).toBe(REFUSAL);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    });
+    await settle();
+
+    expectNoRefusal();
+  });
+
+  it('is cleared when the profile is loaded again with Refresh', async () => {
+    state.graphql.mockReset().mockImplementation(answer(REFUSAL));
+    await editAndSave();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    });
+    await settle();
+
+    expectNoRefusal();
+  });
+
+  it('is cleared when a revision is restored, which loads the profile again', async () => {
+    state.graphql.mockReset().mockImplementation(answer(REFUSAL));
+    await editAndSave();
+    const menu = createWrapper(document.body)
+      .findAllButtonDropdowns()
+      .find((dropdown) => (dropdown.findNativeButton().getElement().textContent ?? '').includes('Actions'))!;
+    act(() => menu.openDropdown());
+    act(() => menu.findItemById('revision-history')!.click());
+
+    await act(async () => state.history!.onRestored());
+    await settle();
+
+    expectNoRefusal();
   });
 
   it('shows the reason of a refusal that is not about routing above the editor, and none on the tab', async () => {
