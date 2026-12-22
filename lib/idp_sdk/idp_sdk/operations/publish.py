@@ -12,7 +12,8 @@ import os
 import re
 import shutil
 import subprocess
-from typing import List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import boto3
@@ -653,6 +654,31 @@ class PublishOperation:
                         terraform_variants[variant] = info
                     else:
                         terraform_info = info
+                # Each bundled extension's module, beside its template, so a
+                # Terraform host can install it (the web UI and the extension
+                # Terraform runner read <prefix>/extensions/<id>/terraform/).
+                try:
+                    self.publish_bundled_extension_modules(
+                        source_dir=source_dir,
+                        bucket=bucket_full,
+                        region=region,
+                        public=public,
+                        published=getattr(
+                            publisher, "published_extension_templates", []
+                        ),
+                    )
+                except (IDPConfigurationError, IDPStackError) as e:
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        headless_template_url=headless_template_url,
+                        govcloud_template_url=govcloud_template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=f"Terraform extension module publish failed: {e}",
+                    )
 
             return PublishResult(
                 success=True,
@@ -966,6 +992,82 @@ class PublishOperation:
             )
         except Exception as e:
             raise IDPStackError(f"Terraform module upload failed: {e}") from e
+
+    def publish_bundled_extension_modules(
+        self,
+        *,
+        source_dir: str,
+        bucket: str,
+        region: str,
+        public: bool,
+        published: List[Dict[str, Any]],
+    ) -> List[Dict[str, str]]:
+        """Translate each bundled extension's published template to a module and
+        upload it beside the template, as ``idp-feature-cli publish --terraform``
+        does for one extension.
+
+        ``published`` is what this run uploaded (the publisher's
+        ``published_extension_templates``): each template is read back from the
+        bucket, so the module is translated from exactly the bytes published. An
+        extension that declares ``workflowServiceRoles`` gets no module, since a
+        Terraform install has no stack for the host to check them against.
+
+        Returns one ``{"featureId", "moduleUrl", "sha256"}`` per module uploaded.
+        """
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core.s3_security import default_bucket_owner
+
+        source_dir = os.path.abspath(source_dir)
+        published = [e for e in (published or []) if isinstance(e, dict)]
+        if not published:
+            return []
+        s3 = _artifacts_s3_client(region, bucket, default_bucket_owner(bucket, region))
+        modules: List[Dict[str, str]] = []
+        for entry in published:
+            feature_id = entry["featureId"]
+            if entry.get("workflowServiceRoles"):
+                print(
+                    f"  {feature_id} declares workflowServiceRoles, so it gets no "
+                    "Terraform module"
+                )
+                continue
+            work = (
+                Path(source_dir) / ".aws-sam" / "terraform" / "extensions" / feature_id
+            )
+            work.mkdir(parents=True, exist_ok=True)
+            template = work / "template.yaml"
+            try:
+                s3.download_file(bucket, entry["templateKey"], str(template))
+            except Exception as e:
+                raise IDPStackError(
+                    f"cannot read the published template "
+                    f"s3://{bucket}/{entry['templateKey']}: {e}"
+                ) from e
+            try:
+                module_dir = ext.translate_template(
+                    Path(source_dir), template, work / "module"
+                )
+                uploaded = ext.upload_module(
+                    s3,
+                    module_dir=module_dir,
+                    bucket=bucket,
+                    region=region,
+                    extension_base=entry["extensionBase"],
+                    feature_id=feature_id,
+                    version=entry["version"],
+                    make_public=public,
+                )
+            except ext.ExtensionTerraformError as e:
+                raise IDPStackError(f"{feature_id}: {e}") from e
+            print(f"  Terraform module of {feature_id}: {uploaded.module_url}")
+            modules.append(
+                {
+                    "featureId": feature_id,
+                    "moduleUrl": uploaded.module_url,
+                    "sha256": uploaded.sha256,
+                }
+            )
+        return modules
 
     def transform_template_headless(
         self,

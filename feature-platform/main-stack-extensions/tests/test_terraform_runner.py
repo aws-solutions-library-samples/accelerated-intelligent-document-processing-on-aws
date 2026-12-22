@@ -218,23 +218,39 @@ def pauses(monkeypatch):
     return slept
 
 
-def test_a_failed_apply_is_recorded_and_frees_the_lock(aws, pauses):
+APPLY_FAILURE = (
+    "`terraform apply -input=false extension.tfplan` failed with exit code 1"
+)
+
+
+def test_a_failed_apply_is_applied_again_then_recorded_and_frees_the_lock(aws, pauses):
     _pending(aws)
-    terraform = _Terraform(fail="plan deletes aws_dynamodb_table.jobs")
+    terraform = _Terraform(fail=APPLY_FAILURE)
     assert _load().main(_env("install"), SimpleNamespace(terraform=terraform)) == 1
     applies = [call for call in terraform.calls if call[0] == "apply"]
     assert len(applies) == 2 and pauses == [30]
     run = _run(aws)
-    assert run["status"] == "FAILED" and "aws_dynamodb_table.jobs" in run["message"]
+    assert run["status"] == "FAILED" and "terraform apply" in run["message"]
     assert "Item" not in aws.table.get_item(
         Key={"featureId": "sample-feature", "runId": "LOCK"}
     )
 
 
+def test_a_refused_plan_is_recorded_at_once(aws, pauses):
+    """The guard against deleting a resource that holds data is not retried."""
+    _pending(aws)
+    terraform = _Terraform(fail="plan deletes aws_dynamodb_table.jobs")
+    assert _load().main(_env("install"), SimpleNamespace(terraform=terraform)) == 1
+    applies = [call for call in terraform.calls if call[0] == "apply"]
+    assert len(applies) == 1 and pauses == []
+    run = _run(aws)
+    assert run["status"] == "FAILED" and "aws_dynamodb_table.jobs" in run["message"]
+
+
 def test_an_apply_refused_once_succeeds_on_the_second(aws, pauses):
     """A role the apply just created can be refused to iam:PassRole for a while."""
     _pending(aws)
-    terraform = _Terraform(fail="not authorized to perform: iam:PassRole", failures=1)
+    terraform = _Terraform(fail=APPLY_FAILURE, failures=1)
     assert _load().main(_env("install"), SimpleNamespace(terraform=terraform)) == 0
     applies = [call for call in terraform.calls if call[0] == "apply"]
     assert len(applies) == 2 and pauses == [30]

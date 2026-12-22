@@ -408,6 +408,64 @@ def test_the_run_returns_its_log_page_by_page(env):
     assert nxt["logLines"] == []
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"runId": "r1"},
+        {"runId": "r" + "1" * 13 + "-zzzzzzzz"},
+        {"runId": "LOCK"},
+        {"logToken": "f/" + "1" * 2000},
+        {"logToken": 7},
+    ],
+)
+def test_a_run_id_or_log_token_not_of_this_api_is_a_client_error(env, args):
+    with pytest.raises(ValueError):
+        _call(
+            env["mod"], "getExtensionTerraformRun", featureId="sample-feature", **args
+        )
+
+
+def test_a_log_token_cloudwatch_rejects_is_a_client_error(env, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    run = _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+
+    def rejects(**kwargs):
+        raise ClientError(
+            {"Error": {"Code": "InvalidParameterException", "Message": "bad token"}},
+            "GetLogEvents",
+        )
+
+    monkeypatch.setattr(env["mod"]._logs, "get_log_events", rejects)
+    with pytest.raises(ValueError, match="logToken"):
+        _call(
+            env["mod"],
+            "getExtensionTerraformRun",
+            featureId="sample-feature",
+            runId=run["runId"],
+            logToken="f/not-a-token",
+        )
+
+
+@pytest.mark.parametrize("feature_id", ["decision-model-decider", "idp-data-generator"])
+@pytest.mark.parametrize("action", ["install", "update"])
+def test_an_extension_the_runner_cannot_create_is_refused_before_it_starts(
+    env, feature_id, action
+):
+    with pytest.raises(ValueError, match="cannot install"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId=feature_id,
+            action=action,
+        )
+
+
 def test_an_update_of_an_extension_the_runner_did_not_install_is_refused(env):
     boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
         Item={

@@ -31,10 +31,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess  # nosec B404 - runs the translator with a fixed argv
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from idp_sdk._core import terraform_deploy as tf
 from idp_sdk.exceptions import IDPStackError
@@ -49,6 +53,59 @@ PLAN_FILE = "extension.tfplan"
 
 class ExtensionTerraformError(IDPStackError):
     """Publishing or deploying an extension's module failed (message says why)."""
+
+
+#: The translator, relative to an accelerator checkout's root.
+TRANSLATOR_DIR = Path("terraform") / "translator"
+
+
+def translate_template(
+    checkout: Path,
+    template: Path,
+    out: Path,
+    *,
+    offline: bool = False,
+    log: Optional[Callable[[str], None]] = None,
+) -> Path:
+    """Translate an extension template into the module directory ``out``.
+
+    Runs the checkout's translator (``python -m idp_tf.cli --extension``).
+    ``offline`` translates a source template (local code paths); a published
+    module is translated from the baked, packaged template. Any failure raises
+    with the translator's own message, which names the resource and what it
+    does not support.
+    """
+    if out.exists():
+        shutil.rmtree(out)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        p
+        for p in (str(Path(checkout) / TRANSLATOR_DIR), env.get("PYTHONPATH", ""))
+        if p
+    )
+    cmd = [sys.executable, "-m", "idp_tf.cli", str(template), "--extension"]
+    cmd += ["--out", str(out)]
+    if offline:
+        cmd.append("--offline")
+    proc = subprocess.run(  # nosec B603 - fixed argv, no shell
+        cmd, env=env, capture_output=True, text=True, check=False
+    )
+    if log:
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("warning: "):
+                log(line)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        lines = [
+            line for line in detail.splitlines() if "unpublished metrics" not in line
+        ]
+        raise ExtensionTerraformError(
+            "this extension cannot be published as a Terraform module: "
+            + "\n".join(lines[-20:])
+        )
+    if not (out / tf.MANIFEST_NAME).is_file():
+        raise ExtensionTerraformError(f"the translator wrote no {tf.MANIFEST_NAME}")
+    return out
 
 
 def module_zip_key(extension_base: str, feature_id: str, version: str) -> str:

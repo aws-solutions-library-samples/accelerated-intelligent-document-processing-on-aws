@@ -185,10 +185,10 @@ extend type Query {
   getFeatureLaunchUrl(featureId: String!, version: String): FeatureLaunchUrl @aws_cognito_user_pools
 
   """Admin-only, Terraform host: the root configuration and commands for an action."""
-  getExtensionTerraformConfiguration(featureId: String!, action: String!): ExtensionTerraformConfiguration
+  getExtensionTerraformConfiguration(featureId: String!, action: String!): ExtensionTerraformConfiguration @aws_cognito_user_pools(cognito_groups: ["Admin"])
 
   """Admin-only, Terraform host: one run of the extension Terraform runner."""
-  getExtensionTerraformRun(featureId: String!, runId: String, logToken: String): ExtensionTerraformRun
+  getExtensionTerraformRun(featureId: String!, runId: String, logToken: String): ExtensionTerraformRun @aws_cognito_user_pools(cognito_groups: ["Admin"])
 }
 
 extend type Mutation {
@@ -219,7 +219,7 @@ extend type Mutation {
     @aws_auth(cognito_groups: ["Admin"])
 
   """Admin-only, Terraform host with the runner on: start an install, update or uninstall run."""
-  startExtensionTerraformRun(featureId: String!, action: String!): ExtensionTerraformRun
+  startExtensionTerraformRun(featureId: String!, action: String!): ExtensionTerraformRun @aws_cognito_user_pools(cognito_groups: ["Admin"])
 }
 
 # =============================================================================

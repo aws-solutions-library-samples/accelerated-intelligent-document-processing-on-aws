@@ -458,8 +458,6 @@ def _row_to_feature(
         "installedAt": row.get("installedAt", ""),
         "installedBy": row.get("installedBy"),
         "deployer": _deployer(row),
-
-
         "hostValues": _host_values(row),
         "hostValueSource": _host_value_source(row),
     }

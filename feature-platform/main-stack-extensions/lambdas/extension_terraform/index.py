@@ -36,6 +36,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -83,6 +84,23 @@ RUN_RETENTION_SECONDS = 90 * 24 * 3600
 STARTING_SECONDS = 300
 #: Log events returned per poll.
 LOG_PAGE = 500
+#: The bundled extensions whose templates name a resource the runner's task role
+#: may not create, and that name. A run of one would fail part way, so it is
+#: refused before it starts; the Terraform configuration still installs it from a
+#: pipeline. scripts/tests/test_extension_runner_names.py derives this set from
+#: the templates and fails when it differs.
+RUNNER_CANNOT_CREATE = {
+    "decision-model-decider": (
+        "its decider function is named by DeciderFunctionName (GENAIIDP-decider), "
+        "which the host's decision-model routing reads"
+    ),
+    "idp-data-generator": (
+        "its runtime manager's log group is /aws/lambda/<host>-idp-data-generator-"
+        "runtime-manager, under Lambda's own prefix"
+    ),
+}
+#: A run id as start_run makes it.
+RUN_ID = re.compile(r"^r\d{13}-[0-9a-f]{8}$")
 
 _s3 = boto3.client("s3")
 _dynamodb = boto3.resource("dynamodb")
@@ -459,6 +477,13 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
     feature_id = args.get("featureId")
     names = _terraform.host_extension_names(_MAIN_STACK_NAME, feature_id)
     action = _terraform.check_host_extension_action(args.get("action"))
+    if action != "uninstall" and feature_id in RUNNER_CANNOT_CREATE:
+        raise ValueError(
+            f"The extension Terraform runner cannot install {feature_id}: "
+            f"{RUNNER_CANNOT_CREATE[feature_id]}, outside the "
+            f"{_MAIN_STACK_NAME}-feature-* names it may create. Apply the "
+            "Terraform configuration from your own pipeline instead."
+        )
     # Fail before starting anything when the module cannot be used; the task
     # checks it again for itself.
     module = _module(feature_id) if action != "uninstall" else None
@@ -544,8 +569,11 @@ def _log_page(
     try:
         response = _logs.get_log_events(**request)
     except ClientError as exc:
-        if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+        code = exc.response["Error"]["Code"]
+        if code == "ResourceNotFoundException":
             return [], token  # the task has not written yet
+        if code == "InvalidParameterException" and token:
+            raise ValueError("logToken is not a token of this run's log") from None
         raise
     lines = [str(e.get("message", "")) for e in response.get("events") or []]
     return lines, response.get("nextForwardToken") or token
@@ -557,13 +585,11 @@ def get_run(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     feature_id = args.get("featureId")
     _terraform.host_extension_names(_MAIN_STACK_NAME, feature_id)
     run_id = args.get("runId")
-    if run_id is not None and (
-        not isinstance(run_id, str) or not run_id.startswith("r")
-    ):
-        raise ValueError(f"runId {run_id!r} is not a run id")
+    if run_id is not None and (not isinstance(run_id, str) or not RUN_ID.match(run_id)):
+        raise ValueError("runId is not a run id")
     token = args.get("logToken")
-    if token is not None and not isinstance(token, str):
-        raise ValueError("logToken must be a string")
+    if token is not None and (not isinstance(token, str) or len(token) > 1024):
+        raise ValueError("logToken must be a log token this operation returned")
     if run_id:
         item = (
             _runs().get_item(Key={"featureId": feature_id, "runId": run_id}).get("Item")

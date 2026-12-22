@@ -32,6 +32,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -48,6 +49,10 @@ LOCK = "LOCK"
 #: An install or update is applied at most this many times (see Run._apply).
 APPLY_ATTEMPTS = 2
 APPLY_RETRY_SECONDS = 30
+#: The failure that is applied again: `terraform apply` itself exited non-zero.
+#: A refused plan (one deleting a resource that holds data), a bad module or a
+#: failed init is recorded at once.
+APPLY_FAILED = re.compile(r"`\S+ apply [^`]*` failed with exit code")
 
 
 def log(message: str) -> None:
@@ -175,7 +180,7 @@ class Run:
                     module, previous_module=previous, **common
                 )
             except Exception as exc:  # noqa: BLE001 - re-raised on the last attempt
-                if attempt == APPLY_ATTEMPTS:
+                if attempt == APPLY_ATTEMPTS or not APPLY_FAILED.search(str(exc)):
                     raise
                 log(
                     f"apply failed ({exc}); applying once more in "

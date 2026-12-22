@@ -3489,6 +3489,140 @@ class TestPublishOperation:
         assert not result.success
         assert "Terraform module publish failed" in (result.error or "")
 
+    def _module_build(self, monkeypatch, tmp_path, bundled):
+        from idp_sdk.operations import publish as pub
+
+        monkeypatch.setattr(
+            pub.PublishOperation,
+            "publish_terraform",
+            lambda self, **kw: {"moduleUrl": "u.zip", "sha256": "ab", "version": "1"},
+        )
+        publisher = MagicMock()
+        publisher.published_extension_templates = [{"featureId": "sample-feature"}]
+        monkeypatch.setattr(
+            "idp_sdk._core.publish.IDPPublisher", lambda verbose=False: publisher
+        )
+        monkeypatch.setattr(
+            pub.PublishOperation, "publish_bundled_extension_modules", bundled
+        )
+        (tmp_path / "VERSION").write_text("1\n")
+        return IDPClient(region=REGION).publish.build(
+            source_dir=str(tmp_path), bucket="b", prefix="p", terraform=True
+        )
+
+    def test_build_publishes_each_bundled_extensions_module(
+        self, monkeypatch, tmp_path
+    ):
+        calls = []
+        result = self._module_build(
+            monkeypatch, tmp_path, lambda self, **kw: calls.append(kw) or []
+        )
+        assert result.success
+        assert calls == [
+            {
+                "source_dir": str(tmp_path),
+                "bucket": "b-us-west-2",
+                "region": REGION,
+                "public": False,
+                "published": [{"featureId": "sample-feature"}],
+            }
+        ]
+
+    def test_a_bundled_module_that_fails_fails_the_publish(self, monkeypatch, tmp_path):
+        def boom(self, **kw):
+            raise IDPStackError("sample-feature: cannot be translated")
+
+        result = self._module_build(monkeypatch, tmp_path, boom)
+        assert not result.success
+        assert "Terraform extension module publish failed" in (result.error or "")
+        assert "sample-feature" in (result.error or "")
+
+
+class TestBundledExtensionModules:
+    """``publish --terraform`` publishes each bundled extension's module too."""
+
+    def test_each_module_is_translated_from_the_published_template(
+        self, monkeypatch, tmp_path
+    ):
+        import boto3
+        from moto import mock_aws
+
+        from idp_sdk._core import extension_terraform as ext
+
+        translated = []
+
+        def translate(checkout, template, out, **kw):
+            translated.append(Path(template).read_text())
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "idp-terraform.json").write_text(json.dumps({"extension": True}))
+            (out / "main.tf").write_text("# module\n")
+            return out
+
+        monkeypatch.setattr(ext, "translate_template", translate)
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+        with mock_aws():
+            s3 = boto3.client("s3", region_name=REGION)
+            s3.create_bucket(
+                Bucket="b-us-west-2",
+                CreateBucketConfiguration={"LocationConstraint": REGION},
+            )
+            for feature_id in ("sample-feature", "workflows"):
+                s3.put_object(
+                    Bucket="b-us-west-2",
+                    Key=f"p/extensions/{feature_id}/template.yaml",
+                    Body=f"# {feature_id} as published\n".encode(),
+                )
+            modules = IDPClient(
+                region=REGION
+            ).publish.publish_bundled_extension_modules(
+                source_dir=str(tmp_path),
+                bucket="b-us-west-2",
+                region=REGION,
+                public=False,
+                published=[
+                    {
+                        "featureId": "sample-feature",
+                        "version": "1.2.0",
+                        "extensionBase": "p/extensions/sample-feature",
+                        "templateKey": "p/extensions/sample-feature/template.yaml",
+                        "workflowServiceRoles": False,
+                    },
+                    {
+                        "featureId": "workflows",
+                        "version": "0.1.0",
+                        "extensionBase": "p/extensions/workflows",
+                        "templateKey": "p/extensions/workflows/template.yaml",
+                        "workflowServiceRoles": True,
+                    },
+                ],
+            )
+            keys = {
+                o["Key"] for o in s3.list_objects_v2(Bucket="b-us-west-2")["Contents"]
+            }
+            pointer = json.loads(
+                s3.get_object(
+                    Bucket="b-us-west-2",
+                    Key="p/extensions/sample-feature/terraform/latest.json",
+                )["Body"].read()
+            )
+        assert translated == ["# sample-feature as published\n"]
+        assert [m["featureId"] for m in modules] == ["sample-feature"]
+        zip_key = ext.module_zip_key(
+            "p/extensions/sample-feature", "sample-feature", "1.2.0"
+        )
+        assert zip_key in keys and f"{zip_key}.sha256" in keys
+        assert pointer["sha256"] == modules[0]["sha256"]
+        assert not any(k.startswith("p/extensions/workflows/terraform") for k in keys)
+
+    def test_nothing_published_reads_nothing(self):
+        assert (
+            IDPClient(region=REGION).publish.publish_bundled_extension_modules(
+                source_dir=".", bucket="b", region=REGION, public=False, published=[]
+            )
+            == []
+        )
+
 
 class TestFetch:
     def test_an_s3_url_is_read_through_the_s3_api_in_its_region(self):

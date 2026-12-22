@@ -923,6 +923,10 @@ A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publis
 `/idp/<StackName>/HostDeploymentTool = terraform` beside its
 `/idp/<StackName>/ContractVersion`, and its extension pages never open the
 CloudFormation console. Install, Update and Uninstall open a dialog with two tabs.
+Each extension's module is published beside its template: `idp-cli publish
+--terraform` publishes one for every bundled extension (except one that declares
+`workflowServiceRoles`), and `idp-feature-cli publish --terraform` for an extension
+published on its own.
 
 - **Terraform configuration**, always. It shows the root configuration that installs,
   updates or uninstalls the extension from your own pipeline: `main.tf`, whose module
@@ -943,7 +947,11 @@ CloudFormation console. Install, Update and Uninstall open a dialog with two tab
   init`, `plan` and `apply` (or `destroy`) of the same module in the account, while
   the dialog shows its status and log. Only one run per extension at a time; the
   dialog follows a run already in progress. The runner refuses a plan that deletes or
-  replaces a resource holding data. It manages only extensions it installed itself:
+  replaces a resource holding data. It refuses to install the Strands Decider and the
+  Test Set Generator, whose templates name a resource outside the
+  `<StackName>-feature-*` names it may create (the decider function the host's
+  decision-model routing reads, and a log group under Lambda's own prefix); apply
+  their Terraform configuration from your pipeline. It manages only extensions it installed itself:
   an extension installed another way is updated and uninstalled the way it was
   installed. An install or update whose apply fails is planned and applied once
   more after 30 seconds before the run is recorded as failed, because IAM can refuse
@@ -980,15 +988,21 @@ configuration), and the writes that IAM can condition on a tag need it, on the
 request when the resource is created and on the resource afterwards: IAM roles and
 managed policies (including `iam:PassRole`), Lambda functions, Step Functions state
 machines and ECR repositories; a role is passed to a service only when it carries
-the tag. Every name the role can reach is `<StackName>-feature-*` or narrower, and
-the host's own state machines and other resources are not named that way. Nothing
-CloudFormation made can be written, tagged or passed at all (a Deny on resources
-that carry CloudFormation's `aws:cloudformation:stack-id` tag), so an extension or a
-host installed with CloudFormation is out of reach. What tagging alone does not
-prevent is a run's module tagging, and then changing, the resources of an extension
-installed with `idp-feature-cli deploy --terraform`, which match the same names and
-carry no CloudFormation tag; install an extension either with the runner or from
-your own pipeline, not both. The rest is scoped by name only: log groups (including
+the tag. The resources the task role writes directly are named
+`<StackName>-feature-*`, apart from the bucket and HTTP API patterns below, and the
+host's own state machines and other resources are not named that way. A resource
+that carries CloudFormation's `aws:cloudformation:stack-id` tag cannot be written,
+tagged or passed at all, which covers the functions, tables, queues and state
+machines of an extension installed with CloudFormation. IAM roles are the
+exception: CloudFormation does not tag the roles it creates, so a CloudFormation
+extension's role named `<StackName>-feature-*` is protected only by its missing
+runner tag, and a run's module could tag it and then change its trust or pass it.
+The same holds for every resource of an extension installed with `idp-feature-cli
+deploy --terraform`, which matches the same names and carries no CloudFormation
+tag. What bounds this is which module a run applies (only the one this host's
+catalog names, checked against its published sha256), the same trust an install of
+that extension through CloudFormation places in its publisher; install each
+extension one way only. The rest is scoped by name only: log groups (including
 Step Functions' `/aws/vendedlogs/states/<StackName>-feature-*`), DynamoDB tables,
 SQS queues, SNS topics, CloudWatch alarms and Lambda event source mappings to
 `<StackName>-feature-*`; S3 bucket configuration to `*-feature-*` and
@@ -1003,12 +1017,18 @@ host's own API is a REST API, which the role cannot reach).
 Creating a role, and putting, attaching or detaching its policies, is allowed only
 for a role that carries the extension role boundary: the host's
 `PermissionsBoundaryArn` when it has one, or else `ExtensionRoleBoundaryPolicy`,
-which this stack creates. That boundary allows the services extension functions call
-(including `s3:*`, `dynamodb:*`, `kms:*`, `sqs:*` and `cognito-idp:*` on any
-resource), Lambda only on the extension's own tagged functions and the host's
-`<StackName>-fp-*` install hooks, never a function tagged `idp:api-resolver`,
-starting only tagged state machines, passing only tagged extension roles, and no IAM
-permission write. An extension that calls a service outside that list fails until
+which this stack creates. That boundary is the effective reach of the code a run
+installs, since a run can create a function, give it a role under the boundary and
+invoke it. It allows the services extension functions call, including data access
+(`s3:*`, `dynamodb:*`, `sqs:*`, `sns:*`) to any resource, so to the host's document
+buckets and tables, which extensions read and write. It does not allow changing a
+bucket, table, queue, topic or log group that is not the extension's own (their
+policies, encryption, lifecycle, retention or existence), KMS beyond encrypting,
+decrypting, describing and granting a key to an AWS service, Cognito, or EventBridge
+beyond sending events. It allows Lambda only on the extension's own tagged functions
+and the host's `<StackName>-fp-*` install hooks, never a function tagged
+`idp:api-resolver`, starting only tagged state machines, passing only tagged
+extension roles, and no IAM permission write. An extension that calls a service outside that list fails until
 the list grows; a host boundary replaces it. The task role denies removing a
 boundary and assuming any role. It may attach only AWS managed service-role policies
 and the extension's own managed policies, read the host's values under

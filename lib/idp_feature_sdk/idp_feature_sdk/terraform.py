@@ -20,14 +20,11 @@ Uploading, deploying and destroying the module are the SDK's
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess  # nosec B404 - runs the translator with a fixed argv
-import sys
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Optional
 
 #: The translator, relative to an accelerator checkout's root.
-TRANSLATOR_DIR = Path("terraform") / "translator"
+TRANSLATOR_DIR = Path("terraform") / "translator"  # as the SDK's translate_template
 #: The environment variable naming the accelerator checkout (shared with the
 #: image build's ``--platform-checkout``).
 PLATFORM_CHECKOUT_ENV = "IDP_PLATFORM_CHECKOUT"
@@ -69,28 +66,6 @@ def find_checkout(project_dir: Path, platform_checkout: Optional[str] = None) ->
     )
 
 
-def translator_command(
-    checkout: Path, template: Path, out: Path, offline: bool = False
-) -> Tuple[List[str], Dict[str, str]]:
-    translator = checkout / TRANSLATOR_DIR
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(
-        p for p in (str(translator), env.get("PYTHONPATH", "")) if p
-    )
-    cmd = [
-        sys.executable,
-        "-m",
-        "idp_tf.cli",
-        str(template),
-        "--extension",
-        "--out",
-        str(out),
-    ]
-    if offline:
-        cmd.append("--offline")
-    return cmd, env
-
-
 def translate(
     checkout: Path,
     template: Path,
@@ -105,27 +80,17 @@ def translate(
     ``publish --terraform`` refuses an untranslatable extension before it builds
     or uploads anything; the module that is published is translated from the
     baked, packaged template. Any failure raises with the translator's own
-    message, which names the resource and what it does not support.
+    message, which names the resource and what it does not support. The
+    translation is the SDK's (``IDPClient.terraform.translate_extension_template``),
+    which the host's own
+    ``idp-cli publish --terraform`` uses for the bundled extensions.
     """
-    if out.exists():
-        shutil.rmtree(out)
-    cmd, env = translator_command(checkout, template, out, offline)
-    proc = subprocess.run(  # nosec B603 - fixed argv, no shell
-        cmd, env=env, capture_output=True, text=True, check=False
-    )
-    if log:
-        for line in (proc.stdout or "").splitlines():
-            if line.startswith("warning: "):
-                log(line)
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        lines = [
-            line for line in detail.splitlines() if "unpublished metrics" not in line
-        ]
-        raise ExtensionTerraformError(
-            "this extension cannot be published as a Terraform module: "
-            + "\n".join(lines[-20:])
+    from idp_sdk.exceptions import IDPStackError
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    try:
+        return TerraformOperation.translate_extension_template(
+            str(checkout), str(template), str(out), offline=offline, log=log
         )
-    if not (out / MANIFEST_NAME).is_file():
-        raise ExtensionTerraformError(f"the translator wrote no {MANIFEST_NAME}")
-    return out
+    except IDPStackError as exc:
+        raise ExtensionTerraformError(str(exc)) from None

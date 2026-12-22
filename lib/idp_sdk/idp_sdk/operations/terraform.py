@@ -60,6 +60,28 @@ class TerraformOperation:
 
         return tf.default_pointer_url(template_url)
 
+    @staticmethod
+    def translate_extension_template(
+        checkout: str,
+        template: str,
+        out: str,
+        *,
+        offline: bool = False,
+        log: Optional[Callable[[str], None]] = None,
+    ) -> Path:
+        """Translate an extension template into a Terraform module at ``out``.
+
+        Runs ``checkout``'s translator (``terraform/translator``,
+        ``python -m idp_tf.cli --extension``); ``offline`` translates a source
+        template with local code paths. Raises ``IDPStackError`` with the
+        translator's message when the template cannot be expressed.
+        """
+        from idp_sdk._core import extension_terraform as ext
+
+        return ext.translate_template(
+            Path(checkout), Path(template), Path(out), offline=offline, log=log
+        )
+
     def publish_extension_module(
         self,
         module_dir: str,

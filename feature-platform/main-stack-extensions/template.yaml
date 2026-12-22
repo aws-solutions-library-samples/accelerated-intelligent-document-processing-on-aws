@@ -2119,10 +2119,12 @@ Resources:
 
   # The boundary every role a run creates carries when the host has no
   # PermissionsBoundaryArn of its own (with one, that boundary is used). It
-  # allows the services extension functions call and no IAM write, so a role an
-  # extension module creates cannot widen its own or another principal's
-  # permissions; it may pass only extension roles. Not named
-  # <MainStackName>-feature-*, so a run cannot change it.
+  # allows the services extension functions call and no IAM write, passes only
+  # extension roles, and grants keys only to AWS services. It still allows data
+  # access to the host's buckets, tables, queues and topics, which extensions
+  # read and write, but no change to their policies, encryption, lifecycle or
+  # existence (NoHostResourceControl). Not named <MainStackName>-feature-*, so a
+  # run cannot change it.
   ExtensionRoleBoundaryPolicy:
     Type: AWS::IAM::ManagedPolicy
     Condition: IsExtensionTerraformRunnerWithoutBoundary
@@ -2139,7 +2141,6 @@ Resources:
               - bedrock:*
               - bedrock-agentcore:*
               - cloudwatch:*
-              - cognito-idp:*
               - comprehend:*
               - dynamodb:*
               - ec2:CreateNetworkInterface
@@ -2148,10 +2149,16 @@ Resources:
               - ec2:AssignPrivateIpAddresses
               - ec2:UnassignPrivateIpAddresses
               - ecr:*
-              - events:*
+              - events:PutEvents
+              - events:Describe*
+              - events:List*
               - execute-api:*
               - glue:*
-              - kms:*
+              - kms:Decrypt
+              - kms:Encrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
               - logs:*
               - s3:*
               - scheduler:*
@@ -2174,6 +2181,61 @@ Resources:
               - iam:GetRole
               - iam:CreateServiceLinkedRole
             Resource: '*'
+          # A service the role hands the key to (Lambda, SQS) may hold a grant for
+          # it; no other principal may.
+          - Sid: GrantsForServices
+            Effect: Allow
+            Action: kms:CreateGrant
+            Resource: '*'
+            Condition:
+              Bool:
+                kms:GrantIsForAWSResource: 'true'
+          # Data access to the host's buckets, tables, queues and topics, as an
+          # extension needs, but no change to them: their policies, encryption,
+          # lifecycle, retention or existence stay the host's. An extension's own
+          # resources (<MainStackName>-feature-*, the bridge's bucket) are exempt.
+          - Sid: NoHostResourceControl
+            Effect: Deny
+            Action:
+              - s3:DeleteBucket
+              - s3:DeleteBucketPolicy
+              - s3:PutBucketAcl
+              - s3:PutBucketPolicy
+              - s3:PutBucketPublicAccessBlock
+              - s3:PutBucketVersioning
+              - s3:PutBucketOwnershipControls
+              - s3:PutBucketLogging
+              - s3:PutEncryptionConfiguration
+              - s3:PutLifecycleConfiguration
+              - s3:PutReplicationConfiguration
+              - s3:PutBucketObjectLockConfiguration
+              - s3:PutBucketNotification
+              - dynamodb:DeleteTable
+              - dynamodb:UpdateTable
+              - dynamodb:DeleteBackup
+              - dynamodb:UpdateContinuousBackups
+              - dynamodb:UpdateTimeToLive
+              - dynamodb:PutResourcePolicy
+              - dynamodb:DeleteResourcePolicy
+              - sqs:DeleteQueue
+              - sqs:SetQueueAttributes
+              - sqs:AddPermission
+              - sqs:RemovePermission
+              - sns:DeleteTopic
+              - sns:SetTopicAttributes
+              - sns:AddPermission
+              - sns:RemovePermission
+              - logs:DeleteLogGroup
+              - logs:PutRetentionPolicy
+              - logs:DeleteRetentionPolicy
+              - logs:DisassociateKmsKey
+            NotResource:
+              - !Sub 'arn:${AWS::Partition}:s3:::*-feature-*'
+              - !Sub 'arn:${AWS::Partition}:s3:::*-cfnbridge-*'
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MainStackName}-feature-*'
+              - !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${MainStackName}-feature-*'
+              - !Sub 'arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${MainStackName}-feature-*'
+              - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${MainStackName}-feature-*'
           # A host API resolver takes its caller from the event, so invoking one
           # directly would skip the API's group check: none may be invoked.
           # Lambda: the extension's own functions, and the host's three install
