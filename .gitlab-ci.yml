@@ -2347,7 +2347,9 @@ ai_review_gate:
 #
 # Triggers: the scheduled develop pipeline (not the weekly variant-probe, region,
 # Terraform or load-probe schedules, which run the same tree), and a manual button
-# on a push to develop.
+# on a push to develop. One run of the tier against the CI account took about 11
+# minutes when measured in December 2026, most of it collecting roots that hold no
+# integration test, so the 1-hour timeout is over five times that.
 integration_marked_tests:
   stage: integration_tests
   needs: []

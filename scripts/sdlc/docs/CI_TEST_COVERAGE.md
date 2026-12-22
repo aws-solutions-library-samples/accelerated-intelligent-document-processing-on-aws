@@ -2085,7 +2085,10 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   derived from what it planned: its flow count times `flow_usd`, plus one
   `extended_flow_usd` re-run (`stories.job_budget_usd`), under the catalogue's
   `job_usd`, which is only a ceiling no planned shard reaches. The shards record
-  their caps and the digest reports the night's spend against their sum.
+  their caps and the digest reports the night's spend against their sum. With
+  the catalogue as it stands that sum is a cap of $134 on a `p0` night (20 flows
+  over 9 shards) and $314 on the weekly full-set night (65 flows), against $70
+  under the flat cap; these are ceilings, and a night spends what its flows use.
 - **The weekly full set.** On the UTC weekday `UX_TEST_STORIES_FULL_SET_WEEKDAY`
   names (`sat` in the job; set it empty on the schedule to turn it off), read from
   the pipeline's creation time so every shard agrees, the same job runs every tier,
@@ -2328,7 +2331,10 @@ merge-request pipeline admits it.
 - **To be promoted to blocking after a week of green runs.** Once seven consecutive
   scheduled runs have passed, set `allow_failure: false`, so a red run marks the
   nightly pipeline red and `nightly_notification` reports it. It still runs on no
-  merge request.
+  merge request. ⚠️ Decide at the same time what to do with the ConfBench
+  catalogue check, which `CONFBENCH_NETWORK_TESTS=1` puts in the job's verdict:
+  it reads HuggingFace, so once the job blocks, an outage there turns the nightly
+  red with no change in this tree.
 - **What it calls.** Claude Sonnet (the shipped extraction default through a `us.`
   profile, and rule discovery's default through a `global.` profile), Amazon Nova 2
   Lite with the `flex` and `priority` service tiers, OpenAI GPT-5.4, GPT-5.5 and
@@ -2367,6 +2373,11 @@ merge-request pipeline admits it.
 - **Cost.** Each run makes a few dozen small model calls and one six-page Textract
   analysis; the agentic license test runs five times over by design. The spend was
   not metered separately; it is a small fraction of the story jobs' nightly cap.
+- **The model families it may call** are pinned against the shipped defaults:
+  `scripts/sdlc/tests/test_gitlab_role_polly_grant.py` resolves the models the
+  tier's tests take from `idp_common`'s system defaults and fails when one falls
+  outside the grant, so a default moving to another family turns that test red
+  before it turns the nightly job red.
 
 Notes:
 - **Every push runs fast_checks** (all nine jobs but `dep_audit`), so

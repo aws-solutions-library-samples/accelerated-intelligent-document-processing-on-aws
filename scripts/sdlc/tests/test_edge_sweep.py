@@ -1916,11 +1916,15 @@ def test_the_sweeps_deadline_fires_before_the_jobs_timeout(
     edge it did not reach instead of the job being killed mid-review."""
     timeout = ci_config["edge_sweep"]["timeout"]
     hours = float(timeout.removesuffix("h"))
+    # Outside the review deadline: before it, the CLI install, the history reads and
+    # the worktree; after it, the report, state.json and the Slack post, which take
+    # seconds. The deadline clock starts in review_edges, after the first of those.
     setup_minutes = 15
     for args in (edge_sweep.parse_args([]), _job_args(ci_config)):
         assert args.deadline_minutes + setup_minutes <= hours * 60, (
             f"--deadline-minutes {args.deadline_minutes:g} plus {setup_minutes} "
-            f"minutes of setup passes the edge_sweep job's {timeout} timeout"
+            "minutes of setup and teardown "
+            f"passes the edge_sweep job's {timeout} timeout"
         )
         assert args.timeout < args.deadline_minutes * 60
     # And the job spends all of it: a deadline below the timeout less setup leaves
