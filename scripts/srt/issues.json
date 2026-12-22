@@ -1418,6 +1418,8 @@
   {
     "source": "security-matrix",
     "path": "feature-platform/main-stack-extensions/template.yaml",
+    "resourceType": "AWS::DynamoDB::Table",
+    "resourceName": "ExtensionTerraformRunsTable",
     "issue": "DynamoDB data plane events are not captured by CloudTrail logging",
     "fix": "Enable CloudTrail logging for DynamoDB data plane events for this table. Create a CloudTrail Trail if none exists. Add this table's ARN to an EventSelector with DataResources type 'AWS::DynamoDB::Table' — append to existing values array if one exists, otherwise create a new EventSelector. For CDK: use the L1 escape hatch (trail.node.defaultChild as CfnTrail).eventSelectors as DataResourceType.DYNAMODB_TABLE does not exist.\n\nIMPORTANT - S3 Bucket Logging Requirements:\nIf creating a new S3 bucket for CloudTrail logs:\n1. First check if the template already has an S3 bucket configured as a logging destination (look for buckets referenced in other buckets' LoggingConfiguration.DestinationBucketName)\n2. If a logging bucket exists, configure the new CloudTrail bucket's LoggingConfiguration to use it with LoggingPrefix 'cloudtrail-logs/'\n3. If no logging bucket exists, create a dedicated server access logging bucket first, then configure the CloudTrail bucket to log to it with LoggingPrefix 'cloudtrail-logs/'",
     "priority": "HIGH",
@@ -1430,6 +1432,8 @@
   {
     "source": "security-matrix",
     "path": "feature-platform/main-stack-extensions/template.yaml",
+    "resourceType": "AWS::IAM::Role",
+    "resourceName": "ExtensionTerraformRunnerExecutionRole",
     "issue": "ECS task may have overly permissive IAM roles",
     "fix": "Avoid using wildcard '*' for resources without conditions. Add conditions like tags, principals, IP addresses, or ARNs to limit the scope.",
     "priority": "HIGH",
@@ -1442,6 +1446,8 @@
   {
     "source": "security-matrix",
     "path": "feature-platform/main-stack-extensions/template.yaml",
+    "resourceType": "AWS::IAM::Role",
+    "resourceName": "ExtensionTerraformRunnerTaskRole",
     "issue": "ECS task may have overly permissive IAM roles",
     "fix": "Avoid using wildcard '*' for resources without conditions. Add conditions like tags, principals, IP addresses, or ARNs to limit the scope.",
     "priority": "HIGH",
@@ -1454,6 +1460,8 @@
   {
     "source": "security-matrix",
     "path": "feature-platform/main-stack-extensions/template.yaml",
+    "resourceType": "AWS::IAM::Role",
+    "resourceName": "ExtensionTerraformRunnerTaskRole",
     "issue": "ECS task IAM role may not follow least-privilege principle",
     "fix": "Replace wildcard resource '*' with specific ARNs to limit the scope of permissions to only the resources required by the task.",
     "priority": "HIGH",
@@ -1466,6 +1474,8 @@
   {
     "source": "security-matrix",
     "path": "feature-platform/main-stack-extensions/template.yaml",
+    "resourceType": "AWS::ECS::TaskDefinition",
+    "resourceName": "ExtensionTerraformRunnerTaskDefinition",
     "issue": "ECS task may not be using secure parameter storage for sensitive information. Potentially sensitive environment variables: STATE_BUCKET, RUNS_TABLE",
     "fix": "Store sensitive parameters in AWS Secrets Manager or SSM Parameter Store SecureString.",
     "priority": "HIGH",
@@ -1474,5 +1484,21 @@
     "firstDetectedAt": "2026-12-22T05:30:06.369Z",
     "assessmentCount": 1,
     "suppressionReason": "Accepted: the container environment holds resource names (buckets, table, host name), a KMS key ARN and a permissions-boundary ARN, none of them a secret; the task reads no credential from its environment."
+  },
+  {
+    "source": "security-matrix",
+    "path": "feature-platform/main-stack-extensions/template.yaml",
+    "resourceType": "AWS::S3::Bucket",
+    "resourceName": "ExtensionTerraformStateBucket",
+    "issue": "S3 bucket violates access logging or least privilege requirements",
+    "fix": "Set DestinationBucketName in LoggingConfiguration to specify where access logs should be stored.",
+    "priority": "HIGH",
+    "check_id": "S3-001",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-22T07:53:50.041Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: the bucket logs to the host's logging bucket (LoggingConfiguration DestinationBucketName !Ref LoggingBucketName, under HasLoggingBucket); the parent template always passes its LoggingBucket, and the check does not read the condition. TLS-only policy, versioning, KMS with the host key and public access blocks are set.",
+    "suppressedAt": "2026-12-22T08:05:00.000000Z"
   }
 ]
