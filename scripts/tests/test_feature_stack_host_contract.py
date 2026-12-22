@@ -1448,8 +1448,14 @@ def test_a_tagless_clone_fails_the_name_check_only_in_this_repositorys_ci(
     monkeypatch.setitem(globals(), "OUT_OF_TREE", out_of_tree)
     fails = in_ci and not out_of_tree
     expected = pytest.fail.Exception if fails else pytest.skip.Exception
-    with pytest.raises(expected, match="no release tags"):
+    # Both outcomes are caught and the one that happened is asserted: a skip raised
+    # inside pytest.raises(fail) would pass straight through and record this test as
+    # skipped, which is the silent outcome this guard exists to prevent.
+    with pytest.raises(
+        (pytest.fail.Exception, pytest.skip.Exception), match="no release tags"
+    ) as raised:
         require_release_tags()
+    assert raised.type is expected, raised.type
 
 
 def test_a_tagged_clone_runs_the_name_check(monkeypatch):

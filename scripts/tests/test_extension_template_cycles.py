@@ -320,6 +320,15 @@ def test_the_cycle_check_sees_a_cycle_through_a_rest_api(tmp_path):
     assert "Fn" in fun.dependency_edges(document["Resources"])["Rest"]
 
 
+def test_a_missing_translator_is_named_with_what_to_install(monkeypatch):
+    """Not a bare ModuleNotFoundError, which is what #2822 was about."""
+    for name in [m for m in sys.modules if m.split(".")[0] == "samtranslator"]:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setitem(sys.modules, "samtranslator", None)
+    with pytest.raises(RuntimeError, match=r"aws-sam-translator.*idp_sdk\[terraform\]"):
+        sam_cycles.expanded_resources(SAMPLE / "template.yaml")
+
+
 def test_the_expansion_runs_with_cfn_lint_unimportable(monkeypatch):
     """The expansion does not depend on any cfn-lint version (#2822).
 
@@ -340,6 +349,10 @@ def test_the_expansion_runs_with_cfn_lint_unimportable(monkeypatch):
     kinds = {(body or {}).get("Type") for body in resources.values()}
     assert "AWS::Lambda::Function" in kinds and "AWS::ApiGatewayV2::Stage" in kinds
     assert not any(str(k).startswith("AWS::Serverless::") for k in kinds)
+
+
+#: Callables that import a module named by a string.
+DYNAMIC_IMPORTS = ("__import__", "import_module")
 
 
 def test_the_expansion_imports_only_the_translators_public_api():
@@ -364,15 +377,19 @@ def test_the_expansion_imports_only_the_translators_public_api():
         and not m.startswith("samtranslator.public.")
     ]
     assert not outside, f"sam_cycles imports outside samtranslator.public: {outside}"
+    # No module imported by name at run time: no importlib at all (which covers
+    # `from importlib import import_module` too), and no call to __import__ or to
+    # anything named import_module, however it was bound.
+    assert not [m for m in imported if m.split(".")[0] == "importlib"], imported
     dynamic = [
-        node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+        ast.unparse(node.func)
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and (
-            (isinstance(node.func, ast.Name) and node.func.id == "__import__")
+            (isinstance(node.func, ast.Name) and node.func.id in DYNAMIC_IMPORTS)
             or (
                 isinstance(node.func, ast.Attribute)
-                and node.func.attr == "import_module"
+                and node.func.attr in DYNAMIC_IMPORTS
             )
         )
     ]
@@ -442,6 +459,33 @@ def test_local_locations_become_placeholders_and_rest_definitions_are_kept():
     assert resources["FromFile"]["Properties"]["DefinitionUri"] == "s3://bucket/value"
 
 
+def test_a_globals_auto_publish_alias_parameter_gets_a_value():
+    template = {
+        "Parameters": {"AliasName": {"Type": "String"}},
+        "Globals": {"Function": {"AutoPublishAlias": {"Ref": "AliasName"}}},
+        "Resources": {},
+    }
+    assert sam_cycles.replace_local_locations(template) == {"AliasName": "Alias"}
+
+
+@pytest.mark.parametrize("key", ["DefinitionBody", "Auth", "Cors"])
+def test_an_api_with_a_definition_file_and_inline_settings_has_its_body_blanked(key):
+    """As cfn-lint does: the definition file is not read, so an inline body (or the
+    settings SAM writes into one) gets an empty body rather than a placeholder file."""
+    template = {
+        "Resources": {
+            "Api": {
+                "Type": "AWS::Serverless::Api",
+                "Properties": {"DefinitionUri": "api.yaml", key: {"x": 1}},
+            }
+        }
+    }
+    sam_cycles.replace_local_locations(template)
+    properties = template["Resources"]["Api"]["Properties"]
+    assert properties["DefinitionBody"] == ""
+    assert properties["DefinitionUri"] == "api.yaml"
+
+
 def test_a_language_extensions_template_has_its_parameter_defaults_resolved():
     template = {
         "Transform": ["AWS::LanguageExtensions", "AWS::Serverless-2016-10-31"],
@@ -449,6 +493,9 @@ def test_a_language_extensions_template_has_its_parameter_defaults_resolved():
             "Size": {"Type": "Number", "Default": 128},
             "Names": {"Type": "CommaDelimitedList", "Default": "a,b"},
             "FromSsm": {"Type": "AWS::SSM::Parameter::Value<String>", "Default": "/p"},
+            # An optional parameter's usual shape: resolved to "", not left a Ref.
+            "Optional": {"Type": "String", "Default": ""},
+            "NoDefault": {"Type": "String"},
         },
         "Resources": {
             "R": {
@@ -456,6 +503,8 @@ def test_a_language_extensions_template_has_its_parameter_defaults_resolved():
                     "M": {"Ref": "Size"},
                     "L": {"Ref": "Names"},
                     "S": {"Ref": "FromSsm"},
+                    "O": {"Ref": "Optional"},
+                    "N": {"Ref": "NoDefault"},
                 }
             }
         },
@@ -465,4 +514,6 @@ def test_a_language_extensions_template_has_its_parameter_defaults_resolved():
         "M": 128,
         "L": ["a", "b"],
         "S": {"Ref": "FromSsm"},
+        "O": "",
+        "N": {"Ref": "NoDefault"},
     }

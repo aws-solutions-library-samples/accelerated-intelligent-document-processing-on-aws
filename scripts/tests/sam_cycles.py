@@ -35,6 +35,14 @@ import image_inventory  # noqa: E402
 
 _SUB_NAME = re.compile(r"\$\{([A-Za-z0-9]+)(?:\.[A-Za-z0-9.]+)?\}")
 
+#: What to install when the translator is missing. It is declared by the SDK's
+#: ``terraform`` extra (``lib/idp_sdk/pyproject.toml``), which ``make setup`` installs.
+MISSING_TRANSLATOR = (
+    "the dependency-cycle check needs aws-sam-translator, which is not installed; "
+    "install the SDK with its terraform extra (the checkout's lib/idp_sdk[terraform], "
+    "as make setup does) or 'aws-sam-translator>=1.109.0,<2'"
+)
+
 #: A placeholder for a local code or definition location, which the translator
 #: refuses: it accepts only an S3 location. The value is never read.
 _S3_PLACEHOLDER = "s3://bucket/value"
@@ -95,7 +103,9 @@ def resolve_language_extension_parameters(template: Dict[str, Any]) -> None:
 
     CloudFormation runs that transform before SAM's, so SAM sees resolved values;
     cfn-lint approximates it the same way, with each parameter's default (not an
-    SSM parameter's).
+    SSM parameter's). Unlike cfn-lint, a declared but empty default (``""``, the
+    usual shape of an optional parameter) is resolved too, as CloudFormation
+    resolves it.
     """
     transforms = template.get("Transform") or []
     transforms = transforms if isinstance(transforms, list) else [transforms]
@@ -103,7 +113,7 @@ def resolve_language_extension_parameters(template: Dict[str, Any]) -> None:
         return
     defaults: Dict[str, Any] = {}
     for name, parameter in (template.get("Parameters") or {}).items():
-        if not isinstance(parameter, dict) or not parameter.get("Default"):
+        if not isinstance(parameter, dict) or "Default" not in parameter:
             continue
         kind = str(parameter.get("Type") or "")
         if kind.startswith("AWS::SSM::Parameter::"):
@@ -199,11 +209,14 @@ def expanded_resources(path: Path, region: str = "us-east-1") -> Dict[str, Any]:
     A managed policy named by its short name resolves from the translator's own
     bundled list, so nothing calls AWS.
     """
-    from samtranslator.public.exceptions import (  # noqa: PLC0415
-        InvalidDocumentException,
-    )
-    from samtranslator.public.parser import Parser  # noqa: PLC0415
-    from samtranslator.public.translator import Translator  # noqa: PLC0415
+    try:
+        from samtranslator.public.exceptions import (  # noqa: PLC0415
+            InvalidDocumentException,
+        )
+        from samtranslator.public.parser import Parser  # noqa: PLC0415
+        from samtranslator.public.translator import Translator  # noqa: PLC0415
+    except ImportError as error:
+        raise RuntimeError(MISSING_TRANSLATOR) from error
 
     template = load_sam_template(path)
     resolve_language_extension_parameters(template)
