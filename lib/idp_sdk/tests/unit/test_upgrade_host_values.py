@@ -1,0 +1,235 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""``client.upgrade.host_values`` / ``reapply_extensions`` and the Terraform deploy's
+host-value check: which extensions are chosen, and what happens when a step fails.
+
+The core functions are tested in ``test_host_value_drift.py``; here they are
+replaced where the test is about the orchestration around them.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any, Dict, List
+
+import pytest
+
+from idp_sdk import IDPClient
+from idp_sdk._core import host_value_drift as drift
+from idp_sdk.exceptions import IDPStackError
+
+pytestmark = pytest.mark.unit
+
+
+def _ext(feature, source="ssm", names=("UserPoolClientId",)):
+    return drift.Extension(
+        feature_id=feature,
+        stack_name=f"H-feature-{feature}",
+        stack_id=f"H-feature-{feature}",
+        region="us-west-2",
+        host_values=list(names),
+        source=source,
+        status="UPDATE_COMPLETE",
+        template_body="{}",
+    )
+
+
+@pytest.fixture
+def client(monkeypatch):
+    c = IDPClient(stack_name="H", region="us-west-2")
+    cfn = SimpleNamespace(meta=SimpleNamespace(region_name="us-west-2"))
+    monkeypatch.setattr(
+        c.upgrade, "_host_value_clients", lambda: (cfn, "ssm", "ddb", "s3")
+    )
+    monkeypatch.setattr(c.upgrade, "_staging_bucket", lambda: "bucket")
+    return c
+
+
+def test_reapply_after_an_update_follows_the_values_not_the_prediction(
+    client, monkeypatch
+):
+    extensions = [
+        _ext("reads-changed"),
+        _ext("reads-unchanged", names=("UserPoolId",)),
+        _ext("exports", source="exports"),
+        _ext("missed", names=("WebUIBucketName",)),
+    ]
+    monkeypatch.setattr(client.upgrade, "_extensions", lambda *a: extensions)
+    monkeypatch.setattr(
+        drift,
+        "snapshot",
+        lambda ssm, host: {
+            "UserPoolClientId": "new",
+            "UserPoolId": "p",
+            "WebUIBucketName": "w2",
+        },
+    )
+    calls: List[Dict[str, Any]] = []
+
+    def fake_reapply(cfn, s3, bucket, region, extension, names, source=None):
+        calls.append(
+            {"feature": extension.feature_id, "names": names, "bucket": bucket}
+        )
+        return drift.ReapplyResult(
+            extension.feature_id, extension.stack_name, "updated", names=names
+        )
+
+    monkeypatch.setattr(drift, "reapply", fake_reapply)
+    # The prediction named only UserPoolClientId; WebUIBucketName changed as well.
+    plan = drift.HostValuePlan(
+        host="H",
+        before={"UserPoolClientId": "old", "UserPoolId": "p", "WebUIBucketName": "w1"},
+    )
+    results = client.upgrade.reapply_extensions(stack_name="H", plan=plan)
+    assert [c["feature"] for c in calls] == ["reads-changed", "missed"]
+    assert calls[0]["names"] == ["UserPoolClientId"] and calls[0]["bucket"] == "bucket"
+    assert all(r.ok for r in results)
+
+
+def test_reapply_of_named_extensions_refuses_an_unknown_id(client, monkeypatch):
+    monkeypatch.setattr(client.upgrade, "_extensions", lambda *a: [_ext("a")])
+    with pytest.raises(ValueError, match="no installed extension b"):
+        client.upgrade.reapply_extensions(stack_name="H", extension_ids=["b"])
+
+
+def test_reapply_of_stale_extensions_uses_the_history(client, monkeypatch):
+    ext = _ext("a")
+    monkeypatch.setattr(client.upgrade, "_extensions", lambda *a: [ext])
+    monkeypatch.setattr(
+        drift,
+        "stale_extensions",
+        lambda ssm, host, exts: [(ext, ["UserPoolClientId"], ["UserPoolId"])],
+    )
+    seen = []
+    monkeypatch.setattr(
+        drift,
+        "reapply",
+        lambda cfn, s3, bucket, region, extension, names, source=None: (
+            seen.append(names) or drift.ReapplyResult("a", "s", "updated")
+        ),
+    )
+    client.upgrade.reapply_extensions(stack_name="H", stale=True)
+    assert seen == [["UserPoolClientId", "UserPoolId"]]
+
+
+def test_host_values_with_no_published_values_does_not_run(client, monkeypatch):
+    monkeypatch.setattr(drift, "snapshot", lambda ssm, host: {})
+    plan = client.upgrade.host_values(stack_name="H", template_url="https://x/t")
+    assert not plan.ran and "publishes no host values" in plan.notes[0]
+
+
+def test_a_change_set_that_cannot_be_created_treats_every_value_as_one_that_may_change(
+    client, monkeypatch
+):
+    from idp_sdk._core import stack as stack_module
+
+    monkeypatch.setattr(
+        drift,
+        "snapshot",
+        lambda ssm, host: {"UserPoolClientId": "c", "UserPoolId": "p"},
+    )
+    monkeypatch.setattr(
+        drift, "registrations", lambda ssm, ddb, host: [{"featureId": "a"}]
+    )
+    monkeypatch.setattr(client.upgrade, "_extensions", lambda *a: [_ext("a")])
+    monkeypatch.setattr(
+        stack_module.StackDeployer, "__init__", lambda self, region=None: None
+    )
+    monkeypatch.setattr(
+        stack_module.StackDeployer, "_get_stack_parameters", lambda self, n: {"A": "1"}
+    )
+    monkeypatch.setattr(
+        stack_module.StackDeployer, "_get_template_parameters", lambda self, **k: {"A"}
+    )
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("the change set of the update failed: denied")
+
+    monkeypatch.setattr(drift, "create_host_change_set", refuse)
+    monkeypatch.setattr(
+        drift,
+        "assess",
+        lambda cfn, host, prediction, exts: drift.HostValuePlan(
+            host=host, prediction=prediction
+        ),
+    )
+    plan = client.upgrade.host_values(
+        stack_name="H", template_url="https://x/t", rehearse=False
+    )
+    assert set(plan.prediction.changes) == {"UserPoolClientId", "UserPoolId"}
+    assert all(
+        c.certainty == drift.MAY_CHANGE for c in plan.prediction.changes.values()
+    )
+    assert not plan.prediction.complete
+    assert plan.before == {"UserPoolClientId": "c", "UserPoolId": "p"}
+
+
+def _blocked_plan():
+    plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "c"})
+    plan.affected = [
+        drift.Affected(_ext("a"), ["UserPoolClientId"], "its stack is gone")
+    ]
+    return plan
+
+
+def test_the_terraform_check_refuses_a_blocked_plan_unless_allowed(client, monkeypatch):
+    monkeypatch.setattr(
+        client.upgrade,
+        "host_values_from_terraform_plan",
+        lambda plan_json, stack_name: _blocked_plan(),
+    )
+    with pytest.raises(IDPStackError, match="its stack is gone"):
+        client.stack._terraform_host_value_check({}, "H", allow_stale=False)
+    assert (
+        client.stack._terraform_host_value_check({}, "H", allow_stale=True) is not None
+    )
+
+
+def test_the_terraform_check_never_lifts_a_refusal_cloudformation_would_make(
+    client, monkeypatch
+):
+    plan = drift.HostValuePlan(host="H", hard_refusals=["imports H-UserPoolId"])
+    monkeypatch.setattr(
+        client.upgrade,
+        "host_values_from_terraform_plan",
+        lambda plan_json, stack_name: plan,
+    )
+    with pytest.raises(IDPStackError, match="imports H-UserPoolId"):
+        client.stack._terraform_host_value_check({}, "H", allow_stale=True)
+
+
+def test_a_terraform_check_that_cannot_run_lets_the_apply_go_on(client, monkeypatch):
+    def broken(plan_json, stack_name):
+        raise RuntimeError("denied")
+
+    monkeypatch.setattr(client.upgrade, "host_values_from_terraform_plan", broken)
+    assert client.stack._terraform_host_value_check({}, "H", allow_stale=False) is None
+
+
+def test_the_terraform_form_reads_the_plan(client, monkeypatch):
+    monkeypatch.setattr(drift, "snapshot", lambda ssm, host: {"UserPoolId": "p1"})
+    monkeypatch.setattr(
+        drift, "registrations", lambda ssm, ddb, host: [{"featureId": "a"}]
+    )
+    monkeypatch.setattr(
+        client.upgrade, "_extensions", lambda *a: [_ext("a", names=("UserPoolId",))]
+    )
+    monkeypatch.setattr(drift, "rehearse", lambda *a: None)
+    monkeypatch.setattr(drift, "_list_imports", lambda cfn, export: [])
+    plan_json = {
+        "resource_changes": [
+            {
+                "address": "module.idp.aws_ssm_parameter.p",
+                "type": "aws_ssm_parameter",
+                "change": {
+                    "actions": ["update"],
+                    "before": {"name": "/idp/H/UserPoolId", "value": "p1"},
+                    "after": {"name": "/idp/H/UserPoolId", "value": "p2"},
+                },
+            }
+        ]
+    }
+    plan = client.upgrade.host_values_from_terraform_plan(plan_json, stack_name="H")
+    assert [a.extension.feature_id for a in plan.affected] == ["a"]
+    assert plan.prediction.changes["UserPoolId"].new_value == "p2"
+    assert plan.ok()

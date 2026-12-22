@@ -503,6 +503,7 @@ def _deploy_terraform(
     tags: Optional[Dict[str, str]] = None,
     terraform_state: Optional[str] = None,
     terraform_label: Optional[bool] = None,
+    allow_stale_extensions: bool = False,
 ) -> None:
     """`idp-cli deploy --terraform`. The work is in the SDK's
     `client.stack.deploy_terraform`; this resolves the default module the way
@@ -580,8 +581,23 @@ def _deploy_terraform(
             tags=tags,
             terraform_state=terraform_state or "local",
             cfn_stack_label=terraform_label,
+            allow_stale_extensions=allow_stale_extensions,
         )
         console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
+        from .upgrade import print_reapply_results
+
+        if result.host_value_lines:
+            console.print("[bold]Host values for extensions[/bold]")
+            for line in result.host_value_lines:
+                console.print(escape(line))
+        if result.extension_reapply is not None:
+            console.print(
+                "[bold]Re-applying extensions whose host values changed[/bold]"
+            )
+            if not print_reapply_results(
+                result.extension_reapply, stack_name, console.print
+            ):
+                sys.exit(1)
         outputs = result.outputs
         if outputs:
             console.print("[bold]Important Outputs:[/bold]")
@@ -1098,6 +1114,16 @@ def cli():
         "idp-tf-lock-<stack-name>; a directory with a local state is refused"
     ),
 )
+@click.option(
+    "--allow-stale-extensions",
+    is_flag=True,
+    help=(
+        "Update even when an installed extension that reads a host value the "
+        "update changes cannot be applied again afterwards. The extensions and "
+        "values left stale are printed. Without it such an update is refused "
+        "and nothing is changed"
+    ),
+)
 def deploy(
     stack_name: str,
     admin_email: Optional[str],
@@ -1132,6 +1158,7 @@ def deploy(
     terraform_allow_replace_retained: bool,
     terraform_state: Optional[str],
     terraform_label: Optional[bool],
+    allow_stale_extensions: bool,
 ):
     """
     Deploy or update IDP stack from command line
@@ -1243,6 +1270,7 @@ def deploy(
             tags=_parse_tags(tags) or None,
             terraform_state=terraform_state,
             terraform_label=terraform_label,
+            allow_stale_extensions=allow_stale_extensions,
         )
         return
     if terraform_module_version:
@@ -1520,6 +1548,7 @@ def deploy(
         # Check if stack exists
         stack_exists = client.stack.exists()
         upgrade_plan = None
+        host_value_plan = None
 
         if stack_exists:
             # Stack exists - updating (all parameters are optional)
@@ -1538,6 +1567,40 @@ def deploy(
                 client, stack_name, template_path, template_url, console.print
             )
             if upgrade_plan is not None and not upgrade_plan.ok:
+                console.print(
+                    "[red]✗ The update was not submitted; nothing was changed.[/red]"
+                )
+                sys.exit(1)
+            # Name the installed extensions that read a host value this update
+            # changes, and refuse when one cannot be applied again afterwards.
+            from .upgrade import host_value_preflight as _host_value_preflight
+
+            # The values this deploy submits, apart from the custom configuration
+            # and the image repository, which change no host value.
+            submitted = {
+                key: value
+                for key, value in (
+                    ("AdminEmail", admin_email),
+                    (
+                        "MaxConcurrentWorkflows",
+                        str(max_concurrent) if max_concurrent != 100 else None,
+                    ),
+                    ("LogLevel", log_level),
+                )
+                if value is not None
+            }
+            submitted.update(parse_parameters(parameters))
+            host_value_plan, proceed = _host_value_preflight(
+                client,
+                stack_name,
+                template_path,
+                template_url,
+                console.print,
+                parameters=submitted,
+                allow_stale=allow_stale_extensions,
+                will_reapply=wait,
+            )
+            if not proceed:
                 console.print(
                     "[red]✗ The update was not submitted; nothing was changed.[/red]"
                 )
@@ -1638,6 +1701,18 @@ def deploy(
 
             _upgrade_after_update(client, stack_name, console.print)
 
+        # Apply again every extension that reads a host value the update changed,
+        # with the template it runs now, so that it stops holding the old value.
+        reapplied_ok = True
+        if stack_exists and wait and result.success and host_value_plan is not None:
+            from .upgrade import reapply_after_update as _reapply_after_update
+
+            reapplied_ok = _reapply_after_update(
+                client, stack_name, host_value_plan, console.print
+            )
+            for line in host_value_plan.stale_lines():
+                console.print(f"[yellow]⚠ Still stale: {escape(line)}[/yellow]")
+
         # Show results
         # Success if operation completed successfully OR was successfully initiated
         is_success = result.success or result.status == "INITIATED"
@@ -1685,6 +1760,8 @@ def deploy(
                     f"  [cyan]idp-cli deploy --stack-name {stack_name} --wait[/cyan]"
                 )
                 console.print()
+            if not reapplied_ok:
+                sys.exit(1)
         else:
             _display_deployment_failure(client, stack_name, result)
             sys.exit(1)

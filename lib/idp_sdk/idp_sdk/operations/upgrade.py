@@ -14,10 +14,12 @@ Existing Stack).
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 
 #: The pre-flight reads one tag set per function of the stack, in parallel, and
 #: Lambda throttles ListTags well below that rate (measured on a stack of 129
@@ -70,6 +72,257 @@ class UpgradeOperation:
         plan = upgrade.check(cfn, lam, name, facts, ddb=ddb)
         plan.notes.extend(notes)
         return plan
+
+    # --- host values ----------------------------------------------------------------
+
+    def _host_value_clients(self):
+        region = self._client._region
+        return (
+            boto3.client("cloudformation", region_name=region, config=_RETRIES),
+            boto3.client("ssm", region_name=region, config=_RETRIES),
+            boto3.client("dynamodb", region_name=region, config=_RETRIES),
+            boto3.client("s3", region_name=region, config=_RETRIES),
+        )
+
+    def _extensions(self, cfn, ssm, ddb, name: str):
+        from idp_sdk._core import host_value_drift as drift
+
+        region = self._client._region or cfn.meta.region_name
+        clients: Dict[str, Any] = {region: cfn}
+
+        def cfn_for(other: str):
+            if other not in clients:
+                clients[other] = boto3.client(
+                    "cloudformation", region_name=other, config=_RETRIES
+                )
+            return clients[other]
+
+        rows = drift.registrations(ssm, ddb, name)
+        return drift.load_extensions(cfn_for, rows, region)
+
+    def _staging_bucket(self) -> str:
+        from idp_sdk._core.stack import get_or_create_config_bucket
+
+        region = self._client._region or boto3.session.Session().region_name
+        return get_or_create_config_bucket(region)
+
+    def host_values(
+        self,
+        stack_name: Optional[str] = None,
+        template_path: Optional[str] = None,
+        template_url: Optional[str] = None,
+        parameters: Optional[Dict[str, str]] = None,
+        rehearse: bool = True,
+    ):
+        """Which host values the update changes, and which installed extensions are
+        left holding the old ones (:mod:`idp_sdk._core.host_value_drift`).
+
+        Creates a change set of the update (``IncludeNestedStacks``) with the given
+        ``parameters`` and every other parameter at its previous value, reads it, and
+        deletes it; nothing else is changed. With ``rehearse``, each affected
+        extension's re-apply is rehearsed with a change set of its own. Returns a
+        :class:`~idp_sdk._core.host_value_drift.HostValuePlan` whose ``before`` holds
+        the values published now, for :meth:`reapply_extensions` after the update.
+        """
+        from idp_sdk._core import host_value_drift as drift
+        from idp_sdk._core import upgrade
+        from idp_sdk._core.stack import StackDeployer
+
+        name = self._client._require_stack(stack_name)
+        cfn, ssm, ddb, s3 = self._host_value_clients()
+        plan, go_on = self._start(name, ssm, ddb)
+        if not go_on:
+            return plan
+        # The template and parameters the update will submit.
+        deployer = StackDeployer(region=self._client._region)
+        if template_url:
+            template = {"TemplateURL": template_url}
+        else:
+            text = upgrade.read_template(s3, template_path, None) or ""
+            if len(text.encode("utf-8")) > drift.INLINE_TEMPLATE_LIMIT:
+                template = {"TemplateURL": deployer._upload_template_to_s3(text, name)}
+            else:
+                template = {"TemplateBody": text}
+        current = deployer._get_stack_parameters(name)
+        declared = deployer._get_template_parameters(
+            template_body=template.get("TemplateBody"),
+            template_url=template.get("TemplateURL"),
+        )
+        params = drift.update_parameters(current, declared or None, parameters or {})
+        try:
+            change_set, stack_id, _ = drift.create_host_change_set(
+                cfn, name, template, params
+            )
+        except (ClientError, BotoCoreError, RuntimeError) as error:
+            plan.prediction.gaps.append(
+                f"the change set of the update could not be created ({error}); every "
+                "value is treated as one that may change"
+            )
+            plan.prediction.uncertain_names = None
+            for value in plan.before or {}:
+                plan.prediction.changes[value] = drift.ValueChange(
+                    value, drift.MAY_CHANGE, "the change set could not be read"
+                )
+            change_set = stack_id = None
+        if change_set and stack_id:
+            try:
+                drift.changes_from_change_set(
+                    cfn, change_set, stack_id, name, _prediction=plan.prediction
+                )
+            finally:
+                drift.delete_change_set(cfn, change_set, stack_id)
+        return self._assess(plan, cfn, ssm, ddb, s3, rehearse)
+
+    def _assess(self, plan, cfn, ssm, ddb, s3, rehearse: bool):
+        from idp_sdk._core import host_value_drift as drift
+
+        extensions = self._extensions(cfn, ssm, ddb, plan.host)
+        assessed = drift.assess(cfn, plan.host, plan.prediction, extensions)
+        assessed.before = plan.before
+        assessed.notes = plan.notes + assessed.notes
+        if rehearse:
+            ready = [
+                a
+                for a in assessed.affected
+                if not a.problem and not a.extension.terraform
+            ]
+            if ready:
+                bucket = self._staging_bucket()
+                region = self._client._region or cfn.meta.region_name
+                with ThreadPoolExecutor(min(4, len(ready))) as pool:
+                    problems = list(
+                        pool.map(
+                            lambda a: drift.rehearse(
+                                cfn, s3, bucket, region, a.extension
+                            ),
+                            ready,
+                        )
+                    )
+                for affected, problem in zip(ready, problems):
+                    affected.problem = problem
+        return assessed
+
+    def _start(self, name: str, ssm, ddb):
+        """The plan before any prediction: the values published now and whether
+        there is anything to check. Returns ``(plan, go on)``."""
+        from idp_sdk._core import host_value_drift as drift
+
+        plan = drift.HostValuePlan(host=name)
+        try:
+            plan.before = drift.snapshot(ssm, name)
+        except (ClientError, BotoCoreError) as error:
+            plan.ran = False
+            plan.notes.append(
+                f"the host values of {name} cannot be read ({drift._error_text(error)}); "
+                "the host-value pre-flight did not run"
+            )
+            return plan, False
+        if not plan.before:
+            plan.ran = False
+            plan.notes.append(
+                f"{name} publishes no host values (/idp/{name}/), so no extension "
+                "reads them from Parameter Store"
+            )
+            return plan, False
+        try:
+            rows = drift.registrations(ssm, ddb, name)
+        except (ClientError, BotoCoreError) as error:
+            plan.ran = False
+            plan.notes.append(
+                f"the installed extensions of {name} cannot be listed "
+                f"({drift._error_text(error)}); the host-value pre-flight did not run"
+            )
+            return plan, False
+        if not rows:
+            plan.notes.append(
+                f"{name} has no installed extensions, so no host value is checked"
+            )
+            return plan, False
+        return plan, True
+
+    def host_values_from_terraform_plan(
+        self,
+        plan_json: Dict[str, Any],
+        stack_name: Optional[str] = None,
+        rehearse: bool = True,
+    ):
+        """The host-value pre-flight of a Terraform host update, from its saved plan
+        (``terraform show -json``). See :meth:`host_values`."""
+        from idp_sdk._core import host_value_drift as drift
+
+        name = self._client._require_stack(stack_name)
+        cfn, ssm, ddb, s3 = self._host_value_clients()
+        plan, go_on = self._start(name, ssm, ddb)
+        if not go_on:
+            return plan
+        plan.prediction = drift.changes_from_terraform_plan(plan_json, name)
+        return self._assess(plan, cfn, ssm, ddb, s3, rehearse)
+
+    def reapply_extensions(
+        self,
+        stack_name: Optional[str] = None,
+        plan: Any = None,
+        extension_ids: Optional[List[str]] = None,
+        host_value_source: Optional[str] = None,
+        stale: bool = False,
+    ) -> List[Any]:
+        """Apply installed extensions again with the template each runs now, so that
+        CloudFormation resolves their host values again.
+
+        Which ones: with ``plan`` (from :meth:`host_values`, before the update), every
+        extension reading Parameter Store that reads a value that differs between
+        ``plan.before`` and now; with ``extension_ids``, those; with ``stale``, every
+        one :meth:`stale_extensions` reports. Each is waited for. Returns one
+        :class:`~idp_sdk._core.host_value_drift.ReapplyResult` per extension.
+        """
+        from idp_sdk._core import host_value_drift as drift
+
+        name = self._client._require_stack(stack_name)
+        cfn, ssm, ddb, s3 = self._host_value_clients()
+        extensions = self._extensions(cfn, ssm, ddb, name)
+        chosen: List[Any] = []
+        if extension_ids:
+            wanted = set(extension_ids)
+            unknown = sorted(wanted - {e.feature_id for e in extensions})
+            if unknown:
+                raise ValueError(
+                    f"{name} has no installed extension {', '.join(unknown)}"
+                )
+            chosen = [
+                (e, e.host_values or []) for e in extensions if e.feature_id in wanted
+            ]
+        elif plan is not None and plan.before is not None:
+            changed = drift.changed_names(plan.before, drift.snapshot(ssm, name))
+            for extension in extensions:
+                if extension.source != drift.SOURCE_SSM and not extension.terraform:
+                    continue
+                read = sorted(set(extension.host_values or changed) & changed)
+                if read:
+                    chosen.append((extension, read))
+        elif stale:
+            chosen = [
+                (e, sorted(set(s) | set(u)))
+                for e, s, u in drift.stale_extensions(ssm, name, extensions)
+            ]
+        results = []
+        bucket = self._staging_bucket() if chosen else None
+        region = self._client._region or cfn.meta.region_name
+        for extension, names in chosen:
+            results.append(
+                drift.reapply(
+                    cfn, s3, bucket, region, extension, names, source=host_value_source
+                )
+            )
+        return results
+
+    def stale_extensions(self, stack_name: Optional[str] = None) -> List[Any]:
+        """``(extension, stale names, unknown names)`` for each installed extension
+        that holds a host value other than the one the host publishes now."""
+        from idp_sdk._core import host_value_drift as drift
+
+        name = self._client._require_stack(stack_name)
+        cfn, ssm, ddb, _ = self._host_value_clients()
+        return drift.stale_extensions(ssm, name, self._extensions(cfn, ssm, ddb, name))
 
     def shimmed_functions(self, stack_name: Optional[str] = None) -> List[Any]:
         """The functions of the stack's tree that carry the upgrade shim now."""

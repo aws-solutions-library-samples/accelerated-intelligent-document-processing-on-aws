@@ -4,12 +4,14 @@ import React, { useMemo } from 'react';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 import { useLocation } from 'react-router';
 import type { SideNavigationProps } from '@cloudscape-design/components';
-import { Badge, Box, Button, Link, Popover, SideNavigation, SpaceBetween } from '@cloudscape-design/components';
+import { Badge, Box, Button, Popover, SideNavigation, SpaceBetween } from '@cloudscape-design/components';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import useInstalledFeatures from '../../hooks/use-installed-features';
 import useCatalogFeatures from '../../hooks/use-catalog-features';
 import { BROWSE_CATALOG_HREF, buildFeaturesNavSection, COMING_SOON_HREF } from './feature-platform-nav-items';
+import UpdateStackPopoverContent, { parameterStoreExtensions } from './UpdateStackPopoverContent';
+import type { InstalledFeature } from '../../types/feature-platform';
 import useLatestVersion from '../../hooks/use-latest-version';
 import useInbox from '../../hooks/use-inbox';
 import { buildInboxNavLink } from '../inbox/inbox-nav-link';
@@ -88,8 +90,6 @@ const messages = defineMessages<{
   updateBadge: NoMessageValues;
   latestVersion: { readonly version: string; readonly strong: MessageTag };
   currentVersion: { readonly version: string; readonly strong: MessageTag };
-  updateStackLink: NoMessageValues;
-  updateStackHelp: NoMessageValues;
   contactAdministrator: NoMessageValues;
   quickStart: NoMessageValues;
   landingDocumentProcessing: NoMessageValues;
@@ -306,17 +306,6 @@ const messages = defineMessages<{
     defaultMessage: 'Currently deployed: <strong>v{version}</strong>',
     description:
       'Second line of the Update available popover. {version} is the version number deployed here, such as 0.4.2; <strong> puts it in bold.',
-  },
-  updateStackLink: {
-    id: 'navigation.deploymentInfo.updateStackLink',
-    defaultMessage: 'Update stack in CloudFormation →',
-    description:
-      'Link in the Update available popover, for Admin users, that opens the AWS CloudFormation console on the stack update page (new tab).',
-  },
-  updateStackHelp: {
-    id: 'navigation.deploymentInfo.updateStackHelp',
-    defaultMessage: 'Opens the AWS CloudFormation console with the new template URL pre-filled. Review parameters before applying.',
-    description: 'Small print under the CloudFormation link of the Update available popover, for Admin users.',
   },
   contactAdministrator: {
     id: 'navigation.deploymentInfo.contactAdministrator',
@@ -671,8 +660,17 @@ const buildCfnUpdateStackUrl = (region: string | undefined, stackName: string | 
  * region), shared by every navigation. Null until any of it is known. The release check
  * it reads is open to every signed-in user; only the popover's CloudFormation link is
  * Admin's.
+ *
+ * `installed` is the caller's useInstalledFeatures result, passed in rather than read
+ * here so the navigation fetches the list once. The Admin's popover uses it to warn
+ * about extensions that read host values from Parameter Store (UpdateStackPopoverContent).
+ * A navigation that loads no extensions (the queue workers', none of whom is an Admin)
+ * passes nothing.
  */
-const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
+const useDeploymentInfoNavSection = (installed?: {
+  readonly features: readonly InstalledFeature[];
+  readonly loading?: boolean;
+}): SideNavigationProps.Item | null => {
   const intl = useIntl();
   const { settings } = useSettingsContext();
   const { isAdmin } = useUserRole();
@@ -688,28 +686,31 @@ const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
   // CFN console deep-link; non-admins see a non-actionable hint pointing them
   // at their administrator. Both see the version diff.
   const cfnUpdateStackUrl = buildCfnUpdateStackUrl(deployedRegion, stackName, templateUrl);
+  const installedFeatures = installed?.features ?? [];
+  const versionSummary = (
+    <Box>
+      <FormattedMessage {...messages.latestVersion} values={{ version: latestVersion ?? '', strong }} />
+      <br />
+      <FormattedMessage {...messages.currentVersion} values={{ version: currentVersion ?? '', strong }} />
+    </Box>
+  );
+  // buildCfnUpdateStackUrl returns a link only when it has a stack name and a template URL.
+  const adminCanUpdate = isAdmin && !!cfnUpdateStackUrl && !!stackName && !!templateUrl;
+  // The warning, its commands and the acknowledgement need the room of a large popover.
+  const popoverSize = adminCanUpdate && parameterStoreExtensions(installedFeatures).length > 0 ? 'large' : 'medium';
   const updatePopoverContent =
-    isAdmin && cfnUpdateStackUrl ? (
-      <SpaceBetween size="xs">
-        <Box>
-          <FormattedMessage {...messages.latestVersion} values={{ version: latestVersion ?? '', strong }} />
-          <br />
-          <FormattedMessage {...messages.currentVersion} values={{ version: currentVersion ?? '', strong }} />
-        </Box>
-        <Link external href={cfnUpdateStackUrl}>
-          <FormattedMessage {...messages.updateStackLink} />
-        </Link>
-        <Box variant="small" color="text-body-secondary">
-          <FormattedMessage {...messages.updateStackHelp} />
-        </Box>
-      </SpaceBetween>
+    adminCanUpdate && cfnUpdateStackUrl && stackName && templateUrl ? (
+      <UpdateStackPopoverContent
+        versionSummary={versionSummary}
+        cfnUpdateStackUrl={cfnUpdateStackUrl}
+        stackName={stackName}
+        templateUrl={templateUrl}
+        features={installedFeatures}
+        featuresLoading={installed?.loading ?? false}
+      />
     ) : (
       <SpaceBetween size="xs">
-        <Box>
-          <FormattedMessage {...messages.latestVersion} values={{ version: latestVersion ?? '', strong }} />
-          <br />
-          <FormattedMessage {...messages.currentVersion} values={{ version: currentVersion ?? '', strong }} />
-        </Box>
+        {versionSummary}
         <Box variant="small" color="text-body-secondary">
           <FormattedMessage {...messages.contactAdministrator} />
         </Box>
@@ -745,7 +746,7 @@ const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
             header={intl.formatMessage(messages.updateAvailable)}
             dismissButton={false}
             position="right"
-            size="medium"
+            size={popoverSize}
             triggerType="custom"
             content={updatePopoverContent}
           >
@@ -802,7 +803,7 @@ const FullNavigation = ({
   // Home (the Inbox) is everyone's; its Tasks and Queues are for Annotators, who are
   // assigned HITL work. Review Studio › Review Management is Admin-only.
   const showHitl = isAdmin;
-  const { features: installedFeatures } = useInstalledFeatures();
+  const { features: installedFeatures, loading: installedFeaturesLoading } = useInstalledFeatures();
   const { features: catalogFeatures } = useCatalogFeatures();
   const { unreadCount } = useInbox();
   const defaultFeatureId = (settings?.DefaultFeatureId as string | undefined) || undefined;
@@ -1005,7 +1006,7 @@ const FullNavigation = ({
   // Create navigation items with deployment info
   const hostItems: SideNavigationProps.Item[] = [...filteredItems] as SideNavigationProps.Item[];
 
-  const deploymentInfo = useDeploymentInfoNavSection();
+  const deploymentInfo = useDeploymentInfoNavSection({ features: installedFeatures, loading: installedFeaturesLoading });
   if (deploymentInfo) hostItems.push(deploymentInfo);
 
   // Sections declared by extensions come first, expanded. A page that passes its own

@@ -96,6 +96,7 @@ class TestDeployTerraform:
             "tags": None,
             "terraform_state": "local",
             "cfn_stack_label": None,
+            "allow_stale_extensions": False,
         }
         client.stack.deploy.assert_not_called()
         # The deploy prints the application URL; compare it parsed, by host.

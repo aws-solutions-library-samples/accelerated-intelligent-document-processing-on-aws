@@ -10967,6 +10967,46 @@
     "message": "Jeux de tests",
     "sourceHash": "559683ef410c3f27"
   },
+  "navigation.updateStack.acknowledge": {
+    "message": "Mettre à jour dans la console quand même. {count, plural, one {{names} peut conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elle soit appliquée de nouveau.} other {{names} peuvent conserver d’anciennes valeurs de l’hôte jusqu’à ce qu’elles soient appliquées de nouveau.}}",
+    "sourceHash": "3d1897e809235fec"
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "message": "Indique les extensions que cette mise à jour touche :",
+    "sourceHash": "1a20a15d3ae05d1e"
+  },
+  "navigation.updateStack.commandCopied": {
+    "message": "Commande copiée",
+    "sourceHash": "e5c02424e511e1ef"
+  },
+  "navigation.updateStack.copyCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "9a01feecae675f2f"
+  },
+  "navigation.updateStack.copyFailed": {
+    "message": "Impossible de copier la commande",
+    "sourceHash": "a70ef9447420334c"
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "message": "Met à jour la pile et applique de nouveau les extensions :",
+    "sourceHash": "16177f3f02016bf5"
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "message": "Après une mise à jour dans la console, applique de nouveau les extensions qui conservent une ancienne valeur :",
+    "sourceHash": "7fa3e8b825e012ab"
+  },
+  "navigation.updateStack.staleBody": {
+    "message": "{count, plural, one {Cette extension lit des valeurs de l’hôte dans Parameter Store. Une mise à jour dans la console CloudFormation ne l’applique pas de nouveau : si la mise à jour change une valeur qu’elle lit, elle conserve l’ancienne valeur jusqu’à ce qu’elle soit appliquée de nouveau.} other {Ces extensions lisent des valeurs de l’hôte dans Parameter Store. Une mise à jour dans la console CloudFormation ne les applique pas de nouveau : si la mise à jour change une valeur qu’elles lisent, elles conservent l’ancienne valeur jusqu’à ce qu’elles soient appliquées de nouveau.}}",
+    "sourceHash": "86ecaf686f426e76"
+  },
+  "navigation.updateStack.staleHeader": {
+    "message": "Extensions qui lisent des valeurs de l’hôte dans Parameter Store",
+    "sourceHash": "8c0f89966c27df79"
+  },
+  "navigation.updateStack.staleItem": {
+    "message": "<strong>{name}</strong> : {values}",
+    "sourceHash": "a378bd38265cb18e"
+  },
   "policySchema.specificity.alertBody": {
     "message": "Une règle de politique doit énoncer une exigence générale applicable à tout document de ce type. Reformulez la règle, ou marquez-la comme vérifiée si les valeurs sont des limites énoncées par la politique.",
     "sourceHash": "7763704080d60519"

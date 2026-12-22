@@ -10967,6 +10967,46 @@
     "defaultMessage": "Test Sets",
     "description": "Side navigation link, in the Test Studio section, to the Test Sets tab."
   },
+  "navigation.updateStack.acknowledge": {
+    "defaultMessage": "Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again.} other {{names} may keep old host values until they are applied again.}}",
+    "description": "Checkbox in the Update available popover that shows the link to the CloudFormation console once ticked. {names} is the list of the display names of the extensions in the warning above, such as \"Alpha and Beta\"; {count} is how many there are."
+  },
+  "navigation.updateStack.checkCommandLabel": {
+    "defaultMessage": "Names the extensions this update affects:",
+    "description": "Label above a command line (idp-cli upgrade check) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.commandCopied": {
+    "defaultMessage": "Command copied",
+    "description": "Confirmation shown after a command line of the Update available popover is copied to the clipboard."
+  },
+  "navigation.updateStack.copyCommand": {
+    "defaultMessage": "Copy command",
+    "description": "Screen-reader label of the copy button next to a command line in the Update available popover."
+  },
+  "navigation.updateStack.copyFailed": {
+    "defaultMessage": "Could not copy the command",
+    "description": "Error shown when a command line of the Update available popover could not be copied to the clipboard."
+  },
+  "navigation.updateStack.deployCommandLabel": {
+    "defaultMessage": "Updates the stack and applies the extensions again:",
+    "description": "Label above a command line (idp-cli deploy ... --wait) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.reapplyCommandLabel": {
+    "defaultMessage": "After an update in the console, applies again the extensions that hold an old value:",
+    "description": "Label above a command line (idp-cli upgrade reapply-extensions) in the warning of the Update available popover."
+  },
+  "navigation.updateStack.staleBody": {
+    "defaultMessage": "{count, plural, one {This extension reads host values from Parameter Store. An update in the CloudFormation console does not apply it again, so if the update changes a value it reads, it keeps the old value until it is applied again.} other {These extensions read host values from Parameter Store. An update in the CloudFormation console does not apply them again, so if the update changes a value they read, they keep the old value until they are applied again.}}",
+    "description": "Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. \"Parameter Store\" and \"CloudFormation\" are AWS product names and stay as they are."
+  },
+  "navigation.updateStack.staleHeader": {
+    "defaultMessage": "Extensions that read host values from Parameter Store",
+    "description": "Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool). \"Parameter Store\" is an AWS product name and stays as it is."
+  },
+  "navigation.updateStack.staleItem": {
+    "defaultMessage": "<strong>{name}</strong>: {values}",
+    "description": "One item of the list in the warning of the Update available popover. {name} is the display name of an installed extension; {values} is the list of the host value names it reads, such as \"UserPoolId and UserPoolClientId\", whose names stay in English; <strong> puts the name in bold."
+  },
   "policySchema.specificity.alertBody": {
     "defaultMessage": "A policy rule should state a general requirement that any document of this type can be checked against. Reword the rule, or mark it as reviewed if the values are limits the policy states.",
     "description": "Explanation in the warning about a document-specific policy rule, in the rule inspector of the Policy Schema tab."

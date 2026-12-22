@@ -980,6 +980,8 @@ export type InstalledFeature = {
   featureApiEndpoint?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   generationQueueArn?: Maybe<Scalars['String']['output']>;
+  hostValueSource?: Maybe<Scalars['String']['output']>;
+  hostValues?: Maybe<Array<Scalars['String']['output']>>;
   iconUrl?: Maybe<Scalars['String']['output']>;
   installedAt: Scalars['AWSDateTime']['output'];
   installedBy?: Maybe<Scalars['String']['output']>;

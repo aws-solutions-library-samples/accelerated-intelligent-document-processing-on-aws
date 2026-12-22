@@ -1,0 +1,229 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * The Admin's content of the "Update available" popover: the version summary, then the
+ * link to the AWS CloudFormation console's Update-stack page for the new template.
+ *
+ * A console update runs none of the CLI's checks and applies no extension again. An
+ * extension installed with `HostValueSource=ssm` reads the host's values (bucket names,
+ * the user pool and its client, ...) from Parameter Store when its own stack is
+ * deployed, so if the host update changes one of them the extension keeps the old value
+ * until it is applied again. When any installed extension reads host values that way,
+ * this lists them, shows the CLI commands that check and apply them again, and holds the
+ * console link behind an acknowledgement, the UI's equivalent of the CLI's
+ * `--allow-stale-extensions`. With none, it renders what it always did.
+ */
+
+import React, { useState } from 'react';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { Alert, Box, Checkbox, CopyToClipboard, Link, SpaceBetween } from '@cloudscape-design/components';
+import type { InstalledFeature } from '../../types/feature-platform';
+
+const messages = defineMessages<{
+  updateStackLink: NoMessageValues;
+  updateStackHelp: NoMessageValues;
+  staleHeader: NoMessageValues;
+  staleBody: { readonly count: number };
+  staleItem: { readonly name: string; readonly values: string; readonly strong: MessageTag };
+  checkCommandLabel: NoMessageValues;
+  deployCommandLabel: NoMessageValues;
+  reapplyCommandLabel: NoMessageValues;
+  copyCommand: NoMessageValues;
+  commandCopied: NoMessageValues;
+  copyFailed: NoMessageValues;
+  acknowledge: { readonly count: number; readonly names: string };
+}>({
+  updateStackLink: {
+    id: 'navigation.deploymentInfo.updateStackLink',
+    defaultMessage: 'Update stack in CloudFormation →',
+    description:
+      'Link in the Update available popover, for Admin users, that opens the AWS CloudFormation console on the stack update page (new tab).',
+  },
+  updateStackHelp: {
+    id: 'navigation.deploymentInfo.updateStackHelp',
+    defaultMessage: 'Opens the AWS CloudFormation console with the new template URL pre-filled. Review parameters before applying.',
+    description: 'Small print under the CloudFormation link of the Update available popover, for Admin users.',
+  },
+  staleHeader: {
+    id: 'navigation.updateStack.staleHeader',
+    defaultMessage: 'Extensions that read host values from Parameter Store',
+    description:
+      'Header of a warning in the Update available popover, for Admin users. Host values are values the IDP stack publishes for its installed extensions (bucket names, the user pool). "Parameter Store" is an AWS product name and stays as it is.',
+  },
+  staleBody: {
+    id: 'navigation.updateStack.staleBody',
+    defaultMessage:
+      '{count, plural, one {This extension reads host values from Parameter Store. An update in the CloudFormation console does not apply it again, so if the update changes a value it reads, it keeps the old value until it is applied again.} other {These extensions read host values from Parameter Store. An update in the CloudFormation console does not apply them again, so if the update changes a value they read, they keep the old value until they are applied again.}}',
+    description:
+      'Text of the warning in the Update available popover. {count} is the number of installed extensions listed under it. "Parameter Store" and "CloudFormation" are AWS product names and stay as they are.',
+  },
+  staleItem: {
+    id: 'navigation.updateStack.staleItem',
+    defaultMessage: '<strong>{name}</strong>: {values}',
+    description:
+      'One item of the list in the warning of the Update available popover. {name} is the display name of an installed extension; {values} is the list of the host value names it reads, such as "UserPoolId and UserPoolClientId", whose names stay in English; <strong> puts the name in bold.',
+  },
+  checkCommandLabel: {
+    id: 'navigation.updateStack.checkCommandLabel',
+    defaultMessage: 'Names the extensions this update affects:',
+    description: 'Label above a command line (idp-cli upgrade check) in the warning of the Update available popover.',
+  },
+  deployCommandLabel: {
+    id: 'navigation.updateStack.deployCommandLabel',
+    defaultMessage: 'Updates the stack and applies the extensions again:',
+    description: 'Label above a command line (idp-cli deploy ... --wait) in the warning of the Update available popover.',
+  },
+  reapplyCommandLabel: {
+    id: 'navigation.updateStack.reapplyCommandLabel',
+    defaultMessage: 'After an update in the console, applies again the extensions that hold an old value:',
+    description: 'Label above a command line (idp-cli upgrade reapply-extensions) in the warning of the Update available popover.',
+  },
+  copyCommand: {
+    id: 'navigation.updateStack.copyCommand',
+    defaultMessage: 'Copy command',
+    description: 'Screen-reader label of the copy button next to a command line in the Update available popover.',
+  },
+  commandCopied: {
+    id: 'navigation.updateStack.commandCopied',
+    defaultMessage: 'Command copied',
+    description: 'Confirmation shown after a command line of the Update available popover is copied to the clipboard.',
+  },
+  copyFailed: {
+    id: 'navigation.updateStack.copyFailed',
+    defaultMessage: 'Could not copy the command',
+    description: 'Error shown when a command line of the Update available popover could not be copied to the clipboard.',
+  },
+  acknowledge: {
+    id: 'navigation.updateStack.acknowledge',
+    defaultMessage:
+      'Update in the console anyway. {count, plural, one {{names} may keep old host values until it is applied again.} other {{names} may keep old host values until they are applied again.}}',
+    description:
+      'Checkbox in the Update available popover that shows the link to the CloudFormation console once ticked. {names} is the list of the display names of the extensions in the warning above, such as "Alpha and Beta"; {count} is how many there are.',
+  },
+});
+
+const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+
+/**
+ * The installed extensions that read host values from Parameter Store, which a console
+ * update of the host does not apply again: `hostValueSource` is `ssm` and they name at
+ * least one host value.
+ */
+export const parameterStoreExtensions = (features: readonly InstalledFeature[]): InstalledFeature[] =>
+  features.filter((f) => f.hostValueSource === 'ssm' && (f.hostValues?.length ?? 0) > 0);
+
+/**
+ * A value as one shell word: as it is when it holds only characters no POSIX shell
+ * treats specially (a stack name, an S3 template URL), otherwise single-quoted, so a
+ * pasted command can never run more than the one command shown.
+ */
+export const shellWord = (value: string): string => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`);
+
+export interface UpdateStackPopoverContentProps {
+  /** The latest and the deployed version, rendered first. */
+  versionSummary: React.ReactNode;
+  /** The CloudFormation console's Update-stack link for the new template. */
+  cfnUpdateStackUrl: string;
+  stackName: string;
+  templateUrl: string;
+  /** The installed extensions, from useInstalledFeatures. */
+  features: readonly InstalledFeature[];
+  /**
+   * True while the installed extensions are still being read. The console link is held
+   * back until they are, since an empty list then says nothing.
+   */
+  featuresLoading?: boolean;
+}
+
+/**
+ * One idp-cli command line, copyable. It is given as its words, each a shell word
+ * already: a command is never translated, so it is not a message.
+ */
+const Command = ({ argv }: { argv: readonly string[] }): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <div className="idp-update-command">
+      <CopyToClipboard
+        variant="inline"
+        textToCopy={argv.join(' ')}
+        copyButtonAriaLabel={intl.formatMessage(messages.copyCommand)}
+        copySuccessText={intl.formatMessage(messages.commandCopied)}
+        copyErrorText={intl.formatMessage(messages.copyFailed)}
+      />
+    </div>
+  );
+};
+
+const UpdateStackPopoverContent = ({
+  versionSummary,
+  cfnUpdateStackUrl,
+  stackName,
+  templateUrl,
+  features,
+  featuresLoading = false,
+}: UpdateStackPopoverContentProps): React.JSX.Element => {
+  const intl = useIntl();
+  const [acknowledged, setAcknowledged] = useState(false);
+  const stale = parameterStoreExtensions(features);
+  const linkShown = !featuresLoading && (stale.length === 0 || acknowledged);
+  const stack = shellWord(stackName);
+  const template = shellWord(templateUrl);
+
+  return (
+    <SpaceBetween size="xs">
+      {versionSummary}
+      {stale.length > 0 && (
+        <Alert type="warning" header={intl.formatMessage(messages.staleHeader)}>
+          <SpaceBetween size="xs">
+            <Box variant="p">
+              <FormattedMessage {...messages.staleBody} values={{ count: stale.length }} />
+            </Box>
+            <ul>
+              {stale.map((f) => (
+                <li key={f.featureId}>
+                  <FormattedMessage
+                    {...messages.staleItem}
+                    values={{ name: f.displayName, values: intl.formatList(f.hostValues ?? []), strong }}
+                  />
+                </li>
+              ))}
+            </ul>
+            <Box variant="small">
+              <FormattedMessage {...messages.checkCommandLabel} />
+            </Box>
+            <Command argv={['idp-cli', 'upgrade', 'check', '--stack-name', stack, '--template-url', template]} />
+            <Box variant="small">
+              <FormattedMessage {...messages.deployCommandLabel} />
+            </Box>
+            <Command argv={['idp-cli', 'deploy', '--stack-name', stack, '--template-url', template, '--wait']} />
+            <Box variant="small">
+              <FormattedMessage {...messages.reapplyCommandLabel} />
+            </Box>
+            <Command argv={['idp-cli', 'upgrade', 'reapply-extensions', '--stack-name', stack]} />
+          </SpaceBetween>
+        </Alert>
+      )}
+      {stale.length > 0 && (
+        <Checkbox checked={acknowledged} onChange={({ detail }) => setAcknowledged(detail.checked)}>
+          {intl.formatMessage(messages.acknowledge, {
+            count: stale.length,
+            names: intl.formatList(stale.map((f) => f.displayName)),
+          })}
+        </Checkbox>
+      )}
+      {linkShown && (
+        <Link external href={cfnUpdateStackUrl}>
+          <FormattedMessage {...messages.updateStackLink} />
+        </Link>
+      )}
+      {linkShown && (
+        <Box variant="small" color="text-body-secondary">
+          <FormattedMessage {...messages.updateStackHelp} />
+        </Box>
+      )}
+    </SpaceBetween>
+  );
+};
+
+export default UpdateStackPopoverContent;
