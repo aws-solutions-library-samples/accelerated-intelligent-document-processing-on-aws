@@ -28,6 +28,10 @@ from idp_sdk.models.terraform import (
 
 logger = logging.getLogger(__name__)
 
+#: The tag every resource the extension Terraform runner creates carries
+#: (value: the host's name); the runner's role writes only what carries it.
+RUNNER_TAG = "idp:extension-runner"
+
 # The saved plan the adopt-user-pool and apply phases check; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
 MIGRATION_PLAN_FILE = "idp-cli-migrate.tfplan"
@@ -388,6 +392,7 @@ class TerraformOperation:
                 use_lockfile=True,
                 kms_key_id=state_kms_key_id or None,
             ),
+            default_tags={RUNNER_TAG: host},
         )
 
     def adopt_awscc(

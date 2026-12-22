@@ -384,6 +384,9 @@ def test_the_runner_apply_writes_state_to_the_bucket_with_lockfile(
     assert calls == [("apply", False)]
     assert values["PermissionsBoundaryArn"] == "arn:aws:iam::1:policy/b"
     assert Path(tmp_path / "root" / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME).is_file()
+    main_tf = (tmp_path / "root" / "main.tf").read_text()
+    assert "default_tags {" in main_tf
+    assert '"idp:extension-runner" = "xc-host"' in main_tf
 
 
 def test_the_runner_destroy_uses_the_installed_module_and_its_values(

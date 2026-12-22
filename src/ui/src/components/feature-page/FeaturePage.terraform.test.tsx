@@ -203,6 +203,7 @@ describe('FeaturePage install and update on a Terraform host', () => {
 describe('FeaturePage Uninstall', () => {
   it('is offered to an Admin for an extension Terraform installed, and opens the uninstall dialog', async () => {
     mockPage({ feature: installed({ deployer: 'terraform' }) });
+    mockCatalogInstallTool('terraform');
     mockLaunchUrl(launchUrl());
     renderPage(['Admin']);
 
@@ -212,8 +213,19 @@ describe('FeaturePage Uninstall', () => {
     expect(graphql).toHaveBeenCalledWith(expect.objectContaining({ variables: { featureId: FEATURE_ID, action: 'uninstall' } }));
   });
 
+  it('is not offered on a CloudFormation host, which serves no Terraform dialog', () => {
+    mockPage({ feature: installed({ deployer: 'terraform' }) });
+    mockCatalogInstallTool('cloudformation');
+    mockLaunchUrl(launchUrl());
+    renderPage(['Admin']);
+
+    expect(screen.getByTestId('feature-loader')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Uninstall' })).not.toBeInTheDocument();
+  });
+
   it('is not offered to a non-Admin', () => {
     mockPage({ feature: installed({ deployer: 'terraform' }) });
+    mockCatalogInstallTool('terraform');
     mockLaunchUrl(launchUrl());
     renderPage(['Viewer']);
 

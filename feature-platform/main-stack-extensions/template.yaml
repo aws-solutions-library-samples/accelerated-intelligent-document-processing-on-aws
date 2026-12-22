@@ -363,6 +363,13 @@ Parameters:
       pages read only extension modules published there (under
       ArtifactPrefix/extensions/), or a marketplace extension's seller bucket.
 
+  LoggingBucketName:
+    Type: String
+    Default: ''
+    Description: >-
+      The host's access-log bucket. The extension Terraform runner's state bucket
+      logs its access there.
+
   ArtifactPrefix:
     Type: String
     Default: ''
@@ -419,6 +426,7 @@ Conditions:
   HasCustomerManagedEncryptionKey: !Not [!Equals [!Ref CustomerManagedEncryptionKeyArn, '']]
   HasSellerBuckets: !Not [!Equals [!Join ['', !Ref SellerBucketObjectArns], '']]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
+  HasLoggingBucket: !Not [!Equals [!Ref LoggingBucketName, '']]
   # A Terraform host: its extension pages serve Terraform modules, never a
   # CloudFormation console link. Always false on a CloudFormation stack.
   IsTerraformHost: !Equals [!Ref HostDeploymentTool, terraform]
@@ -1498,6 +1506,11 @@ Resources:
             BucketKeyEnabled: true
       VersioningConfiguration:
         Status: Enabled
+      LoggingConfiguration: !If
+        - HasLoggingBucket
+        - DestinationBucketName: !Ref LoggingBucketName
+          LogFilePrefix: extension-terraform-state-logs/
+        - !Ref AWS::NoValue
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
@@ -1675,30 +1688,52 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # Roles and managed policies of the extension (named
-              # <MainStackName>-feature-<id>-...).
+              # Every resource a run creates carries the tag
+              # idp:extension-runner=<MainStackName> (the provider's default_tags
+              # in the root configuration), and every write below that IAM can
+              # condition on a tag needs it: on the request when the resource is
+              # created, on the resource afterwards. So a run changes only what a
+              # run created, never a role or function another install made.
               - Effect: Allow
                 Action:
                   - iam:GetRole
-                  - iam:UpdateRole
-                  - iam:UpdateRoleDescription
-                  - iam:UpdateAssumeRolePolicy
-                  - iam:DeleteRole
-                  - iam:TagRole
-                  - iam:UntagRole
                   - iam:ListRoleTags
                   - iam:GetRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListAttachedRolePolicies
                   - iam:ListInstanceProfilesForRole
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-              # What can grant a role permissions: only on a role that carries the
-              # extension role boundary (the host's PermissionsBoundaryArn, or
-              # ExtensionRoleBoundaryPolicy below), so no role a run creates can
-              # hold more than that boundary allows, and none can write IAM.
               - Effect: Allow
                 Action:
-                  - iam:CreateRole
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:DeleteRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
+              - Effect: Allow
+                Action: iam:TagRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
+              # What can grant a role permissions: only on a role a run made that
+              # carries the extension role boundary (the host's
+              # PermissionsBoundaryArn, or ExtensionRoleBoundaryPolicy below), so
+              # no role a run creates can hold more than that boundary allows.
+              - Effect: Allow
+                Action: iam:CreateRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
+                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
+              - Effect: Allow
+                Action:
                   - iam:PutRolePolicy
                   - iam:DeleteRolePolicy
                   - iam:PutRolePermissionsBoundary
@@ -1706,6 +1741,7 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
               # Attaching: AWS managed service-role policies and the extension's
               # own managed policies only, to a role with the boundary.
               - Effect: Allow
@@ -1716,6 +1752,7 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
                   ArnLike:
                     iam:PolicyARN:
                       - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/*'
@@ -1734,29 +1771,43 @@ Resources:
                 Resource: '*'
               - Effect: Allow
                 Action:
-                  - iam:CreatePolicy
-                  - iam:DeletePolicy
                   - iam:GetPolicy
                   - iam:GetPolicyVersion
                   - iam:ListPolicyVersions
+                  - iam:ListPolicyTags
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
+              - Effect: Allow
+                Action:
+                  - iam:CreatePolicy
+                  - iam:TagPolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
+              - Effect: Allow
+                Action:
+                  - iam:DeletePolicy
                   - iam:CreatePolicyVersion
                   - iam:DeletePolicyVersion
                   - iam:TagPolicy
                   - iam:UntagPolicy
-                  - iam:ListPolicyTags
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
               # Reading an AWS managed policy the extension attaches.
               - Effect: Allow
                 Action:
                   - iam:GetPolicy
                   - iam:GetPolicyVersion
                 Resource: !Sub 'arn:${AWS::Partition}:iam::aws:policy/*'
-              # Handing an extension role to the services that run its code.
+              # Handing a role a run made to the services that run its code.
               - Effect: Allow
                 Action: iam:PassRole
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
                 Condition:
                   StringEquals:
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
                     iam:PassedToService:
                       - !Sub "lambda.${AWS::URLSuffix}"
                       - !Sub "states.${AWS::URLSuffix}"
@@ -1770,9 +1821,19 @@ Resources:
               # extension's custom-resource bridge, which registers the extension
               # with the host through the host's own handler.
               - Effect: Allow
+                Action:
+                  - lambda:CreateFunction
+                  - lambda:TagResource
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
+              - Effect: Allow
                 Action: 'lambda:*'
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
               - Effect: Allow
                 Action:
                   - lambda:CreateEventSourceMapping
@@ -1822,7 +1883,6 @@ Resources:
               # -feature- infix still keeps the host's own repository out.
               - Effect: Allow
                 Action:
-                  - ecr:CreateRepository
                   - ecr:DeleteRepository
                   - ecr:PutLifecyclePolicy
                   - ecr:GetLifecyclePolicy
@@ -1839,6 +1899,17 @@ Resources:
                   - ecr:BatchDeleteImage
                   - ecr:DescribeRepositories
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
+              - Effect: Allow
+                Action:
+                  - ecr:CreateRepository
+                  - ecr:TagResource
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
+                Condition:
+                  StringEquals:
+                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
               # Buckets: the module's custom-resource bridge bucket is named from
               # the first 20 characters of the extension's name, lower-cased,
               # then -cfnbridge-, and an extension's own buckets are lower-cased
@@ -1917,10 +1988,19 @@ Resources:
                   - cloudwatch:UntagResource
                   - cloudwatch:ListTagsForResource
                 Resource: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${MainStackName}-feature-*'
-              # An extension's state machine is named <MainStackName>-<id>-...
+              # An extension's state machine is named <MainStackName>-<id>-...,
+              # which the host's own state machines match too, so only one a run
+              # created (tagged) may be changed.
               - Effect: Allow
                 Action:
                   - states:CreateStateMachine
+                  - states:TagResource
+                Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-*'
+                Condition:
+                  StringEquals:
+                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
+              - Effect: Allow
+                Action:
                   - states:DeleteStateMachine
                   - states:DescribeStateMachine
                   - states:UpdateStateMachine
@@ -1929,6 +2009,9 @@ Resources:
                   - states:UntagResource
                   - states:ListTagsForResource
                 Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-*'
+                Condition:
+                  StringEquals:
+                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
               # HTTP APIs carry their id, not their name, in the ARN. The host has
               # none (its API is a REST API, /restapis, which this does not reach).
               - Effect: Allow
@@ -1987,7 +2070,11 @@ Resources:
               - sns:*
               - sqs:*
               - ssm:GetParameter*
-              - states:*
+              - states:Describe*
+              - states:List*
+              - states:Get*
+              - states:StopExecution
+              - states:SendTask*
               - sts:GetCallerIdentity
               - tag:GetResources
               - textract:*
@@ -2006,6 +2093,9 @@ Resources:
             Effect: Allow
             Action: lambda:*
             Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
+            Condition:
+              StringEquals:
+                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
           - Sid: HostInstallHooks
             Effect: Allow
             Action: lambda:InvokeFunction
@@ -2023,6 +2113,20 @@ Resources:
             Effect: Allow
             Action: iam:PassRole
             Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
+            Condition:
+              StringEquals:
+                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
+          # Starting an execution runs as the state machine's role: only an
+          # extension state machine a run made may be started.
+          - Sid: ExtensionStateMachines
+            Effect: Allow
+            Action:
+              - states:StartExecution
+              - states:StartSyncExecution
+            Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:*'
+            Condition:
+              StringEquals:
+                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
 
   ExtensionTerraformRunnerTaskDefinition:
     Type: AWS::ECS::TaskDefinition

@@ -77,6 +77,10 @@ ACTIVE = ("PENDING", "RUNNING")
 TERMINAL = ("SUCCEEDED", "FAILED")
 #: A run's rows are kept this long (the table's TTL attribute).
 RUN_RETENTION_SECONDS = 90 * 24 * 3600
+#: How long a start may take between taking the lock and recording its task
+#: (the run row, then RunTask). Within it a lock or a PENDING run with no task
+#: is a start in progress, not a dead one.
+STARTING_SECONDS = 300
 #: Log events returned per poll.
 LOG_PAGE = 500
 
@@ -201,6 +205,16 @@ def _shape(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _age(stamp: Any) -> float:
+    """Seconds since an ISO ``startedAt``; very large when it cannot be read."""
+    try:
+        started = datetime.datetime.strptime(str(stamp), "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return float("inf")
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    return (now - started).total_seconds()
+
+
 def _latest_run(feature_id: str) -> Optional[Dict[str, Any]]:
     response = _runs().query(
         KeyConditionExpression="featureId = :f AND begins_with(runId, :r)",
@@ -238,6 +252,8 @@ def _reconcile(item: Dict[str, Any]) -> Dict[str, Any]:
     its lock released."""
     if item.get("status") not in ACTIVE:
         return item
+    if not item.get("taskArn") and _age(item.get("startedAt")) < STARTING_SECONDS:
+        return item  # its start has not recorded the task yet
     stopped, reason = _task_stopped(item.get("taskArn"))
     if not stopped:
         return item
@@ -290,6 +306,13 @@ def _acquire_lock(feature_id: str, run_id: str) -> None:
             holder = table.get_item(
                 Key={"featureId": feature_id, "runId": lock.get("holder", "")}
             ).get("Item")
+            starting = not holder and (
+                time.time() - float(lock.get("lockedAt") or 0) < STARTING_SECONDS
+            )
+            if starting:
+                raise Conflict(
+                    f"Another run of {feature_id} is starting; try again shortly."
+                )
             if holder and _reconcile(holder).get("status") in ACTIVE:
                 raise Conflict(
                     f"A {holder.get('action')} run of {feature_id} started by "
@@ -308,6 +331,7 @@ def _acquire_lock(feature_id: str, run_id: str) -> None:
                     "runId": LOCK,
                     "holder": run_id,
                     "expiresAt": int(time.time()) + RUN_RETENTION_SECONDS,
+                    "lockedAt": int(time.time()),
                 },
                 ConditionExpression=condition,
                 **({"ExpressionAttributeValues": values} if values else {}),

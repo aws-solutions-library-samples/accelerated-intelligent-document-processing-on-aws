@@ -379,9 +379,10 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
     />
   );
 
-  // Admin-only (the server refuses anyone else), and only for an extension that
-  // Terraform installed.
-  const canUninstall = isAdmin && installed.deployer === 'terraform';
+  // Admin-only (the server refuses anyone else), only for an extension that
+  // Terraform installed, and only on a host that installs with Terraform: a
+  // CloudFormation host serves no Terraform dialog, so the button would dead-end.
+  const canUninstall = isAdmin && installed.deployer === 'terraform' && catalogEntry?.installTool === 'terraform';
 
   // --- EXPIRED + installed ------------------------------------------------
   if (state === 'EXPIRED') {

@@ -263,6 +263,7 @@ def render_main_tf(
     names: List[str],
     module_source: Optional[str] = None,
     header: Optional[List[str]] = None,
+    default_tags: Optional[Dict[str, str]] = None,
 ) -> str:
     """``main.tf`` passing exactly the variables in ``names`` (those with a value
     in ``terraform.tfvars``). Every other module variable keeps its default:
@@ -300,6 +301,20 @@ def render_main_tf(
         "",
         'provider "aws" {',
         f"  region = {json.dumps(region)}",
+        *(
+            [
+                "  default_tags {",
+                "    tags = {",
+                *(
+                    f"      {json.dumps(k)} = {json.dumps(v)}"
+                    for k, v in sorted(default_tags.items())
+                ),
+                "    }",
+                "  }",
+            ]
+            if default_tags
+            else []
+        ),
         "}",
         "",
     ]
@@ -382,6 +397,9 @@ class ExtensionDeployment:
     stack_name: str
     terraform_bin: str = "terraform"
     state: StateLocation = field(default_factory=StateLocation)
+    #: Tags the provider puts on every resource (the runner's
+    #: idp:extension-runner tag, which its role's writes require).
+    default_tags: Dict[str, str] = field(default_factory=dict)
     _module_sha: Optional[str] = None
     _previous_manifest: Optional[Dict[str, Any]] = None
 
@@ -431,7 +449,14 @@ class ExtensionDeployment:
         self._previous_manifest = self._installed_manifest()
         tf.install_module(self.directory, module_data)
         (self.directory / "main.tf").write_text(
-            render_main_tf(self.region, manifest, module_url, sha, sorted(values))
+            render_main_tf(
+                self.region,
+                manifest,
+                module_url,
+                sha,
+                sorted(values),
+                default_tags=self.default_tags or None,
+            )
         )
         tf.write_private(self.directory / "terraform.tfvars", tf.render_tfvars(values))
         backend = self.state.backend_tf()

@@ -1414,5 +1414,65 @@
     "fix": "Give each Lambda function its own IAM execution role.",
     "check_id": "LAMBDA-012",
     "suppressionReason": "Accepted (scanner false positive, measured): ImageBootstrapRole in feature-platform/sample-health-insurance-review/template.yaml is the execution role of that template's ImageBootstrapFunction alone, in that extension's own stack. Every extension template declares a role of that logical id, with the same statements, for its own bootstrap, and LAMBDA-012 compares roles across every template it scans. Measured on 2026-12-19 with SRT in the CI image python:3.13-bookworm on clean clones: the finding appears on extension bootstraps, and on none before the extension templates gained a bootstrap. Which ones it flags varies between runs on identical templates and the same SRT release (v1.1.0): of four runs on 2026-12-19, two flagged confbench-testset's bootstrap and two did not."
+  },
+  {
+    "source": "security-matrix",
+    "path": "feature-platform/main-stack-extensions/template.yaml",
+    "issue": "DynamoDB data plane events are not captured by CloudTrail logging",
+    "fix": "Enable CloudTrail logging for DynamoDB data plane events for this table. Create a CloudTrail Trail if none exists. Add this table's ARN to an EventSelector with DataResources type 'AWS::DynamoDB::Table' — append to existing values array if one exists, otherwise create a new EventSelector. For CDK: use the L1 escape hatch (trail.node.defaultChild as CfnTrail).eventSelectors as DataResourceType.DYNAMODB_TABLE does not exist.\n\nIMPORTANT - S3 Bucket Logging Requirements:\nIf creating a new S3 bucket for CloudTrail logs:\n1. First check if the template already has an S3 bucket configured as a logging destination (look for buckets referenced in other buckets' LoggingConfiguration.DestinationBucketName)\n2. If a logging bucket exists, configure the new CloudTrail bucket's LoggingConfiguration to use it with LoggingPrefix 'cloudtrail-logs/'\n3. If no logging bucket exists, create a dedicated server access logging bucket first, then configure the CloudTrail bucket to log to it with LoggingPrefix 'cloudtrail-logs/'",
+    "priority": "HIGH",
+    "check_id": "DDB-002",
+    "status": "suppressed",
+    "firstDetectedAt": "2026-12-22T05:30:06.362Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: CloudTrail DynamoDB data-plane logging is an account-level control (trail + log bucket) owned by the deploying customer; the solution template cannot assume or create account-wide trails. The table holds run status rows of the extension Terraform runner, no document data."
+  },
+  {
+    "source": "security-matrix",
+    "path": "feature-platform/main-stack-extensions/template.yaml",
+    "issue": "ECS task may have overly permissive IAM roles",
+    "fix": "Avoid using wildcard '*' for resources without conditions. Add conditions like tags, principals, IP addresses, or ARNs to limit the scope.",
+    "priority": "HIGH",
+    "check_id": "ECS-005",
+    "status": "suppressed",
+    "firstDetectedAt": "2026-12-22T05:30:06.365Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: the one '*' is ecr:GetAuthorizationToken, which supports no resource-level permission; the image pull actions are scoped to the host's image repository and the log writes to the runner's log group."
+  },
+  {
+    "source": "security-matrix",
+    "path": "feature-platform/main-stack-extensions/template.yaml",
+    "issue": "ECS task may have overly permissive IAM roles",
+    "fix": "Avoid using wildcard '*' for resources without conditions. Add conditions like tags, principals, IP addresses, or ARNs to limit the scope.",
+    "priority": "HIGH",
+    "check_id": "ECS-005",
+    "status": "suppressed",
+    "firstDetectedAt": "2026-12-22T05:30:06.366Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: the '*' statements are the actions that support no resource-level permission (ec2 Describe*, logs:DescribeLogGroups, the log-delivery actions, states:ListStateMachines) and two explicit Denies (iam:DeleteRolePermissionsBoundary, sts:AssumeRole*). Every write is scoped to <MainStackName>-feature-* names and to resources tagged idp:extension-runner=<MainStackName> (docs/feature-platform.md, Extensions on a Terraform host)."
+  },
+  {
+    "source": "security-matrix",
+    "path": "feature-platform/main-stack-extensions/template.yaml",
+    "issue": "ECS task IAM role may not follow least-privilege principle",
+    "fix": "Replace wildcard resource '*' with specific ARNs to limit the scope of permissions to only the resources required by the task.",
+    "priority": "HIGH",
+    "check_id": "ECS-006",
+    "status": "suppressed",
+    "firstDetectedAt": "2026-12-22T05:30:06.368Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: as ECS-005 for this role; the wildcard statements are read-only describe/list actions without resource-level support, and Denies."
+  },
+  {
+    "source": "security-matrix",
+    "path": "feature-platform/main-stack-extensions/template.yaml",
+    "issue": "ECS task may not be using secure parameter storage for sensitive information. Potentially sensitive environment variables: STATE_BUCKET, RUNS_TABLE",
+    "fix": "Store sensitive parameters in AWS Secrets Manager or SSM Parameter Store SecureString.",
+    "priority": "HIGH",
+    "check_id": "ECS-002",
+    "status": "suppressed",
+    "firstDetectedAt": "2026-12-22T05:30:06.369Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: the container environment holds resource names (buckets, table, host name), a KMS key ARN and a permissions-boundary ARN, none of them a secret; the task reads no credential from its environment."
   }
 ]

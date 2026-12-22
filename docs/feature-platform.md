@@ -950,8 +950,11 @@ CloudFormation console. Install, Update and Uninstall open a dialog with two tab
 What a caller chooses is the extension and the action. The module is the one the
 host's catalog names, read only from where the release published its extensions (or
 a marketplace extension's seller bucket in the host's Region), and checked against
-its pointer and its `.sha256` both by the API and again by the task. The values the
-module is given are the host's.
+its pointer and its `.sha256` both by the API and again by the task. That check
+proves the zip is the one published there, intact; it is not a pin against the
+publisher, because the pointer, the `.sha256` and the zip come from the same bucket,
+so whoever can write that bucket (the release's publisher, or a marketplace seller)
+decides what a run applies. The values the module is given are the host's.
 
 **The runner's resources**, created only on a Terraform host with the runner on: an
 ECS cluster and task definition (arm64, 1 vCPU, 4 GB), whose image is built when the
@@ -965,21 +968,37 @@ host's Lambda security group; otherwise it runs in the account's default VPC wit
 public IP. No CodeBuild project is created.
 
 **What the runner's role may do.** It creates, changes and deletes the resources of
-this host's extension modules, which are named `<StackName>-feature-<id>...`, and is
-scoped to that name wherever the service puts the name in the ARN: IAM roles and
-managed policies, Lambda functions and their event source mappings, log groups,
-DynamoDB tables, SQS queues, SNS topics, CloudWatch alarms. Three kinds of resource
-cannot be scoped to the host's name, and are scoped as narrowly as their names allow:
-ECR repositories and S3 buckets, whose names the module lower-cases and truncates
-(`*-feature-*` and `*-cfnbridge-*`), Step Functions state machines
-(`<StackName>-*`), and API Gateway HTTP APIs, whose ARN carries an id
-(`/apis/*`; the host's own API is a REST API, which the role cannot reach). It may
-attach only AWS managed service-role policies and the extension's own managed
-policies, pass the extension's roles only to Lambda, Step Functions, API Gateway and
-Bedrock AgentCore, read the host's values under `/idp/<StackName>/`, and use the
-host's key. With a `PermissionsBoundaryArn` on the host, the task's roles carry it and
-every role a run creates or changes must carry it too. Only the Admin group can start
-a run, through the API; the task role is assumable only by ECS tasks in the account.
+this host's extension modules. Every resource a run creates carries the tag
+`idp:extension-runner=<StackName>` (the provider's `default_tags` in the run's root
+configuration), and the writes that IAM can condition on a tag need it, on the
+request when the resource is created and on the resource afterwards: IAM roles and
+managed policies (including `iam:PassRole`), Lambda functions, Step Functions state
+machines and ECR repositories. So a run changes only what a run created: not the
+host's own state machines (which share the `<StackName>-*` name), and not the roles
+or functions of an extension installed another way. The rest is scoped by name:
+log groups, DynamoDB tables, SQS queues, SNS topics, CloudWatch alarms and Lambda
+event source mappings to `<StackName>-feature-*`; S3 buckets to `*-feature-*` and
+`*-cfnbridge-*`, because the module lower-cases and truncates bucket names; API
+Gateway HTTP APIs to `/apis/*`, because their ARN carries an id. Those two patterns
+are not limited to this host: they reach the extension buckets of other IDP
+deployments in the account, and any bucket whose name contains `-feature-`, and
+every HTTP API in the Region (the host's own API is a REST API, which the role
+cannot reach).
+
+Creating a role, and putting, attaching or detaching its policies, is allowed only
+for a role that carries the extension role boundary: the host's
+`PermissionsBoundaryArn` when it has one, or else `ExtensionRoleBoundaryPolicy`,
+which this stack creates. That boundary allows the services extension functions call
+(including `s3:*`, `dynamodb:*`, `kms:*`, `sqs:*` and `cognito-idp:*` on any
+resource), Lambda only on the extension's own tagged functions and the host's
+`<StackName>-fp-*` install hooks, never a function tagged `idp:api-resolver`,
+starting only tagged state machines, passing only tagged extension roles, and no IAM
+permission write. An extension that calls a service outside that list fails until
+the list grows; a host boundary replaces it. The task role denies removing a
+boundary and assuming any role. It may attach only AWS managed service-role policies
+and the extension's own managed policies, read the host's values under
+`/idp/<StackName>/`, and use the host's key. Only the Admin group can start a run,
+through the API; the task role is assumable only by ECS tasks in the account.
 
 ### An extension as the home page
 

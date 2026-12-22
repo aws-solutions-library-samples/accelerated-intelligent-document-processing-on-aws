@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import time
 import zipfile
 
 import boto3
@@ -489,3 +490,52 @@ def test_an_install_resumes_from_the_runners_own_state(env):
         action="install",
     )
     assert run["action"] == "install" and len(env["mod"]._ecs.started) == 1
+
+
+def test_a_read_while_the_task_is_being_started_does_not_fail_the_run(env):
+    """A start writes its run row, then calls RunTask, then records the task. A
+    read in between must see a start in progress, not a dead run."""
+    mod = env["mod"]
+    reads = []
+
+    def run_task(**kwargs):
+        reads.append(
+            _call(mod, "getExtensionTerraformRun", featureId="sample-feature")["status"]
+        )
+        with pytest.raises(mod.Conflict):
+            _call(
+                mod,
+                "startExtensionTerraformRun",
+                featureId="sample-feature",
+                action="install",
+            )
+        return {"tasks": [{"taskArn": "arn:aws:ecs:us-east-1:123456789012:task/c/t1"}]}
+
+    mod._ecs.run_task = run_task
+    run = _call(
+        mod, "startExtensionTerraformRun", featureId="sample-feature", action="install"
+    )
+    assert reads == ["PENDING"]
+    assert (
+        _call(mod, "getExtensionTerraformRun", featureId="sample-feature")["runId"]
+        == run["runId"]
+    )
+
+
+def test_a_lock_whose_run_row_is_not_written_yet_is_a_start_in_progress(env):
+    boto3.resource("dynamodb", region_name=REGION).Table("Runs").put_item(
+        Item={
+            "featureId": "sample-feature",
+            "runId": "LOCK",
+            "holder": "r9999999999999-feedface",
+            "lockedAt": int(time.time()),
+        }
+    )
+    with pytest.raises(env["mod"].Conflict, match="is starting"):
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action="install",
+        )
+    assert env["mod"]._ecs.started == []

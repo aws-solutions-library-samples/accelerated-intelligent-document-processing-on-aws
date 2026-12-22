@@ -1783,6 +1783,18 @@ def _boundary_capped_problems(member: str) -> list[str]:
         boundary = ((statement.get("Condition") or {}).get("StringEquals") or {}).get(
             "iam:PermissionsBoundary"
         )
+        equals = (statement.get("Condition") or {}).get("StringEquals") or {}
+        if not any(
+            key in equals
+            for key in (
+                "aws:ResourceTag/idp:extension-runner",
+                "aws:RequestTag/idp:extension-runner",
+            )
+        ):
+            problems.append(
+                f"{granted} without the idp:extension-runner tag condition, so a run "
+                "could change a role another install made"
+            )
         if keyed and json.dumps(boundary).replace("Fn::Ref", "Ref") != json.dumps(
             _BOUNDARY_CONDITION_VALUE
         ):
