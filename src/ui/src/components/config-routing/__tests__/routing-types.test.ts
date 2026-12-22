@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest';
 
 import catalog from '../routing-inputs.json';
 import { aggregateMessage, inputMessage } from '../RoutingConditionsEditor';
+import { OVERRIDE_KEYS } from '../routing-actions';
 import { classNames, fieldPathsByClass, fieldType, pathsFor, policyRuleIds, policyTypes } from '../routing-paths';
+import { STAGES } from '../routing-stages';
 import {
   AGGREGATES,
   MAX_CONDITIONS,
@@ -33,7 +35,6 @@ import {
   tableOf,
   withQueue,
   withRules,
-  withTable,
 } from '../routing-types';
 
 const SECTION = {
@@ -146,54 +147,124 @@ describe('readRouting', () => {
 });
 
 describe('a section with tables at hook points', () => {
-  // The tab edits the Review Routing step's table; a profile's other tables are written in
-  // its configuration or a DMN file, and a save from the tab keeps them as they are.
-  const AFTER_OCR = { id: 'ocr-quality', stage: 'post_ocr', order: 20, rules: [{ id: 'poor-scan', actions: [] }] };
-  const SPARE = { id: 'spare', enabled: false, rules: [{ id: 'old' }] };
+  // The tab edits every table of the section, so a save from it keeps them all, in the
+  // order the profile holds them.
+  const AFTER_OCR = {
+    id: 'ocr-quality',
+    stage: 'post_ocr',
+    order: 20,
+    hit_policy: 'FIRST',
+    engine: 'builtin',
+    rules: [{ id: 'poor-scan', actions: [] }],
+  };
+  const SPARE = { ...SECTION.tables[0], id: 'spare', enabled: false, rules: [] };
 
-  it('edits the table at the Review Routing step, wherever it is listed, and keeps the others', () => {
-    const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables] });
-
-    expect(tableOf(routing).id).toBe('review-routing');
-    expect(routing.tables[0]).toBe(AFTER_OCR);
-    expect(routing.tables.map((table) => table.id)).toEqual(['ocr-quality', 'review-routing']);
-  });
-
-  it('edits the enabled one of two tables at the step', () => {
-    const routing = readRouting({ tables: [SPARE, ...SECTION.tables] });
-
-    expect(tableOf(routing).id).toBe('review-routing');
-    expect(routing.tables[0]).toBe(SPARE);
-  });
-
-  it('reads a section with no table at the step with an empty one first', () => {
-    const routing = readRouting({ tables: [AFTER_OCR] });
-
-    expect(routing.tables.map((table) => table.id)).toEqual(['review-routing', 'ocr-quality']);
-    expect(tableOf(routing).rules).toEqual([]);
-  });
-
-  it('keeps what the tab does not edit on the table it edits', () => {
-    const routing = readRouting({ tables: [{ ...SECTION.tables[0], label: 'Review', order: 5 }] });
-
-    expect(tableOf(routing)).toMatchObject({ label: 'Review', order: 5 });
-  });
-
-  it('replaces only the step table when its rules change', () => {
+  it('reads every table, wherever the Review Routing step is listed', () => {
     const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables, SPARE] });
 
-    const changed = withRules(routing, []);
-
-    expect(changed.tables[0]).toBe(AFTER_OCR);
-    expect(changed.tables[2]).toBe(SPARE);
-    expect(tableOf(changed).rules).toEqual([]);
+    expect(routing.tables.map((table) => table.id)).toEqual(['ocr-quality', 'review-routing', 'spare']);
+    expect(routing.tables[0]).toMatchObject({ stage: 'post_ocr', order: 20, rules: [{ id: 'poor-scan' }] });
+    expect(routing.tables[2]).toMatchObject({ enabled: false });
   });
 
-  it('replaces only the step table with another one', () => {
-    const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables] });
-    const imported = { ...tableOf(routing), id: 'imported', rules: [] };
+  it('adds no table at the Review Routing step to a section that has none', () => {
+    // The server routes such a section with the built-in rules there.
+    const routing = readRouting({ tables: [AFTER_OCR] });
 
-    expect(withTable(routing, imported).tables.map((table) => table.id)).toEqual(['ocr-quality', 'imported']);
+    expect(routing.tables.map((table) => table.id)).toEqual(['ocr-quality']);
+  });
+
+  it('keeps the label, switch and order of each table', () => {
+    const routing = readRouting({ tables: [{ ...SECTION.tables[0], label: 'Review', order: 5, enabled: true }] });
+
+    expect(tableOf(routing)).toMatchObject({ label: 'Review', order: 5, enabled: true });
+  });
+
+  it('replaces the rules of one table and keeps the others as they are', () => {
+    const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables, SPARE] });
+
+    const changed = withRules(routing, [], 1);
+
+    expect(changed.tables[0]).toBe(routing.tables[0]);
+    expect(changed.tables[2]).toBe(routing.tables[2]);
+    expect(changed.tables[1].rules).toEqual([]);
+  });
+});
+
+describe('numbers the configuration API returns as text', () => {
+  // getConfigVersion answers a stored number as its text: a table's order "20", the
+  // limit of placements "3" (logged from a live stack). Each is read as the number, so a
+  // save from the tab writes the number back instead of dropping it.
+  const AS_RETURNED = {
+    tables: [
+      {
+        id: 'routing-table-2',
+        stage: 'post_ocr',
+        order: '20',
+        rules: [
+          {
+            id: 'poor-scan',
+            conditions: [],
+            actions: [
+              {
+                type: 'run_from',
+                start_at: 'classification',
+                overrides: { 'extraction.temperature': '0.2', 'extraction.top_k': '5', 'extraction.model': 'us.amazon.nova-pro-v1:0' },
+              },
+            ],
+          },
+        ],
+        default_outcome: { actions: [{ type: 'run_from', start_at: 'classification', overrides: { 'summarization.max_tokens': '4096' } }] },
+      },
+      { id: 'review-routing', stage: 'after_policy_rule_validation', order: '-5' },
+    ],
+    max_consecutive_placements: '3',
+  };
+
+  it("reads a table's order written as text as the number", () => {
+    const routing = readRouting(AS_RETURNED);
+
+    expect(routing.tables[0].order).toBe(20);
+    expect(routing.tables[1].order).toBe(-5);
+  });
+
+  it('reads the limit of placements written as text as the number', () => {
+    expect(readRouting(AS_RETURNED).max_consecutive_placements).toBe(3);
+  });
+
+  it('reads an override value that is the text of a number as the number, and keeps a model id as text', () => {
+    const routing = readRouting(AS_RETURNED);
+
+    expect(routing.tables[0].rules[0].actions[0].overrides).toEqual({
+      'extraction.temperature': 0.2,
+      'extraction.top_k': 5,
+      'extraction.model': 'us.amazon.nova-pro-v1:0',
+    });
+    expect(routing.tables[0].default_outcome.actions[0].overrides).toEqual({ 'summarization.max_tokens': 4096 });
+  });
+
+  it('writes the numbers back as numbers', () => {
+    const written = JSON.parse(JSON.stringify(readRouting(AS_RETURNED)));
+
+    expect(written.tables[0].order).toBe(20);
+    expect(written.max_consecutive_placements).toBe(3);
+    expect(written.tables[0].rules[0].actions[0].overrides['extraction.temperature']).toBe(0.2);
+  });
+
+  it('reads the same section with numbers as it reads the one with their text', () => {
+    const asNumbers = JSON.parse(JSON.stringify(AS_RETURNED).replace(/"(-?\d+(?:\.\d+)?)"/g, '$1'));
+
+    expect(readRouting(asNumbers)).toEqual(readRouting(AS_RETURNED));
+  });
+
+  it('leaves out an order that is not a number, so the table runs at the default', () => {
+    expect(readRouting({ tables: [{ id: 't', stage: 'post_ocr', order: 'soon' }] }).tables[0]).not.toHaveProperty('order');
+    expect(readRouting({ tables: [{ id: 't', stage: 'post_ocr', order: '' }] }).tables[0]).not.toHaveProperty('order');
+  });
+
+  it('turns no text setting of an override into a number: the text settings are model ids', () => {
+    // The premise of reading a number's text as the number, for every override setting.
+    expect(OVERRIDE_KEYS.filter((entry) => entry.kind === 'text').every((entry) => entry.key.endsWith('.model'))).toBe(true);
   });
 });
 
@@ -287,16 +358,16 @@ describe('the built-in rules', () => {
       ],
     };
 
-    expect(missingBuiltInRules(readRouting(SECTION), defaults).map((rule) => rule.id)).toEqual([
+    expect(missingBuiltInRules(tableOf(readRouting(SECTION)), defaults).map((rule) => rule.id)).toEqual([
       'builtin-extraction-failed',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(readRouting({}), defaults).map((rule) => rule.id)).toEqual([
+    expect(missingBuiltInRules(tableOf(readRouting({})), defaults).map((rule) => rule.id)).toEqual([
       'builtin-extraction-failed',
       'builtin-confidence-alerts',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(readRouting({}), undefined)).toEqual([]);
+    expect(missingBuiltInRules(tableOf(readRouting({})), undefined)).toEqual([]);
   });
 });
 
@@ -336,6 +407,14 @@ describe('the input catalogue', () => {
     expect(MAX_CONDITIONS).toBe(catalog.limits.max_conditions);
     expect(MAX_REASON_BYTES).toBe(catalog.limits.max_reason_bytes);
     expect(MAX_REASON_PLACEHOLDERS).toBe(catalog.limits.max_reason_placeholders);
+  });
+
+  it('carries the stages of each input, each a stage a table runs at', () => {
+    for (const input of ROUTING_INPUTS) {
+      expect(input.stages, input.name).toEqual(catalog.inputs.find((entry) => entry.name === input.name)?.stages);
+      expect(input.stages.length, input.name).toBeGreaterThan(0);
+      for (const stage of input.stages) expect(STAGES, `${input.name} ${stage}`).toContain(stage);
+    }
   });
 
   it('carries the values a guided control offers', () => {

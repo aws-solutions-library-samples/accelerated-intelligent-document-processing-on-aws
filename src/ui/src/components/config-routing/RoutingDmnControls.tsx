@@ -1,14 +1,14 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Export the routing table as a DMN file, and import one. The server does both
-// conversions; an imported table replaces the one in the form, unsaved, after the
-// Admin confirms.
+// Export a routing table as a DMN file, and import one. The server does both
+// conversions; an imported table's routing rules replace those of the table it is
+// imported into, unsaved, after the Admin confirms.
 //
-// The tab's "More actions" menu starts an import and an export through the ref. This
+// The table's "More actions" menu starts an import and an export through the ref. This
 // component holds what they need on the page: the file picker, the confirmation of an
 // import, and the error of either.
-import React, { useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Alert, Box, Button, Modal, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
@@ -30,6 +30,7 @@ const messages = defineMessages<{
   confirmNote: NoMessageValues;
   cancel: NoMessageValues;
   replace: NoMessageValues;
+  closeAria: NoMessageValues;
 }>({
   importAria: {
     id: 'routing.dmn.importAria',
@@ -78,6 +79,11 @@ const messages = defineMessages<{
     defaultMessage: 'Replace',
     description: 'Button that replaces the routing table with the imported one.',
   },
+  closeAria: {
+    id: 'routing.dmn.closeAria',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the dialog that confirms an import of a routing table.',
+  },
 });
 
 /** What the tab's menu asks of the DMN controls. */
@@ -96,14 +102,20 @@ interface RoutingDmnControlsProps {
   onImport: (routing: RoutingConfig) => void;
   /** Told when a conversion starts and ends, so the menu can show that it is busy. */
   onBusyChange?: (busy: boolean) => void;
+  /** False while another tab of the page is shown: an import waiting to be confirmed is cancelled. */
+  tabShown?: boolean;
 }
 
 const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnControlsProps>(
-  ({ routing, profileName, onImport, onBusyChange }, ref): React.JSX.Element => {
+  ({ routing, profileName, onImport, onBusyChange, tabShown = true }, ref): React.JSX.Element => {
     const intl = useIntl();
     const fileInput = useRef<HTMLInputElement>(null);
     const [error, setError] = useState<{ header: string; text: string } | null>(null);
     const [pending, setPending] = useState<{ file: string; routing: RoutingConfig } | null>(null);
+
+    useEffect(() => {
+      if (!tabShown) setPending(null);
+    }, [tabShown]);
 
     const exportDmn = async (version: DmnVersion): Promise<void> => {
       onBusyChange?.(true);
@@ -166,8 +178,9 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
           </Box>
         )}
         <Modal
-          visible={pending !== null}
+          visible={tabShown && pending !== null}
           onDismiss={() => setPending(null)}
+          closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.confirmHeader)}
           footer={
             <Box float="right">

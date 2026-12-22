@@ -205,6 +205,43 @@ describe('the dialog', () => {
     expect(toggle.findLabel().getElement().textContent).toBe('Disabled');
   });
 
+  it('says where the label shows: in a queue at the Review Routing step, in the history at a hook point', () => {
+    const description = (): string | null | undefined =>
+      group('Routing rule')
+        .findContent()
+        .findAllFormFields()
+        .find((field) => field.findLabel()?.getElement().textContent === 'Label')!
+        .findDescription()
+        ?.getElement().textContent;
+
+    const { reopen } = renderModal();
+    expect(description()).toBe('The name reviewers see on a document it placed in a queue.');
+    reopen({ stage: 'post_ocr' });
+    expect(description()).toBe("The name a document's history shows when it matches.");
+  });
+
+  it('asks before the page is left while it holds a change, and not before', () => {
+    renderModal({ rule: RULE });
+    const leave = (): boolean => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(leave()).toBe(false);
+    act(() => {
+      fireEvent.change(modal().findContent().findAll('input')[1].getElement(), { target: { value: 'Renamed' } });
+    });
+    expect(leave()).toBe(true);
+  });
+
+  it('names its close button apart from the Close of a read-only dialog', () => {
+    renderModal({ rule: RULE, readOnly: true });
+
+    expect(within(modal().getElement()).getByRole('button', { name: 'Close dialog' })).toBeTruthy();
+    expect(within(modal().getElement()).getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+
   it('counts the conditions against the most a routing rule can have', () => {
     renderModal();
     const counter = (): string => group('Conditions').findHeader()!.findHeader()!.findCounter()!.getElement().textContent?.trim() ?? '';
@@ -301,6 +338,25 @@ describe('what the dialog refuses', () => {
     act(() => reason()!.setTextareaValue('x'.repeat(MAX_REASON_BYTES)));
     save();
     expect(saved(onSave).reason).toHaveLength(MAX_REASON_BYTES);
+  });
+
+  it('refuses a label over the size limit, as the server does', () => {
+    const { onSave } = renderModal();
+    setId('new-rule');
+    const label = modal().findContent().findAll('input')[1].getElement();
+
+    act(() => {
+      fireEvent.change(label, { target: { value: 'é'.repeat(101) } });
+    });
+    save();
+    expect(screen.getByText('Use at most 200 bytes.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+
+    act(() => {
+      fireEvent.change(label, { target: { value: 'é'.repeat(100) } });
+    });
+    save();
+    expect(saved(onSave).label).toBe('é'.repeat(100));
   });
 
   it('keeps a valid new routing rule, trimmed, with the Default queue as its outcome and no reason', () => {
@@ -863,10 +919,10 @@ describe('the value of a condition, as an expression', () => {
 describe('the outcome', () => {
   const queue = () => group('Outcome and reason').findContent().findSelect()!;
 
-  it('keeps one choice: a review queue, or no review', () => {
+  it('keeps one choice: a review queue, no review, or running the document again', () => {
     renderModal({ rule: RULE });
 
-    expect(screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual(['queue', 'no_review']);
+    expect(screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual(['queue', 'no_review', 'run_from']);
     expect(queue().findTrigger().getElement().textContent).toContain('Claims');
   });
 

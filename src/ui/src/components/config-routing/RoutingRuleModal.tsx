@@ -3,8 +3,9 @@
 //
 // The dialog for one routing rule, in three groups: the routing rule (its id and label,
 // whether it is enabled), its conditions, and its outcome with the reason the reviewer
-// reads. The dialog edits a copy; the table changes when the dialog is saved, and the
-// profile changes when the configuration page is saved. The server checks the routing
+// reads. The outcomes and inputs offered are those of the stage the table runs at. The
+// dialog edits a copy; the table changes when the dialog is saved, and the profile
+// changes when the configuration page is saved. The server checks the routing
 // rule then, and what it refuses is shown here (`serverError`) with the edits kept.
 // Under the reason, the dialog shows the reason of the document last tested on the tab,
 // when that test matched this routing rule.
@@ -23,28 +24,30 @@ import {
   Header,
   Input,
   Modal,
-  RadioGroup,
-  Select,
   SpaceBetween,
   Toggle,
-  type SelectProps,
 } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
+import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import ReasonField, { byteLength } from './ReasonField';
 import RoutingConditionsEditor, { conditionProblems } from './RoutingConditionsEditor';
+import RoutingOutcomeEditor, { type QueueChoice } from './RoutingOutcomeEditor';
 import { TestedReason } from './RoutingTestPanel';
+import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, outcomeValid, sameOutcome, type OutcomeDraft } from './routing-actions';
+import { REVIEW_ROUTING_STAGE, isHookStage } from './routing-stages';
 import {
   DEFAULT_QUEUE_ID,
   MAX_CONDITIONS,
+  MAX_LABEL_BYTES,
   MAX_REASON_BYTES,
   RULE_ID_PATTERN,
-  queueOf,
   withQueue,
-  type OutcomeKind,
   type RoutingRule,
 } from './routing-types';
+
+export type { QueueChoice };
 
 const messages = defineMessages<{
   createHeader: NoMessageValues;
@@ -63,6 +66,10 @@ const messages = defineMessages<{
   idTaken: NoMessageValues;
   labelLabel: NoMessageValues;
   labelDescription: NoMessageValues;
+  labelDescriptionHook: NoMessageValues;
+  labelTooLong: { readonly max: number };
+  closeAria: NoMessageValues;
+  unsavedDraft: NoMessageValues;
   enabledLabel: NoMessageValues;
   enabledDescription: NoMessageValues;
   enabledOn: NoMessageValues;
@@ -72,14 +79,7 @@ const messages = defineMessages<{
   conditionsDescription: NoMessageValues;
   outcomeGroup: NoMessageValues;
   outcomeLabel: NoMessageValues;
-  outcomeQueue: NoMessageValues;
-  outcomeQueueDescription: NoMessageValues;
-  outcomeNoReview: NoMessageValues;
-  outcomeNoReviewDescription: NoMessageValues;
   queueLabel: NoMessageValues;
-  queuePlaceholder: NoMessageValues;
-  queueRequired: NoMessageValues;
-  queueEmpty: NoMessageValues;
   previewLabel: NoMessageValues;
   previewNote: NoMessageValues;
 }>({
@@ -158,7 +158,29 @@ const messages = defineMessages<{
   labelDescription: {
     id: 'routing.ruleModal.labelDescription',
     defaultMessage: 'The name reviewers see on a document it placed in a queue.',
-    description: 'One-line help under the label of the label field of a routing rule.',
+    description: 'One-line help under the label of the label field of a routing rule at the Review Routing step.',
+  },
+  labelDescriptionHook: {
+    id: 'routing.ruleModal.labelDescriptionHook',
+    defaultMessage: "The name a document's history shows when it matches.",
+    description:
+      'One-line help under the label of the label field of a routing rule in a table after OCR, classification, extraction or policy rule validation, which places no document in a queue.',
+  },
+  labelTooLong: {
+    id: 'routing.ruleModal.labelTooLong',
+    defaultMessage: 'Use at most {max, number} bytes.',
+    description: 'Error under the label field of a routing rule when the label is longer than the server takes. {max} is the limit.',
+  },
+  unsavedDraft: {
+    id: 'routing.ruleModal.unsavedDraft',
+    defaultMessage: 'The routing rule dialog has changes that are not in the table yet. Are you sure you want to leave?',
+    description:
+      'Browser confirmation when the user leaves the configuration page (a link, Back, closing the tab) while the routing rule dialog holds edits not yet kept with Save routing rule.',
+  },
+  closeAria: {
+    id: 'routing.ruleModal.closeAria',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the routing rule dialog.',
   },
   enabledLabel: {
     id: 'routing.ruleModal.enabledLabel',
@@ -207,45 +229,10 @@ const messages = defineMessages<{
     defaultMessage: 'When the routing rule matches',
     description: 'Label of the choice of what a routing rule does with a document it matches.',
   },
-  outcomeQueue: {
-    id: 'routing.ruleModal.outcomeQueue',
-    defaultMessage: 'Send to a review queue',
-    description: 'Outcome of a routing rule: the document is placed in a review queue.',
-  },
-  outcomeQueueDescription: {
-    id: 'routing.ruleModal.outcomeQueueDescription',
-    defaultMessage: 'The document waits in the queue until a review is completed.',
-    description: 'Help under the outcome that places a document in a review queue.',
-  },
-  outcomeNoReview: {
-    id: 'routing.ruleModal.outcomeNoReview',
-    defaultMessage: 'No review',
-    description: 'Outcome of a routing rule: the document is not reviewed.',
-  },
-  outcomeNoReviewDescription: {
-    id: 'routing.ruleModal.outcomeNoReviewDescription',
-    defaultMessage: 'Processing continues without a review.',
-    description: 'Help under the outcome that leaves a document unreviewed.',
-  },
   queueLabel: {
     id: 'routing.ruleModal.queueLabel',
     defaultMessage: 'Review queue',
     description: 'Label of the list of review queues a routing rule can send documents to.',
-  },
-  queuePlaceholder: {
-    id: 'routing.ruleModal.queuePlaceholder',
-    defaultMessage: 'Choose a queue',
-    description: 'Placeholder of the list of review queues of a routing rule.',
-  },
-  queueRequired: {
-    id: 'routing.ruleModal.queueRequired',
-    defaultMessage: 'Choose the queue the routing rule sends documents to.',
-    description: 'Error under the queue list of a routing rule whose outcome is a queue and none is chosen.',
-  },
-  queueEmpty: {
-    id: 'routing.ruleModal.queueEmpty',
-    defaultMessage: 'No review queues. Create one in Review Management.',
-    description: 'Shown in the list of review queues of a routing rule when there are none.',
   },
   previewLabel: {
     id: 'routing.ruleModal.previewLabel',
@@ -260,31 +247,15 @@ const messages = defineMessages<{
   },
 });
 
-/** A review queue a routing rule can send documents to. */
-export interface QueueChoice {
-  id: string;
-  name: string;
-}
-
-const NEW_RULE: RoutingRule = {
+/** A new routing rule: to the Default queue at the Review Routing step, with no action at a hook point. */
+const newRule = (stage: string): RoutingRule => ({
   id: '',
   label: '',
   enabled: true,
   conditions: [],
-  actions: withQueue(DEFAULT_QUEUE_ID),
+  actions: isHookStage(stage) ? [] : withQueue(DEFAULT_QUEUE_ID),
   reason: '',
-};
-
-/** The one choice the dialog offers for an outcome. The stored outcome is a list of actions. */
-interface OutcomeChoice {
-  kind: OutcomeKind;
-  queue: string;
-}
-
-const choiceOf = (rule: RoutingRule): OutcomeChoice => {
-  const queue = queueOf(rule.actions);
-  return { kind: queue ? 'queue' : 'no_review', queue };
-};
+});
 
 interface RoutingRuleModalProps {
   visible: boolean;
@@ -297,6 +268,14 @@ interface RoutingRuleModalProps {
   policyClasses: unknown;
   /** The id of the routing table the routing rule belongs to, for the conditions' Validate. */
   tableId?: string;
+  /** When the table runs: it decides the outcomes and the inputs offered. */
+  stage?: string;
+  /** True when the profile uses Blueprint mode, which runs a document again from fewer steps. */
+  blueprintMode?: boolean;
+  /** The configuration profiles a document can run again under. */
+  profiles?: readonly string[];
+  /** The profile being edited. */
+  currentProfile?: string;
   /** What the server refused about this routing rule on the last save of the configuration. */
   serverError?: string | null;
   /** Show the routing rule and offer no change (anyone but an Admin). */
@@ -306,6 +285,8 @@ interface RoutingRuleModalProps {
    * the dialog shows the reason the tested document would be placed with.
    */
   lastTest?: RoutingTestResult | null;
+  /** False while another tab of the page is shown: the dialog hides with its tab. */
+  tabShown?: boolean;
   onDismiss: () => void;
   onSave: (rule: RoutingRule) => void;
 }
@@ -318,28 +299,48 @@ const RoutingRuleModal = ({
   classes,
   policyClasses,
   tableId,
+  stage = REVIEW_ROUTING_STAGE,
+  blueprintMode = false,
+  profiles = [],
+  currentProfile,
   serverError = null,
   readOnly = false,
   lastTest = null,
+  tabShown = true,
   onDismiss,
   onSave,
 }: RoutingRuleModalProps): React.JSX.Element => {
   const intl = useIntl();
-  const [draft, setDraft] = useState<RoutingRule>(rule ?? NEW_RULE);
-  const [choice, setChoice] = useState<OutcomeChoice>(choiceOf(rule ?? NEW_RULE));
+  const [draft, setDraft] = useState<RoutingRule>(rule ?? newRule(stage));
+  const [outcome, setOutcome] = useState<OutcomeDraft>(outcomeOf((rule ?? newRule(stage)).actions));
   const [submitted, setSubmitted] = useState(false);
   // Counts the times the dialog opened: the conditions editor starts afresh each time.
   const [opened, setOpened] = useState(0);
 
+  // Leaving the page loses the dialog's edits, which are not in the form yet, so it asks
+  // first while the dialog holds a change. A change of tab keeps them: the tab stays
+  // mounted.
+  const initial = rule ?? newRule(stage);
+  const changed =
+    visible && !readOnly && (JSON.stringify(draft) !== JSON.stringify(initial) || !sameOutcome(outcome, outcomeOf(initial.actions)));
+  useUnsavedChangesGuard(changed, intl.formatMessage(messages.unsavedDraft));
+
+  // The dialog hides while another tab is shown, as browser Back can do under it. A change
+  // is kept, and shows again with the tab; with none there is nothing to keep, so it closes.
+  useEffect(() => {
+    if (!tabShown && visible && !changed) onDismiss();
+  }, [tabShown]);
+
   // A fresh copy each time the dialog opens, for the routing rule it opens on.
   useEffect(() => {
     if (visible) {
-      setDraft(rule ?? NEW_RULE);
-      setChoice(choiceOf(rule ?? NEW_RULE));
+      const start = rule ?? newRule(stage);
+      setDraft(start);
+      setOutcome(outcomeOf(start.actions));
       setSubmitted(false);
       setOpened((count) => count + 1);
     }
-  }, [visible, rule]);
+  }, [visible, rule, stage]);
 
   const isNew = rule === null;
   const id = draft.id.trim();
@@ -348,35 +349,28 @@ const RoutingRuleModal = ({
   else if (!RULE_ID_PATTERN.test(id)) idError = intl.formatMessage(messages.idInvalid);
   else if (otherIds.includes(id)) idError = intl.formatMessage(messages.idTaken);
 
-  const toQueue = choice.kind === 'queue';
-  const queueError = toQueue && !choice.queue ? intl.formatMessage(messages.queueRequired) : undefined;
-  const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition)).length === 0);
+  const toQueue = outcome.kind === 'queue';
+  const problems = outcomeProblems(outcome, stage, blueprintMode);
+  const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition, stage)).length === 0);
   const reasonValid = !toQueue || byteLength(draft.reason) <= MAX_REASON_BYTES;
-  const valid = !idError && !queueError && conditionsValid && reasonValid;
+  const labelTooLong = byteLength(draft.label.trim()) > MAX_LABEL_BYTES;
+  const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid && !labelTooLong;
 
   // The last test, when it matched this routing rule and its answer holds a reason.
   const tested =
     rule !== null && lastTest !== null && lastTest.matchedRuleId === rule.id && (lastTest.reason ?? '').trim() ? lastTest : null;
 
-  const queueOptions: SelectProps.Option[] = [
-    // A queue the routing rule names that the list does not have stays choosable, so
-    // opening the dialog does not silently change the routing rule.
-    ...(choice.queue && !queues.some((queue) => queue.id === choice.queue) ? [{ value: choice.queue, label: choice.queue }] : []),
-    ...queues.map((queue) => ({ value: queue.id, label: queue.name || queue.id, description: queue.name ? queue.id : undefined })),
-  ];
-
   const submit = (): void => {
     setSubmitted(true);
     if (!valid) return;
-    const queue = toQueue ? choice.queue : '';
     onSave({
       ...draft,
       id,
       label: draft.label.trim(),
       conditions: draft.conditions.map((condition) => ({ ...condition, path: condition.path.trim(), test: condition.test.trim() })),
-      // The actions are kept as they were read unless the choice changed, so opening and
+      // The actions are kept as they were read unless the outcome changed, so opening and
       // saving a routing rule changes nothing the dialog does not show.
-      actions: queue === queueOf(draft.actions) ? draft.actions : withQueue(queue),
+      actions: sameOutcome(outcome, outcomeOf(draft.actions)) ? draft.actions : actionsOf(outcome),
       // A reason is for a reviewer: an outcome with no queue has none.
       reason: toQueue ? draft.reason : '',
     });
@@ -387,9 +381,10 @@ const RoutingRuleModal = ({
 
   return (
     <Modal
-      visible={visible}
+      visible={visible && tabShown}
       size="large"
       onDismiss={onDismiss}
+      closeAriaLabel={intl.formatMessage(messages.closeAria)}
       header={header}
       footer={
         <Box float="right">
@@ -436,7 +431,11 @@ const RoutingRuleModal = ({
                     onChange={({ detail }) => setDraft((current) => ({ ...current, id: detail.value }))}
                   />
                 </FormField>
-                <FormField label={intl.formatMessage(messages.labelLabel)} description={intl.formatMessage(messages.labelDescription)}>
+                <FormField
+                  label={intl.formatMessage(messages.labelLabel)}
+                  description={intl.formatMessage(isHookStage(stage) ? messages.labelDescriptionHook : messages.labelDescription)}
+                  errorText={labelTooLong ? intl.formatMessage(messages.labelTooLong, { max: MAX_LABEL_BYTES }) : undefined}
+                >
                   <Input
                     value={draft.label}
                     readOnly={readOnly}
@@ -477,42 +476,27 @@ const RoutingRuleModal = ({
               readOnly={readOnly}
               tableId={tableId}
               ruleId={id || undefined}
+              stage={stage}
             />
           </Container>
 
           <Container header={<Header variant="h3">{intl.formatMessage(messages.outcomeGroup)}</Header>}>
             <SpaceBetween size="m">
-              <FormField label={intl.formatMessage(messages.outcomeLabel)}>
-                <RadioGroup
-                  value={choice.kind}
-                  readOnly={readOnly}
-                  onChange={({ detail }) => setChoice((current) => ({ ...current, kind: detail.value as OutcomeKind }))}
-                  items={[
-                    {
-                      value: 'queue',
-                      label: intl.formatMessage(messages.outcomeQueue),
-                      description: intl.formatMessage(messages.outcomeQueueDescription),
-                    },
-                    {
-                      value: 'no_review',
-                      label: intl.formatMessage(messages.outcomeNoReview),
-                      description: intl.formatMessage(messages.outcomeNoReviewDescription),
-                    },
-                  ]}
-                />
-              </FormField>
-              {toQueue && (
-                <FormField label={intl.formatMessage(messages.queueLabel)} errorText={submitted ? queueError : undefined}>
-                  <Select
-                    selectedOption={queueOptions.find((option) => option.value === choice.queue) ?? null}
-                    options={queueOptions}
-                    readOnly={readOnly}
-                    placeholder={intl.formatMessage(messages.queuePlaceholder)}
-                    empty={intl.formatMessage(messages.queueEmpty)}
-                    onChange={({ detail }) => setChoice({ kind: 'queue', queue: detail.selectedOption.value ?? '' })}
-                  />
-                </FormField>
-              )}
+              <RoutingOutcomeEditor
+                value={outcome}
+                onChange={setOutcome}
+                kinds={outcomeKindsFor(stage)}
+                stage={stage}
+                blueprintMode={blueprintMode}
+                problems={problems}
+                showProblems={submitted}
+                label={intl.formatMessage(messages.outcomeLabel)}
+                queueLabel={intl.formatMessage(messages.queueLabel)}
+                queues={queues}
+                profiles={profiles}
+                currentProfile={currentProfile}
+                readOnly={readOnly}
+              />
               {toQueue && (
                 <ReasonField
                   value={draft.reason}

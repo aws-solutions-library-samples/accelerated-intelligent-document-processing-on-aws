@@ -215,13 +215,15 @@ export const TestedReason = ({ result }: { result: Pick<RoutingTestResult, 'reas
 interface RoutingTestPanelProps {
   /** The table as edited, saved or not. */
   routing: RoutingConfig;
+  /** A note under the introduction about how the table is tested, for example that it is off. */
+  note?: string;
   /** The name of a queue, for display; the id when the queue is not known. */
   queueName: (queueId: string) => string;
   /** Told the answer of each test, and null when a test starts or fails. */
   onResult?: (result: RoutingTestResult | null) => void;
 }
 
-const RoutingTestPanel = ({ routing, queueName, onResult }: RoutingTestPanelProps): React.JSX.Element => {
+const RoutingTestPanel = ({ routing, note, queueName, onResult }: RoutingTestPanelProps): React.JSX.Element => {
   const intl = useIntl();
   const [objectKey, setObjectKey] = useState('');
   const [testing, setTesting] = useState(false);
@@ -256,6 +258,7 @@ const RoutingTestPanel = ({ routing, queueName, onResult }: RoutingTestPanelProp
     <ExpandableSection headerText={intl.formatMessage(messages.header)} variant="footer">
       <SpaceBetween size="s">
         <Box color="text-body-secondary">{intl.formatMessage(messages.intro)}</Box>
+        {note && <Alert type="info">{note}</Alert>}
         <FormField label={intl.formatMessage(messages.keyLabel)}>
           <Input
             value={objectKey}

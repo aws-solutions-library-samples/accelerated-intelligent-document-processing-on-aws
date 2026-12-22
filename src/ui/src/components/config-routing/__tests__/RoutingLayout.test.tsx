@@ -205,11 +205,11 @@ beforeEach(() => {
 });
 
 describe('the routing rules', () => {
-  it('are headed Routing Rules, with how many there are', async () => {
+  it('are headed by their table, named by its id when it has no label, with how many there are', async () => {
     await renderTab();
 
     const heading = tab().findHeader()!.findHeader()!;
-    expect(heading.findHeadingText().getElement().textContent).toBe('Routing Rules');
+    expect(heading.findHeadingText().getElement().textContent).toBe('review-routing');
     expect(heading.findCounter()!.getElement().textContent?.trim()).toBe('(3)');
   });
 
@@ -293,7 +293,7 @@ describe('what an Admin changes', () => {
   it('adds a routing rule at the end', async () => {
     const onChange = await renderTab();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add routing rule' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Add routing rule/ }));
     const modal = openModal();
     act(() => {
       fireEvent.change(modal.findContent().findAll('input')[0].getElement(), { target: { value: 'new-rule' } });
@@ -398,7 +398,7 @@ describe('what an Admin changes', () => {
 
     act(() => menu(1).openDropdown());
     expect(itemDisabled(1, 'duplicate')).toBe(true);
-    expect(disabledItem(screen.getByRole('button', { name: 'Add routing rule' }))).toBe(true);
+    expect(disabledItem(screen.getByRole('button', { name: /^Add routing rule/ }))).toBe(true);
   });
 
   it('disables and enables a routing rule', async () => {
@@ -483,7 +483,6 @@ describe('the default outcome', () => {
     act(() => defaultOutcome().findInputByValue('queue')!.click());
 
     expect(tableOf(onChange.mock.calls.at(-1)![0]).default_outcome).toEqual({ actions: toQueue('default'), reason: '' });
-    expect(tab().findContent().findSelect()).toBeNull();
   });
 
   it('shows its queue by name, and changes it, keeping the reason', async () => {
@@ -546,23 +545,24 @@ describe('the More actions menu', () => {
       moreActions()
         .findItems()
         .map((item) => item.getElement().getAttribute('data-testid')),
-    ).toEqual(['import', 'export-1.5', 'export-1.3', 'restore']);
+    ).toEqual(['import', 'export-1.5', 'export-1.3', 'restore', 'delete-table']);
     expect(moreActions().findItemById('import')!.getElement().textContent).toContain('Import DMN');
     expect(moreActions().findItemById('export-1.5')!.getElement().textContent).toContain('Export DMN 1.5');
     expect(moreActions().findItemById('export-1.3')!.getElement().textContent).toContain('Export DMN 1.3');
     expect(moreActions().findItemById('restore')!.getElement().textContent).toContain('Restore built-in routing rules');
+    expect(moreActions().findItemById('delete-table')!.getElement().textContent).toContain('Delete table');
   });
 
-  it('leaves the header with one button beside it: Add routing rule', async () => {
+  it('leaves the header with one button beside it: Add routing rule, after the label button', async () => {
     await renderTab();
 
     expect(
       tab()
         .findHeader()!
         .findAllButtons()
-        .map((found) => found.getElement().textContent)
+        .map((found) => found.getElement().textContent || found.getElement().getAttribute('aria-label'))
         .filter((text) => text !== 'More actions'),
-    ).toEqual(['Add routing rule']);
+    ).toEqual(['Edit the label of review-routing', 'Add routing rule']);
   });
 
   it('restores the built-in routing rules the table does not have, at the end', async () => {
@@ -666,7 +666,7 @@ describe('another role', () => {
 
     expect(screen.getByText('Only Admins can change routing rules.')).toBeTruthy();
     expect(ids()).toEqual(['claims-over-1000', 'builtin-confidence-alerts', 'w2-no-review']);
-    expect(screen.queryByRole('button', { name: 'Add routing rule' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add routing rule/ })).toBeNull();
     expect(tab().findHeader()!.findButtonDropdown()).toBeNull();
     expect(screen.queryByLabelText('DMN file to import')).toBeNull();
     expect(header()).toEqual(['Order', 'Id', 'Label', 'Conditions', 'Outcome', 'Enabled']);
@@ -676,12 +676,20 @@ describe('another role', () => {
   });
 
   it('cannot switch a routing rule on or off, or change the default outcome or the limit', async () => {
-    await renderTab({ readOnly: true });
+    const onChange = await renderTab({ readOnly: true });
     const onTab = within(tab().getElement());
 
-    expect(table().findBodyCell(1, column('Enabled'))!.findToggle()!.findNativeInput().getElement().disabled).toBe(true);
-    expect((onTab.getByRole('radio', { name: 'Send to a review queue' }) as HTMLInputElement).disabled).toBe(true);
+    // Read-only, as the table's own switch is, so the two look the same.
+    const ruleSwitch = table().findBodyCell(1, column('Enabled'))!.findToggle()!.findNativeInput();
+    // Cloudscape marks a read-only switch aria-disabled and leaves it enabled.
+    expect(ruleSwitch.getElement().getAttribute('aria-disabled')).toBe('true');
+    expect(ruleSwitch.getElement().disabled).toBe(false);
+    act(() => ruleSwitch.click());
+    expect(ruleSwitch.getElement().checked).toBe(true);
+    fireEvent.click(onTab.getByRole('radio', { name: 'Send to a review queue' }));
+    expect((onTab.getByRole('radio', { name: 'No review' }) as HTMLInputElement).checked).toBe(true);
     expect((onTab.getByRole('spinbutton') as HTMLInputElement).disabled).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('reads the reason of a default outcome that sends to a queue, and is offered no value to insert', async () => {
