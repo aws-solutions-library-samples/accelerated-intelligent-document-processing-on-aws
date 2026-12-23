@@ -370,7 +370,8 @@ as means over the nineteen configurations of the grid
 The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
 17 pages and 800 rows, both extraction modes) cost **$53.39** with the shipped
 default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5 (both priced
-at the `global.` rates; Opus 5.5's `us.` rates are 10% higher since #2812);
+at the `global.` rates; Opus 5.5's `us.` rates are 10% higher since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812));
 GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
 band is not modelled
 ([§5.1](benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). A

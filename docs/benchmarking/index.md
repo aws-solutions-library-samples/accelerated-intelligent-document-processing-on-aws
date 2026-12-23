@@ -533,14 +533,16 @@ denominator run on the same documents, on the same stack, in the same window.
 output are 0.8× Opus 5's ($4/$20 per 1M against $5/$25). A cache read is 0.05× input
 rather than the 0.1× every other model in `config_library/pricing.yaml` uses, so cached
 reads are 0.4× Opus 5's per-token cost, not 0.8×. And "fewer tokens" is a third factor
-the price list says nothing about. Those are the `global.` rates, and the figures below
-were priced at them for both models, because both `us.` rows carried the `global.` band
-when they were measured. Since [#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812)
-the Opus 5.5 `us.` row carries the regional band ($4.40/$22.00), while the Opus 5 `us.`
-row still carries $5.00/$25.00, so a new run of this pair is priced at 0.88× rather than
-0.8× and the rate card alone predicts about −12% rather than −20%. For the figures below, priced at the `global.` band, the rate card alone predicts about −20%; anything
+the price list says nothing about. The rate card alone predicts about −20%; anything
 beyond that is the token claim, and anything short of it is worth explaining before it
 is published.
+
+Those rates are the `global.` band, and the figures below were priced at it for both
+models, because both `us.` rows carried it when they were measured. Since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812) the Opus 5.5 `us.` row carries the regional band ($4.40/$22.00) while
+the Opus 5 `us.` row carries $5.00/$25.00, so a new run of this pair prices Opus 5.5's
+input and output at 0.88× Opus 5's, and its rate-card prediction is about −12%, not the
+−20% the figures below were measured against.
 
 | Doc | Size | What it isolates |
 |---|---|---|

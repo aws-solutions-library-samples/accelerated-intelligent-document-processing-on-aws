@@ -185,7 +185,9 @@ axes:
     opus5:        {extraction.model: us.anthropic.claude-opus-5}
     # Claude Opus 5.5. The reason it needs its own arm rather than inheriting Opus
     # 5's numbers is that the launch claim is a RATIO and every term of it moved:
-    # $4/$20 per 1M in/out against Opus 5's $5/$25, a cache read at 0.05x input
+    # $4/$20 per 1M in/out against Opus 5's $5/$25 at the `global.` band (the band
+    # both `us.` rows carried when the recorded runs were priced; the opus55 `us.`
+    # row carries $4.40/$22.00 since #2812), a cache read at 0.05x input
     # ($0.20/1M) where every other model here is 0.1x, and "fewer tokens for the
     # same task". Cheaper per token AND fewer tokens AND cheaper cache reads
     # compound, so the cost delta cannot be predicted from the rate card alone —
@@ -211,13 +213,11 @@ axes:
     # Opus 5.5's: the price, the default window and possibly the token count all
     # differ. pricing.yaml prices its `us.` id at
     # $4.40/$22.00 per 1M in/out, cache read $0.22 (0.05x input), cache write $5.50,
-    # read from the geo-CRIS band of the price list. ⚠️ That is 1.1x the opus55 row,
-    # but the Opus 5.6 comment in pricing.yaml records that the opus55 `us.` rows
-    # carry the `global.` figures, so a cost report will show Opus 5.6 10% dearer
-    # per token than Opus 5.5, and how much of that is real depends on that older
-    # row. Do NOT publish
-    # a 5.6-vs-5.5 rate ratio from these two arms; compare them from the AWS price
-    # list. Four behaviours change how its cells read, none a harness bug:
+    # read from the geo-CRIS band of the price list, the same band the opus55 `us.`
+    # row carries since #2812. ⚠️ The opus55 figures recorded before #2812 were
+    # priced at the `global.` band, 1/1.1 of it, so do NOT publish a 5.6-vs-5.5 rate
+    # ratio from a new Opus 5.6 run against those recorded figures; compare them
+    # from the AWS price list. Four behaviours change how its cells read, none a harness bug:
     #   * thinking cannot be disabled (adaptive thinking is always on; both
     #     `disabled` and `between_tools` are rejected), so `reasoning_effort` is the
     #     only spend lever (no accelerator path disables thinking on any model, so

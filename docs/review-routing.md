@@ -322,7 +322,7 @@ How values are compared:
 
 - **Numbers** are compared exactly. An extracted value that is text holding a
   number (`"1250.00"`) is read as that number. A decimal value is read as it is
-  written, so a confidence of `0.8` does not satisfy `> 0.8` and does satisfy
+  written, so an extracted `field_value` of `0.8` does not satisfy `> 0.8` and does satisfy
   `>= 0.8`. A value that is not a number does not satisfy a numeric test, and is
   not an error.
 - **Text** is compared as it is: `"invoice"` does not match `Invoice`.
