@@ -1398,7 +1398,7 @@ except from 0.6.15 or 0.6.16.
 ⚠️ **From 0.6.15 or 0.6.16, upgrade in two steps.** A Terraform deployment on either
 release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
 cycle. Upgrade to 0.6.18 first, with the 0.6.18 `idp-cli` and module, then to 0.7.0
-(#TBD-direct-upgrade).
+([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
 
 What the plan does, and why it is safe:
 
