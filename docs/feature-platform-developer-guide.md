@@ -1652,7 +1652,7 @@ around it, so the search for the checkout above the project finds nothing. Name 
 git clone --depth 1 --branch <release tag> \
     https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws.git \
     .platform-checkout
-pip install .platform-checkout/lib/idp_common_pkg .platform-checkout/lib/idp_sdk \
+pip install .platform-checkout/lib/idp_common_pkg ".platform-checkout/lib/idp_sdk[terraform]" \
     .platform-checkout/lib/idp_feature_sdk          # one command; see dependency-confusion.md
 
 idp-feature-cli publish features/my-ext --platform-checkout .platform-checkout \

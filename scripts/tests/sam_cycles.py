@@ -17,6 +17,11 @@ do not have, so importing it tied every such repository to one cfn-lint version 
 failed with a bare ``ModuleNotFoundError`` on any other (#2822).
 ``test_extension_template_cycles.py`` runs the expansion with cfn-lint made
 unimportable to keep it that way.
+
+``terraform/translator/idp_tf/expand.py`` also expands SAM offline with the same
+library, but it is not reused here: it expands the packaged template, whose code
+locations are already S3 URIs, and it is part of the translator rather than a module
+an extension repository runs against its own source template.
 """
 
 from __future__ import annotations
@@ -157,6 +162,14 @@ def replace_local_locations(template: Dict[str, Any]) -> Dict[str, str]:
     and its ``E3004`` cannot see a cycle through a REST API. Here such an API keeps
     the definition it was written with (none, or its own ``DefinitionBody``), which
     SAM then fills in.
+
+    An API (``Api`` or ``HttpApi``) that names a definition *file* is treated as
+    cfn-lint treats it: the file is not read, so its location becomes a placeholder
+    (or an ``Api`` that also has inline settings gets an empty body), and an
+    integration written only in that file adds no edge. A cycle through such an API
+    is therefore not seen; every bundled extension writes its API definition inline.
+    Unlike cfn-lint, a local ``HttpApi`` file location is replaced too, so such a
+    template expands rather than failing the transform.
     """
     parameters: Dict[str, str] = {}
     declared = template.get("Parameters") or {}
@@ -195,9 +208,10 @@ def replace_local_locations(template: Dict[str, Any]) -> Dict[str, str]:
                 properties["DefinitionBody"] = ""
             else:
                 _to_s3(properties, "DefinitionUri")
-        elif kind == "AWS::Serverless::StateMachine" and properties.get(
-            "DefinitionUri"
-        ):
+        elif kind in (
+            "AWS::Serverless::StateMachine",
+            "AWS::Serverless::HttpApi",
+        ) and properties.get("DefinitionUri"):
             _to_s3(properties, "DefinitionUri")
     return parameters
 

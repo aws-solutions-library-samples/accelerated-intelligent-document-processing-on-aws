@@ -1391,7 +1391,7 @@ def require_release_tags() -> None:
     like a pass on the evidence. Every CI job of this repository that runs it clones
     the full history with tags (``fetch-depth: 0`` on GitHub, ``GIT_DEPTH: 0`` and
     ``--tags`` on GitLab's ``unit_tests``, held by
-    ``test_every_ci_job_running_this_suite_clones_the_release_tags``), so there a
+    ``test_the_two_ci_jobs_running_this_suite_clone_the_release_tags``), so there a
     tagless clone is a broken checkout, not an input to accept. An extension
     repository's run (``IDP_EXTENSION_CONTRACT_TEMPLATES`` set) checks its own
     templates against its own refs and is not held to this checkout's tags.
@@ -1472,7 +1472,7 @@ def _gitlab_job(name: str) -> Dict[str, Any]:
     return yaml.safe_load(text)[name]
 
 
-def test_every_ci_job_running_this_suite_clones_the_release_tags():
+def test_the_two_ci_jobs_running_this_suite_clone_the_release_tags():
     """The jobs that run the ``scripts`` suite clone with full history and tags.
 
     GitLab's ``unit_tests`` runs it under ``make coverage-all-cicd`` and GitHub's

@@ -459,6 +459,40 @@ def test_local_locations_become_placeholders_and_rest_definitions_are_kept():
     assert resources["FromFile"]["Properties"]["DefinitionUri"] == "s3://bucket/value"
 
 
+HTTP_API_FROM_FILE = """
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Http:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefinitionUri: openapi.yaml
+  Fn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      CodeUri: src/
+      Events:
+        Get:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Http
+            Path: /x
+            Method: get
+"""
+
+
+def test_an_http_api_with_a_local_definition_file_expands(tmp_path):
+    """A local HttpApi DefinitionUri, which only `sam package` would upload, must
+    not stop the check with a transform failure in an extension repository."""
+    path = tmp_path / "template.yaml"
+    path.write_text(HTTP_API_FROM_FILE, encoding="utf-8")
+    resources = sam_cycles.expanded_resources(path)
+    assert resources["Http"]["Type"] == "AWS::ApiGatewayV2::Api"
+    assert sam_cycles.template_cycles(path) == []
+
+
 def test_a_globals_auto_publish_alias_parameter_gets_a_value():
     template = {
         "Parameters": {"AliasName": {"Type": "String"}},
