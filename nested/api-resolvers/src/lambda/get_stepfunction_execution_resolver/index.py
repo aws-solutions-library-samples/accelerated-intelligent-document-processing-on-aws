@@ -1064,12 +1064,12 @@ def _map_step_of_map_run(
     Map run concurrently, so the nearest Map step can be a sibling section's. The latest
     Map step entered before the event is the fallback for a broken chain.
     """
-    key = _causal_step_key(event, event_id_to_step, events_by_id)
-    if key in step_map and step_map[key]["isMapState"]:
-        return key
-    for key, data in reversed(list(step_map.items())):
+    causal_key = _causal_step_key(event, event_id_to_step, events_by_id)
+    if causal_key in step_map and step_map[causal_key]["isMapState"]:
+        return causal_key
+    for step_key, data in reversed(list(step_map.items())):
         if data.get("isMapState") and data["eventId"] < event["id"]:
-            return key
+            return step_key
     return None
 
 
