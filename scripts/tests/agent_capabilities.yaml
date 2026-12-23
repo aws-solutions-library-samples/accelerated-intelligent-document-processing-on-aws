@@ -901,11 +901,15 @@ entries:
       rendered as markdown; it uses the regional default model, not the profile's,
       unless the profile's discovery.multi_document.analysis_model_id is LambdaHook:
       then its prompt, every cluster's cleaned schema included, is sent to a
-      GENAIIDP-* Lambda the configuration names instead of to Bedrock. The
-      analysis agent itself has no hook path: a hook-only job profile
+      GENAIIDP-* Lambda the configuration names instead of to Bedrock. That value
+      is refused on validation, on save and when the job starts
+      (lambda_hook_coverage.multi_doc_analysis_hook_refusal), so only a profile
+      stored without those checks reaches the hook branch. The analysis agent
+      itself has no hook path: a hook-only job profile
       (model_routing.require_lambda_hook) is refused when the job starts and again
-      before each cluster's agent is built (analyze_handler.py,
-      _get_multi_doc_config).
+      in the embedding step, before each cluster's agent is built and before the
+      save step's reflection call (hook_only.refuse_if_job_profile_is_hook_only,
+      called from embed_handler.py, analyze_handler.py and save_handler.py).
     roles: [MultiDocDiscoveryAnalyzeFunction]
     reads: [discovery_samples]
     inputs: [document_content, configuration]

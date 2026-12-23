@@ -92,6 +92,14 @@ def handler(event, context):
         )
         discovered_classes.append(dc)
 
+    # The reflection call goes to Bedrock unless the profile names the hook, so
+    # a profile made hook-only after the analysis step is refused here, before
+    # it, as in the embed and analyze steps (#2777). HookOnlyPolicyUnconfirmed is
+    # retried by the state machine.
+    from idp_common.config.hook_only import refuse_if_job_profile_is_hook_only
+
+    refuse_if_job_profile_is_hook_only("multi_document_discovery", config_version)
+
     # Generate reflection report
     bedrock_client = BedrockClient(region=os.environ.get("AWS_REGION"))
     hook_model_id, hook_arn = _reflection_lambda_hook(config_version)
