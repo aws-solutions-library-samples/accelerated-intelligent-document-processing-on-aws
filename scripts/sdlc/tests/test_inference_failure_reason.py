@@ -260,9 +260,9 @@ class TestAMissingCheckFileIsAWarningNotAPass:
         )
 
         assert outcome
-        assert len(outcome.skipped_checks) == 1
-        assert "Extraction verification" in outcome.skipped_checks[0]
-        assert "sections/1/result.json" in outcome.skipped_checks[0]
+        assert len(outcome.unrun_checks) == 1
+        assert "Extraction verification" in outcome.unrun_checks[0]
+        assert "sections/1/result.json" in outcome.unrun_checks[0]
 
     def test_a_check_that_ran_leaves_nothing_skipped(self, harness):
         harness["result_file"] = harness["write"](
@@ -275,7 +275,7 @@ class TestAMissingCheckFileIsAWarningNotAPass:
             additional_checks=[("Check", "sections/1/x.json", lambda d: (True, "ok"))],
         )
 
-        assert outcome and outcome.skipped_checks == []
+        assert outcome and outcome.unrun_checks == []
 
     @pytest.mark.parametrize(
         "step",
@@ -295,7 +295,7 @@ class TestAMissingCheckFileIsAWarningNotAPass:
         monkeypatch.setattr(
             cbd,
             "run_inference_test",
-            lambda *a, **k: cbd.InferenceTestOutcome(True, skipped_checks=[skipped]),
+            lambda *a, **k: cbd.InferenceTestOutcome(True, unrun_checks=[skipped]),
         )
         # Steps 18 and 19 also probe the service, write a preset, check metering
         # and tear down their project; none of that is under test here.

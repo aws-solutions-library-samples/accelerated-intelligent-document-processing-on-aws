@@ -8398,18 +8398,18 @@ class InferenceTestOutcome:
     Falsy when the test failed, so the existing `if not run_inference_test(...)`
     call sites keep their meaning, with the reason available alongside.
 
-    `skipped_checks` names each additional check that did not run because its
+    `unrun_checks` names each additional check that did not run because its
     output file was not in the downloaded results (#2775). It does not change the
     verdict; `inference_step_result` turns it into a warning row so the summary
     does not list the step as passed with a check it never made.
     """
 
-    __slots__ = ("passed", "reason", "skipped_checks")
+    __slots__ = ("passed", "reason", "unrun_checks")
 
-    def __init__(self, passed, reason="", skipped_checks=()):
+    def __init__(self, passed, reason="", unrun_checks=()):
         self.passed = bool(passed)
         self.reason = reason
-        self.skipped_checks = list(skipped_checks)
+        self.unrun_checks = list(unrun_checks)
 
     def __bool__(self):
         return self.passed
@@ -8417,7 +8417,7 @@ class InferenceTestOutcome:
     def __repr__(self):
         return (
             f"InferenceTestOutcome(passed={self.passed!r}, reason={self.reason!r}, "
-            f"skipped_checks={self.skipped_checks!r})"
+            f"unrun_checks={self.unrun_checks!r})"
         )
 
 
@@ -8430,9 +8430,9 @@ def inference_step_result(outcome) -> dict:
     for, so the summary lists it as a warning rather than as passed (#2775).
     Tolerates a plain truthy stub, as `inference_failure_reason` does.
     """
-    skipped = getattr(outcome, "skipped_checks", None) or []
-    if skipped:
-        return warned_step("; ".join(skipped))
+    unrun = getattr(outcome, "unrun_checks", None) or []
+    if unrun:
+        return warned_step("; ".join(unrun))
     return {"success": True}
 
 
@@ -8560,7 +8560,7 @@ def run_inference_test(
         print(f"✅ Found expected verification string: '{verify_string}'")
 
         # Run additional verification checks
-        skipped_checks = []
+        unrun_checks = []
         if additional_checks:
             for check_name, check_path, verify_func in additional_checks:
                 print(f"Running additional check: {check_name}...")
@@ -8573,11 +8573,11 @@ def run_inference_test(
                 if not check_file:
                     # Not a failure, as it never was, but no longer silent: the
                     # step's row becomes a warning naming the check (#2775).
-                    skipped_checks.append(
+                    unrun_checks.append(
                         f"{check_name} did not run: no {check_path} in the "
                         "downloaded results"
                     )
-                    print(f"⚠️  {skipped_checks[-1]}")
+                    print(f"⚠️  {unrun_checks[-1]}")
                     continue
 
                 # Load and verify
@@ -8599,7 +8599,7 @@ def run_inference_test(
                         False, f"{check_name} raised {type(e).__name__}: {e}"
                     )
 
-        return InferenceTestOutcome(True, skipped_checks=skipped_checks)
+        return InferenceTestOutcome(True, unrun_checks=unrun_checks)
 
     except Exception as e:
         print(f"❌ Inference test failed: {e}")

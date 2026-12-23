@@ -283,7 +283,7 @@ def _results(reports: list[dict], framework: str) -> list[tuple[str, dict]]:
     for report in reports:
         if report.get("check_type") != framework:
             continue
-        for kind in ("passed_checks", "failed_checks", "skipped_checks"):
+        for kind in ("passed_checks", "failed_checks", "unrun_checks"):
             for r in report.get("results", {}).get(kind, []):
                 out.append((kind.split("_")[0], r))
     return out
