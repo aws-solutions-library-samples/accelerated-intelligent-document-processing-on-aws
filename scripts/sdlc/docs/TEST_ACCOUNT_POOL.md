@@ -107,7 +107,7 @@ for as long as the base credentials last. `release` removes the block.
 
 `run_stacktest.py` and `transform_deploy_test.py` call
 `apply_pool_account_profile()` first in `main()`, and `codebuild_deployment.py` calls
-it right after its local-run guard. That script deletes the resources it judges
+it after its local-run guard and the suite transcript. That script deletes the resources it judges
 leaked by earlier CI runs as its first step, so outside CodeBuild it refuses to
 start unless `IDP_SDLC_ALLOW_LOCAL=1` is on the command. With `IDP_TEST_ACCOUNT_PROFILE`
 set, it sets `AWS_PROFILE` and `AWS_DEFAULT_PROFILE` and removes

@@ -662,7 +662,7 @@ changed addresses. A weekly schedule carrying `IDP_TERRAFORM_VPC=true` as well, 
 it is active, runs the same Terraform run with the stack deployed into the
 pipeline's persistent test VPC (`DeployInVPC=true`), labelled
 `WEEKLY TERRAFORM VPC RUN`. To run that mode by hand, set
-`IDP_IAC=terraform` for the deploy driver, `scripts/sdlc/codebuild_deployment.py`;
+`IDP_IAC=terraform` for the deploy driver, `scripts/sdlc/codebuild_deployment.py`, in an account made for it such as a leased test-pool account (outside CodeBuild it refuses to start without `IDP_SDLC_ALLOW_LOCAL=1`, because its first step deletes the resources it judges leaked by earlier CI runs);
 how it differs from the CloudFormation run, and the CI pipeline-stack update it
 needs before the schedule is turned on, are in the coverage document below.
 
