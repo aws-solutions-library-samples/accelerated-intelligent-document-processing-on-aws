@@ -93,8 +93,8 @@ class FakeCloudFormation:
     `function_names` are the physical names the nested stack owns; a logical id is
     answered with the one name of `IDP`'s that contains it. A logical id the stack
     does not have is a `ValidationError`, which is what CloudFormation answers.
-    `has_nested_stack=False` stands for a stack without the nested stack, such as a
-    Terraform deployment's label stack. `error` is raised by every call.
+    `has_nested_stack=False` stands for a stack without the nested stack. `error` is
+    raised by every call.
     """
 
     def __init__(self, function_names, has_nested_stack=True, error=None):

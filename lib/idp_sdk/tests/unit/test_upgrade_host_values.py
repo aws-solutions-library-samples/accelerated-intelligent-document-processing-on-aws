@@ -610,3 +610,18 @@ def test_a_contract_that_cannot_be_read_leaves_exports_extensions(client, monkey
     plan = drift.HostValuePlan(host="H", before={"UserPoolClientId": "same"})
     assert client.upgrade.reapply_extensions(stack_name="H", plan=plan) == []
     assert calls == []
+
+
+def test_a_switch_cloudformation_found_nothing_to_update_is_not_reported_as_done(
+    client, monkeypatch
+):
+    _recording_reapply(
+        monkeypatch,
+        outcome="unchanged",
+        detail="CloudFormation found nothing to update",
+    )
+    (result,) = _after_update(
+        client, monkeypatch, [_ext("on-exports", source="exports")]
+    )
+    assert result.outcome == "skipped" and result.ok
+    assert result.detail.startswith("not switched to HostValueSource=ssm (unchanged:")

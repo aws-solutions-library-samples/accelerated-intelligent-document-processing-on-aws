@@ -39,9 +39,11 @@ def api_resolver_function(cfn: Any, stack_name: str, logical_id: str) -> Optiona
     throttled in busy accounts (issue #2894).
 
     Returns ``None`` when the stack has no such nested stack or function, which
-    CloudFormation reports as a ``ValidationError``; this is also the answer for a
-    Terraform deployment, whose label stack lists none of the module's resources.
-    Any other error (throttling past the retries, access denied) is raised.
+    CloudFormation reports as a ``ValidationError``. On a Terraform deployment both
+    calls are answered from the deployment's resource directory by the hook
+    ``idp_sdk`` installs on CloudFormation clients (``idp_common.utils.terraform_stack``),
+    which lists the nested module under the same logical id. Any other error
+    (throttling past the retries, access denied) is raised.
     """
     try:
         nested = cfn.describe_stack_resource(

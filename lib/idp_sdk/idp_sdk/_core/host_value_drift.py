@@ -1539,7 +1539,9 @@ def as_switch_result(result: "ReapplyResult", host: str) -> "ReapplyResult":
     happen is a warning (``skipped``) rather than a failure: the extension keeps
     reading the host's exports, which still works, so a host update is not reported
     as failed because of it."""
-    if result.ok:
+    # "unchanged" means CloudFormation found nothing to update, so the parameter
+    # did not change either.
+    if result.ok and result.outcome != "unchanged":
         result.detail = f"switched to {SOURCE_PARAMETER}={SOURCE_SSM}" + (
             f"; {result.detail}" if result.detail else ""
         )
