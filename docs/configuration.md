@@ -1122,8 +1122,16 @@ assertion.
 Advanced (agentic) extraction splits a section into shards and runs each in its own
 Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document shows
 `EXTRACTING` while its shards run, as it does on the single-request path: the plan
-step, `ExtractionPlanStep`, sets that status when it decides to shard a section. Three
-things about how that Map handles failure, because they interact:
+step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
+
+**Known limitation:** the merge concatenates each shard's list rows with no notion of
+row identity, so a record that several shards each extract, for example on detail
+pages and on a summary page of the same records, appears once per shard
+([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+A single-scope configuration, `extraction.agentic.max_concurrent_batches: 1`, avoids
+it, at the cost of sharding's benefits.
+
+Three things about how that Map handles failure, because they interact:
 
 **No shard failure is tolerated, on purpose.** The Map sets neither
 `ToleratedFailurePercentage` nor `ToleratedFailureCount`, so Step Functions' default
