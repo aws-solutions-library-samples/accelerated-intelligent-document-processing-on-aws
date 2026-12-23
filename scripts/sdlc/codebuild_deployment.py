@@ -441,7 +441,7 @@ SWEEP_NOT_COMPLETED = "SWEEP NOT COMPLETED:"
 
 #: The name #1433 gave this marker while the bucket sweep was the only one
 #: returning an outcome. Kept so that change's assertions keep naming what they
-#: were written against, now that all six share the one marker.
+#: were written against, now that every sweep shares the one marker.
 STALE_BUCKET_SWEEP_FINDING = SWEEP_NOT_COMPLETED
 
 
