@@ -420,8 +420,8 @@ limitations:
       headless and GovCloud modules have been validated offline but not applied. A
       failed apply is not rolled back, AWS tools that read CloudFormation see only a
       label stack (or nothing, with the label turned off), and an extension that
-      registers Workflow API service principals cannot be installed as a Terraform
-      module yet. The opt-in extension Terraform runner refuses the Strands Decider
+      registers Workflow API service principals can be installed as a Terraform
+      module only on a Terraform host, under its default deployment name. The opt-in extension Terraform runner refuses the Strands Decider
       and the Test Set Generator, whose generated configuration still installs them
       from a pipeline.
     evidence:
