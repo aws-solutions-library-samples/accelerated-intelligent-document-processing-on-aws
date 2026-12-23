@@ -194,6 +194,17 @@ class _FakeAws:
         self._check("list_data_automation_projects")
         return {"projects": self.contents.get("projects", [])}
 
+    # Textract Insights has no paginators, so its sweep calls the list operations
+    # directly; their pages are under their own keys, apart from BDA's.
+    def list_projects(self, **kwargs):
+        self._check("list_projects")
+        return {"Projects": self.contents.get("tx_projects", [])}
+
+    def list_blueprints(self, **kwargs):
+        self._check("list_blueprints")
+        assert kwargs.get("ResourceOwner") == "ACCOUNT", kwargs
+        return {"Blueprints": self.contents.get("tx_blueprints", [])}
+
     def list_buckets(self):
         self._check("list_buckets")
         return {"Buckets": self.contents.get("buckets", [])}
@@ -236,12 +247,29 @@ class _FakeAws:
             raise RuntimeError(f"{api} refused for {name}")
         self.deleted.append(name)
 
-    def delete_blueprint(self, blueprintArn, blueprintVersion=None):  # noqa: N803
+    def delete_blueprint(  # noqa: N803 - both services' casings
+        self,
+        blueprintArn=None,  # noqa: N803
+        blueprintVersion=None,  # noqa: N803
+        BlueprintArn=None,  # noqa: N803
+        BlueprintVersion=None,  # noqa: N803
+    ):
         if blueprintVersion is not None:
-            # The sweep's own version-delete attempt, swallowed by design.
+            # The BDA sweep's own version-delete attempt, swallowed by design.
             return None
-        self._delete("delete_blueprint", blueprintArn)
+        if BlueprintVersion is not None:
+            # Textract Insights: the one version a synced blueprint has, then
+            # the service's answer for a version that does not exist.
+            if BlueprintVersion == "1":
+                return None
+            raise _client_error(
+                "ResourceNotFoundException", BlueprintVersion, "DeleteBlueprint"
+            )
+        self._delete("delete_blueprint", blueprintArn or BlueprintArn)
         return None
+
+    def delete_project(self, ProjectArn):  # noqa: N803
+        self._delete("delete_project", ProjectArn)
 
     def delete_data_automation_project(self, projectArn):  # noqa: N803
         self._delete("delete_data_automation_project", projectArn)
@@ -333,6 +361,20 @@ def _contents(cbd, sweep, with_target):
                 }
             ],
             "projects": [],
+            "list_stacks": [{"StackSummaries": []}],
+        }
+
+    if sweep == "cleanup_stale_textract_insights":
+        if not with_target:
+            return {"tx_projects": [], "tx_blueprints": []}
+        return {
+            "tx_projects": [],
+            "tx_blueprints": [
+                {
+                    "BlueprintName": f"{DEAD_RUN}-Payslip-1a2b3c4d",
+                    "BlueprintArn": f"arn:fake:blueprint/{DEAD_RUN}-Payslip",
+                }
+            ],
             "list_stacks": [{"StackSummaries": []}],
         }
 
@@ -487,6 +529,12 @@ _SWEEP_SPECS = {
         "per_item": "delete_blueprint",
         "quiet_line": "✅ No stale BDA resources found",
         "age_gate": None,  # gated on stack liveness, not on an age
+    },
+    "cleanup_stale_textract_insights": {
+        "enumerations": ("list_projects", "list_blueprints", "list_stacks"),
+        "per_item": "delete_blueprint",
+        "quiet_line": "✅ No stale Textract Insights resources found",
+        "age_gate": None,  # gated on stack liveness, as the BDA sweep is
     },
     "cleanup_stale_apigw_test_vpcs": {
         "enumerations": ("list_stacks",),
@@ -2103,6 +2151,11 @@ def _sweeps_that_never_read_the_set():
             "reaps only names whose leading idp-MMDD-HHMMSS has no surviving "
             "stack, and no name derived from a long-lived stack carries one"
         ),
+        "cleanup_stale_textract_insights": (
+            "deletes only Textract Insights projects and blueprints whose leading "
+            "idp-MMDD-HHMMSS has no surviving stack, which no name of a "
+            "long-lived stack carries"
+        ),
         "cleanup_stale_idp_roles": (
             "deletes only roles whose leading idp-MMDD-HHMMSS has no surviving "
             "stack, and no role of a long-lived stack, its bastion host's "
@@ -2259,6 +2312,12 @@ def _resources_of(sweep, owner):
         ]
     if sweep == "cleanup_stale_idp_kms_keys":
         return [_kms_key_of(owner)]
+    if sweep == "cleanup_stale_textract_insights":
+        return [
+            f"arn:fake:project/{owner}-test-textract-insights",
+            f"arn:fake:project/{owner}-ocr",
+            f"arn:fake:blueprint/{owner}-Payslip-1a2b3c4d",
+        ]
     if sweep == "cleanup_stale_bda_blueprints":
         return [
             f"arn:fake:project/{owner}-default",
@@ -2296,7 +2355,7 @@ def _as_listed(sweep, name):
     """
     if sweep == "cleanup_stale_idp_policies":
         return [f"arn:fake:policy/{name}"]
-    if sweep == "cleanup_stale_bda_blueprints":
+    if sweep in ("cleanup_stale_bda_blueprints", "cleanup_stale_textract_insights"):
         return [f"arn:fake:blueprint/{name}", f"arn:fake:project/{name}"]
     if sweep == "cleanup_stale_idp_kms_keys":
         return [_kms_key_of(name)]
@@ -2369,6 +2428,17 @@ def _listing_of(sweep, found):
         ],
         "projects": [
             {"projectName": arn.rsplit("/", 1)[-1], "projectArn": arn}
+            for arn in found
+            if ":project/" in arn
+        ],
+        # The same names in Textract Insights' shape, for that sweep.
+        "tx_blueprints": [
+            {"BlueprintName": arn.rsplit("/", 1)[-1], "BlueprintArn": arn}
+            for arn in found
+            if ":blueprint/" in arn
+        ],
+        "tx_projects": [
+            {"ProjectName": arn.rsplit("/", 1)[-1], "ProjectArn": arn}
             for arn in found
             if ":project/" in arn
         ],
@@ -3762,6 +3832,7 @@ CLIENT_SITES_FLOOR = frozenset(
         ("_live_idp_run_prefixes_in", "client", "cloudformation"),
         ("cleanup_stale_apigw_test_vpcs", "client", "cloudformation"),
         ("cleanup_stale_bda_blueprints", "client", "bedrock-data-automation"),
+        ("cleanup_stale_textract_insights", "client", "textract"),
         ("cleanup_stale_ci_diagnostics", "client", "s3"),
         ("cleanup_stale_idp_buckets", "client", "s3"),
         ("cleanup_stale_idp_buckets", "resource", "s3"),

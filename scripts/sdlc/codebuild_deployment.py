@@ -483,6 +483,21 @@ STARTUP_SWEEPS = (
         ),
     ),
     StartupSweep(
+        func="cleanup_stale_textract_insights",
+        label="Stale Textract Insights sweep",
+        fails_run=False,
+        why=(
+            "Reported in the table, not fatal. Step 18's own teardown deletes the "
+            "project and blueprints it created, so this sweep only collects what a "
+            "run that died before its teardown left, a project and a handful of "
+            "blueprints per such run. Ending a night's deploy red over a listing "
+            "that did not answer would cost every other signal the run gives for "
+            "a leak that grows by one dead run at a time; the row makes a sweep "
+            "that keeps not completing visible long before those reach the "
+            "account's blueprint quota (#2809)."
+        ),
+    ),
+    StartupSweep(
         func="cleanup_stale_apigw_test_vpcs",
         label="Stale apigw test VPC sweep",
         fails_run=True,
@@ -883,6 +898,253 @@ def cleanup_stale_bda_blueprints():
             "the BDA sweep gave out part-way through the blueprints and projects "
             f"it listed, so an unknown number were never considered: {e}"
         )
+
+
+#: The most versions the harness tries to delete of one Textract Insights
+#: blueprint before deleting the blueprint itself. A blueprint the suite creates
+#: has one version (the sync versions each blueprint once and pins that version in
+#: its project); the bound only stops a service that keeps answering a versioned
+#: delete without ``ResourceNotFoundException`` from looping forever.
+_TEXTRACT_BLUEPRINT_VERSION_LIMIT = 10
+
+
+def _textract_insights_absence(exc):
+    """Why Textract Insights is not there to sweep, or None when it is.
+
+    The two answers `textract_insights_unavailable` reads as "this Region or
+    account has no Textract Insights": no endpoint, or the service's own refusal
+    of an account outside its access list. Where either holds, nothing can have
+    been created here, so a sweep has nothing to do. Every other error is a
+    listing that did not answer.
+    """
+    from botocore.exceptions import EndpointConnectionError
+
+    if isinstance(exc, EndpointConnectionError):
+        return f"no Amazon Textract Insights endpoint here ({exc})"
+    message = (getattr(exc, "response", None) or {}).get("Error", {}).get(
+        "Message"
+    ) or ""
+    if (
+        _aws_error_code(exc) == "AccessDeniedException"
+        and _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED in message
+    ):
+        return f"this account has no Amazon Textract Insights access here: {message}"
+    return None
+
+
+def _textract_insights_listing(call, key, name_field, arn_field, **kwargs):
+    """Every `(name, arn)` a paginated Textract Insights list call returns.
+
+    Followed by `NextToken` by hand: the client has no paginator for these
+    operations. Raises whatever the call raises, so a listing that gave out
+    part-way is never mistaken for a complete one.
+    """
+    found = []
+    token = None
+    while True:
+        args = dict(kwargs, MaxResults=100)
+        if token:
+            args["NextToken"] = token
+        page = call(**args)
+        for item in page.get(key, []) or []:
+            found.append((item.get(name_field, "") or "", item.get(arn_field, "")))
+        token = page.get("NextToken")
+        if not token:
+            return found
+
+
+def _delete_textract_insights_blueprint(client, arn):
+    """Delete a Textract Insights blueprint's versions, then the blueprint.
+
+    Textract refuses to delete a blueprint while a version of it exists, so the
+    versions go first, from 1 upwards until the service answers
+    ``ResourceNotFoundException``. Returns ``(True, "")`` once the blueprint
+    itself is gone, or ``(False, detail)``; never raises, because every caller is
+    best-effort teardown.
+    """
+    for version in range(1, _TEXTRACT_BLUEPRINT_VERSION_LIMIT + 1):
+        try:
+            client.delete_blueprint(BlueprintArn=arn, BlueprintVersion=str(version))
+        except Exception as e:  # noqa: BLE001 - the base delete below decides
+            if _aws_error_code(e) != "ResourceNotFoundException":
+                print(f"  ⚠️ could not delete version {version} of {arn}: {e}")
+            break
+    try:
+        client.delete_blueprint(BlueprintArn=arn)
+    except Exception as e:  # noqa: BLE001 - reported to the caller
+        if _aws_error_code(e) == "ResourceNotFoundException":
+            return True, ""
+        return False, str(e)
+    return True, ""
+
+
+def cleanup_stale_textract_insights():
+    """Delete idp- Textract Insights projects and blueprints whose run is over.
+
+    The Textract Insights counterpart of `cleanup_stale_bda_blueprints`, and it
+    decides the same way: a name is reaped only when it carries a run prefix
+    (`_IDP_RUN_PREFIX_RE`) and no stack of that run survives in any status but
+    `DELETE_COMPLETE`, read once through `_live_idp_run_prefixes` and only when a
+    listed name carries a run prefix. Step 18 names its project
+    `<stack>-test-textract-insights` and each class's blueprint
+    `<stack>-<class>-<hash>`, the stack's Textract Insights OCR project is
+    `<stack>-ocr`, and a CI stack is named `idp-MMDD-HHMMSS[-suffix]`, so each of
+    those opens with its run's prefix. Neither a stack delete nor
+    `idp-cli delete --force-delete-all` removes them (#2809), and the blueprints
+    count against an account quota that, once full, refuses every new blueprint.
+
+    Listings first, stacks second, for the BDA sweep's reason: a project or
+    blueprint is created by a stack that already exists, so a stack listing taken
+    after it sees the owner of everything it returned.
+
+    A Region or account without Textract Insights holds nothing this could have
+    created, so its refusal is the quiet path rather than a finding. Returns the
+    Step 0 sweep outcome described at STARTUP_SWEEPS and never raises. Projects
+    go before blueprints, because a project holds a version of each blueprint it
+    uses; one that will not delete stays best effort and is NOT a finding.
+    """
+    print("🧹 Cleaning up stale Textract Insights projects and blueprints...")
+
+    try:
+        client = boto3.client("textract", config=_THROTTLE_RETRY_CONFIG)
+        if not hasattr(client, "list_projects"):
+            print(
+                "⏭️  this botocore has no Amazon Textract Insights operations, so "
+                "no run on it can have created any to sweep"
+            )
+            return []
+        try:
+            projects = _textract_insights_listing(
+                client.list_projects, "Projects", "ProjectName", "ProjectArn"
+            )
+        except Exception as e:  # noqa: BLE001 - absence is decided below
+            absent = _textract_insights_absence(e)
+            if absent is None:
+                raise
+            print(f"⏭️  Nothing to sweep: {absent}")
+            return []
+        blueprints = _textract_insights_listing(
+            client.list_blueprints,
+            "Blueprints",
+            "BlueprintName",
+            "BlueprintArn",
+            ResourceOwner="ACCOUNT",
+        )
+    except Exception as e:  # noqa: BLE001
+        return _sweep_finding(
+            "could not enumerate the account's Textract Insights projects and "
+            "blueprints, so 0 of an unknown number of stale idp- ones were "
+            f"considered and none was deleted: {e}"
+        )
+
+    projects = [(n, a) for n, a in projects if n.startswith("idp-")]
+    blueprints = [(n, a) for n, a in blueprints if n.startswith("idp-")]
+    if not projects and not blueprints:
+        print("✅ No stale Textract Insights resources found")
+        return []
+
+    prefixed = [n for n, _ in projects + blueprints if _IDP_RUN_PREFIX_RE.match(n)]
+    try:
+        live_runs = _live_idp_run_prefixes() if prefixed else set()
+    except Exception as e:  # noqa: BLE001
+        return _sweep_finding(
+            "could not enumerate the account's surviving CloudFormation stacks "
+            f"({_aws_error_code(e) or type(e).__name__}), so none of the "
+            f"{len(prefixed)} idp- Textract Insights project(s) and blueprint(s) "
+            "it listed with a run prefix could be established as left over from "
+            f"a run that is over, and none was deleted: {e}"
+        )
+
+    try:
+
+        def _is_stale(name):
+            match = _IDP_RUN_PREFIX_RE.match(name)
+            return match is not None and match.group(1) not in live_runs
+
+        deleted_projects = 0
+        for name, arn in projects:
+            if _is_stale(name):
+                try:
+                    client.delete_project(ProjectArn=arn)
+                    deleted_projects += 1
+                except Exception as e:  # noqa: BLE001 - best effort per item
+                    print(f"  ⚠️ Failed to delete Textract Insights project {name}: {e}")
+
+        if deleted_projects:
+            time.sleep(5)
+
+        deleted_bps = 0
+        for name, arn in blueprints:
+            if _is_stale(name):
+                ok, detail = _delete_textract_insights_blueprint(client, arn)
+                if ok:
+                    deleted_bps += 1
+                else:
+                    print(
+                        f"  ⚠️ Failed to delete Textract Insights blueprint {name}: "
+                        f"{detail}"
+                    )
+
+        matches = [_IDP_RUN_PREFIX_RE.match(n) for n, _ in projects + blueprints]
+        kept = [m.group(1) for m in matches if m and m.group(1) in live_runs]
+        print(
+            f"✅ Cleaned up {deleted_projects} Textract Insights project(s), "
+            f"{deleted_bps} blueprint(s) (skipped {len(kept)} name(s) of "
+            f"{len(set(kept))} live run(s), {matches.count(None)} name(s) with no "
+            "run prefix)"
+        )
+        return []
+    except Exception as e:  # noqa: BLE001
+        return _sweep_finding(
+            "the Textract Insights sweep gave out part-way through the projects "
+            f"and blueprints it listed, so an unknown number were never "
+            f"considered: {e}"
+        )
+
+
+def delete_textract_insights_project(stack_name, config_version):
+    """Delete the Textract Insights project a config version synced, and its blueprints.
+
+    `idp-cli config-sync-blueprints` names the project
+    `<stack>-<config_version>` and pins one version of each class's blueprint in
+    it, and nothing the stack or `idp-cli delete` does removes either (#2809). So
+    Step 18 calls this from its own teardown: the project first, since it holds a
+    version of each blueprint, then every blueprint it pinned. Best effort and
+    never raises; what it misses is the Step 0 sweep's on a later run. Returns the
+    number of blueprints deleted, or None when there was no such project.
+    """
+    project_name = f"{stack_name}-{config_version}"
+    try:
+        client = boto3.client("textract", config=_THROTTLE_RETRY_CONFIG)
+        listed = _textract_insights_listing(
+            client.list_projects, "Projects", "ProjectName", "ProjectArn"
+        )
+        arns = [arn for name, arn in listed if name == project_name]
+        if not arns:
+            print(f"  ⏭️  no Textract Insights project {project_name} to delete")
+            return None
+        pinned = []
+        for arn in arns:
+            custom = client.get_project(ProjectArn=arn).get("CustomConfiguration")
+            pinned += [
+                bp["BlueprintArn"]
+                for bp in (custom or {}).get("Blueprints") or []
+                if bp.get("BlueprintArn")
+            ]
+            client.delete_project(ProjectArn=arn)
+            print(f"  ✓ deleted Textract Insights project {project_name}")
+    except Exception as e:  # noqa: BLE001 - best-effort teardown
+        print(f"  ⚠️  could not delete Textract Insights project {project_name}: {e}")
+        return None
+    deleted = 0
+    for arn in dict.fromkeys(pinned):
+        ok, detail = _delete_textract_insights_blueprint(client, arn)
+        if ok:
+            deleted += 1
+        else:
+            print(f"  ⚠️  could not delete Textract Insights blueprint {arn}: {detail}")
+    print(f"  ✓ deleted {deleted}/{len(set(pinned))} Textract Insights blueprint(s)")
+    return deleted
 
 
 #: The module source `idp-cli publish --terraform` prints: an HTTPS S3 URL ending
@@ -2317,6 +2579,10 @@ def test_step18_textract_insights_blueprint_mode(stack_name):
         return {"success": True}
     finally:
         os.unlink(config_path)
+        # The sync created a project and one blueprint per class, which neither
+        # the stack delete nor `idp-cli delete` removes, and which count against
+        # the account's blueprint quota (#2809).
+        delete_textract_insights_project(stack_name, config_version)
 
 
 def test_step19_textract_insights_ocr(stack_name):
@@ -4921,6 +5187,9 @@ def test_step14_pipeline_hooks(stack_name):
                 print(f"  ✓ deleted hook Lambda {fn_name}")
             except Exception as exc:  # noqa: BLE001
                 print(f"  ⚠️  could not delete hook Lambda {fn_name}: {exc}")
+            # Lambda creates the function's log group on its first invocation
+            # and deleting the function leaves it (#2809).
+            _delete_hook_log_group(fn_name)
         if created_role:
             for call, kwargs in (
                 (
@@ -4941,6 +5210,26 @@ def test_step14_pipeline_hooks(stack_name):
                 except Exception:  # noqa: BLE001 — best-effort teardown
                     pass
             print(f"  ✓ deleted hook role {role_name}")
+
+
+def _delete_hook_log_group(fn_name):
+    """Delete the log group Lambda created for the Step 14 hook function.
+
+    The hook function declares none, so Lambda creates
+    `/aws/lambda/<function>` on its first invocation, and deleting the function
+    leaves it. Best effort: an absent group is the outcome wanted, and any other
+    failure is printed and left for a later cleanup.
+    """
+    group = f"/aws/lambda/{fn_name}"
+    try:
+        boto3.client("logs", config=_THROTTLE_RETRY_CONFIG).delete_log_group(
+            logGroupName=group
+        )
+        print(f"  ✓ deleted hook log group {group}")
+    except Exception as exc:  # noqa: BLE001 - best-effort teardown
+        if _aws_error_code(exc) == "ResourceNotFoundException":
+            return
+        print(f"  ⚠️  could not delete hook log group {group}: {exc}")
 
 
 def _find_marker_in_tracking(stack_name, outputs):
@@ -16987,9 +17276,9 @@ def main():
     # startup reapers converge the account back to clean regardless — otherwise
     # leaked test VPCs exhaust the VPC quota, and leaked -iam stacks' roles
     # exhaust the RolesPerAccount quota (which failed every deploy once ~600
-    # roles had accumulated). All but the BDA sweep are age-gated so a
-    # concurrent pipeline's in-flight run is never touched; that one is gated
-    # on its run's surviving stacks instead.
+    # roles had accumulated). All but the BDA and Textract Insights sweeps are
+    # age-gated so a concurrent pipeline's in-flight run is never touched; those
+    # two are gated on their run's surviving stacks instead.
     #
     # Every sweep's outcome is BOUND here rather than printed and forgotten: a
     # sweep whose enumeration failed considered nothing, and a `⚠️` on an
@@ -16997,6 +17286,7 @@ def main():
     # What each outcome then does to the verdict is decided per sweep below,
     # against the `fails_run` judgement in STARTUP_SWEEPS.
     bda_sweep_findings = cleanup_stale_bda_blueprints()
+    textract_insights_sweep_findings = cleanup_stale_textract_insights()
     apigw_vpc_sweep_findings = cleanup_stale_apigw_test_vpcs()
     # Before the stack sweep: a dead Terraform run's label stack and its `-iam`
     # pre-stack (which holds the role its state is destroyed with) must still be
@@ -17054,6 +17344,7 @@ def main():
     # STARTUP_SWEEPS row without this dict having to repeat the labels.
     startup_sweep_findings = {
         "cleanup_stale_bda_blueprints": bda_sweep_findings,
+        "cleanup_stale_textract_insights": textract_insights_sweep_findings,
         "cleanup_stale_apigw_test_vpcs": apigw_vpc_sweep_findings,
         "cleanup_stale_terraform_deployments": terraform_sweep_findings,
         "cleanup_stale_terraform_migrations": migration_sweep_findings,
@@ -17505,8 +17796,8 @@ def main():
     #
     # ONE BLOCK PER SWEEP, and only for the sweeps whose `fails_run` is True —
     # see STARTUP_SWEEPS, where that decision is recorded per member with its own
-    # reason. The BDA blueprint sweep and the diagnostics expiry get their table
-    # row and no verdict flip; writing those decisions as one loop over the
+    # reason. The BDA blueprint sweep, the Textract Insights sweep and the
+    # diagnostics expiry get their table row and no verdict flip; writing those decisions as one loop over the
     # registry would read as one rule applied to six lookalikes, which is the
     # defect this fix is the second half of.
     if terraform_sweep_findings:
