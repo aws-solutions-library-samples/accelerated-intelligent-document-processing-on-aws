@@ -914,7 +914,10 @@ neither `idp-cli` nor Terraform can update or delete the deployment. To use a ba
 of your own, create the directory before the first deploy and put a
 `terraform { backend "..." { ... } }` block in a file of its own, such as `backend.tf`.
 `idp-cli` writes `main.tf` itself and marks it with a comment; it does not overwrite a
-`main.tf` or a `backend.tf` it did not write.
+`main.tf` or a `backend.tf` it did not write. A deploy into such a directory whose
+backend already holds the deployment's state, including a `backend "local"` whose
+`path` is not `terraform.tfstate`, runs as an update, with the checks only an update
+runs.
 
 #### Keeping the state in S3
 

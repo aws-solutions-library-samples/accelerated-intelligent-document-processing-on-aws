@@ -4530,6 +4530,17 @@ class _CyclingPlan(_LocalInit):
         return super().__call__(cmd, **kwargs)
 
 
+class _NoStateYet(_LocalInit):
+    """``_LocalInit`` in a backend holding no state, where ``terraform state
+    list`` and ``state pull`` exit 1 with "No state file was found!"."""
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:3] in (["state", "list"], ["state", "pull"]):
+            self.cmds.append(cmd[1:])
+            return subprocess.CompletedProcess(cmd, 1, "", "No state file was found!\n")
+        return super().__call__(cmd, **kwargs)
+
+
 class TestBoundaryRewriteAtDeploy:
     """``deploy --terraform`` rewrites the recorded dependencies only when an
     update's plan is refused with ``Error: Cycle``, and then plans again."""
@@ -4567,21 +4578,28 @@ class TestBoundaryRewriteAtDeploy:
             zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(MANIFEST))
         return buf.getvalue()
 
-    def _deploy(self, monkeypatch, directory, state, first_plan=None):
+    def _deploy(self, monkeypatch, directory, state, first_plan=None, calls=None):
         monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: self._zip())
         monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
         outputs = {
             SHOW_PLAN: json.dumps({"resource_changes": []}),
             "state pull": json.dumps(state),
+            "state list": "".join(
+                f"{r['module']}.{r['type']}.{r['name']}\n"
+                for r in state.get("resources", [])
+            ),
         }
-        calls = (
-            _LocalInit(directory, outputs)
-            if first_plan is None
-            else _CyclingPlan(directory, outputs, first_plan)
-        )
+        if calls is None:
+            calls = (
+                _LocalInit(directory, outputs)
+                if first_plan is None
+                else _CyclingPlan(directory, outputs, first_plan)
+            )
         monkeypatch.setattr(tf.subprocess, "run", calls)
         self.calls = calls
-        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+        self.result = IDPClient(
+            stack_name="tfidp", region=REGION
+        ).stack.deploy_terraform(
             admin_email="a@example.com",
             module_url=MODULE_URL,
             terraform_dir=str(directory),
@@ -4628,6 +4646,74 @@ class TestBoundaryRewriteAtDeploy:
         with pytest.raises(IDPStackError, match="Error: Cycle"):
             self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
         assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+    @staticmethod
+    def _own_backend(directory, kind="s3", config=None):
+        config = {"bucket": "own", "key": "idp.tfstate"} if config is None else config
+        body = "".join(f'    {k} = "{v}"\n' for k, v in config.items())
+        (directory / "backend.tf").write_text(
+            f'terraform {{\n  backend "{kind}" {{\n{body}  }}\n}}\n'
+        )
+        (directory / ".terraform").mkdir(exist_ok=True)
+        (directory / ".terraform" / tf.LOCAL_STATE_FILE).write_text(
+            json.dumps({"backend": {"type": kind, "config": config}})
+        )
+
+    def test_a_first_deploy_to_a_backend_holding_no_state_file_is_a_create(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        # Terraform exits 1 with "No state file was found!" from `state list`
+        # and `state pull` in a backend that has never been written to.
+        self._own_backend(tmp_path)
+        calls = _NoStateYet(tmp_path)
+        self._deploy(monkeypatch, tmp_path, {}, calls=calls)
+        assert self.result.operation == "CREATE"
+        assert calls.cmds[-1][:1] == ["apply"]
+
+    def test_a_first_deploy_to_a_local_backend_holding_no_state_is_a_create(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path, "local", {})
+        self._deploy(monkeypatch, tmp_path, {}, calls=_NoStateYet(tmp_path))
+        assert self.result.operation == "CREATE"
+
+    def test_an_update_in_a_local_backend_with_a_path_of_its_own_is_rewritten(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path, "local", {"path": "state/idp.tfstate"})
+        assert not (tmp_path / tf.LOCAL_STATE_FILE).exists()
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        assert len(plans) == 3
+        assert plans[1] < cmds.index(["state", "push"]) < plans[2]
+        assert self.result.operation == "UPDATE"
+
+    def test_a_first_deploy_to_an_empty_backend_of_its_own_rewrites_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path)
+        with pytest.raises(IDPStackError, match="on a first deploy"):
+            self._deploy(monkeypatch, tmp_path, {}, self.CYCLE)
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+    def test_an_update_in_a_backend_of_its_own_is_rewritten_and_planned_again(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path)
+        assert not (tmp_path / tf.LOCAL_STATE_FILE).exists()
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        assert len(plans) == 3
+        push = cmds.index(["state", "push"])
+        assert plans[1] < push < plans[2]
+        assert cmds[-1][:1] == ["apply"]
+
+    def test_an_update_in_a_backend_of_its_own_reports_an_update(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path)
+        self._deploy(monkeypatch, tmp_path, self.STATE)
+        assert self.result.operation == "UPDATE"
 
 
 class TestRetriedUpgradeKeepsTheRolePolicyCheck(
