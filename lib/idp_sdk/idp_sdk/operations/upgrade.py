@@ -324,6 +324,49 @@ class UpgradeOperation:
             return plan, False
         return plan, True
 
+    def lines_after_update(
+        self, plan: Any, stack_name: Optional[str] = None, allow_stale: bool = False
+    ) -> List[str]:
+        """The pre-flight's report (``plan.lines()``) for printing after the update.
+
+        The pre-flight read the host values before the update, and an update can
+        create them (a Terraform host from before 0.7.0 publishes none until the
+        apply that upgrades it). So when the pre-flight stopped because the host
+        published none, the values are read again here and the note says what was
+        true before the update and what is true after it, instead of repeating the
+        earlier reading as current. A re-read that fails leaves a note that says
+        only what was true before the update.
+        """
+        from idp_sdk._core import host_value_drift as drift
+
+        lines = plan.lines(allow_stale=allow_stale)
+        if plan.ran or plan.before != {}:
+            return lines
+        name = self._client._require_stack(stack_name)
+        root = f"/idp/{name}/"
+        try:
+            _cfn, ssm, _ddb, _s3 = self._host_value_clients()
+            now = drift.snapshot(ssm, name)
+        except Exception as error:  # noqa: BLE001 - the update is done; say so
+            note = (
+                f"{name} published no host values ({root}) before this update, and "
+                f"whether it publishes them now could not be read "
+                f"({drift._error_text(error)})"
+            )
+        else:
+            if now:
+                note = (
+                    f"{name} published no host values ({root}) before this update "
+                    f"and publishes {len(now)} after it; no installed extension "
+                    "was reading them from Parameter Store before the update"
+                )
+            else:
+                note = (
+                    f"{name} publishes no host values ({root}), before or after "
+                    "this update, so no extension reads them from Parameter Store"
+                )
+        return [f"Note: {note}"] + [f"Note: {n}" for n in plan.notes[1:]]
+
     def host_values_from_terraform_plan(
         self,
         plan_json: Dict[str, Any],

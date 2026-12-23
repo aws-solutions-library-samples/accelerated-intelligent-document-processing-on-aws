@@ -20,6 +20,11 @@ Delete and the stand-in sees it. Run by ``make terraform-binary-tests`` (inside
 ``make terraform-check``) over the cache that target fills; skipped elsewhere,
 and a failure there when ``IDP_REQUIRE_TERRAFORM_CACHE=1``.
 
+The last binary tests cover the other source of ``removed`` blocks, the old
+awscc address of every adopted resource: with every pinned binary, such a block
+requires no ``hashicorp/awscc`` provider, on a minimal fixture and on the whole
+main module.
+
 What it does not show: the real bridge and handlers are not run (the step from
 the Invoke boundary to "no handler Delete" is read from the bridge's code), and
 the full generated module is not applied.
@@ -1239,3 +1244,127 @@ def test_a_deployment_that_skipped_a_rename_and_a_stack_rename_still_forgets(
     calls = wd.apply()
     assert _with_old_id(calls) == []
     assert calls == sorted(f"create:{i.replace('G2', 'MidG2')}" for i in NEW_IDS)
+
+
+# -- a removed block for an awscc type requires no awscc provider ----------------------
+
+#: A child module holding only what the main module's ``removed.tf`` holds for an
+#: adopted awscc resource (``cli.tree_adopted_awscc``), beside a resource that needs
+#: no provider download. ``CONTROL`` declares the awscc resource instead.
+REMOVED_AWSCC = """\
+resource "terraform_data" "kept" {
+  input = "x"
+}
+
+removed {
+  from = awscc_kms_key.key
+
+  lifecycle {
+    destroy = false
+  }
+}
+"""
+CONTROL = """\
+resource "terraform_data" "kept" {
+  input = "x"
+}
+
+resource "awscc_kms_key" "key" {
+}
+"""
+
+
+def _offline(exe: Path, root: Path, *args: str) -> subprocess.CompletedProcess:
+    """``exe`` in ``root`` with a CLI configuration whose only provider source is
+    an empty filesystem mirror, so any provider requirement fails ``init``
+    rather than being downloaded."""
+    mirror = root.parent / "empty-mirror"
+    mirror.mkdir(exist_ok=True)
+    rc = root.parent / "offline.tfrc"
+    rc.write_text(
+        "provider_installation {\n"
+        f'  filesystem_mirror {{\n    path    = "{mirror}"\n'
+        '    include = ["*/*/*"]\n  }\n}\n'
+    )
+    env = {
+        **os.environ,
+        "TF_CLI_CONFIG_FILE": str(rc),
+        "TF_IN_AUTOMATION": "1",
+        "CHECKPOINT_DISABLE": "1",
+    }
+    env.pop("TF_CLI_ARGS", None)
+    env.pop("TF_PLUGIN_CACHE_DIR", None)
+    return subprocess.run(  # nosec B603 - a pinned, checksum-verified binary
+        [str(exe), *args, "-no-color"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+
+
+def _child_root(root: Path, child: str) -> Path:
+    (root / "modules" / "child").mkdir(parents=True)
+    (root / "main.tf").write_text('module "child" {\n  source = "./modules/child"\n}\n')
+    (root / "modules" / "child" / "main.tf").write_text(child)
+    return root
+
+
+@pytest.mark.parametrize("binary", pinned_binaries())
+def test_a_removed_block_for_an_awscc_type_requires_no_awscc_provider(binary, tmp_path):
+    """The main module forgets the awscc address of every resource it adopts, and
+    a fresh deployment must still need no ``hashicorp/awscc``: a ``removed`` block
+    names a resource type, not a provider requirement. Measured on every pinned
+    binary with no provider source but an empty mirror: ``init`` succeeds,
+    ``providers`` lists only the built-in one, and an empty state plans. The
+    control declares the awscc resource and fails ``init`` on the same setup,
+    so the mirror really does refuse a provider."""
+    exe = _binary(binary)
+    root = _child_root(tmp_path / "removed" / "root", REMOVED_AWSCC)
+    init = _offline(exe, root, "init", "-input=false", "-backend=false")
+    assert init.returncode == 0, init.stdout + init.stderr
+    providers = _offline(exe, root, "providers")
+    assert providers.returncode == 0, providers.stdout + providers.stderr
+    assert "awscc" not in providers.stdout, providers.stdout
+    assert "provider[terraform.io/builtin/terraform]" in providers.stdout
+    plan = _offline(exe, root, "plan", "-input=false")
+    assert plan.returncode == 0, plan.stdout + plan.stderr
+
+    control = _child_root(tmp_path / "control" / "root", CONTROL)
+    refused = _offline(exe, control, "init", "-input=false", "-backend=false")
+    assert refused.returncode != 0
+    assert "awscc" in refused.stdout + refused.stderr
+
+
+@pytest.fixture(scope="module")
+def main_module(tmp_path_factory) -> Path:
+    """The main template translated as ``publish`` does, offline."""
+    out = tmp_path_factory.mktemp("main-module") / "m"
+    assert cli.main([str(REPO / "template.yaml"), "--offline", "--out", str(out)]) == 0
+    return out
+
+
+@pytest.mark.parametrize("binary", pinned_binaries())
+def test_the_main_module_requires_no_awscc_provider(binary, main_module, tmp_path):
+    """The whole main module, with every ``removed`` block it writes for an
+    adopted awscc resource, requires no ``hashicorp/awscc``: ``get`` installs its
+    nested modules (no provider download), and ``providers`` reads every
+    requirement of the tree from the configuration alone."""
+    removed = [
+        a
+        for p in main_module.rglob("removed.tf")
+        for a in _removed(p.read_text())
+        if a.startswith("awscc_")
+    ]
+    assert removed, "the module forgets no awscc address, so this shows nothing"
+    exe = _binary(binary)
+    root = tmp_path / "m"
+    shutil.copytree(main_module, root)
+    got = _offline(exe, root, "get")
+    assert got.returncode == 0, got.stdout + got.stderr
+    providers = _offline(exe, root, "providers")
+    assert providers.returncode == 0, providers.stdout + providers.stderr
+    assert "hashicorp/aws]" in providers.stdout, providers.stdout
+    assert "awscc" not in providers.stdout, providers.stdout

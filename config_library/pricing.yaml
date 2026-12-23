@@ -1917,14 +1917,19 @@ pricing:
         price: "1.33334E-5"
 
   # ---------------------------------------------------------------------------
-  # AWS Lambda Pricing (US East - N. Virginia)
+  # AWS Lambda Pricing (US East - N. Virginia), arm64
   # ---------------------------------------------------------------------------
+  # Every Lambda function in this solution is arm64 since 0.7.0, so these are
+  # the arm64 us-east-1 list prices: the AWS price list offer file for AWS
+  # Lambda, usage types `Request-ARM` and `Lambda-GB-Second-ARM` (first tier).
+  # The request price is the same on both architectures; the x86_64 GB-second
+  # price (1.66667E-5) is about 25% higher and does not apply here.
   - name: lambda/requests
     units:
       - name: requests
         price: "2.0E-7"
-  
+
   - name: lambda/duration
     units:
       - name: gb_seconds
-        price: "1.66667E-5"
+        price: "1.33334E-5"
