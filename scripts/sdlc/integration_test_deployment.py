@@ -295,6 +295,18 @@ def terraform_vpc_requested(environ: dict | None = None) -> bool:
 #: build in ci_run_options.json as ``terraform_migration``.
 TERRAFORM_MIGRATION_VARIABLE = "IDP_RUN_TERRAFORM_MIGRATION"
 
+#: The weekly CloudFormation-upgrade schedule: the build runs
+#: scripts/sdlc/cfn_upgrade_test.py instead of the primary suite, upgrading a stack
+#: of the newest published release, with one of its extensions installed, to the
+#: templates this build publishes (the same name codebuild_deployment.py reads in
+#: cfn_upgrade_mode). Reaches the build in ci_run_options.json as ``cfn_upgrade``.
+#: Declared here, ahead of the Terraform selectors, because each of them refuses it.
+CFN_UPGRADE_VARIABLE = "IDP_RUN_CFN_UPGRADE"
+
+
+def _cfn_upgrade_asked(env: dict) -> bool:
+    return str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true"
+
 
 def terraform_migration_requested(environ: dict | None = None) -> bool:
     """Whether this run is the weekly Terraform-migration run.
@@ -316,6 +328,7 @@ def terraform_migration_requested(environ: dict | None = None) -> bool:
             f"{IAC_VARIABLE}=terraform",
             str(env.get(IAC_VARIABLE, "")).strip().lower() == IAC_TERRAFORM,
         ),
+        (f"{CFN_UPGRADE_VARIABLE}=true", _cfn_upgrade_asked(env)),
     ):
         if asked:
             raise ValueError(
@@ -360,6 +373,7 @@ def terraform_upgrade_requested(environ: dict | None = None) -> bool:
             f"{TERRAFORM_MIGRATION_VARIABLE}=true",
             str(env.get(TERRAFORM_MIGRATION_VARIABLE, "")).strip().lower() == "true",
         ),
+        (f"{CFN_UPGRADE_VARIABLE}=true", _cfn_upgrade_asked(env)),
     ):
         if asked:
             raise ValueError(
@@ -408,12 +422,57 @@ def terraform_no_cloudformation_requested(environ: dict | None = None) -> bool:
             f"{TERRAFORM_UPGRADE_VARIABLE}=true",
             str(env.get(TERRAFORM_UPGRADE_VARIABLE, "")).strip().lower() == "true",
         ),
+        (f"{CFN_UPGRADE_VARIABLE}=true", _cfn_upgrade_asked(env)),
     ):
         if asked:
             raise ValueError(
                 f"{TERRAFORM_NO_CLOUDFORMATION_VARIABLE}=true cannot be combined "
                 f"with {clash}: the no-CloudFormation run replaces the primary "
                 "suite. Give each its own schedule."
+            )
+    return True
+
+
+def cfn_upgrade_requested(environ: dict | None = None) -> bool:
+    """Whether this run is the weekly CloudFormation-upgrade run.
+
+    Honoured on a scheduled pipeline only, for the reason variant_probes_requested
+    gives. Raises ValueError beside any other selector of what a scheduled run
+    does (the probes, a region run, a Terraform run and the three weekly Terraform
+    runs): this run replaces the primary suite, so any of those would report a
+    result for a run that never happened.
+    """
+    env = os.environ if environ is None else environ
+    if env.get("CI_PIPELINE_SOURCE", "") != "schedule":
+        return False
+    if not _cfn_upgrade_asked(env):
+        return False
+    for clash, asked in (
+        (f"{VARIANT_PROBES_VARIABLE}=true", variant_probes_requested(env)),
+        (REGION_RUN_VARIABLE, bool(region_run_requested(env))),
+        (
+            f"{IAC_VARIABLE}=terraform",
+            str(env.get(IAC_VARIABLE, "")).strip().lower() == IAC_TERRAFORM,
+        ),
+        (
+            f"{TERRAFORM_MIGRATION_VARIABLE}=true",
+            str(env.get(TERRAFORM_MIGRATION_VARIABLE, "")).strip().lower() == "true",
+        ),
+        (
+            f"{TERRAFORM_UPGRADE_VARIABLE}=true",
+            str(env.get(TERRAFORM_UPGRADE_VARIABLE, "")).strip().lower() == "true",
+        ),
+        (
+            f"{TERRAFORM_NO_CLOUDFORMATION_VARIABLE}=true",
+            str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower()
+            == "true",
+        ),
+    ):
+        if asked:
+            raise ValueError(
+                f"{CFN_UPGRADE_VARIABLE}=true cannot be combined with {clash}: the "
+                "CloudFormation-upgrade run replaces the primary suite. Give each "
+                "its own schedule."
             )
     return True
 
@@ -738,6 +797,11 @@ NO_CLOUDFORMATION_RUN_MONITOR_HANDOFF_SECONDS = MIGRATION_RUN_MONITOR_HANDOFF_SE
 NO_CLOUDFORMATION_RUN_MONITOR_MAX_WAIT_SECONDS = (
     MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS
 )
+# The weekly CloudFormation-upgrade run is budgeted against the same 240-minute
+# build timeout (CFN_UPGRADE_MIN_TIMEOUT_MINUTES in codebuild_deployment.py), so its
+# monitor watches as long as the migration run's.
+CFN_UPGRADE_RUN_MONITOR_HANDOFF_SECONDS = MIGRATION_RUN_MONITOR_HANDOFF_SECONDS
+CFN_UPGRADE_RUN_MONITOR_MAX_WAIT_SECONDS = MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS
 # Re-assume this far before the ~1h chained-session expiry.
 CREDENTIAL_REFRESH_SECONDS = 3000  # 50 min
 GITLAB_ROLE_NAME = "idp-sdlc-GitLab"
@@ -838,6 +902,7 @@ def write_ci_run_options(
         "terraform_parity": terraform_parity_requested(env),
         "terraform_upgrade": terraform_upgrade_requested(env),
         "terraform_no_cloudformation": terraform_no_cloudformation_requested(env),
+        "cfn_upgrade": cfn_upgrade_requested(env),
         "terraform_vpc": terraform_vpc_requested(env),
         "load_probe": load_probe_request(env),
         "rbac_real_create": rbac_real_create_requested(env),
@@ -1239,6 +1304,7 @@ def main():
         parity = terraform_parity_requested()
         upgrade = terraform_upgrade_requested()
         no_cloudformation = terraform_no_cloudformation_requested()
+        cfn_upgrade = cfn_upgrade_requested()
         vpc = terraform_vpc_requested()
     except ValueError as e:
         print(f"❌ {e}")
@@ -1258,6 +1324,12 @@ def main():
             "🚫 Weekly Terraform no-CloudFormation run — deploying this build's "
             "module with every cloudformation: action denied instead of the "
             "primary suite"
+        )
+    if cfn_upgrade:
+        print(
+            "⏫ Weekly CloudFormation-upgrade run — upgrading a stack of the newest "
+            "published release, with an extension installed, to this build's "
+            "templates instead of the primary suite"
         )
     if iac == IAC_TERRAFORM and vpc:
         print(
@@ -1297,6 +1369,15 @@ def main():
             "schedule it is what tells the build to deploy with Terraform"
         )
         sys.exit(1)
+    if cfn_upgrade and not pathlib.Path(CI_RUN_OPTIONS_FILE).is_file():
+        # Likewise: without the file the build runs the primary suite and reports
+        # it under the CloudFormation-upgrade schedule.
+        print(
+            f"❌ {CI_RUN_OPTIONS_FILE} could not be written, and on the "
+            "CloudFormation-upgrade schedule it is what tells the build to run the "
+            "upgrade instead of the primary suite"
+        )
+        sys.exit(1)
     create_deployment_package()
     version_id = upload_to_s3(bucket_name)
 
@@ -1322,6 +1403,13 @@ def main():
             version_id,
             max_wait=NO_CLOUDFORMATION_RUN_MONITOR_MAX_WAIT_SECONDS,
             handoff_after=NO_CLOUDFORMATION_RUN_MONITOR_HANDOFF_SECONDS,
+        )
+    elif cfn_upgrade:
+        result = monitor_pipeline(
+            pipeline_name,
+            version_id,
+            max_wait=CFN_UPGRADE_RUN_MONITOR_MAX_WAIT_SECONDS,
+            handoff_after=CFN_UPGRADE_RUN_MONITOR_HANDOFF_SECONDS,
         )
     elif variant_probes_requested():
         result = monitor_pipeline(

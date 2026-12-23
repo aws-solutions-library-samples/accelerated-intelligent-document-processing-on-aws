@@ -437,6 +437,17 @@ Resources:
                   - cloudformation:ValidateTemplate
                   - cloudformation:ListStacks
                 Resource: '*'
+              # `idp-cli upgrade check`, which the weekly CloudFormation-upgrade
+              # run (scripts/sdlc/cfn_upgrade_test.py) runs before and after its
+              # update, lists the importers of each export the release changes, so
+              # that it can name an extension stack that must be updated first.
+              # ListImports supports no resource-level permission; it returns stack
+              # names only. Without it the check reports that it could not list
+              # them and the run records that in its summary.
+              - Effect: Allow
+                Action:
+                  - cloudformation:ListImports
+                Resource: '*'
               # A template that declares the SAM transform is processed through a
               # change set, and CloudFormation authorises that change set against
               # the transform's own AWS-owned ARN as well as the stack. The feature

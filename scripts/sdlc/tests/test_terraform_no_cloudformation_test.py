@@ -682,6 +682,10 @@ def test_the_deploy_runs_without_the_label_under_the_denied_session(tmp_path):
     detail = run.phase_deploy()
     assert run.order == ["probe:probe", "idp-cli", "record"]
     assert run.args[:3] == ["deploy", "--terraform", "--terraform-no-label"]
+    # The feature platform and the runner are on, for the extension phases.
+    assert run.args[run.args.index("--parameters") + 1] == (
+        "EnableFeaturePlatform=true,EnableExtensionTerraformRunner=true"
+    )
     # Terraform's providers use the denied credentials, not a role of their own.
     assert "--terraform-assume-role-arn" not in run.args
     assert run.cli_env["AWS_ACCESS_KEY_ID"] == CREDS["AccessKeyId"]
@@ -790,6 +794,9 @@ class _Trail(nocfn.Run):
         assert purpose == "marker"
         return "ok"
 
+    def runner_coverage(self):
+        return [], {"taskRole": "t", "createdRolesSeen": 1}
+
     def lookup(self, source, start, end=None):
         if start > datetime.fromisoformat(self.ctx["startedAt"]):
             batch = (
@@ -861,14 +868,29 @@ def test_a_missing_deploy_time_probe_fails_rather_than_passing(monkeypatch, tmp_
 def test_the_phases_run_deploy_checks_then_teardown():
     assert nocfn.PHASES[0] == "preflight"
     assert (
-        nocfn.PHASES[-3:]
+        nocfn.PHASES[-4:]
         == nocfn.TEARDOWN_PHASES
-        == ("destroy", "sweep", "leftover-check")
+        == ("extension-teardown", "destroy", "sweep", "leftover-check")
     )
     order = nocfn.PHASES.index
     assert order("deploy") < order("replan") < order("process") < order("cloudtrail")
-    # The CloudTrail window must cover the document's processing, so it is last.
-    assert order("cloudtrail") == order("destroy") - 1
+    # The extension is installed, re-planned, updated and uninstalled by the CLI
+    # before the runner installs it: the runner refuses an extension installed
+    # another way, and the CLI's uninstall leaves it uninstalled.
+    assert (
+        order("process")
+        < order("extension-deploy")
+        < order("extension-replan")
+        < order("extension-update")
+        < order("extension-destroy")
+        < order("runner-install")
+        < order("runner-uninstall")
+        < order("cloudtrail")
+    )
+    # The CloudTrail window must cover every phase that acts, so it is last; the
+    # extension's teardown comes before the host's destroy.
+    assert order("cloudtrail") == order("extension-teardown") - 1
+    assert order("extension-teardown") == order("destroy") - 1
 
 
 class _Scripted(nocfn.Run):
@@ -908,7 +930,8 @@ def test_a_clean_run_executes_every_phase_in_order(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "phase", ["deploy", "replan", "no-label", "process", "cloudtrail"]
+    "phase",
+    [p for p in nocfn.PHASES if p != "preflight" and p not in nocfn.TEARDOWN_PHASES],
 )
 def test_a_failed_phase_still_destroys_and_sweeps(tmp_path, phase):
     run = _Scripted(_settings(tmp_path), fail=phase)
@@ -929,7 +952,8 @@ def test_stop_after_and_resume(tmp_path):
     assert first.calls[-1] == "process"
     second = _Scripted(_settings(tmp_path, resume=True))
     assert second.execute() == 0
-    assert second.calls == ["preflight", "cloudtrail", *nocfn.TEARDOWN_PHASES]
+    after = nocfn.PHASES[nocfn.PHASES.index("process") + 1 :]
+    assert second.calls == ["preflight", *after]
 
 
 # -- arguments ---------------------------------------------------------------------
@@ -984,6 +1008,10 @@ def test_every_flag_reaches_the_settings(tmp_path):
         ["--resume"],
         ["--stack-name", "Bad_Name"],
         ["--stack-name", "a" * 26],
+        # The extension phases need the feature platform and its runner.
+        ["--parameters", "EnableFeaturePlatform=false"],
+        ["--parameters", "EnableExtensionTerraformRunner=false"],
+        ["--parameters", "PermissionsBoundaryArn"],
     ],
 )
 def test_unusable_arguments_are_refused(tmp_path, extra):
@@ -1174,3 +1202,889 @@ def test_the_real_preflight_refuses_a_module_variant(tmp_path):
     run = _Preflight(settings, _clients(SESSION_ARN))
     with pytest.raises(nocfn.PhaseFailed, match="headless variant"):
         run.phase_preflight()
+
+
+# -- the extension and the runner: pure judgements -----------------------------------
+
+EXT = f"{STACK}-feature-docs-by-status"
+TEMPLATE_URL = (
+    "https://b.s3.us-west-2.amazonaws.com/p/extensions/docs-by-status/template.yaml"
+)
+# The shape extension_terraform_host.generate_configuration gives cliCommand.
+CLI_COMMAND = (
+    " \\\n    ".join(
+        [
+            "idp-feature-cli deploy --terraform",
+            f"--template-url {TEMPLATE_URL}",
+            f"--host-stack-name {STACK}",
+            "--region us-west-2",
+            "--terraform-state s3://<your-terraform-state-bucket>/idp-extensions/x",
+            "--terraform-use-lockfile",
+        ]
+    )
+    + "\n"
+)
+REGISTERED = {
+    "featureId": "docs-by-status",
+    "installedVersion": "0.2.6",
+    "stackName": EXT,
+    "deployer": "terraform",
+}
+
+
+def test_the_sample_extension_is_published_bundled_and_installable_by_the_runner():
+    """The driver names the sample extension; it must be the one the publish puts
+    in the catalog, and not one the runner refuses to install."""
+    import yaml
+
+    manifest = REPO_ROOT / "feature-platform" / "sample-feature" / "feature.yaml"
+    assert yaml.safe_load(manifest.read_text())["featureId"] == nocfn.FEATURE_ID
+    bundled = yaml.safe_load(
+        (REPO_ROOT / "config_library" / "extensions-oss.yaml").read_text()
+    )
+    assert "feature-platform/sample-feature" in [f["path"] for f in bundled["features"]]
+    runner_api = (
+        REPO_ROOT
+        / "feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py"
+    ).read_text()
+    refused = runner_api.split("RUNNER_CANNOT_CREATE = {", 1)[1].split("\n}", 1)[0]
+    assert f'"{nocfn.FEATURE_ID}"' not in refused
+    assert nocfn.extension_stack_name(STACK) == EXT
+
+
+def test_the_host_is_deployed_with_the_feature_platform_and_its_runner():
+    assert nocfn.host_parameters(None) == (
+        "EnableFeaturePlatform=true,EnableExtensionTerraformRunner=true"
+    )
+    # The caller's parameters are kept, and saying the same is not a conflict.
+    assert nocfn.host_parameters(
+        "PermissionsBoundaryArn=arn:b,EnableFeaturePlatform=TRUE"
+    ) == (
+        "PermissionsBoundaryArn=arn:b,EnableFeaturePlatform=true,"
+        "EnableExtensionTerraformRunner=true"
+    )
+    with pytest.raises(ValueError, match="EnableExtensionTerraformRunner=true"):
+        nocfn.host_parameters("EnableExtensionTerraformRunner=false")
+    with pytest.raises(ValueError, match="not K=V"):
+        nocfn.parse_parameters("PermissionsBoundaryArn")
+
+
+def test_the_template_url_is_the_one_the_web_ui_shows():
+    assert nocfn.template_url_from_cli_command(CLI_COMMAND) == TEMPLATE_URL
+    with pytest.raises(nocfn.PhaseFailed, match="no --template-url"):
+        nocfn.template_url_from_cli_command("idp-feature-cli deploy --terraform")
+
+
+def test_the_api_and_pool_come_from_the_web_uis_runtime_config():
+    config = {
+        "apiBaseUrl": "https://api.example.com/prod/",
+        "userPoolId": "us-west-2_x",
+        "userPoolClientId": "c",
+        "region": "us-west-2",
+    }
+    assert nocfn.runtime_api(config) == {
+        "api": "https://api.example.com/prod",
+        "pool": "us-west-2_x",
+        "client": "c",
+    }
+    with pytest.raises(nocfn.PhaseFailed, match="client"):
+        nocfn.runtime_api({**config, "userPoolClientId": ""})
+
+
+@pytest.mark.parametrize(
+    "features, installed, words",
+    [
+        ([REGISTERED], True, None),
+        ([], True, "did not register"),
+        ([{**REGISTERED, "deployer": "cloudformation"}], True, "not terraform"),
+        ([{**REGISTERED, "stackName": "other"}], True, f"not {EXT}"),
+        ([], False, None),
+        ([{**REGISTERED, "featureId": "pii-anonymizer"}], False, None),
+        ([REGISTERED], False, "still in listInstalledFeatures"),
+        (None, False, None),
+    ],
+)
+def test_the_registration_must_match_the_install(features, installed, words):
+    problems = nocfn.registration_problems(features, EXT, installed)
+    if words is None:
+        assert problems == []
+    else:
+        assert problems and words in problems[0]
+
+
+def _ext_show(functions=("f1", "f2"), roles=(f"{EXT}-FeatureApiRole-1",)):
+    resources = [
+        {
+            "address": f"module.extension.aws_lambda_function.{name}",
+            "mode": "managed",
+            "type": "aws_lambda_function",
+            "name": name,
+            "values": {"function_name": f"{EXT}-{name}"},
+        }
+        for name in functions
+    ] + [
+        {
+            "address": f"module.extension.aws_iam_role.r{i}",
+            "mode": "managed",
+            "type": "aws_iam_role",
+            "name": f"r{i}",
+            "values": {"name": role},
+        }
+        for i, role in enumerate(roles)
+    ]
+    return {
+        "values": {
+            "root_module": {
+                "child_modules": [
+                    {"address": "module.extension", "resources": resources}
+                ]
+            }
+        }
+    }
+
+
+def test_functions_and_roles_are_read_from_the_extensions_state():
+    show = _ext_show()
+    assert nocfn.lambda_functions(show) == [f"{EXT}-f1", f"{EXT}-f2"]
+    assert nocfn.iam_role_names(show) == [f"{EXT}-FeatureApiRole-1"]
+
+
+@pytest.mark.parametrize(
+    "plan, words",
+    [
+        ({"add": 0, "change": 3, "destroy": 0}, None),
+        ({"add": 1, "change": 0, "destroy": 1}, None),
+        ({"add": 0, "change": 0, "destroy": 0}, "changes nothing"),
+        (None, "no `Plan:` line"),
+    ],
+)
+def test_the_update_must_apply_a_plan_that_changes_something(plan, words):
+    problems = nocfn.update_plan_problems(plan)
+    assert problems == [] if words is None else words in problems[0]
+
+
+@pytest.mark.parametrize(
+    "after, words",
+    [
+        ({"a": "DEBUG", "b": "DEBUG", "boot": "INFO"}, None),
+        ({"a": "INFO", "b": "INFO", "boot": "INFO"}, "did not reach"),
+        ({"a": "WARN", "b": "DEBUG", "boot": "INFO"}, "other than DEBUG"),
+        ({"a2": "DEBUG", "b": "DEBUG", "boot": "INFO"}, "in place"),
+    ],
+)
+def test_the_update_must_reach_the_functions_in_place(after, words):
+    before = {"a": "INFO", "b": "INFO", "boot": "INFO"}
+    problems = nocfn.log_level_problems(before, after)
+    assert problems == [] if words is None else words in problems[0]
+
+
+def test_only_the_extensions_own_resources_are_leftovers():
+    listing = {
+        "functions": [f"{EXT}-FeatureApiFunction-x", f"{STACK}-QueueSender-x"],
+        "repositories": [f"{EXT}-imagerepository-x", f"{STACK}-imagerepository"],
+        "apis": [f"{EXT}-FeatureHttpApi", f"{EXT}2-FeatureHttpApi"],
+        "log groups": [f"/{EXT}/lambda/FeatureApiFunction"],
+    }
+    assert nocfn.extension_leftovers(listing, EXT) == sorted(
+        [
+            f"HTTP API {EXT}-FeatureHttpApi",
+            f"function {EXT}-FeatureApiFunction-x",
+            f"log group /{EXT}/lambda/FeatureApiFunction",
+            f"repository {EXT}-imagerepository-x",
+        ]
+    )
+    assert nocfn.extension_leftovers({}, EXT) == []
+
+
+@pytest.mark.parametrize(
+    "run, action, words",
+    [
+        (
+            {"action": "install", "status": "SUCCEEDED", "message": "Installed x 1"},
+            "install",
+            None,
+        ),
+        (
+            {"action": "uninstall", "status": "SUCCEEDED", "message": "Uninstalled x"},
+            "uninstall",
+            None,
+        ),
+        (
+            {"action": "install", "status": "FAILED", "message": "boom"},
+            "install",
+            "ended FAILED: boom",
+        ),
+        (
+            {"action": "update", "status": "SUCCEEDED", "message": "Updated x"},
+            "install",
+            "not install",
+        ),
+        (
+            {"action": "install", "status": "SUCCEEDED", "message": "Updated x"},
+            "install",
+            "not Installed",
+        ),
+        (None, "install", "no record"),
+    ],
+)
+def test_a_runner_run_must_succeed_at_what_it_was_asked(run, action, words):
+    problems = nocfn.runner_run_problems(run, action)
+    if words is None:
+        assert problems == []
+    else:
+        assert problems and any(words in p for p in problems)
+
+
+def _host_show(task=f"{STACK}-FEATUREPLATFORMSTACK-ExtensionTerraf-1", execution=None):
+    execution = execution or task.replace("-1", "-2")
+    return {
+        "values": {
+            "root_module": {
+                "child_modules": [
+                    {
+                        "address": "module.idp.module.featureplatformstack",
+                        "resources": [
+                            {
+                                "address": f"x.aws_iam_role.{resource}",
+                                "mode": "managed",
+                                "type": "aws_iam_role",
+                                "name": resource,
+                                "values": {"name": name},
+                            }
+                            for resource, name in (
+                                ("extension_terraform_runner_task_role", task),
+                                (
+                                    "extension_terraform_runner_execution_role",
+                                    execution,
+                                ),
+                                ("some_other_role", f"{STACK}-Other"),
+                            )
+                        ],
+                    }
+                ]
+            }
+        }
+    }
+
+
+def test_the_runners_roles_are_told_apart_by_their_resource_names():
+    task = f"{STACK}-FEATUREPLATFORMSTACK-ExtensionTerraf-1"
+    assert nocfn.runner_roles(_host_show(task)) == {
+        "task": task,
+        "execution": task.replace("-1", "-2"),
+    }
+    with pytest.raises(nocfn.PhaseFailed, match="EnableExtensionTerraformRunner"):
+        nocfn.runner_roles(_show())
+
+
+def test_a_role_not_named_after_the_deployment_is_unattributed():
+    names = [f"{STACK}-A", f"{STACK}0-B", "other"]
+    assert nocfn.unattributed_roles(names, STACK) == [f"{STACK}0-B", "other"]
+    # Each such role's CloudFormation call is read as unrelated: the gap this
+    # check names.
+    out = nocfn.classify_events(
+        [_event(name="CreateStack", role=f"{STACK}0-B", session="t")], STACK
+    )
+    assert out["offending"] == [] and out["unrelated"] == 1
+
+
+TASK_ROLE = f"{STACK}-FEATUREPLATFORMSTACK-ExtensionTerraf-1"
+
+
+def test_the_runner_witnesses_need_the_task_role_and_a_role_it_created():
+    by_task = _event(
+        name="CreateFunction20150331",
+        source="lambda.amazonaws.com",
+        role=TASK_ROLE,
+        session="0123abcd",
+    )
+    by_created = _event(
+        name="PutImage",
+        source="ecr.amazonaws.com",
+        role=f"{EXT}-ImageBootstrapRole-x",
+        session=f"{EXT}-ImageBootstrap",
+    )
+    assert nocfn.runner_witness_problems([by_task, by_created], TASK_ROLE, EXT) == []
+    only_task = nocfn.runner_witness_problems([by_task], TASK_ROLE, EXT)
+    assert len(only_task) == 1 and "a role the runner created" in only_task[0]
+    only_created = nocfn.runner_witness_problems([by_created], TASK_ROLE, EXT)
+    assert len(only_created) == 1 and "task role" in only_created[0]
+    # Another extension's role is not one this run created.
+    other = {**by_created, "role": f"{EXT}2-ImageBootstrapRole-x"}
+    assert len(nocfn.runner_witness_problems([by_task, other], TASK_ROLE, EXT)) == 1
+    # And the events the witnesses are read from are attributed by classify_events:
+    # a CloudFormation call by either role is offending.
+    for record in (by_task, by_created):
+        cfn = {**record, "source": CFN, "name": "DescribeStacks"}
+        assert nocfn.classify_events([cfn], STACK)["offending"] == [cfn]
+
+
+def test_every_extension_session_is_held_to_the_deploys_rule():
+    for purpose in nocfn.EXTENSION_PURPOSES:
+        record = _event(
+            name="DescribeStacks", session=nocfn.session_name(STACK, purpose)
+        )
+        assert nocfn.classify_events([record], STACK)["offending"] == [record]
+
+
+# -- the extension and the runner: the phases -------------------------------------
+
+
+class _Ext(nocfn.Run):
+    """A Run whose STS, idp-feature-cli, web UI API, Lambda reads and listings are
+    fakes. ``answers`` maps an API operation to a function of its arguments."""
+
+    def __init__(self, settings, answers=None):
+        super().__init__(settings)
+        self.ctx["deployRoleArn"] = "arn:aws:iam::123456789012:role/deployer"
+        self.assumed = []
+        assumed = self.assumed
+
+        class _Sts:
+            def assume_role(self, **kw):
+                assumed.append(kw)
+                return {"Credentials": dict(CREDS)}
+
+        self._boto_cache["sts"] = _Sts()
+        self.answers = answers or {}
+        self.calls = []
+        self.cli = []
+        self.cli_code = 0
+        self.cli_log = ""
+        self.ext_show = _ext_show()
+        self.levels = []
+        self.listing = {}
+        self.state = []
+        self.api_sessions = []
+
+    def session(self):
+        return self.assumed[-1]["RoleSessionName"]
+
+    def api_session(self, creds):
+        assert creds == CREDS
+        self.api_sessions.append(self.session())
+        return "https://api", "token"
+
+    def api(self, base, token, op, args):
+        self.calls.append((op, dict(args)))
+        return self.answers[op](args)
+
+    def feature_cli(self, *args, log, timeout=3600):
+        self.cli.append(
+            {"args": list(args), "env": self.env(), "session": self.session()}
+        )
+        (self.work / "logs" / log).write_text(self.cli_log)
+        return self.cli_code
+
+    def show(self, directory=None):
+        assert directory == self.ext_dir
+        return self.ext_show
+
+    def function_log_levels(self, creds, functions):
+        assert creds == CREDS
+        return dict(self.levels.pop(0))
+
+    def extension_listing(self, creds):
+        assert creds == CREDS
+        return self.listing
+
+    def extension_state_addresses(self):
+        return list(self.state)
+
+
+def _flag(args, name):
+    return args[args.index(name) + 1]
+
+
+def _configured(runner=True):
+    return {
+        "getExtensionTerraformConfiguration": lambda a: {
+            "runnerEnabled": runner,
+            "cliCommand": CLI_COMMAND,
+            "version": "0.2.6",
+            "moduleUrl": "https://b/m.zip",
+        },
+        "listInstalledFeatures": lambda a: [REGISTERED],
+    }
+
+
+def test_the_extension_is_installed_with_the_command_the_web_ui_shows(tmp_path):
+    run = _Ext(
+        _settings(tmp_path, parameters="PermissionsBoundaryArn=arn:b"), _configured()
+    )
+    run.cli_log = "Plan: 9 to add, 0 to change, 0 to destroy.\n"
+    detail = run.phase_extension_deploy()
+    assert run.calls[0] == (
+        "getExtensionTerraformConfiguration",
+        {"featureId": "docs-by-status", "action": "install"},
+    )
+    (call,) = run.cli
+    args = call["args"]
+    assert args[:2] == ["deploy", "--terraform"]
+    assert _flag(args, "--template-url") == TEMPLATE_URL
+    assert _flag(args, "--host-stack-name") == STACK
+    assert _flag(args, "--terraform-dir") == str(run.ext_dir)
+    # The host's boundary, which the deploy role requires on every role it creates.
+    assert _flag(args, "--permissions-boundary-arn") == "arn:b"
+    assert "--destroy" not in args
+    # Under a fresh denied session, and nothing else to fall back to.
+    assert call["session"] == nocfn.session_name(STACK, "ext-deploy")
+    assert json.loads(run.assumed[-1]["Policy"]) == nocfn.session_policy()
+    assert call["env"]["AWS_SESSION_TOKEN"] == CREDS["SessionToken"]
+    assert "AWS_PROFILE" not in call["env"]
+    assert run.api_sessions == [nocfn.session_name(STACK, "ext-deploy")] * 2
+    # The registration is read back, and the roles recorded for the CloudTrail
+    # phase.
+    assert run.calls[-1] == ("listInstalledFeatures", {})
+    assert run.ctx["extension"]["roles"] == [f"{EXT}-FeatureApiRole-1"]
+    assert run.ctx["extension"]["templateUrl"] == TEMPLATE_URL
+    assert run.ctx["extensionStarted"]
+    assert "9 resources created" in detail and "installed by terraform" in detail
+
+
+def test_a_host_without_the_runner_is_refused_before_anything_is_installed(tmp_path):
+    run = _Ext(_settings(tmp_path), _configured(runner=False))
+    with pytest.raises(nocfn.PhaseFailed, match="runner is off"):
+        run.phase_extension_deploy()
+    assert run.cli == [] and not run.ctx.get("extensionStarted")
+
+
+def test_an_install_that_does_not_register_fails(tmp_path):
+    answers = {**_configured(), "listInstalledFeatures": lambda a: []}
+    run = _Ext(_settings(tmp_path), answers)
+    with pytest.raises(nocfn.PhaseFailed, match="did not register"):
+        run.phase_extension_deploy()
+
+
+def test_a_failed_extension_command_fails_with_its_log(tmp_path):
+    run = _Ext(_settings(tmp_path), _configured())
+    run.cli_code = 1
+    run.cli_log = "Error: AccessDenied\n"
+    with pytest.raises(nocfn.PhaseFailed, match="exited 1") as raised:
+        run.phase_extension_deploy()
+    assert "AccessDenied" in str(raised.value)
+
+
+def test_the_extensions_replan_runs_in_its_directory_under_a_fresh_session(
+    monkeypatch, tmp_path
+):
+    import codebuild_deployment as cbd
+
+    run = _Ext(_settings(tmp_path))
+    seen = {}
+
+    def fake_terraform(directory, *args, log, timeout=0, check=True):
+        seen.update(directory=directory, args=args, env=run.env())
+        return SimpleNamespace(returncode=seen.get("code", 0))
+
+    run.terraform = fake_terraform
+    run.terraform_capture = lambda *a: "{}"
+    monkeypatch.setattr(
+        cbd,
+        "judge_terraform_replan",
+        lambda code, plan, tail: (
+            {"status": "converged", "detail": "empty", "changes": []}
+            if code == 0
+            else {"status": "drift", "detail": "not empty", "changes": ["x"]}
+        ),
+    )
+    assert run.phase_extension_replan() == "empty"
+    assert seen["directory"] == run.ext_dir
+    assert "-detailed-exitcode" in seen["args"]
+    assert seen["env"]["AWS_SESSION_TOKEN"] == CREDS["SessionToken"]
+    assert run.session() == nocfn.session_name(STACK, "ext-replan")
+    seen["code"] = 2
+    with pytest.raises(nocfn.PhaseFailed, match="extension's re-plan"):
+        run.phase_extension_replan()
+
+
+def _updating(tmp_path, after, log="Plan: 0 to add, 2 to change, 0 to destroy.\n"):
+    run = _Ext(_settings(tmp_path))
+    run.ctx["extension"] = {"templateUrl": TEMPLATE_URL}
+    run.cli_log = log
+    run.levels = [{"f1": "INFO", "f2": "INFO", "boot": "INFO"}, after]
+    return run
+
+
+def test_the_update_redeploys_with_the_new_log_level_and_reads_it_back(tmp_path):
+    run = _updating(tmp_path, {"f1": "DEBUG", "f2": "DEBUG", "boot": "INFO"})
+    detail = run.phase_extension_update()
+    (call,) = run.cli
+    assert _flag(call["args"], "--log-level") == "DEBUG"
+    assert _flag(call["args"], "--terraform-dir") == str(run.ext_dir)
+    assert _flag(call["args"], "--template-url") == TEMPLATE_URL
+    assert call["session"] == nocfn.session_name(STACK, "ext-update")
+    assert "2 of 3 functions now LOG_LEVEL=DEBUG" in detail
+    assert run.ctx["extension"]["updatePlan"]["change"] == 2
+
+
+def test_an_update_that_did_not_reach_the_functions_fails(tmp_path):
+    run = _updating(tmp_path, {"f1": "INFO", "f2": "INFO", "boot": "INFO"})
+    with pytest.raises(nocfn.PhaseFailed, match="did not reach"):
+        run.phase_extension_update()
+
+
+def test_an_update_that_planned_nothing_fails(tmp_path):
+    run = _updating(
+        tmp_path,
+        {"f1": "DEBUG", "f2": "DEBUG", "boot": "INFO"},
+        log="Plan: 0 to add, 0 to change, 0 to destroy.\n",
+    )
+    with pytest.raises(nocfn.PhaseFailed, match="changes nothing"):
+        run.phase_extension_update()
+
+
+def _destroying(tmp_path, features=(), state=(), listing=None):
+    run = _Ext(_settings(tmp_path), {"listInstalledFeatures": lambda a: list(features)})
+    run.ctx["extension"] = {"templateUrl": TEMPLATE_URL}
+    run.state = list(state)
+    run.listing = listing or {}
+    return run
+
+
+def test_the_uninstall_destroys_and_leaves_nothing(tmp_path):
+    run = _destroying(tmp_path)
+    detail = run.phase_extension_destroy()
+    (call,) = run.cli
+    assert call["args"][-1] == "--destroy"
+    assert _flag(call["args"], "--terraform-dir") == str(run.ext_dir)
+    assert call["session"] == nocfn.session_name(STACK, "ext-destroy")
+    assert run.ctx["extensionDestroyed"]
+    assert "not in listInstalledFeatures" in detail
+    assert "nothing of the extension stands" in detail
+
+
+@pytest.mark.parametrize(
+    "kw, words",
+    [
+        ({"state": ["module.extension.aws_lambda_function.f"]}, "still lists 1"),
+        ({"features": [REGISTERED]}, "still in listInstalledFeatures"),
+        (
+            {"listing": {"functions": [f"{EXT}-FeatureApiFunction-x"]}},
+            "still stand",
+        ),
+    ],
+)
+def test_an_uninstall_that_leaves_something_fails(tmp_path, kw, words):
+    run = _destroying(tmp_path, **kw)
+    with pytest.raises(nocfn.PhaseFailed, match=words):
+        run.phase_extension_destroy()
+    assert not run.ctx.get("extensionDestroyed")
+
+
+def _runs(*records):
+    """getExtensionTerraformRun answers, one per call; the last one repeats."""
+    queue = list(records)
+
+    def answer(args):
+        record = queue.pop(0) if len(queue) > 1 else queue[0]
+        return {"featureId": "docs-by-status", **record}
+
+    return answer
+
+
+def _runner(tmp_path, monkeypatch, poll, start=None, features=(REGISTERED,)):
+    monkeypatch.setattr(nocfn, "time", _Clock())
+    starts = []
+
+    def started(args):
+        starts.append(dict(args))
+        if start is not None:
+            return start(args)
+        return {"runId": "r1", "status": "PENDING", "action": args["action"]}
+
+    run = _Ext(
+        _settings(tmp_path),
+        {
+            "startExtensionTerraformRun": started,
+            "getExtensionTerraformRun": poll,
+            "listInstalledFeatures": lambda a: list(features),
+        },
+    )
+    run.starts = starts
+    return run
+
+
+def test_the_runner_install_is_started_through_the_api_and_waited_for(
+    tmp_path, monkeypatch
+):
+    poll = _runs(
+        {
+            "runId": "r1",
+            "action": "install",
+            "status": "RUNNING",
+            "logLines": ["a"],
+            "nextLogToken": "t1",
+        },
+        {"runId": "r1", "action": "install", "status": "RUNNING", "logLines": []},
+        {
+            "runId": "r1",
+            "action": "install",
+            "status": "SUCCEEDED",
+            "message": "Installed docs-by-status 0.2.6",
+            "logLines": ["b"],
+            "nextLogToken": "t2",
+        },
+        {
+            "runId": "r1",
+            "action": "install",
+            "status": "SUCCEEDED",
+            "message": "Installed docs-by-status 0.2.6",
+            "logLines": [],
+        },
+    )
+    run = _runner(tmp_path, monkeypatch, poll)
+    detail = run.phase_runner_install()
+    assert run.starts == [{"featureId": "docs-by-status", "action": "install"}]
+    polls = [args for op, args in run.calls if op == "getExtensionTerraformRun"]
+    assert all(p["runId"] == "r1" for p in polls)
+    # Each poll asks for the log after the last page it was given.
+    assert [p.get("logToken") for p in polls] == [None, "t1", "t1", "t2"]
+    assert (tmp_path / "logs" / "runner-install.log").read_text() == "a\nb\n"
+    install = run.ctx["runner"]["install"]
+    assert install["status"] == "SUCCEEDED" and install["finishedAt"]
+    assert run.ctx["runnerInstallStarted"]
+    assert run.api_sessions[0] == nocfn.session_name(STACK, "runner")
+    assert run.calls[-1] == ("listInstalledFeatures", {})
+    assert "run r1 SUCCEEDED" in detail
+
+
+def test_a_failed_runner_run_fails_the_phase(tmp_path, monkeypatch):
+    poll = _runs(
+        {"runId": "r1", "action": "install", "status": "FAILED", "message": "boom"}
+    )
+    run = _runner(tmp_path, monkeypatch, poll)
+    with pytest.raises(nocfn.PhaseFailed, match="ended FAILED: boom"):
+        run.phase_runner_install()
+    # The teardown knows the runner may have left something.
+    assert run.ctx["runnerInstallStarted"]
+
+
+def test_a_runner_run_that_never_ends_fails_rather_than_hanging(tmp_path, monkeypatch):
+    poll = _runs({"runId": "r1", "action": "install", "status": "RUNNING"})
+    run = _runner(tmp_path, monkeypatch, poll)
+    with pytest.raises(nocfn.PhaseFailed, match="had not ended"):
+        run.phase_runner_install()
+
+
+def test_a_run_in_progress_is_waited_for_before_another_starts(tmp_path, monkeypatch):
+    attempts = []
+
+    def start(args):
+        attempts.append(args)
+        if len(attempts) == 1:
+            raise nocfn.PhaseFailed(
+                "startExtensionTerraformRun answered HTTP 409: b'not finished'"
+            )
+        return {"runId": "r1", "status": "PENDING"}
+
+    def poll(args):
+        if args.get("runId") in (None, "r0"):
+            return {
+                "runId": "r0",
+                "action": "install",
+                "status": "SUCCEEDED",
+                "message": "Installed docs-by-status 0.2.6",
+            }
+        return {
+            "runId": "r1",
+            "action": "uninstall",
+            "status": "SUCCEEDED",
+            "message": "Uninstalled docs-by-status",
+        }
+
+    run = _runner(tmp_path, monkeypatch, poll, start=start, features=())
+    run.phase_runner_uninstall()
+    assert len(attempts) == 2
+    assert run.ctx["runner"]["uninstall"]["runId"] == "r1"
+    assert run.ctx["runnerUninstalled"]
+
+
+def test_another_api_refusal_is_not_waited_out(tmp_path, monkeypatch):
+    def start(args):
+        raise nocfn.PhaseFailed("startExtensionTerraformRun answered HTTP 403: b''")
+
+    run = _runner(tmp_path, monkeypatch, _runs({}), start=start)
+    with pytest.raises(nocfn.PhaseFailed, match="HTTP 403"):
+        run.phase_runner_install()
+
+
+def test_the_runner_uninstall_must_leave_nothing(tmp_path, monkeypatch):
+    poll = _runs(
+        {
+            "runId": "r1",
+            "action": "uninstall",
+            "status": "SUCCEEDED",
+            "message": "Uninstalled docs-by-status",
+        }
+    )
+    run = _runner(tmp_path, monkeypatch, poll, features=())
+    assert "nothing of the extension stands" in run.phase_runner_uninstall()
+    run = _runner(tmp_path, monkeypatch, poll, features=())
+    run.listing = {"repositories": [f"{EXT}-imagerepository-x"]}
+    with pytest.raises(nocfn.PhaseFailed, match="still stand"):
+        run.phase_runner_uninstall()
+
+
+def test_the_teardown_removes_what_a_failed_run_left(tmp_path, monkeypatch):
+    poll = _runs(
+        {
+            "runId": "r1",
+            "action": "uninstall",
+            "status": "SUCCEEDED",
+            "message": "Uninstalled docs-by-status",
+        }
+    )
+    run = _runner(tmp_path, monkeypatch, poll)
+    run.ctx.update(
+        extension={"templateUrl": TEMPLATE_URL},
+        extensionStarted=True,
+        runnerInstallStarted=True,
+    )
+    run.state = ["module.extension.aws_lambda_function.f"]
+    detail = run.phase_extension_teardown()
+    (call,) = run.cli
+    assert call["args"][-1] == "--destroy"
+    assert call["session"] == nocfn.session_name(STACK, "ext-teardown")
+    assert run.starts == [{"featureId": "docs-by-status", "action": "uninstall"}]
+    assert run.ctx["runnerUninstalled"]
+    assert "the CLI's install destroyed" in detail
+    assert "the runner's install uninstalled" in detail
+
+
+def test_the_teardown_after_a_clean_run_only_checks(tmp_path, monkeypatch):
+    run = _runner(tmp_path, monkeypatch, _runs({}))
+    run.ctx.update(
+        extension={"templateUrl": TEMPLATE_URL},
+        extensionStarted=True,
+        runnerInstallStarted=True,
+        runnerUninstalled=True,
+    )
+    assert run.phase_extension_teardown() == "nothing of the extension stands"
+    assert run.cli == [] and run.starts == []
+    run.listing = {"log groups": [f"/{EXT}/lambda/UiDeployerFunction"]}
+    with pytest.raises(nocfn.PhaseFailed, match="still stand"):
+        run.phase_extension_teardown()
+
+
+def test_no_extension_means_no_extension_teardown(tmp_path, monkeypatch):
+    run = _runner(tmp_path, monkeypatch, _runs({}))
+    assert run.phase_extension_teardown() == "no extension was installed"
+    assert run.assumed == []
+
+
+def test_the_leftover_check_counts_the_extensions_resources(tmp_path, monkeypatch):
+    import terraform_upgrade_test as tut
+
+    monkeypatch.setattr(tut.Run, "phase_leftover_check", lambda self: "nothing left")
+    run = _Ext(_settings(tmp_path))
+    assert run.phase_leftover_check() == "nothing left"
+    assert run.assumed == []
+    run.ctx["extensionStarted"] = True
+    assert run.phase_leftover_check() == "nothing left"
+    run.listing = {"functions": [f"{EXT}-FeatureApiFunction-x"]}
+    with pytest.raises(nocfn.PhaseFailed, match="extension's resources"):
+        run.phase_leftover_check()
+    assert run.ctx["leftovers"] == [f"function {EXT}-FeatureApiFunction-x"]
+
+    # The extension's leftovers are added to the host's, not put in their place.
+    def host_left_a_bucket(self):
+        self.ctx["leftovers"] = ["bucket b"]
+        raise nocfn.PhaseFailed("1 resources still stand")
+
+    monkeypatch.setattr(tut.Run, "phase_leftover_check", host_left_a_bucket)
+    with pytest.raises(nocfn.PhaseFailed, match="and of the extension"):
+        run.phase_leftover_check()
+    assert run.ctx["leftovers"] == [
+        "bucket b",
+        f"function {EXT}-FeatureApiFunction-x",
+    ]
+
+
+class _Coverage(_Ext):
+    def __init__(self, settings, host, events):
+        super().__init__(settings)
+        self.host = host
+        self.events = events
+        self.windows = []
+        self.ctx["runner"] = {
+            "install": {
+                "startedAt": "2026-12-15T12:00:00+00:00",
+                "finishedAt": "2026-12-15T12:10:00+00:00",
+            }
+        }
+        self.ctx["extension"] = {"roles": [f"{EXT}-ImageBootstrapRole-x"]}
+
+    def show(self, directory=None):
+        assert directory is None
+        return self.host
+
+    def lookup(self, source, start, end=None):
+        self.windows.append((source, start, end))
+        return [e for e in self.events if e["source"] == source]
+
+
+WITNESS_EVENTS = [
+    _event(
+        name="CreateFunction20150331",
+        source="lambda.amazonaws.com",
+        role=TASK_ROLE,
+        session="0123abcd",
+    ),
+    _event(
+        name="PutImage",
+        source="ecr.amazonaws.com",
+        role=f"{EXT}-ImageBootstrapRole-x",
+        session="f",
+    ),
+]
+
+
+def test_the_runners_coverage_is_shown_from_its_install_window(tmp_path):
+    run = _Coverage(_settings(tmp_path), _host_show(TASK_ROLE), WITNESS_EVENTS)
+    problems, seen = run.runner_coverage()
+    assert problems == []
+    assert seen["taskRole"] == TASK_ROLE and seen["taskRoleEvents"] == 1
+    assert seen["createdRolesSeen"] == 1
+    assert seen["createdRoleEvents"] == [f"ecr:PutImage by {EXT}-ImageBootstrapRole-x"]
+    assert {w[0] for w in run.windows} == set(nocfn.RUNNER_WITNESS_SOURCES)
+    start = datetime(2026, 12, 15, 11, 59, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 15, 12, 12, tzinfo=timezone.utc)
+    assert all(w[1:] == (start, end) for w in run.windows)
+
+
+@pytest.mark.parametrize(
+    "change, words",
+    [
+        ({"host": _host_show(task="other-TaskRole")}, "is not named"),
+        ({"events": WITNESS_EVENTS[1:]}, "task role"),
+        ({"events": WITNESS_EVENTS[:1]}, "a role the runner created"),
+        ({"roles": []}, "no role of the extension was recorded"),
+        ({"roles": ["someone-elses-role"]}, "is not named"),
+        ({"unfinished": True}, "did not run to an end"),
+    ],
+)
+def test_the_runners_coverage_fails_when_it_cannot_be_shown(tmp_path, change, words):
+    run = _Coverage(
+        _settings(tmp_path),
+        change.get("host", _host_show(TASK_ROLE)),
+        change.get("events", WITNESS_EVENTS),
+    )
+    if "roles" in change:
+        run.ctx["extension"]["roles"] = change["roles"]
+    if change.get("unfinished"):
+        run.ctx["runner"]["install"].pop("finishedAt")
+    problems, _ = run.runner_coverage()
+    assert any(words in p for p in problems), problems
+
+
+def test_a_coverage_problem_fails_the_cloudtrail_phase(monkeypatch, tmp_path):
+    monkeypatch.setattr(nocfn, "time", _Clock())
+
+    class _Uncovered(_Trail):
+        def runner_coverage(self):
+            return ["the runner's install did not run to an end"], {}
+
+    run = _Uncovered(_settings(tmp_path), [MARKERS], ALL_WITNESSES)
+    with pytest.raises(nocfn.PhaseFailed, match="did not run to an end"):
+        run.phase_cloudtrail()
