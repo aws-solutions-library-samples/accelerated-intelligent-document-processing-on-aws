@@ -17,6 +17,7 @@ that are not ignored as well as tracked ones, so the verdict does not change at
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -52,8 +53,15 @@ def test_no_claude_md_exists() -> None:
 
 
 @pytest.mark.unit
-def test_a_nested_claude_md_is_found(tmp_path: Path) -> None:
-    """The discovery above must reach a subdirectory, or the gate passes vacuously."""
+@pytest.mark.parametrize("git_checkout", [True, False], ids=["git", "no-git"])
+def test_a_nested_claude_md_is_found(tmp_path: Path, git_checkout: bool) -> None:
+    """The discovery above must reach a subdirectory, or the gate passes vacuously.
+
+    Both paths of ``tracked_paths`` are covered: ``git ls-files`` in a checkout,
+    which is the path the real assertion takes, and the walk without one.
+    """
+    if git_checkout:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "CLAUDE.md").write_text("x\n")
     (tmp_path / "NOTCLAUDE.md").write_text("x\n")

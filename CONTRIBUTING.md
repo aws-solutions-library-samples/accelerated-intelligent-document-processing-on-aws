@@ -359,7 +359,8 @@ are in the "Skill format" section of `.claude/skills/documentation/SKILL.md`.
 The project instructions for coding agents are in `AGENTS.md` at the repository
 root, which Claude Code and other coding agents read. Claude Code reads it from
 version 2.1.277 on, and only when no `CLAUDE.md` or `CLAUDE.local.md` is in the
-working directory or a directory above it. So:
+working directory or a directory above it. An older Claude Code reads no project
+instructions at all here and does not say so, so upgrade it first. So:
 
 - Do not add a `CLAUDE.md` anywhere. `scripts/tests/test_agent_instructions_file.py`
   fails on any `CLAUDE.md` that git does not ignore, committed or not.
