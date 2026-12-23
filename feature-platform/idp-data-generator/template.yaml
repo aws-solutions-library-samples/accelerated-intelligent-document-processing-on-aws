@@ -458,7 +458,7 @@ Resources:
       cfn_nag:
         rules_to_suppress:
           - id: W11
-            reason: "CreateAgentRuntime and ListAgentRuntimes do not support resource-level permissions (no resource type in the IAM service authorization reference), so they must be granted on Resource '*'. The remaining runtime APIs are scoped to this account/region's runtime ARNs; the runtime id is service-generated and unknown at deploy time, so the ARN ends in a wildcard."
+            reason: "CreateAgentRuntime and ListAgentRuntimes do not support resource-level permissions (no resource type in the IAM service authorization reference), so they must be granted on Resource '*'. The remaining runtime APIs are scoped to this account/region's runtime ARNs; the runtime id is service-generated and unknown at deploy time, so the ARN ends in a wildcard. CreateAgentRuntimeEndpoint, which CreateAgentRuntime authorizes for the DEFAULT endpoint, is checked against the literal runtime/* ARN before the id exists; the endpoint deletes and the workload identity actions are scoped to this extension's idp_datagen_ runtimes."
     Properties:
       Path: /
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -498,6 +498,37 @@ Resources:
                   - bedrock-agentcore:UpdateAgentRuntime
                   - bedrock-agentcore:DeleteAgentRuntime
                 Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*"
+              # CreateAgentRuntime creates the runtime's DEFAULT endpoint under the
+              # caller's permissions, so the service authorizes
+              # CreateAgentRuntimeEndpoint as a dependent action of that call. It
+              # checks it against the literal ARN runtime/*, because the runtime id
+              # does not exist yet, so no narrower pattern matches.
+              - Sid: AgentCoreRuntimeDefaultEndpointCreate
+                Effect: Allow
+                Action: bedrock-agentcore:CreateAgentRuntimeEndpoint
+                Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*"
+              # DeleteAgentRuntime deletes the runtime's endpoints as a dependent
+              # action. A runtime id begins with the runtime name, which this
+              # template always starts with idp_datagen_.
+              - Sid: AgentCoreRuntimeEndpointDelete
+                Effect: Allow
+                Action: bedrock-agentcore:DeleteAgentRuntimeEndpoint
+                Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/idp_datagen_*"
+              # CreateAgentRuntime makes the runtime's workload identity, and
+              # DeleteAgentRuntime deletes it, both under the caller's permissions.
+              # The identity is named after the runtime id, in the account's
+              # default directory. The service checks the create against both the
+              # directory and the identity, and a request naming two resources
+              # needs an allow on each, so the directory entry does not widen the
+              # identity-name scope for it.
+              - Sid: AgentCoreRuntimeWorkloadIdentity
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateWorkloadIdentity
+                  - bedrock-agentcore:DeleteWorkloadIdentity
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default"
+                  - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/idp_datagen_*"
               - Effect: Allow
                 Action: iam:PassRole
                 Resource: !GetAtt AgentCoreRuntimeExecutionRole.Arn
