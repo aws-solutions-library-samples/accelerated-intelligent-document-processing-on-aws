@@ -513,7 +513,7 @@ entries:
     endpoint: ec2
     type: Interface
     boto3: [ec2]
-    purpose: Finding the default VPC's subnets for the extension Terraform runner on a host not in a VPC
+    purpose: Finding the default VPC's subnets, and reading VPC Block Public Access, for the extension Terraform runner on a host not in a VPC
     used_by:
       - feature-platform/main-stack-extensions/lambdas/extension_terraform
     not_offered: Called only when the host is not in a VPC (with DeployInVPC=true the runner uses the host's subnets and makes no EC2 call), so no VPC endpoint is involved.

@@ -103,6 +103,27 @@ class TestFirstHitPolicy:
             evaluate(table, {})
 
 
+class TestFloatThresholds:
+    """A float on a rule's threshold routes the way the rule reads (#2628)."""
+
+    @staticmethod
+    def _one_input(entry):
+        return _table(
+            [_rule("r", [entry], ['"queue"'])],
+            inputs=[TableInput(id="i1", expression="confidence")],
+            outputs=[TableOutput(id="o1", name="outcome", default='"none"')],
+        )
+
+    def test_a_value_on_a_strict_threshold_does_not_match(self):
+        result = evaluate(self._one_input("> 0.8"), {"confidence": 0.8})
+        assert result.matched_rule_id == ""
+        assert result.default_used is True
+
+    def test_a_value_equal_to_the_literal_matches(self):
+        result = evaluate(self._one_input("= 0.1"), {"confidence": 0.1})
+        assert result.matched_rule_id == "r"
+
+
 class TestOutputs:
     def test_output_entries_are_typed_literals(self):
         table = _table(

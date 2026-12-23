@@ -211,6 +211,111 @@ def test_the_old_build_projects_codebuild_log_groups_are_deleted(world, monkeypa
     )
 
 
+GENERATED_GROUP = "/aws/codebuild/GeneratedBuildProject-AbCdEf123456"
+
+
+def test_a_group_to_delete_by_hand_that_does_not_exist_is_not_reported(
+    world, monkeypatch
+):
+    """A stack built from a development commit can carry a generated-name project that
+    never wrote to CodeBuild's own group, so the group is not there and must not be
+    named for an operator to look for (#2796)."""
+    world.logs.groups.discard(GENERATED_GROUP)
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
+    assert response.status == cr.SUCCESS
+    assert "GeneratedBuildProject" not in response.reason
+    checked = [p for op, p in world.logs.calls if op == "DescribeLogGroups"]
+    assert checked == [{"logGroupNamePrefix": GENERATED_GROUP}]
+
+
+def test_only_an_exact_name_counts_as_the_group_existing(world):
+    """The prefix query also returns longer names that start with the group's."""
+    world.logs.groups.discard(GENERATED_GROUP)
+    world.logs.groups.add(GENERATED_GROUP + "-other")
+    report = index.Report()
+    index.report_left_group(world.logs, GENERATED_GROUP, report)
+    assert report.log_groups_left == [] and report.log_groups_unverified == []
+
+
+def test_an_absent_group_is_decided_only_after_every_page(world):
+    """Three longer names, one a page: absent only once the last page is read."""
+    world.logs.page_size = 1
+    world.logs.groups.discard(GENERATED_GROUP)
+    world.logs.groups |= {GENERATED_GROUP + s for s in ("-a", "-b", "-c")}
+    assert index.log_group_exists(world.logs, GENERATED_GROUP) == (False, "")
+    pages = [p for op, p in world.logs.calls if op == "DescribeLogGroups"]
+    assert [p.get("nextToken") for p in pages] == [None, "1", "2"]
+    world.logs.groups.add(GENERATED_GROUP)
+    assert index.log_group_exists(world.logs, GENERATED_GROUP) == (True, "")
+
+
+def test_a_reply_that_never_ends_is_bounded():
+    class Endless:
+        calls = 0
+
+        def describe_log_groups(self, **kwargs):
+            Endless.calls += 1
+            return {"logGroups": [], "nextToken": "more"}
+
+    exists, why = index.log_group_exists(Endless(), GENERATED_GROUP)
+    assert exists is None and "pages" in why
+    assert Endless.calls == index.DESCRIBE_LOG_GROUPS_MAX_PAGES
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "op"
+        ),
+        EndpointConnectionError(endpoint_url="https://logs.example"),
+    ],
+    ids=["refused", "unreachable"],
+)
+def test_a_group_that_could_not_be_checked_is_reported_as_not_checked(
+    world, monkeypatch, error
+):
+    """Not as a leftover that was seen, and without failing the upgrade."""
+    world.logs.describe_error = error
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
+    assert response.status == cr.SUCCESS
+    assert f"delete by hand {GENERATED_GROUP}" not in response.reason
+    assert (
+        f"delete by hand if it exists (not checked) {GENERATED_GROUP}: "
+        in response.reason
+    )
+
+
+def test_the_deadline_is_checked_before_every_page(world, monkeypatch):
+    """A slow reply must not carry the check far past the deadline: the second
+    page is not requested once the deadline has passed."""
+    world.logs.page_size = 1
+    world.logs.groups.discard(GENERATED_GROUP)
+    world.logs.groups |= {GENERATED_GROUP + s for s in ("-a", "-b")}
+    # Before the first page, then past the deadline from the second check on.
+    readings = []
+
+    def clock():
+        readings.append(None)
+        return 0.0 if len(readings) == 1 else 10.0
+
+    monkeypatch.setattr(index.time, "monotonic", clock)
+    exists, why = index.log_group_exists(world.logs, GENERATED_GROUP, until=5.0)
+    assert (exists, why) == (None, "not reached in time")
+    assert len([op for op, _ in world.logs.calls if op == "DescribeLogGroups"]) == 1
+
+
+def test_a_group_to_check_after_the_deadline_is_reported_as_not_checked(world):
+    report = index.Report()
+    index.report_left_group(world.logs, GENERATED_GROUP, report, until=0.0)
+    assert report.log_groups_unverified == [f"{GENERATED_GROUP}: not reached in time"]
+    assert not [op for op, _ in world.logs.calls if op == "DescribeLogGroups"]
+
+
 def test_a_build_project_the_properties_do_not_name_is_left_alone(world, monkeypatch):
     testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
         index.handler,
@@ -256,7 +361,7 @@ def test_a_name_that_only_extends_the_stacks_name_is_not_deleted(world, monkeypa
 def test_the_logs_client_gives_up_inside_the_reserve():
     """An unreachable CloudWatch Logs endpoint must cost less than the reserve the
     neutraliser keeps for answering: at most 4 attempts of 5 s to connect and 15 s to
-    read, about 80 s per group."""
+    read, about 80 s per call. The deadline is checked before each call."""
     index._CLIENTS.clear()
     request = cr.Request(
         testing.event(

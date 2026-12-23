@@ -1106,8 +1106,10 @@ behavior, and the same audit trail as production review.
 `Annotator` is a least-privilege role for exactly this job — typically someone
 onboarded for a single labeling effort, often external. An annotator is scoped by
 **`allowedTestSets`**: the test set(s) they may read and annotate. They cannot
-list other test sets, run configurations, publish versions, or review production
-documents.
+list other test sets, run configurations or publish versions. They review production
+documents only in the Production review queues that list them in **Eligible
+Annotators**, which `allowedTestSets` does not affect (see
+[Review Queues](review-queues.md#annotator-guide)).
 
 Create one from **User Management**: set the persona to `Annotator` and assign the
 test set(s), then share the queue link
@@ -1116,10 +1118,11 @@ test set(s), then share the queue link
 **Copy queue link** button on the queue itself, or open the queue for any set via
 **Actions → Edit ground truth**, which goes there through the review-effort dialog.
 
-An annotator must be assigned at least one test set — an account with none is
-denied every set by the scope check, so the create form refuses to submit without
-one. Assignments can be changed later from **Edit scope** without recreating the
-account.
+Test sets are optional for an annotator. An account with none is denied every test
+set by the scope check, so it has no Test Studio work, and works only the Production
+review queues that list it; the form says so while no set is selected. Assignments
+can be changed later from **Edit scope** without recreating the account, and
+clearing them removes access to every set rather than granting all of them.
 
 ### What an annotator sees
 

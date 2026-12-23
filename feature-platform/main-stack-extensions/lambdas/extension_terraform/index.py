@@ -42,7 +42,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_sdk import IDPClient
@@ -399,7 +399,113 @@ def _network() -> Dict[str, Any]:
     ids = sorted(s["SubnetId"] for s in subnets.get("Subnets") or [])
     if not ids:
         raise ValueError(f"The default VPC {vpc_ids[0]} has no default subnets.")
+    ids = _subnets_with_internet_egress(vpc_ids[0], ids)
     return {"awsvpcConfiguration": {"subnets": ids, "assignPublicIp": "ENABLED"}}
+
+
+#: VPC Block Public Access modes that drop a public-IP task's traffic through an
+#: internet gateway: block-ingress drops the replies to its outbound requests (it
+#: lets only NAT-gateway and egress-only-gateway traffic through), and
+#: block-bidirectional drops both directions.
+_BPA_BLOCKING_MODES = ("block-ingress", "block-bidirectional")
+#: Per account mode, the exclusion modes under which a public-IP task's outbound
+#: requests and their replies pass. An allow-egress exclusion applies only when
+#: the account mode is block-bidirectional, so under block-ingress only an
+#: allow-bidirectional one lets the task through.
+_BPA_PASSING_EXCLUSION_MODES = {
+    "block-bidirectional": ("allow-egress", "allow-bidirectional"),
+    "block-ingress": ("allow-bidirectional",),
+}
+_BPA_ACTIVE_STATES = ("create-complete", "update-complete")
+
+
+def _bpa_passing_resources(modes: Tuple[str, ...]) -> set:
+    """The ids (``vpc-...``, ``subnet-...``) of every active Block Public Access
+    exclusion whose mode is one of ``modes``."""
+    found = set()
+    token = None
+    while True:
+        page = _ec2.describe_vpc_block_public_access_exclusions(
+            MaxResults=1000, **({"NextToken": token} if token else {})
+        )
+        for entry in page.get("VpcBlockPublicAccessExclusions") or []:
+            if (
+                entry.get("State") in _BPA_ACTIVE_STATES
+                and entry.get("InternetGatewayExclusionMode") in modes
+            ):
+                found.add(str(entry.get("ResourceArn") or "").rsplit("/", 1)[-1])
+        token = page.get("NextToken")
+        if not token:
+            return found
+
+
+def _subnets_with_internet_egress(vpc_id: str, subnet_ids: List[str]) -> List[str]:
+    """``subnet_ids`` of ``vpc_id`` narrowed to those from which a task with a
+    public IP reaches the internet under the account's VPC Block Public Access.
+
+    With the setting off, or an exclusion on the VPC that lets the task's traffic
+    through, that is every subnet; with only some subnets excluded, those. When it
+    blocks every one, the run is refused here, before a task is started: the task
+    would only time out pulling its image from ECR and stop with a
+    ResourceInitializationError that names neither cause nor remedy.
+
+    Route tables are not read, so a default VPC whose subnets reach the internet
+    through a NAT gateway (which block-ingress allows) is refused too; such a
+    host is better deployed with DeployInVPC=true naming those subnets.
+
+    If the setting cannot be read (a permissions boundary or SCP denying it, or a
+    partition without the API), the subnets are used as they are and a warning is
+    logged, rather than refusing a host whose
+    network may be fine.
+    """
+    try:
+        options = (
+            _ec2.describe_vpc_block_public_access_options().get(
+                "VpcBlockPublicAccessOptions"
+            )
+            or {}
+        )
+        mode = options.get("InternetGatewayBlockMode") or "off"
+        if mode not in _BPA_BLOCKING_MODES:
+            return subnet_ids
+        exclusion_modes = _BPA_PASSING_EXCLUSION_MODES[mode]
+        passing = _bpa_passing_resources(exclusion_modes)
+    except (ClientError, BotoCoreError) as exc:
+        logger.warning(
+            "Could not read VPC Block Public Access settings (%s); starting the "
+            "runner in %s without checking them",
+            exc.response.get("Error", {}).get("Code")
+            if isinstance(exc, ClientError)
+            else type(exc).__name__,
+            vpc_id,
+        )
+        return subnet_ids
+    if vpc_id in passing:
+        return subnet_ids
+    reachable = [s for s in subnet_ids if s in passing]
+    if reachable:
+        return reachable
+    remedies = []
+    # An organization's declarative policy can forbid exclusions, and then that
+    # remedy is not one the account can take.
+    if options.get("ExclusionsAllowed") != "not-allowed":
+        remedies.append(
+            f"add a Block Public Access exclusion with {' or '.join(exclusion_modes)} "
+            f"for {vpc_id} or one of its default subnets"
+        )
+    remedies.append(
+        "redeploy the host with DeployInVPC=true in subnets with a NAT gateway"
+    )
+    remedies.append("apply the Terraform configuration from your own pipeline instead")
+    raise ValueError(
+        "The extension Terraform runner cannot start. This host is not deployed in "
+        f"a VPC, so the runner's task runs in the default VPC {vpc_id} with a "
+        f"public IP, and VPC Block Public Access in {_REGION} is {mode}, which "
+        "blocks that task's traffic through the internet gateway, so it could not "
+        "pull its image or reach AWS. To use the runner, "
+        + ", or ".join(remedies)
+        + "."
+    )
 
 
 # --------------------------------------------------------------------- fields
@@ -488,6 +594,14 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
     # checks it again for itself.
     module = _module(feature_id) if action != "uninstall" else None
     _check_action_against_install(feature_id, action, names)
+    # Before the lock and the run record, so a network the task cannot use is a
+    # refusal the caller reads, not a run that fails.
+    try:
+        network = _network()
+    except (ClientError, BotoCoreError) as exc:
+        raise ReportedServerError(
+            f"Could not find a network for the runner task: {exc}"
+        ) from None
     run_id = f"r{int(time.time() * 1000):013d}-{secrets.token_hex(4)}"
     _acquire_lock(feature_id, run_id)
     item = {
@@ -507,7 +621,7 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
             taskDefinition=_RUNNER_TASK_DEFINITION,
             launchType="FARGATE",
             count=1,
-            networkConfiguration=_network(),
+            networkConfiguration=network,
             startedBy=run_id[:36],
             overrides={
                 "containerOverrides": [

@@ -999,6 +999,27 @@ subnets (the egress subnets when the host has them, since a run calls IAM) with 
 host's Lambda security group; otherwise it runs in the account's default VPC with a
 public IP. No CodeBuild project is created.
 
+**The runner's network requirement.** The task pulls its image from ECR and calls
+IAM, S3, Lambda and the other services an extension module uses, so it needs a path
+to the public AWS endpoints: either a public IP behind an internet gateway, or a NAT
+gateway. IAM has no VPC endpoint in most Regions, so VPC endpoints alone are not
+enough. On a host with `DeployInVPC=true` that path is the host's subnets' route to a
+NAT gateway, which you provide. On a host not in a VPC it is the default VPC's
+internet gateway, which VPC Block Public Access blocks in its `block-ingress` and
+`block-bidirectional` modes. Before it starts a task there, the runner reads that
+setting and its exclusions. It runs the task only in default subnets an exclusion
+covers that lets the task's traffic through (all of them when the exclusion is on
+the default VPC): under `block-ingress` that is an `allow-bidirectional` exclusion,
+because `allow-egress` applies only under `block-bidirectional`, where either mode
+works. When no subnet is covered it refuses the run and names the remedies: an
+exclusion of the right mode for the default VPC or one of its default subnets
+(left out when an organization policy forbids exclusions), a redeploy with
+`DeployInVPC=true` in subnets with a NAT gateway, or applying the generated
+Terraform configuration from your own pipeline. It does not read route tables, so a
+default VPC routed through a NAT gateway is refused as well; deploy such a host with
+`DeployInVPC=true` naming those subnets. When the setting cannot be read, the run
+starts unchecked.
+
 **What the runner's role may do.** It creates, changes and deletes the resources of
 this host's extension modules. Every resource a run creates carries the tag
 `idp:extension-runner=<StackName>` (the provider's `default_tags` in the run's root

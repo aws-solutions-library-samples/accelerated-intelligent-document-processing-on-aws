@@ -3960,6 +3960,17 @@ additions.
       GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
       `govcloud_test`, `govcloud_teardown`), split because those runners'
       credentials last one hour and a whole run takes longer. Not a gate.
+      ⚠️ `govcloud_deploy` cannot build its container images on its current
+      runner, so starting it gets a failed run: the build needs the
+      docker-in-docker service, which must run privileged, and the
+      `gov:amd64` runner is not privileged, so `dockerd` never starts and the
+      job fails at the toolchain check in `scripts/setup_build_tools.sh`,
+      before anything is published or deployed (see the comment on
+      `.docker_in_docker_service` in `.gitlab-ci.yml`). Until the job has a
+      privileged GovCloud runner or no longer needs docker-in-docker, test the
+      GovCloud template with the `--govcloud` transform deploy test run by
+      hand, `make transform-deploy-test-govcloud REGION=us-gov-west-1`, from a
+      host with Docker and GovCloud credentials.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
       `pytest.ini` registers the `unit` / `integration` markers, so the ~12
       per-Lambda/resolver dirs without their own config no longer emit

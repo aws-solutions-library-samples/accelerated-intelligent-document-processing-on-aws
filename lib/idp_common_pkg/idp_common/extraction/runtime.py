@@ -470,8 +470,10 @@ def _merge_assessed(
     - Two lists inside an object are concatenated, as the data is, but only while
       each assessment list is index-aligned with its data list. Otherwise the
       assessment merged so far is kept, so the rows it covers stay aligned and
-      the rows after it are left for reconciliation to pad at the tail, rather
-      than a misaligned list scoring the wrong rows.
+      the rows after it carry no confidence entry at all, rather than a
+      misaligned list scoring the wrong rows. Nothing fills them in later:
+      ``reconcile_assessment_to_data`` pads only top-level list fields and does
+      not look inside an object.
     """
     if data is None:
         if kept_data is None:
@@ -1466,11 +1468,12 @@ def collate_shard_assessments(
     if misaligned:
         logger.warning(
             "Discarding the per-shard confidence assessment: a shard before the "
-            "last one holds a different number of assessment rows than merged "
-            "data rows for %s (for example a shard persisted under an earlier "
-            "phantom-row rule), so every later row would be scored with another "
-            "row's confidence. The standalone Assessment step will score the "
-            "section instead.",
+            "last one has a different number of assessment rows than data rows "
+            "for %s, or keeps rows of it with no assessment list while a later "
+            "shard has one (for example a shard persisted under an earlier "
+            "phantom-row rule, or one whose assessment skipped the field), so "
+            "every later row would be scored with another row's confidence. The "
+            "standalone Assessment step will score the section instead.",
             sorted(misaligned),
         )
         return None
@@ -1485,28 +1488,68 @@ def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
     """Top-level list fields whose assessment would shift rows after the merge.
 
     ``entries`` are page-ordered ``{"shard": <assessment dict>, "data": <fields>}``.
-    For each list field, every shard that contributes rows except the last must
-    carry exactly one assessment row per data row the merge keeps (its rows less
-    its phantoms). A mismatch in the last such shard only lengthens or shortens
-    the tail, which reconciliation pads or truncates; a mismatch before it moves
-    every later shard's rows onto the wrong data. A shard whose assessment of the
-    field is not a list is left to the existing rules.
+    The collation concatenates each shard's assessment list for a field and the
+    merge concatenates each shard's kept data rows (its rows less its phantoms),
+    so confidence row ``i`` belongs to data row ``i`` only while every shard
+    before the last contributes exactly as many assessment rows as data rows. A
+    mismatch in the last shard only lengthens or shortens the tail, which
+    reconciliation truncates or pads. Before it, a field is misaligned when a
+    shard:
+
+    - has an assessment list of a different length from its kept rows,
+      including a non-empty list for a field it holds no rows of; or
+    - keeps rows of the field but has no assessment list for it at all (the
+      key is missing, null or not a list) while a later shard has a non-empty
+      one, whose rows would then land on this shard's data.
+
+    A field no later shard has confidence rows for is unscored after the gap
+    rather than misplaced, so it is not refused.
+
+    Only fields that some shard returns as a non-empty list are judged. A
+    scalar or object field whose confidence a model returned wrapped in a list
+    is not a row-aligned list, so it must not discard the collation of the
+    fields that are; and a list field no shard returned rows for (missing, null
+    or ``[]`` everywhere) merges to an empty list, which reconciliation
+    truncates any confidence rows to, so nothing shifts.
     """
-    contributors: dict[str, list[tuple[int, Any]]] = {}
+    per_field: dict[str, list[tuple[int, Any]]] = {}
+    shards: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for entry in entries:
         data = entry.get("data")
-        if not isinstance(data, dict):
-            continue
+        data = data if isinstance(data, dict) else {}
         assessment = (entry.get("shard") or {}).get("assessment") or {}
-        for field, rows in data.items():
-            if not isinstance(rows, list) or not rows:
-                continue
+        assessment = assessment if isinstance(assessment, dict) else {}
+        shards.append((data, assessment))
+        for field in data:
+            # A non-empty data list: an empty one in every shard merges to [],
+            # which reconciliation truncates any confidence rows to.
+            if isinstance(data.get(field), list) and data[field]:
+                per_field.setdefault(field, [])
+    for data, assessment in shards:
+        for field, column in per_field.items():
+            rows = data.get(field)
+            rows = rows if isinstance(rows, list) else []
             kept = len(rows) - len(_phantom_row_indices(rows))
-            contributors.setdefault(field, []).append((kept, assessment.get(field)))
+            column.append((kept, assessment.get(field)))
     misaligned: set[str] = set()
-    for field, shards in contributors.items():
-        for kept, assessed in shards[:-1]:
-            if isinstance(assessed, list) and len(assessed) != kept:
+    for field, column in per_field.items():
+        # Shards that contribute nothing to this field at all occupy no index,
+        # so the "last" shard is the last one that contributes either side.
+        column = [
+            (kept, assessed)
+            for kept, assessed in column
+            if kept or (isinstance(assessed, list) and assessed)
+        ]
+        for position, (kept, assessed) in enumerate(column[:-1]):
+            if isinstance(assessed, list):
+                if len(assessed) != kept:
+                    misaligned.add(field)
+                continue
+            later_rows = any(
+                isinstance(later, list) and later
+                for _kept, later in column[position + 1 :]
+            )
+            if later_rows:
                 misaligned.add(field)
     return misaligned
 

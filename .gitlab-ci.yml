@@ -146,10 +146,13 @@ stages:
   - uv pip install -c "$LOCK_CONSTRAINTS" typer rich boto3
   # `agents` for bedrock-agentcore: scripts/sdlc/tests/test_sandbox_network_probe.py
   # pins the code-interpreter SDK's default, as GitHub's install ([all]) already
-  # provides.
+  # provides. `terraform` for aws-sam-translator, which the host contract test's
+  # cycle check (scripts/tests/sam_cycles.py) imports directly, as GitHub's
+  # `make install-first-party` already provides; without it the translator arrived
+  # only as a dependency of cfn-lint.
   - uv pip install -c "$LOCK_CONSTRAINTS"
                    -e "lib/idp_common_pkg[test,evaluation,agents]"
-                   -e "lib/idp_sdk[test]"
+                   -e "lib/idp_sdk[terraform]"
                    -e "lib/idp_cli_pkg[test]"
                    -e "lib/idp_feature_sdk[test]"
   # Fail the build if any first-party package came from an index, not source.
@@ -350,6 +353,14 @@ unit_tests:
     # Fail, rather than skip, scripts/sdlc/tests/test_failure_agent_session_scope.py
     # when the CLI installed below is missing or is not the pinned version.
     FAILURE_AGENT_REQUIRE_CLI: "1"
+    # Full history and every release tag, mirroring the fetch-depth: 0 of GitHub's
+    # scripts_coverage. The `scripts` suite run by `make coverage-all-cicd` below
+    # reads each bundled extension's released templates from the release tags
+    # (the FunctionName check in test_feature_stack_host_contract.py), and fails
+    # under CI when the clone holds none, rather than passing with nothing compared
+    # (#2820). That test also asserts these two settings.
+    GIT_DEPTH: 0
+    GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --tags"
   tags:
     - arch:arm64
 

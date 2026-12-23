@@ -2227,7 +2227,20 @@ Key behaviors:
   the standalone Assessment step) when a shard before the last one carries a
   different number of assessment rows than the data rows the merge keeps from
   it, as a shard persisted under an earlier phantom rule can, because every
-  later row would be scored with another row's confidence.
+  later row would be scored with another row's confidence. It refuses for the
+  same reason when such a shard keeps rows of a list field but has no assessment
+  list for that field at all while a later shard has confidence rows for it,
+  and when it has confidence rows for a field it holds no rows of. A field no
+  later shard has confidence rows for is collated as it is, because its rows
+  are unscored rather than scored with the wrong confidence. Only fields that
+  some shard returns as a non-empty list are judged, so a scalar whose
+  confidence came back wrapped in a list does not discard the collation, and
+  neither does a list every shard returned empty. A refusal costs one
+  standalone confidence pass over the whole section. Nested lists inside an
+  object are not checked; their rows
+  after a misaligned shard keep no confidence entry, and
+  `reconcile_assessment_to_data`, which pads top-level lists only, does not add
+  one.
 
 > If a single shard's input *still* exceeds the model context window, extraction
 > raises a clear, actionable error (enable table parsing / lower

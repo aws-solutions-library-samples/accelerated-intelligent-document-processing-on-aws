@@ -11,10 +11,12 @@ import io
 import json
 import time
 import zipfile
+from pathlib import Path
 
 import boto3
 import pytest
 from _helpers import make_appsync_event
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 REGION = "us-east-1"
 HOST = "xc-host"
@@ -85,11 +87,66 @@ class _Logs:
 
 
 class _Ec2:
+    """The default VPC, and the account's VPC Block Public Access setting
+    (``bpa_mode``) with its exclusions (``exclusions``, paged ``page_size`` at a
+    time); ``bpa_error`` makes reading the setting fail."""
+
+    def __init__(self):
+        self.bpa_mode = "off"
+        self.exclusions: list = []
+        self.page_size = 1000
+        self.bpa_error = None
+        self.bpa_reads = 0
+        self.exclusions_allowed = "allowed"
+        self.subnets_error = None
+        self.raise_on_read = {}
+
     def describe_vpcs(self, Filters):
         return {"Vpcs": [{"VpcId": "vpc-default"}]}
 
     def describe_subnets(self, Filters):
+        if "subnets" in self.raise_on_read:
+            raise self.raise_on_read["subnets"]
+        if self.subnets_error:
+            raise ClientError(
+                {"Error": {"Code": self.subnets_error, "Message": "slow down"}},
+                "DescribeSubnets",
+            )
         return {"Subnets": [{"SubnetId": "subnet-b"}, {"SubnetId": "subnet-a"}]}
+
+    def describe_vpc_block_public_access_options(self):
+        self.bpa_reads += 1
+        if "bpa" in self.raise_on_read:
+            raise self.raise_on_read["bpa"]
+        if self.bpa_error:
+            raise ClientError(
+                {"Error": {"Code": self.bpa_error, "Message": "x"}},
+                "DescribeVpcBlockPublicAccessOptions",
+            )
+        return {
+            "VpcBlockPublicAccessOptions": {
+                "InternetGatewayBlockMode": self.bpa_mode,
+                "ExclusionsAllowed": self.exclusions_allowed,
+            }
+        }
+
+    def describe_vpc_block_public_access_exclusions(self, MaxResults, NextToken=None):
+        start = int(NextToken or 0)
+        page = self.exclusions[start : start + self.page_size]
+        more = start + self.page_size < len(self.exclusions)
+        return {
+            "VpcBlockPublicAccessExclusions": page,
+            **({"NextToken": str(start + self.page_size)} if more else {}),
+        }
+
+
+def _exclusion(resource, mode="allow-egress", state="create-complete"):
+    kind = "vpc" if resource.startswith("vpc-") else "subnet"
+    return {
+        "ResourceArn": f"arn:aws:ec2:{REGION}:123456789012:{kind}/{resource}",
+        "InternetGatewayExclusionMode": mode,
+        "State": state,
+    }
 
 
 def _zip() -> bytes:
@@ -320,6 +377,153 @@ def test_a_vpc_host_runs_in_its_subnets(env, monkeypatch):
         "assignPublicIp": "DISABLED",
         "securityGroups": ["sg-1"],
     }
+    # A task without a public IP leaves through the host's own network, which
+    # Block Public Access does not decide here, so it is not read.
+    assert env["mod"]._ec2.bpa_reads == 0
+
+
+def _start(env):
+    return _call(
+        env["mod"],
+        "startExtensionTerraformRun",
+        featureId="sample-feature",
+        action="install",
+    )
+
+
+def _started_subnets(env):
+    (request,) = env["mod"]._ecs.started
+    return request["networkConfiguration"]["awsvpcConfiguration"]["subnets"]
+
+
+@pytest.mark.parametrize("mode", ["block-ingress", "block-bidirectional"])
+def test_block_public_access_refuses_the_run_before_anything_starts(env, mode):
+    """In either blocking mode a public-IP task in the default VPC cannot reach
+    ECR, so the run is refused with the cause and the remedies, and neither a
+    lock, a run record nor a task is left behind."""
+    env["mod"]._ec2.bpa_mode = mode
+    # Exclusions that are not active, or are on another VPC.
+    env["mod"]._ec2.exclusions = [
+        _exclusion("vpc-default", state="disable-complete"),
+        _exclusion("subnet-a", state="delete-complete"),
+        _exclusion("vpc-other"),
+    ]
+    with pytest.raises(
+        ValueError, match=f"Block Public Access in {REGION} is {mode}"
+    ) as exc:
+        _start(env)
+    text = str(exc.value)
+    assert "DeployInVPC=true" in text and "your own pipeline" in text
+    # The exclusion it names is one that would work under this mode.
+    assert "exclusion with allow-" in text
+    if mode == "block-ingress":
+        assert "allow-egress" not in text
+    assert env["mod"]._ecs.started == []
+    assert env["ddb"].Table("Runs").scan()["Items"] == []
+
+
+def test_an_allow_egress_exclusion_does_not_pass_under_block_ingress(env):
+    """allow-egress applies only when the account mode is block-bidirectional,
+    so under block-ingress it leaves the task stranded and the run is refused,
+    naming allow-bidirectional as the exclusion to add."""
+    env["mod"]._ec2.bpa_mode = "block-ingress"
+    env["mod"]._ec2.exclusions = [_exclusion("vpc-default", mode="allow-egress")]
+    with pytest.raises(ValueError, match="exclusion with allow-bidirectional for"):
+        _start(env)
+    assert env["mod"]._ecs.started == []
+
+
+def test_with_exclusions_forbidden_the_refusal_does_not_offer_one(env):
+    env["mod"]._ec2.bpa_mode = "block-bidirectional"
+    env["mod"]._ec2.exclusions_allowed = "not-allowed"
+    with pytest.raises(ValueError) as exc:
+        _start(env)
+    assert "exclusion" not in str(exc.value)
+    assert "DeployInVPC=true" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("mode", "exclusion_mode"),
+    [
+        ("block-ingress", "allow-bidirectional"),
+        ("block-bidirectional", "allow-bidirectional"),
+        ("block-bidirectional", "allow-egress"),
+    ],
+)
+def test_an_exclusion_on_the_default_vpc_lets_the_run_use_every_subnet(
+    env, mode, exclusion_mode
+):
+    env["mod"]._ec2.bpa_mode = mode
+    env["mod"]._ec2.exclusions = [_exclusion("vpc-default", mode=exclusion_mode)]
+    _start(env)
+    assert _started_subnets(env) == ["subnet-a", "subnet-b"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "exclusion_mode"),
+    [("block-ingress", "allow-bidirectional"), ("block-bidirectional", "allow-egress")],
+)
+def test_with_only_some_subnets_excluded_the_task_runs_in_those(
+    env, mode, exclusion_mode
+):
+    env["mod"]._ec2.bpa_mode = mode
+    # On the second page, so the exclusions are read past the first.
+    env["mod"]._ec2.page_size = 1
+    env["mod"]._ec2.exclusions = [
+        _exclusion("subnet-x", mode=exclusion_mode),
+        _exclusion("subnet-b", mode=exclusion_mode),
+    ]
+    _start(env)
+    assert _started_subnets(env) == ["subnet-b"]
+
+
+def test_a_failed_subnet_lookup_is_reported_with_its_cause(env):
+    """A throttled DescribeSubnets reaches the caller as a described fault, and,
+    the network being chosen first, leaves no run record or lock behind."""
+    env["mod"]._ec2.subnets_error = "RequestLimitExceeded"
+    with pytest.raises(env["mod"].ReportedServerError, match="RequestLimitExceeded"):
+        _start(env)
+    assert env["ddb"].Table("Runs").scan()["Items"] == []
+
+
+def test_an_unreachable_ec2_endpoint_is_reported_with_its_cause(env):
+    """A connection fault is not a ClientError, and is reported the same way."""
+    env["mod"]._ec2.raise_on_read["subnets"] = EndpointConnectionError(
+        endpoint_url="https://ec2.us-east-1.amazonaws.com"
+    )
+    with pytest.raises(env["mod"].ReportedServerError, match="Could not connect"):
+        _start(env)
+    assert env["ddb"].Table("Runs").scan()["Items"] == []
+
+
+def test_an_unreachable_block_public_access_read_starts_the_run_unchecked(env):
+    env["mod"]._ec2.bpa_mode = "block-ingress"
+    env["mod"]._ec2.raise_on_read["bpa"] = EndpointConnectionError(
+        endpoint_url="https://ec2.us-east-1.amazonaws.com"
+    )
+    _start(env)
+    assert _started_subnets(env) == ["subnet-a", "subnet-b"]
+
+
+def test_block_public_access_off_changes_nothing(env):
+    env["mod"]._ec2.bpa_mode = "off"
+    _start(env)
+    assert _started_subnets(env) == ["subnet-a", "subnet-b"]
+
+
+def test_an_unreadable_setting_starts_the_run_unchecked(env):
+    """A read the role is denied, or a partition without the API: the task
+    starts in the default subnets rather than refusing a network that may be fine."""
+    env["mod"]._ec2.bpa_error = "UnauthorizedOperation"
+    _start(env)
+    assert _started_subnets(env) == ["subnet-a", "subnet-b"]
+
+
+def test_the_runner_function_may_read_block_public_access():
+    text = (Path(__file__).resolve().parents[1] / "template.yaml").read_text()
+    statement = text.split("- ec2:DescribeVpcs\n", 1)[1].split("Resource:", 1)[0]
+    assert "ec2:DescribeVpcBlockPublicAccessOptions" in statement
+    assert "ec2:DescribeVpcBlockPublicAccessExclusions" in statement
 
 
 def test_a_second_run_is_refused_while_the_first_is_running(env):

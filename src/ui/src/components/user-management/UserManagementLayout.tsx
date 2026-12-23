@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -39,6 +40,64 @@ import { useFormatters } from '../../i18n/format';
 
 const logger = new ConsoleLogger('UserManagementLayout');
 
+const messages = defineMessages<{
+  testSetsLabel: NoMessageValues;
+  testSetsLabelOptional: { readonly em: MessageTag };
+  testSetsCreateDescription: NoMessageValues;
+  testSetsEditDescription: NoMessageValues;
+  testSetsNoneNote: NoMessageValues;
+  testSetsPlaceholder: NoMessageValues;
+  testSetsEmpty: NoMessageValues;
+  testSetsNoneCell: NoMessageValues;
+}>({
+  testSetsLabel: {
+    id: 'userManagement.testSets.label',
+    defaultMessage: 'Assigned test sets',
+    description: 'Label of the test-set field in the Edit access scope dialog, shown only for an Annotator.',
+  },
+  testSetsLabelOptional: {
+    id: 'userManagement.testSets.labelOptional',
+    defaultMessage: 'Assigned test sets <em>- optional</em>',
+    description:
+      'Label of the test-set field in the Create user dialog, shown only when the persona is Annotator. <em> marks the word that says the field may be left empty.',
+  },
+  testSetsCreateDescription: {
+    id: 'userManagement.testSets.createDescription',
+    defaultMessage:
+      'The test sets this annotator may open and annotate in Test Studio. They will not see any other test set. Leave empty for an annotator who works only Production review queues.',
+    description: 'Help text under the test-set field in the Create user dialog, shown only when the persona is Annotator.',
+  },
+  testSetsEditDescription: {
+    id: 'userManagement.testSets.editDescription',
+    defaultMessage:
+      'Test sets this annotator may open in Test Studio. Clearing this revokes access to every set; it does not grant access to all of them.',
+    description: 'Help text under the test-set field in the Edit access scope dialog, shown only for an Annotator.',
+  },
+  testSetsNoneNote: {
+    id: 'userManagement.testSets.noneNote',
+    defaultMessage:
+      'With no test set, this annotator can open no test set and works only the Production review queues that list them in Eligible Annotators.',
+    description:
+      'Note under the test-set field in the Create user and Edit access scope dialogs, shown for an Annotator while no test set is selected. "Eligible Annotators" is the name of a review queue setting.',
+  },
+  testSetsPlaceholder: {
+    id: 'userManagement.testSets.placeholder',
+    defaultMessage: 'Choose test sets',
+    description: 'Placeholder of the test-set selector in the Create user and Edit access scope dialogs.',
+  },
+  testSetsEmpty: {
+    id: 'userManagement.testSets.empty',
+    defaultMessage: 'No test sets found',
+    description: 'Shown inside the test-set selector in the Create user and Edit access scope dialogs when the deployment has no test set.',
+  },
+  testSetsNoneCell: {
+    id: 'userManagement.testSets.noneCell',
+    defaultMessage: 'None (Production queues only)',
+    description:
+      'Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them.',
+  },
+});
+
 interface User {
   userId: string;
   email: string;
@@ -53,6 +112,7 @@ interface User {
 }
 
 const UserManagementLayout = (): React.JSX.Element => {
+  const intl = useIntl();
   const { awsConfig } = useAppContext();
   const { settings } = useSettingsContext();
   const { isAdmin, loading: roleLoading } = useUserRole();
@@ -234,13 +294,6 @@ const UserManagementLayout = (): React.JSX.Element => {
       return;
     }
 
-    // An Annotator with no assigned test set is denied every set by the server's
-    // scope check, so the account could do nothing. Fail before the invite email.
-    if (persona === 'Annotator' && selectedTestSets.length === 0) {
-      setError('Assign at least one test set — an annotator with no assigned set cannot access anything');
-      return;
-    }
-
     if (!awsConfig) {
       setError('Configuration not ready');
       return;
@@ -298,11 +351,6 @@ const UserManagementLayout = (): React.JSX.Element => {
 
   const saveEditScope = async () => {
     if (!editingUser || !awsConfig) return;
-
-    if (editingUser.persona === 'Annotator' && editScopeTestSets.length === 0) {
-      setError('Assign at least one test set — an annotator with no assigned set cannot access anything');
-      return;
-    }
 
     setLoading(true);
     setError('');
@@ -509,7 +557,9 @@ const UserManagementLayout = (): React.JSX.Element => {
         }
         const sets = (item.allowedTestSets ?? []).filter((v): v is string => v !== null);
         if (sets.length === 0) {
-          return <StatusIndicator type="warning">None assigned</StatusIndicator>;
+          // Not a warning: an Annotator with no test set works only the Production
+          // review queues that list them, which is a supported configuration.
+          return <Box color="text-body-secondary">{intl.formatMessage(messages.testSetsNoneCell)}</Box>;
         }
         return (
           <SpaceBetween direction="horizontal" size="xxs">
@@ -673,22 +723,22 @@ const UserManagementLayout = (): React.JSX.Element => {
                   tokenLimit={3}
                 />
               </FormField>
-              {/* Required rather than optional: an annotator with no assigned set is
-                  denied every set by the server, so the account could do nothing. */}
+              {/* Optional: an annotator with no test set opens no test set and works
+                  only the Production review queues that list them. */}
               {persona === 'Annotator' && (
                 <FormField
-                  label="Assigned test sets"
-                  description="The test set(s) this annotator may open and annotate. They will not see any other test set."
-                  errorText={selectedTestSets.length === 0 ? 'An annotator must be assigned at least one test set' : ''}
+                  label={<span>{intl.formatMessage(messages.testSetsLabelOptional, { em: (chunks) => <em>{chunks}</em> })}</span>}
+                  description={intl.formatMessage(messages.testSetsCreateDescription)}
+                  constraintText={selectedTestSets.length === 0 ? intl.formatMessage(messages.testSetsNoneNote) : undefined}
                 >
                   <Multiselect
                     selectedOptions={selectedTestSets}
                     onChange={({ detail }) => setSelectedTestSets(detail.selectedOptions as { label: string; value: string }[])}
                     options={testSetOptions}
-                    placeholder="Choose test sets"
+                    placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
-                    empty="No test sets found"
+                    empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}
@@ -736,18 +786,18 @@ const UserManagementLayout = (): React.JSX.Element => {
               </FormField>
               {editingUser?.persona === 'Annotator' && (
                 <FormField
-                  label="Assigned test sets"
-                  description="Test sets this annotator may open. Clearing this revokes access to every set — it does not grant access to all of them."
-                  errorText={editScopeTestSets.length === 0 ? 'Clearing this leaves the annotator unable to access anything' : ''}
+                  label={intl.formatMessage(messages.testSetsLabel)}
+                  description={intl.formatMessage(messages.testSetsEditDescription)}
+                  constraintText={editScopeTestSets.length === 0 ? intl.formatMessage(messages.testSetsNoneNote) : undefined}
                 >
                   <Multiselect
                     selectedOptions={editScopeTestSets}
                     onChange={({ detail }) => setEditScopeTestSets(detail.selectedOptions as { label: string; value: string }[])}
                     options={testSetOptions}
-                    placeholder="Choose test sets"
+                    placeholder={intl.formatMessage(messages.testSetsPlaceholder)}
                     filteringType="auto"
                     tokenLimit={3}
-                    empty="No test sets found"
+                    empty={intl.formatMessage(messages.testSetsEmpty)}
                   />
                 </FormField>
               )}
