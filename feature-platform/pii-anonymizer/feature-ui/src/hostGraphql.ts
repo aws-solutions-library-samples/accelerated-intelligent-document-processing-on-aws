@@ -55,7 +55,7 @@ const GET_CONFIG_VERSIONS = /* GraphQL */ `
   query GetConfigVersions {
     getConfigVersions {
       success
-      versions { versionName isActive description }
+      versions { versionName isActive description requireLambdaHook }
       error { message }
     }
   }
@@ -132,8 +132,15 @@ export interface ConfigVersion {
   versionName: string;
   isActive?: boolean;
   description?: string;
+  // True when the profile is hook-only: every model call it selects must go
+  // through a LambdaHook. The wizard warns, because this extension's detection
+  // calls Bedrock directly (see hookOnly.ts).
+  requireLambdaHook?: boolean | null;
 }
 
+// The host's client sends only the operation name and its arguments, never the
+// selection set, so a host whose resolver predates `requireLambdaHook` simply
+// leaves it out of the reply and the wizard shows no hook-only warning.
 export async function listConfigVersions(): Promise<ConfigVersion[]> {
   const result = await getClient().graphql({ query: GET_CONFIG_VERSIONS });
   const data = unwrap<{
