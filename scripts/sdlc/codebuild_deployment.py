@@ -10048,9 +10048,12 @@ def cleanup_stack(result, cleanup_iam=True, before_iam_cleanup=None):
     pre-stack while the stack is still deleting, or after its delete failed,
     leaves it DELETE_FAILED with no role any retry can use. A stack that ends
     DELETE_FAILED, any other final status, or still in progress at the deadline
-    keeps the pre-stack and its boundary policy, and is a finding naming the
-    stack, its status and CloudFormation's reason; cleanup_stale_idp_stacks
-    deletes the pre-stack on a later run once the stack is gone.
+    keeps the pre-stack, and is a finding naming the stack, its status and
+    CloudFormation's reason; cleanup_stale_idp_stacks deletes the pre-stack on a
+    later run once the stack is gone. This function does not delete the boundary
+    policy then either, but `idp-cli delete` may have: its post-delete cleanup
+    deletes `<stack>-PermissionsBoundary` whatever the stack's final status, and
+    IAM lets it only once no role uses the policy as a boundary.
 
     An exception from the delete command, or from the ingestion-job cancel
     before it, cannot skip that check: it sits outside the `try`.
@@ -10103,7 +10106,13 @@ def cleanup_stack(result, cleanup_iam=True, before_iam_cleanup=None):
         gone = _deleted_roles_behind_delete_failure(stack_name)
         if gone:
             # Once, straight away: the failure was on roles already deleted, so a
-            # second delete reads them as gone and completes.
+            # second delete reads them as gone and completes. The first delete's
+            # cleanup may have deleted `<stack>-PermissionsBoundary` (the SDK tries
+            # whatever the stack's status, #2788), and that does not stop the
+            # retry: IAM refuses to delete a policy any role still uses as its
+            # boundary, so it is gone only if no role carrying it is left, and
+            # the retry's work on the failed roles is to read them, find them
+            # gone, and move on, which needs no boundary.
             print(
                 f"[{stack_name}] ↻ delete failed only on role(s) already deleted "
                 f"({', '.join(gone)}); deleting the stack once more"
@@ -10127,9 +10136,8 @@ def cleanup_stack(result, cleanup_iam=True, before_iam_cleanup=None):
         stack_finding = (
             f"{deletion.finding()}"
             + (" after a second delete" if retried else "")
-            + f"; {stack_name}-iam and its boundary policy were "
-            "kept, because the stack deletes through the service role they hold "
-            "and a retry needs it"
+            + f"; {stack_name}-iam was kept, because the stack deletes through "
+            "the service role it holds and a retry needs it"
         )
         print(f"[{stack_name}] ❌ {stack_finding}")
 
