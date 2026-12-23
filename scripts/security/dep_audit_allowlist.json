@@ -64,7 +64,7 @@
     "id": "GHSA-42h4-gpjh-8xhf",
     "package": "domutils",
     "severity": "HIGH",
-    "reason": "Not reachable, and the fix is a major version the dependent does not accept. The flaw is excessive CPU in removeSubsets() for a deeply nested or very wide document. domutils 3.2.2 is only in docs-site, under svgo -> css-select 6.0.0, which requires domutils ^3.2.2; the fix is 4.1.0. svgo runs at docs build time over this repository's own SVG files, so the input is the repository's content, and nothing the solution deploys includes it. Remove this entry when svgo moves to css-select 7 (domutils ^4).",
+    "reason": "Not reachable, and the fix is a major version the dependent does not accept. It carries no unmapped marker because OSV maps it to npm domutils (fixed in 4.1.0). The flaw is excessive CPU in removeSubsets() for a deeply nested or very wide document. domutils 3.2.2 is only in docs-site, under svgo -> css-select 6.0.0, which requires domutils ^3.2.2; the fix is 4.1.0. svgo runs at docs build time over this repository's own SVG files, so the input is the repository's content, and nothing the solution deploys includes it. Remove this entry when svgo moves to css-select 7 (domutils ^4).",
     "triagedOn": "2026-12-22"
   }
 ]
