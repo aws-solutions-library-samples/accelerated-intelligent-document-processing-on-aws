@@ -555,6 +555,78 @@ class TerraformOperation:
             },
         )
 
+    def rewrite_dependencies(
+        self,
+        terraform_dir: str,
+        terraform_bin: str = "terraform",
+        *,
+        apply: bool = False,
+    ) -> TerraformMigrationStepResult:
+        """Rewrite the recorded dependencies that make an upgrade's plan fail with
+        ``Error: Cycle``, for a root configuration you wrote yourself.
+
+        ``idp-cli deploy --terraform`` does this itself when its plan reports the
+        cycle. Terraform orders a plan's deletes by the dependencies the state
+        recorded when it was last written, and on an upgrade those can tie
+        resources the module keeps to resources it no longer declares. This
+        reads the configuration in ``terraform_dir`` (following the modules
+        ``terraform init`` installed) and the state, and removes the records
+        that cross what the configuration still declares: with ``apply`` it
+        pushes the rewritten state; without, it counts them. Run it only after
+        ``terraform plan`` reports the cycle, then plan again.
+        """
+        from idp_sdk._core import terraform_deploy as tf
+
+        directory = Path(terraform_dir).resolve()
+        if tf.configuration_addresses(directory) is None:
+            return TerraformMigrationStepResult(
+                phase="rewrite-dependencies",
+                applied=False,
+                ok=False,
+                findings=[
+                    f"the configuration in {directory} calls a module that is "
+                    "neither a local path nor installed by `terraform init`; run "
+                    "`terraform init` there first"
+                ],
+            )
+        runner = tf.TerraformRunner(terraform_bin, directory)
+        count = tf.rewrite_boundary_dependencies(runner, directory, push=apply)
+        notes = []
+        if not count:
+            notes.append(
+                "nothing to rewrite: no recorded dependency crosses what the "
+                "configuration declares, so a cycle has another cause"
+            )
+        elif apply:
+            notes.append(
+                f"run `{Path(terraform_bin).name} plan` again: the deletes are now "
+                "ordered without the removed records"
+            )
+        else:
+            notes.append(
+                "nothing was pushed; re-run with apply=True (--apply) to rewrite them"
+            )
+        change = (
+            f"{'removed' if apply else 'remove'} {count} recorded "
+            "dependencies on resources the configuration no longer declares"
+        )
+        return TerraformMigrationStepResult(
+            phase="rewrite-dependencies",
+            applied=bool(apply and count),
+            ok=True,
+            changes=[change] if count else [],
+            notes=notes,
+            back_out=(
+                [
+                    "only recorded dependencies changed: the next apply records "
+                    "them again from the configuration"
+                ]
+                if apply and count
+                else []
+            ),
+            details={"removedDependencies": count},
+        )
+
 
 def _read_module_manifest(path: Path) -> Dict[str, Any]:
     """``idp-terraform.json`` from a module directory, a module zip, or the file."""

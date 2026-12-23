@@ -229,3 +229,112 @@ def test_a_remote_module_is_logged_and_left_alone(tmp_path, caplog):
         assert tf.rewrite_boundary_dependencies(runner, root) == 0
     assert runner.pushed is None
     assert "Not rewriting the recorded dependencies" in caplog.text
+
+
+def _installed_root(tmp_path: Path) -> Path:
+    """A root that calls the module from a remote source, as a root configuration
+    of its own does, with the module where `terraform init` installed it."""
+    _write(
+        tmp_path / "main.tf",
+        'module "idp" {\n  source = "s3::https://s3-us-east-1.amazonaws.com/b/idp.zip"\n}\n',
+    )
+    installed = tmp_path / ".terraform" / "modules" / "idp"
+    _write(
+        installed / "main.tf",
+        'resource "aws_lambda_function" "f" {\n}\n'
+        'module "workflowsstack" {\n  source = "./modules/workflowsstack"\n}\n',
+    )
+    _write(
+        installed / "modules" / "workflowsstack" / "main.tf",
+        'resource "aws_lambda_permission" "p" {\n}\n',
+    )
+    _write(
+        tmp_path / ".terraform" / "modules" / "modules.json",
+        json.dumps(
+            {
+                "Modules": [
+                    {"Key": "", "Source": "", "Dir": "."},
+                    {
+                        "Key": "idp",
+                        "Source": "s3::https://s3-us-east-1.amazonaws.com/b/idp.zip",
+                        "Dir": ".terraform/modules/idp",
+                    },
+                    {
+                        "Key": "idp.workflowsstack",
+                        "Source": "./modules/workflowsstack",
+                        "Dir": ".terraform/modules/idp/modules/workflowsstack",
+                    },
+                ]
+            }
+        ),
+    )
+    return tmp_path
+
+
+def test_declared_addresses_follow_a_remote_module_terraform_init_installed(tmp_path):
+    assert tf.declared_resource_addresses(_installed_root(tmp_path)) == DECLARED
+
+
+def test_rewrite_follows_a_remote_module_terraform_init_installed(tmp_path):
+    runner = FakeRunner(_state())
+    assert tf.rewrite_boundary_dependencies(runner, _installed_root(tmp_path)) == 3
+    assert runner.pushed["serial"] == 8
+
+
+def test_a_dry_run_counts_without_pushing(tmp_path):
+    runner = FakeRunner(_state())
+    root = _installed_root(tmp_path)
+    assert tf.rewrite_boundary_dependencies(runner, root, push=False) == 3
+    assert runner.pushed is None
+
+
+def test_installed_modules_without_a_record_is_empty(tmp_path):
+    assert tf.installed_modules(tmp_path) == {}
+
+
+class TestRewriteDependenciesOperation:
+    def _run(self, monkeypatch, root, state, apply):
+        from idp_sdk import IDPClient
+
+        runner = FakeRunner(state)
+        monkeypatch.setattr(tf, "TerraformRunner", lambda binary, directory: runner)
+        result = IDPClient(region="us-west-2").terraform.rewrite_dependencies(
+            str(root), apply=apply
+        )
+        return result, runner
+
+    def test_a_dry_run_reports_and_pushes_nothing(self, monkeypatch, tmp_path):
+        result, runner = self._run(
+            monkeypatch, _installed_root(tmp_path), _state(), False
+        )
+        assert result.ok and not result.applied
+        assert result.details["removedDependencies"] == 3
+        assert result.changes == [
+            "remove 3 recorded dependencies on resources the configuration no "
+            "longer declares"
+        ]
+        assert runner.pushed is None
+
+    def test_apply_pushes_the_rewritten_state(self, monkeypatch, tmp_path):
+        result, runner = self._run(
+            monkeypatch, _installed_root(tmp_path), _state(), True
+        )
+        assert result.ok and result.applied
+        assert runner.pushed["serial"] == 8
+
+    def test_nothing_to_rewrite_says_the_cycle_has_another_cause(
+        self, monkeypatch, tmp_path
+    ):
+        state = _state()
+        tf.strip_boundary_dependencies(state, DECLARED)
+        result, runner = self._run(monkeypatch, _installed_root(tmp_path), state, True)
+        assert result.ok and not result.applied and not result.changes
+        assert any("another cause" in n for n in result.notes)
+        assert runner.pushed is None
+
+    def test_an_uninstalled_remote_module_is_refused(self, monkeypatch, tmp_path):
+        root = _root(tmp_path, module_source="https://example.com/idp.zip")
+        result, runner = self._run(monkeypatch, root, _state(), True)
+        assert not result.ok
+        assert "terraform init" in result.findings[0]
+        assert runner.pushed is None

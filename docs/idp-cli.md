@@ -1100,6 +1100,30 @@ any `awscc` resource the module no longer has; the plan destroys those through
 
 ---
 
+### `terraform rewrite-dependencies`
+
+Clears the `Error: Cycle` an upgrade's plan can report, for a root configuration **you
+wrote yourself**. `idp-cli deploy --terraform` does the same on its own when its plan
+reports the cycle, so a directory it wrote never needs this.
+
+```bash
+idp-cli terraform rewrite-dependencies --terraform-dir ./infra --apply
+```
+
+Run it after `terraform plan` reports `Error: Cycle` on an upgrade. It reads the
+configuration in `--terraform-dir`, following each module where `terraform init`
+installed it, and the state, and removes the dependencies the state recorded between
+resources the configuration still declares and resources it no longer declares, which
+is what makes the plan order those deletes in a cycle. With `--apply` it pushes the
+rewritten state; without, it counts the records and pushes nothing. Then plan again.
+Only recorded dependencies change, and the next apply records them again from the
+configuration. It refuses a configuration whose module `terraform init` has not
+installed, and reports nothing to rewrite when no record crosses, in which case the
+cycle has another cause. `--terraform-bin` and `--json` work as for the other
+commands. See [Upgrading](./terraform.md#upgrading).
+
+---
+
 ### `terraform migrate-from-genai-idp-terraform`
 
 Moves a deployment of the separate
