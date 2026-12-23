@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **`idp-cli deploy --terraform` recognises an upgrade whose state is in a backend of your own.** A directory with a `backend.tf` its owner wrote was treated as a first deploy on every run, so an upgrade skipped what runs only on an update: the rewrite of recorded dependencies when a plan is refused with `Error: Cycle`, which an upgrade from 0.6.18 needs, and the role-policy check. Such an upgrade from 0.6.18 failed with `Error: Cycle on a first deploy`, and every deploy reported `CREATE`. A directory whose backend already holds resources is now treated as an update. See [Upgrading](docs/terraform.md#upgrading).
+- **`idp-cli deploy --terraform` recognises an upgrade whose state is in a backend of your own.** A directory with a `backend.tf` its owner wrote, declaring a remote backend or a `backend "local"` with a `path` other than `terraform.tfstate`, was treated as a first deploy on every run, so an upgrade skipped everything that runs only on an update: the rewrite of recorded dependencies when a plan is refused with `Error: Cycle`, which an upgrade from 0.6.18 needs; the host-value pre-flight, which refuses a plan that would leave installed extensions on stale host values and decides whether they are applied again afterwards; and the role-policy check. Such an upgrade from 0.6.18 failed with `Error: Cycle on a first deploy`, an upgrade that got past the plan left its extensions on the previous host values without a warning, and every deploy reported `CREATE`. A directory whose backend already holds resources is now treated as an update. See [Upgrading](docs/terraform.md#upgrading).
 
 ## [0.7.0]
 

@@ -528,10 +528,14 @@ class StackOperation:
                 "UPDATE" if (directory / tf.LOCAL_STATE_FILE).exists() else "CREATE"
             )
         runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))
+        # A backend the directory's owner wrote (tf.initialised_backend_type), a
+        # remote one or a local one whose path is not terraform.tfstate, holds
+        # state the checks above cannot see. `state list` tolerates a backend
+        # holding none and does not transfer the state.
         if (
             operation == "CREATE"
-            and tf.initialised_backend_type(directory) not in (None, "local")
-            and runner.state_pull().get("resources")
+            and tf.initialised_backend_type(directory) is not None
+            and runner.state_list()
         ):
             operation = "UPDATE"
         tf.record_module_sha256(directory, module_sha256)

@@ -3276,7 +3276,9 @@ def read_managed_backend(directory: Path) -> Optional[Dict[str, str]]:
 def initialised_backend_type(directory: Path) -> Optional[str]:
     """The backend type ``terraform init`` recorded for ``directory`` in
     ``.terraform/terraform.tfstate`` (``"s3"``, for a backend the user wrote or
-    idp-cli wrote); ``None`` when it recorded none, which is the local default."""
+    idp-cli wrote, or ``"local"`` for a ``backend "local"`` block, whose ``path``
+    may put the state somewhere other than ``terraform.tfstate``); ``None`` when
+    it recorded none, which is the implied local backend."""
     path = Path(directory) / ".terraform" / LOCAL_STATE_FILE
     try:
         recorded = json.loads(path.read_text())
