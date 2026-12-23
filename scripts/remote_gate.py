@@ -530,6 +530,16 @@ def exit_code_of(small: dict[str, bytes], build: dict[str, Any]) -> int:
     return NO_VERDICT_EXIT.get(build.get("buildStatus", ""), EXIT_REMOTE_SETUP)
 
 
+#: The line every non-verdict exit prints, which is how a caller that sees only
+#: `make`'s exit status of 2 tells a non-verdict from a failed gate.
+NO_VERDICT_LINE = "this is not a gate verdict"
+
+
+def _no_verdict(err: Callable[[str], None], code: int, message: str) -> int:
+    err(f"remote-gate: {message} (exit {code}); {NO_VERDICT_LINE}")
+    return code
+
+
 def _stop(clients: Clients, build_id: str, err: Callable[[str], None]) -> None:
     try:
         clients.codebuild.stop_build(id=build_id)
@@ -566,8 +576,11 @@ def run(
     try:
         clients.s3.put_object(Bucket=config.bucket, Key=key, Body=body)
     except Exception as error:  # noqa: BLE001 - an upload failure is not a verdict
-        err(f"remote-gate: could not upload the tree: {error}; no build was started")
-        return EXIT_CLIENT_ERROR
+        return _no_verdict(
+            err,
+            EXIT_CLIENT_ERROR,
+            f"could not upload the tree: {error}; no build started",
+        )
     start: dict[str, Any] = {
         "projectName": config.project,
         "sourceTypeOverride": "S3",
@@ -580,8 +593,7 @@ def run(
     try:
         build_id = clients.codebuild.start_build(**start)["build"]["id"]
     except Exception as error:  # noqa: BLE001 - a refused start is not a verdict
-        err(f"remote-gate: could not start a build: {error}")
-        return EXIT_CLIENT_ERROR
+        return _no_verdict(err, EXIT_CLIENT_ERROR, f"could not start a build: {error}")
     err(f"remote-gate: build {build_id}")
     started = clock()
     # The build's own timeout ends it; this margin covers queueing and the log tail.
@@ -593,18 +605,21 @@ def run(
         )
         small = download_results(clients, config, run_id, dest)
     except TimeoutError:
-        err(f"remote-gate: no result after {timeout_minutes} min; stopping {build_id}")
         _stop(clients, build_id, err)
-        return EXIT_TIMEOUT
+        return _no_verdict(
+            err,
+            EXIT_TIMEOUT,
+            f"no result after {timeout_minutes} min; stopped {build_id}",
+        )
     except KeyboardInterrupt:
-        err(f"remote-gate: interrupted; stopping {build_id}")
         _stop(clients, build_id, err)
-        return EXIT_INTERRUPTED
+        return _no_verdict(err, EXIT_INTERRUPTED, f"interrupted; stopped {build_id}")
     except Exception as error:  # noqa: BLE001 - any AWS failure here is not a verdict
         # botocore's own retries (standard mode, see _run) have already been spent.
-        err(f"remote-gate: lost contact with {build_id}: {error}; stopping it")
         _stop(clients, build_id, err)
-        return EXIT_CLIENT_ERROR
+        return _no_verdict(
+            err, EXIT_CLIENT_ERROR, f"lost contact with {build_id}: {error}; stopped it"
+        )
     code = exit_code_of(small, build)
     elapsed = clock() - started
     err(
@@ -613,10 +628,7 @@ def run(
         f"{elapsed / 60:.1f} min from start; results in {dest}"
     )
     if "exit_code" not in small:
-        err(
-            f"remote-gate: the build recorded no exit code (exit {code}); "
-            "this is not a gate verdict"
-        )
+        return _no_verdict(err, code, "the build recorded no exit code")
     return code
 
 
@@ -783,15 +795,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except RemoteGateError as error:
-        print(f"remote-gate: {error}", file=sys.stderr)
-        return EXIT_CONFIG
+        return _no_verdict(_write_stderr, EXIT_CONFIG, str(error))
     except Exception:  # noqa: BLE001 - exit 1 would read as a gate failure
         traceback.print_exc()
-        print(
-            "remote-gate: the client failed; this is not a gate verdict",
-            file=sys.stderr,
-        )
-        return EXIT_CLIENT_ERROR
+        return _no_verdict(_write_stderr, EXIT_CLIENT_ERROR, "the client failed")
 
 
 if __name__ == "__main__":

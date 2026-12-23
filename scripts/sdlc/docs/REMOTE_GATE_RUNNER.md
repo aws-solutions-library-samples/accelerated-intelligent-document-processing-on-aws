@@ -43,8 +43,8 @@ summaries, and `phases.tsv` with the time each setup phase took) are downloaded 
 
 The client's exit status is the remote command's exit status, read from the
 `exit_code` file the build writes after the command returns. Only that file is a
-verdict. When it is absent the client prints "this is not a gate verdict" and exits
-with one of these instead:
+verdict. On every other exit the client prints a line ending "this is not a gate
+verdict" and exits with one of these instead:
 
 | Exit | Meaning |
 |---|---|

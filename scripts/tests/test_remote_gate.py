@@ -525,7 +525,9 @@ def test_an_aws_error_mid_run_stops_the_build_and_is_not_a_verdict(repo: Path) -
 
     assert code == remote_gate.EXIT_CLIENT_ERROR
     assert clients.codebuild.stopped == ["idp-remote-gate-runner:1"]
-    assert any("lost contact" in line for line in err)
+    assert any(
+        "lost contact" in line and remote_gate.NO_VERDICT_LINE in line for line in err
+    )
 
 
 def test_a_result_key_outside_the_run_directory_is_not_written(
@@ -558,15 +560,45 @@ def test_a_timeout_stops_the_build(repo: Path) -> None:
     clients = _clients({}, ["IN_PROGRESS"])
     ticks = iter(range(0, 10**9, 3600))
 
-    code, _, _ = _run(repo, clients, timeout=10, clock=lambda: float(next(ticks)))
+    code, _, err = _run(repo, clients, timeout=10, clock=lambda: float(next(ticks)))
 
     assert code == remote_gate.EXIT_TIMEOUT
+    assert any(remote_gate.NO_VERDICT_LINE in line for line in err)
     assert clients.codebuild.stopped == ["idp-remote-gate-runner:1"]
 
 
-def test_main_maps_a_configuration_problem_to_exit_2(tmp_path: Path) -> None:
+def test_main_maps_a_configuration_problem_to_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     code = remote_gate.main(["--config", str(tmp_path / "absent.json"), "run"])
     assert code == remote_gate.EXIT_CONFIG
+    assert remote_gate.NO_VERDICT_LINE in capsys.readouterr().err
+
+
+def test_an_interrupt_stops_the_build_and_is_not_a_verdict(repo: Path) -> None:
+    clients = _clients({}, ["IN_PROGRESS"])
+
+    def interrupt(_s: float) -> None:
+        raise KeyboardInterrupt
+
+    _git(repo, "update-ref", "refs/remotes/github/develop", "HEAD")
+    err: list[str] = []
+    code = remote_gate.run(
+        clients,
+        CONFIG,
+        repo,
+        ["make", "premerge"],
+        {},
+        60,
+        None,
+        out=lambda _s: None,
+        err=err.append,
+        sleep=interrupt,
+    )
+
+    assert code == remote_gate.EXIT_INTERRUPTED
+    assert clients.codebuild.stopped == ["idp-remote-gate-runner:1"]
+    assert any(remote_gate.NO_VERDICT_LINE in line for line in err)
 
 
 def test_session_drops_ambient_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -638,7 +670,10 @@ def test_a_failed_upload_starts_no_build_and_is_not_a_verdict(repo: Path) -> Non
 
     assert code == remote_gate.EXIT_CLIENT_ERROR
     assert clients.codebuild.started == {}
-    assert any("could not upload" in line for line in err)
+    assert any(
+        "could not upload" in line and remote_gate.NO_VERDICT_LINE in line
+        for line in err
+    )
 
 
 def test_a_refused_start_is_not_a_verdict(repo: Path) -> None:
@@ -648,7 +683,10 @@ def test_a_refused_start_is_not_a_verdict(repo: Path) -> None:
     code, _, err = _run(repo, clients)
 
     assert code == remote_gate.EXIT_CLIENT_ERROR
-    assert any("could not start" in line for line in err)
+    assert any(
+        "could not start" in line and remote_gate.NO_VERDICT_LINE in line
+        for line in err
+    )
 
 
 def test_an_unexpected_client_error_is_not_exit_1(
