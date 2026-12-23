@@ -164,11 +164,16 @@ Resources:
                   - cloudformation:CreateChangeSet
                   - cloudformation:ExecuteChangeSet
                 Resource: !Ref AWS::StackId
+              # budgets:ModifyBudget is the IAM action behind the UpdateBudget and
+              # DeleteBudget API calls; Budgets has no budgets:DeleteBudget action.
+              # The *BudgetAction ones cover automated budget actions.
               - Sid: KeepBudget
                 Effect: Deny
                 Action:
-                  - budgets:DeleteBudgetAction
                   - budgets:ModifyBudget
+                  - budgets:CreateBudgetAction
+                  - budgets:UpdateBudgetAction
+                  - budgets:DeleteBudgetAction
                 Resource: "*"
 
   MonthlyBudget:

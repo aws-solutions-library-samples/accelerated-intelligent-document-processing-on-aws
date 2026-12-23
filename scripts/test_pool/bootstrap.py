@@ -41,7 +41,7 @@ import re
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -359,6 +359,15 @@ def run(
 ) -> Tuple[str, List[Step]]:
     account_id = session.client("sts").get_caller_identity()["Account"]
     steps: List[Step] = []
+
+    def guarded(item: str, region: str, fn: Callable[[], Step]) -> None:
+        # One refused call is one `manual` line: it must not discard every step
+        # already computed, or the report a re-run relies on is never written.
+        try:
+            steps.append(fn())
+        except Exception as e:  # noqa: BLE001 - reported per step
+            steps.append(Step(item, region, "manual", f"{type(e).__name__}: {e}"))
+
     sq_global = session.client("service-quotas", region_name="us-east-1")
     for want in QUOTAS:
         for region in ["us-east-1"] if want.global_quota else regions:
@@ -367,15 +376,24 @@ def run(
                 if want.global_quota
                 else session.client("service-quotas", region_name=region)
             )
-            try:
-                steps.append(ensure_quota(sq, want, region))
-            except Exception as e:  # noqa: BLE001
-                steps.append(Step(f"quota {want.service}", region, "manual", str(e)))
+            guarded(
+                f"quota {want.service}",
+                region,
+                lambda sq=sq, want=want, region=region: ensure_quota(sq, want, region),
+            )
     for region in regions:
         bedrock = session.client("bedrock", region_name=region)
-        steps.append(ensure_use_case(bedrock, region, use_case_file))
+        guarded(
+            "bedrock use case",
+            region,
+            lambda region=region: ensure_use_case(bedrock, region, use_case_file),
+        )
         for model in models:
-            steps.append(ensure_model(bedrock, model, region))
+            guarded(
+                f"model {model}",
+                region,
+                lambda model=model, region=region: ensure_model(bedrock, model, region),
+            )
         steps.append(
             probe(
                 session.client("bedrock-data-automation", region_name=region),
@@ -395,12 +413,14 @@ def run(
                 "check that Textract Insights is offered in this Region",
             )
         )
-    steps.append(
-        ensure_s3_bpa(
+    guarded(
+        "s3 block public access",
+        "global",
+        lambda: ensure_s3_bpa(
             session.client("s3control", region_name=regions[0]),
             account_id,
             enable_s3_bpa,
-        )
+        ),
     )
     steps.append(Step("cognito email", "all", "manual", COGNITO_NOTE))
     return account_id, steps

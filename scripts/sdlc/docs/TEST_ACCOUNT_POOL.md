@@ -124,18 +124,21 @@ is a context manager yielding the `Lease`, whose `.profile` is the name to pass.
 
 ## Sweep
 
-`sweep.py --prefix <run prefix> --region <r> [--dry-run]` selects, per region, root
-CloudFormation stacks, S3 buckets, IAM roles and customer-managed policies, log
-groups whose name carries the prefix after a leading service path such as
-`/aws/lambda/` (`LOG_GROUP_LEADS`), KMS keys, DynamoDB tables, CloudFront
-response-headers policies, BDA projects and blueprints, Textract Insights projects
-and blueprints, ECR repositories and SSM parameters under `/idp/<prefix>`. A KMS key
+`sweep.py --prefix <run prefix> --region <r> [--dry-run]` selects two groups of
+resources. Account-wide, whatever regions are given: S3 buckets (each deleted in its
+own region), IAM roles and customer-managed policies, and CloudFront
+response-headers policies. In each region given, and only those: root
+CloudFormation stacks, log groups whose name carries the prefix after a leading
+service path such as `/aws/lambda/` (`LOG_GROUP_LEADS`), KMS keys, DynamoDB tables,
+BDA projects and blueprints, Textract Insights projects and blueprints, ECR
+repositories and SSM parameters under `/idp/<prefix>`. A KMS key
 is deleted by id, so it is selected only when every alias on it carries the prefix,
 or when its description is the one the IDP template gives a retained key and no
 alias on it names anything else; the aliases are read again just before deletion. A
 DynamoDB table with deletion protection on is reported, not unprotected. VPC
-resources are not swept; they belong to the VPC stacks. Only the regions given are
-swept, and nothing warns about a region the run used but the sweep was not told of.
+resources are not swept; they belong to the VPC stacks. Nothing warns about a region
+the run used but the sweep was not told of, so its regional resources are left and
+the sweep still reads clean.
 Only the default baseline names are reserved, so a custom `--ci-role-name` is
 protected by the prefix rule alone. A name matches only when the prefix is followed by
 the end of the name or `-`, `_`, `.` or `/`. Stacks are deleted through

@@ -26,6 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "test_pool"))
 sys.path.insert(0, str(REPO / "scripts" / "sdlc"))
 
+import bootstrap  # noqa: E402
 import create_accounts  # noqa: E402
 import lease  # noqa: E402
 import pool_account_profile  # noqa: E402
@@ -940,3 +941,214 @@ def test_name_matching_needs_a_separator_after_the_prefix() -> None:
     # even by a prefix it does start with.
     assert not sweep.name_matches(pc.BASELINE_STACK_NAME, "test-account-pool")
     assert not sweep.name_matches(pc.SHARED_BOUNDARY_POLICY_NAME, "idp-cicd-shared")
+
+
+def test_the_kms_description_pattern_matches_the_harness_copy() -> None:
+    import re
+
+    text = (REPO / "scripts/sdlc/codebuild_deployment.py").read_text(encoding="utf-8")
+    harness = re.search(
+        r"STACK_KMS_KEY_DESCRIPTION_RE = re\.compile\(\s*r\"([^\"]+)\"", text
+    )
+    assert harness is not None
+    assert sweep.KMS_DESCRIPTION_RE.pattern == harness.group(1)
+
+
+def test_a_release_that_lost_its_lease_says_so_rather_than_dirty(
+    store: lease.LeaseStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+) -> None:
+    clock = store.clock
+    assert isinstance(clock, Clock)
+    cfg = tmp_path / "config"
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(cfg))
+    old = lease.acquire_profile(
+        store,
+        "alice",
+        "x",
+        600,
+        account_id="111111111111",
+        source_profile="default",
+        config_path=cfg,
+    )
+    assert old is not None
+    clock.now += 601
+    assert store.acquire("bob", "y", 600, account_id="111111111111") is not None
+    monkeypatch.setattr(lease, "_store", lambda _args: store)
+    rc = lease.main(
+        [
+            "release",
+            "--account-id",
+            "111111111111",
+            "--lease-id",
+            old.lease_id,
+            "--no-sweep",
+        ]
+    )
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "no longer yours" in err or "does not hold the account" in err
+    assert "marked dirty" not in err
+
+
+# -- bootstrap ------------------------------------------------------------------------
+
+
+class BootstrapClient:
+    def __init__(self, aws: "BootstrapAWS", service: str, region: str):
+        self.aws, self.service, self.region = aws, service, region
+
+    def get_paginator(self, op: str):
+        client = self
+
+        class P:
+            def paginate(self, **kw: Any):
+                yield getattr(client, op)(**kw)
+
+        return P()
+
+    # sts
+    def get_caller_identity(self):
+        return {"Account": "111111111111"}
+
+    # service quotas
+    def list_service_quotas(self, ServiceCode: str):
+        return {
+            "Quotas": [q for q in self.aws.quotas if q["ServiceCode"] == ServiceCode]
+        }
+
+    def list_aws_default_service_quotas(self, ServiceCode: str):
+        return {"Quotas": []}
+
+    def list_requested_service_quota_change_history_by_quota(self, **kw: Any):
+        return {
+            "RequestedQuotas": list(self.aws.open_requests.get(kw["QuotaCode"], []))
+        }
+
+    def request_service_quota_increase(self, **kw: Any):
+        self.aws.calls.append(("request_service_quota_increase", kw))
+        self.aws.open_requests.setdefault(kw["QuotaCode"], []).append(
+            {"Id": "r1", "Status": "PENDING", "DesiredValue": kw["DesiredValue"]}
+        )
+        return {}
+
+    # bedrock
+    def get_use_case_for_model_access(self):
+        return {"formData": b"{}"}
+
+    def get_foundation_model_availability(self, modelId: str):
+        status = "NOT_AVAILABLE" if modelId in self.aws.unagreed else "AVAILABLE"
+        return {
+            "regionAvailability": "AVAILABLE",
+            "agreementAvailability": {"status": status},
+            "authorizationStatus": "AUTHORIZED",
+            "entitlementAvailability": "AVAILABLE",
+        }
+
+    def list_foundation_model_agreement_offers(self, modelId: str, offerType: str):
+        if modelId in self.aws.refused:
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
+                "ListFoundationModelAgreementOffers",
+            )
+        return {"offers": [{"offerToken": "tok"}]}
+
+    def create_foundation_model_agreement(self, **kw: Any):
+        self.aws.calls.append(("create_foundation_model_agreement", kw))
+        return {}
+
+    # probes, s3control
+    def list_blueprints(self, **_: Any):
+        return {}
+
+    def list_projects(self, **_: Any):
+        return {}
+
+    def get_public_access_block(self, **_: Any):
+        keys = (
+            "BlockPublicAcls",
+            "IgnorePublicAcls",
+            "BlockPublicPolicy",
+            "RestrictPublicBuckets",
+        )
+        return {"PublicAccessBlockConfiguration": {k: True for k in keys}}
+
+
+class BootstrapAWS:
+    def __init__(self) -> None:
+        self.calls: List[tuple] = []
+        self.open_requests: Dict[str, List[Dict[str, Any]]] = {}
+        self.unagreed = {"anthropic.claude-sonnet-5", "amazon.nova-pro-v1:0"}
+        self.refused = {"amazon.nova-pro-v1:0"}
+        # IAM roles below what is wanted; CloudFront already there.
+        self.quotas = [
+            {
+                "ServiceCode": "iam",
+                "QuotaName": "Roles per account",
+                "QuotaCode": "L-ROLES",
+                "Value": 1000.0,
+                "Adjustable": True,
+            },
+            {
+                "ServiceCode": "cloudfront",
+                "QuotaName": "Response headers policies per AWS account",
+                "QuotaCode": "L-CF0D4FC5",
+                "Value": 100.0,
+                "Adjustable": True,
+            },
+        ]
+
+    def client(self, service: str, region_name: Any = None):
+        return BootstrapClient(self, service, region_name or "us-east-1")
+
+
+MODELS = ["anthropic.claude-sonnet-5", "amazon.nova-pro-v1:0", "amazon.nova-lite-v1:0"]
+
+
+def _by_item(steps: List[Any]) -> Dict[str, str]:
+    return {f"{s.item}@{s.region}": s.status for s in steps}
+
+
+def test_one_refused_bedrock_call_does_not_discard_the_report() -> None:
+    aws = BootstrapAWS()
+    account, steps = bootstrap.run(aws, ["us-east-1"], MODELS)
+    status = _by_item(steps)
+    assert account == "111111111111"
+    assert status["model amazon.nova-pro-v1:0@us-east-1"] == "manual"
+    assert status["model anthropic.claude-sonnet-5@us-east-1"] == "requested"
+    assert status["model amazon.nova-lite-v1:0@us-east-1"] == "ok"
+    # Every later step still ran.
+    assert "s3 block public access@global" in status
+    assert steps[-1].item == "cognito email"
+
+
+def test_bootstrap_is_idempotent_and_reports_what_is_pending() -> None:
+    aws = BootstrapAWS()
+    _, first = bootstrap.run(aws, ["us-east-1"], MODELS)
+    quota_requests = [c for c in aws.calls if c[0] == "request_service_quota_increase"]
+    assert [c[1]["QuotaCode"] for c in quota_requests] == ["L-ROLES"]
+    assert quota_requests[0][1]["DesiredValue"] == 4000
+    assert _by_item(first)["quota iam: Roles per account@us-east-1"] == "requested"
+    assert (
+        _by_item(first)[
+            "quota cloudfront: Response headers policies per AWS account@us-east-1"
+        ]
+        == "ok"
+    )
+    _, second = bootstrap.run(aws, ["us-east-1"], MODELS)
+    again = [c for c in aws.calls if c[0] == "request_service_quota_increase"]
+    assert len(again) == 1, "a re-run must not file the same quota request twice"
+    assert _by_item(second)["quota iam: Roles per account@us-east-1"] == "pending"
+
+
+def test_the_model_list_is_the_shipped_defaults_as_base_ids() -> None:
+    models = bootstrap.models_from_defaults()
+    assert "anthropic.claude-sonnet-5" in models
+    assert all(not m.startswith(("us.", "eu.", "global.")) for m in models)
+    assert all(not m.endswith(":1m") for m in models)
+    assert bootstrap.base_model_id("us.anthropic.claude-sonnet-5:1m") == (
+        "anthropic.claude-sonnet-5"
+    )
+    assert set(models) <= set(bootstrap.models_from_pricing()) | set(models)

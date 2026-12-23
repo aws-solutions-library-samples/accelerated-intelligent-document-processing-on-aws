@@ -79,6 +79,9 @@ LOG_GROUP_LEADS = (
     "/",
     "",
 )
+#: The same text as STACK_KMS_KEY_DESCRIPTION_RE in scripts/sdlc/codebuild_deployment.py,
+#: which is the Description template.yaml gives CustomerManagedEncryptionKey; keep the
+#: three in step. test_test_pool.py asserts this copy matches the harness's.
 KMS_DESCRIPTION_RE = re.compile(
     r"Encrypts the data of IDP stack (\S+); kept when the stack is deleted"
 )
@@ -449,12 +452,21 @@ def _empty_bucket(s3: Any, bucket: str) -> None:
 
 
 def _delete_policy(iam: Any, arn: str) -> None:
+    entities: Dict[str, List[Dict[str, Any]]] = {}
+    kwargs: Dict[str, Any] = {"PolicyArn": arn}
+    while True:  # paginated: one page holds at most 100 attachments
+        page = iam.list_entities_for_policy(**kwargs)
+        for kind in ("PolicyRoles", "PolicyUsers", "PolicyGroups"):
+            entities.setdefault(kind, []).extend(page.get(kind) or [])
+        if not page.get("IsTruncated"):
+            break
+        kwargs["Marker"] = page["Marker"]
     for kind, key, detach in (
         ("PolicyRoles", "RoleName", iam.detach_role_policy),
         ("PolicyUsers", "UserName", iam.detach_user_policy),
         ("PolicyGroups", "GroupName", iam.detach_group_policy),
     ):
-        for entity in iam.list_entities_for_policy(PolicyArn=arn).get(kind) or []:
+        for entity in entities.get(kind, []):
             detach(**{key: entity[key], "PolicyArn": arn})
     for version in iam.list_policy_versions(PolicyArn=arn).get("Versions") or []:
         if not version.get("IsDefaultVersion"):

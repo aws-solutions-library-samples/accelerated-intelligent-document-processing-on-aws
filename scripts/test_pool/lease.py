@@ -652,6 +652,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 1
             sweep_fn = _sweep_via_profile(prefix, pc.STATE_DIR / "reports", args.region)
         if not release_profile(store, lease, sweep_fn, args.force):
+            now_held = store.get_lease(lease.account_id)
+            if now_held is None or now_held.lease_id != lease.lease_id:
+                print(
+                    "Not released: the lease is no longer yours (it expired and "
+                    "another holder took the account). Your profile was left in "
+                    "place; nothing in the account was changed by this release.",
+                    file=sys.stderr,
+                )
+                return 1
             print(
                 "Lease kept and marked dirty: the sweep left resources (see the "
                 "report), so no acquire will take this account. Clean up, then "
