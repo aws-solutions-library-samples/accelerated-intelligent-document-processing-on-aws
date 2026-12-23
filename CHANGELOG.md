@@ -5,6 +5,10 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **Packet classification and the splitting call can enforce the shape of their reply.** The new `packet.schema_enforcement` on `classification.combined` and on `classification.split_then_classify.splitting.llm` (**Schema enforcement** in a call's Packet settings) takes `none` (the default, which sends the same request as before), `tool`, which sends the segments schema as a forced Converse tool, or `native`, which sends it as a Bedrock structured-outputs JSON Schema on Claude models. The schema lists your classes, each segment's page range and the confidence the call asks for, all required, and the reply still goes through the same page-coverage and class checks. Where the chosen mode cannot apply, the call runs as with `none` and the log says why. See [Schema enforcement for packet calls](docs/classification.md#schema-enforcement-for-packet-calls).
+
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).

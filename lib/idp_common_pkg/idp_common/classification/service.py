@@ -46,6 +46,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from idp_common import bedrock, image, s3, utils
+from idp_common.classification import schema_enforcement
 from idp_common.classification.class_confidence import (
     add_confidence_key_to_output_format,
     append_class_confidence_block,
@@ -3613,7 +3614,10 @@ class ClassificationService:
         return list(original_content) + [{"text": correction}]
 
     def _invoke_bedrock_model(
-        self, content: List[Dict[str, Any]], config: Dict[str, Any]
+        self,
+        content: List[Dict[str, Any]],
+        config: Dict[str, Any],
+        enforcement: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Invoke Bedrock model (or LambdaHook) with standard parameters.
@@ -3621,12 +3625,19 @@ class ClassificationService:
         Args:
             content: Content to send to the model
             config: Configuration with model parameters
+            enforcement: Extra ``invoke_model`` arguments that put the reply's
+                shape on the request (``tool_config`` and ``tool_choice``, or
+                ``output_config``), from
+                :func:`schema_enforcement.plan_request`. Only the packet calls
+                pass it, and only when ``packet.schema_enforcement`` applies;
+                otherwise nothing is added, so the request is unchanged.
 
         Returns:
             Dictionary with response and metering data
         """
         try:
             response = bedrock.invoke_model(
+                **(enforcement or {}),
                 model_id=config["model_id"],
                 system_prompt=config["system_prompt"],
                 content=content,
@@ -7391,6 +7402,102 @@ class ClassificationService:
             seg.unscored_reply_pages = {}
         return segments, window_metering
 
+    def _packet_schema_enforcement_request(
+        self, config: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """The enforcement arguments for this packet call, or ``{}`` (#2041).
+
+        ``{}`` under the default ``none``, and also when the configured mode
+        cannot apply to the call's model, in which case the call runs as under
+        ``none`` and the reason is logged.
+        """
+        mode = self._page_input().packet.schema_enforcement
+        if mode == schema_enforcement.SCHEMA_ENFORCEMENT_NONE:
+            return {}
+        stage = config.get("stage", self.STAGE_CLASSIFICATION)
+        require_class = stage != self.STAGE_SPLITTING
+        confidence_mode = (
+            _stage_llm(self.config.classification, stage).confidence.mode
+            if require_class
+            else "off"
+        )
+        request, skip = schema_enforcement.plan_request(
+            mode,
+            config["model_id"],
+            # A forced class is written over every segment's type after the
+            # reply, so the vocabulary still describes what the model may say.
+            schema_enforcement.class_names_in_order(self.document_types),
+            require_class=require_class,
+            confidence_mode=confidence_mode,
+        )
+        if skip:
+            logger.warning(
+                "Packet schema enforcement '%s' was not applied to the %s call; "
+                "it runs as under 'none': %s",
+                mode,
+                stage,
+                skip,
+            )
+        return request
+
+    def _invoke_packet_request(
+        self, content: List[Dict[str, Any]], config: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        """Send one packet request, with schema enforcement when it applies.
+
+        Returns ``(response_with_metering, enforcement)``, where
+        ``enforcement`` is what the answered request actually carried (``{}``
+        when it carried none).
+
+        A ``ValidationException`` on an enforced request is retried once without
+        the enforcement and remembered for the container, because Bedrock
+        rejecting a schema must not fail a packet that would succeed under
+        ``none``. A content-filter block, an input overflow and an image
+        rejection are not retried: without the schema the request carries the
+        same pages and is refused the same way, so they are raised as they are,
+        for the window loop to handle exactly as it does today.
+        """
+        enforcement = self._packet_schema_enforcement_request(config)
+        if not enforcement:
+            return self._invoke_bedrock_model(content=content, config=config), {}
+        try:
+            return (
+                self._invoke_bedrock_model(
+                    content=content, config=config, enforcement=enforcement
+                ),
+                enforcement,
+            )
+        except ClientError as exc:
+            from idp_common.utils.bedrock_utils import (
+                is_content_filter_block,
+                is_image_request_rejection,
+                is_input_token_overflow,
+            )
+
+            code = exc.response.get("Error", {}).get("Code")
+            if (
+                code != "ValidationException"
+                or is_content_filter_block(exc)
+                or is_input_token_overflow(exc)
+                or is_image_request_rejection(exc)
+            ):
+                raise
+            message = str(exc.response.get("Error", {}).get("Message", ""))[:500]
+            logger.warning(
+                "Bedrock rejected packet schema enforcement '%s' for model %s (%s); "
+                "retrying without it",
+                schema_enforcement.requested_mode(enforcement),
+                config["model_id"],
+                message,
+            )
+            response = self._invoke_bedrock_model(content=content, config=config)
+            # Remembered only once the retry succeeded, i.e. once the schema is
+            # known to have been the cause.
+            schema_enforcement.record_rejection(
+                config["model_id"], enforcement, message
+            )
+            return response, {}
+
     def _run_packet_window_call(
         self,
         content: List[Dict[str, Any]],
@@ -7407,8 +7514,8 @@ class ClassificationService:
         that cannot be used, including one cut off at ``max_tokens``, raises
         :class:`UnusablePacketReply`.
         """
-        response_with_metering = self._invoke_bedrock_model(
-            content=content, config=config
+        response_with_metering, enforcement = self._invoke_packet_request(
+            content, config
         )
 
         response = response_with_metering["response"]
@@ -7443,9 +7550,31 @@ class ClassificationService:
         # would reject every segment it correctly returns.
         require_class = config.get("stage") != self.STAGE_SPLITTING
 
+        # A schema-shaped answer (the forced tool's input, or a structured-outputs
+        # reply that ended normally) is used as the parsed JSON directly. Anything
+        # else, including a model that accepted the tool and answered in prose,
+        # goes through the text parse below exactly as under `none`, and from
+        # here on both are checked by the same shape, segment and coverage rules.
+        structured = (
+            schema_enforcement.structured_reply(response_with_metering, enforcement)
+            if enforcement
+            else None
+        )
+        if enforcement:
+            logger.info(
+                "Packet schema enforcement '%s': the reply %s",
+                schema_enforcement.requested_mode(enforcement),
+                "carried the schema-shaped answer"
+                if structured is not None
+                else "did not carry the schema-shaped answer; parsing its text",
+            )
+
         try:
-            classification_json = extract_json_from_text(classification_text)
-            classification_data = json.loads(classification_json)
+            if structured is not None:
+                classification_data = structured
+            else:
+                classification_json = extract_json_from_text(classification_text)
+                classification_data = json.loads(classification_json)
         except json.JSONDecodeError as e:
             from idp_common.utils.bedrock_utils import is_output_token_truncation
 
