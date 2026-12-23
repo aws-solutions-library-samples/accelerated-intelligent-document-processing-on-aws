@@ -21,15 +21,15 @@
     "config_upload_failed_versions": [],
     "cells_skipped_config_upload": [],
     "bda_projects": {
-      "core-bda-simple-sep__bank_statement": "arn:aws:bedrock:us-west-2:912625584728:data-automation-project/bfc61580ced0",
-      "core-bda-adv-sep__bank_statement": "arn:aws:bedrock:us-west-2:912625584728:data-automation-project/9b7a33bffa39"
+      "core-bda-simple-sep__bank_statement": "arn:aws:bedrock:us-west-2:<ACCOUNT_ID>:data-automation-project/bfc61580ced0",
+      "core-bda-adv-sep__bank_statement": "arn:aws:bedrock:us-west-2:<ACCOUNT_ID>:data-automation-project/9b7a33bffa39"
     },
     "bda_project_failed_versions": {},
     "cells_skipped_bda_project": [],
     "docs_missing_truth": [],
-    "commit": "0fc88c8ae",
+    "commit": "894cbffde",
     "pricing_sha256": "a077f4e8ed1461442a1778626334d1707031d665a723d0f7d43d0998da8a61e5",
-    "scored_at": "2026-12-23T21:00:51.350212Z",
+    "scored_at": "2026-12-23T23:40:35.769530Z",
     "region": "us-west-2"
   },
   "rows": [

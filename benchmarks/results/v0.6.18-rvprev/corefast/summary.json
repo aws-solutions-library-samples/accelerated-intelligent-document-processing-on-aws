@@ -21,8 +21,8 @@
     "config_upload_failed_versions": [],
     "cells_skipped_config_upload": [],
     "bda_projects": {
-      "core-bda-simple-sep__bank_statement": "arn:aws:bedrock:us-west-2:912625584728:data-automation-project/bfc61580ced0",
-      "core-bda-adv-sep__bank_statement": "arn:aws:bedrock:us-west-2:912625584728:data-automation-project/9b7a33bffa39"
+      "core-bda-simple-sep__bank_statement": "arn:aws:bedrock:us-west-2:<ACCOUNT_ID>:data-automation-project/bfc61580ced0",
+      "core-bda-adv-sep__bank_statement": "arn:aws:bedrock:us-west-2:<ACCOUNT_ID>:data-automation-project/9b7a33bffa39"
     },
     "bda_project_failed_versions": {},
     "cells_skipped_bda_project": [],

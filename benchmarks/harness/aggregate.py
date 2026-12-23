@@ -94,6 +94,27 @@ CALIBRATION_ECE_REGRESSION = 0.01
 CALIBRATION_AUROC_REGRESSION = 0.05
 
 
+#: The account field of an ARN: arn:<partition>:<service>:<region>:<account>:...
+_ARN_ACCOUNT_RE = re.compile(r"(arn:[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]*:)[0-9]{12}(:)")
+
+
+def redact_arn_accounts(value):
+    """``value`` with the account id of every ARN in it replaced by ``<ACCOUNT_ID>``.
+
+    summary.json is committed to this public repository, and the BDA project ARNs
+    run_matrix records carry the benchmark account's id; the project id after the
+    account is what identifies the project, so it is kept. Strings, lists and dicts
+    are walked; anything else is returned as is.
+    """
+    if isinstance(value, str):
+        return _ARN_ACCOUNT_RE.sub(r"\1<ACCOUNT_ID>\2", value)
+    if isinstance(value, list):
+        return [redact_arn_accounts(v) for v in value]
+    if isinstance(value, dict):
+        return {k: redact_arn_accounts(v) for k, v in value.items()}
+    return value
+
+
 def score_all(run_dir):
     rm = json.load(open(os.path.join(run_dir, "runmap.json")))
     res = rm["resources"]
@@ -971,7 +992,7 @@ def _meta(rm):
         # BDA-mode cells need a BDA project linked to their profile or the product
         # runs them through the pipeline; run_matrix links one before launching and
         # records what it linked and what it could not.
-        "bda_projects": rm.get("bda_projects"),
+        "bda_projects": redact_arn_accounts(rm.get("bda_projects")),
         "bda_project_failed_versions": rm.get("bda_project_failed_versions"),
         "cells_skipped_bda_project": rm.get("cells_skipped_bda_project"),
         "docs_missing_truth": rm.get("docs_missing_truth"),

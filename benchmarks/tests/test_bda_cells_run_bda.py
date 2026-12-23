@@ -440,3 +440,37 @@ class TestLinkBdaProjects:
         assert arn == "arn:project/p"
         assert seen["Key"] == {"Configuration": {"S": "Config#bench-bda"}}
         assert seen["ConsistentRead"] is True
+
+
+# --- BDA project ARNs in a committed summary carry no account id ------------------
+
+
+def test_the_project_arns_in_summary_meta_name_no_account():
+    arn = "arn:aws:bedrock:us-west-2:123456789012:data-automation-project/abc123"
+    out = aggregate.redact_arn_accounts({"bench-core-bda-simple-sep": arn})
+    assert out == {
+        "bench-core-bda-simple-sep": (
+            "arn:aws:bedrock:us-west-2:<ACCOUNT_ID>:data-automation-project/abc123"
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        {},
+        [],
+        "not an arn 123456789012",
+        {"v": "arn:aws:s3:::bucket/123456789012"},
+    ],
+)
+def test_values_without_an_arn_account_field_are_unchanged(value):
+    assert aggregate.redact_arn_accounts(value) == value
+
+
+def test_other_partitions_and_nested_values_are_redacted():
+    gov = "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:data-automation-project/x"
+    out = aggregate.redact_arn_accounts({"a": [gov], "b": {"c": gov}})
+    assert "123456789012" not in json.dumps(out)
+    assert out["a"][0].startswith("arn:aws-us-gov:bedrock:us-gov-west-1:<ACCOUNT_ID>:")
