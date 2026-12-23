@@ -211,6 +211,59 @@ def absent_target_message(imports: Iterable[Import]) -> str:
     )
 
 
+#: Terraform's error for an ``import`` whose object no longer exists: deleted
+#: outside Terraform since the earlier release created it (an email subscription
+#: SNS expired unconfirmed, measured on an upgrade from 0.6.15).
+MISSING_IMPORT_MARKER = "Cannot import non-existent remote object"
+_MISSING_IMPORT = re.compile(
+    re.escape(MISSING_IMPORT_MARKER)
+    + r'\s+While attempting to import an existing object to\s+"([^"]+)"'
+)
+_DIAGNOSTIC_FRAME = re.compile(r"[\u2502\u2577\u2575]")
+
+
+def missing_import_addresses(output: str) -> List[str]:
+    """The ``to`` addresses a plan's output reports as
+    :data:`MISSING_IMPORT_MARKER`, read through Terraform's diagnostic frame and
+    line wrapping (ANSI escapes already removed)."""
+    text = _DIAGNOSTIC_FRAME.sub(" ", output)
+    return sorted(set(_MISSING_IMPORT.findall(text)))
+
+
+class MissingImportObjects(IDPConfigurationError):
+    """A plan refused because adopted objects no longer exist."""
+
+    def __init__(self, addresses: List[str], message: str):
+        super().__init__(message)
+        self.addresses = addresses
+
+
+def keeps_data(address: str, manifest: Dict[str, Any], module_address: str) -> bool:
+    """Whether the module lists the resource at ``address`` (a root address with
+    instance keys) as stateful or retained, the two lists the deploy's plan
+    guard already protects (``statefulAddresses``, ``retainedAddresses``)."""
+    rel = _strip_keys(address)
+    if module_address and rel.startswith(module_address + "."):
+        rel = rel[len(module_address) + 1 :]
+    kept = set(manifest.get("statefulAddresses") or []) | set(
+        manifest.get("retainedAddresses") or []
+    )
+    return rel in kept
+
+
+def drop_imports(directory: Path, addresses: Iterable[str]) -> None:
+    """Remove the ``import`` blocks for ``addresses`` from :data:`ADOPTION_FILE`."""
+    path = Path(directory) / ADOPTION_FILE
+    gone = set(addresses)
+    text = path.read_text()
+    for block in re.finditer(
+        r'import \{\n  to = (\S+)\n  id = ("(?:[^"\\]|\\.)*")\n\}\n\n?', text
+    ):
+        if block.group(1) in gone:
+            text = text.replace(block.group(0), "", 1)
+    path.write_text(text)
+
+
 def _adopt_instances(
     res: Dict[str, Any], targets: List[Dict[str, Any]], from_module_rel: str, where: str
 ) -> List[Adoption]:

@@ -1165,6 +1165,22 @@ class TestServiceLogGroups:
 # --------------------------------------------------------------------------------------
 
 
+#: Terraform's report of an adopted object that no longer exists, in the shape
+#: a real upgrade printed it (diagnostic frame, wrapped, colour codes).
+VANISHED_PLAN_OUTPUT = (
+    "\x1b[31m\u2577\x1b[0m\n"
+    "\u2502 \x1b[31mError: \x1b[0mCannot import non-existent remote object\n"
+    "\u2502 \n"
+    "\u2502 While attempting to import an existing object to\n"
+    '\u2502 "module.idp.aws_sqs_queue.queue",\n'
+    "\u2502 the provider detected that no object exists with the given id. Only\n"
+    "\u2502 pre-existing objects can be imported; check that the id is correct and that\n"
+    "\u2502 it is associated with the provider's configured region or endpoint, or use\n"
+    '\u2502 "terraform apply" to create a new remote object for this resource.\n'
+    "\u2575\n"
+)
+
+
 class _Calls:
     def __init__(self, outputs=None):
         self.cmds = []
@@ -1370,11 +1386,20 @@ class TestDeployOperation:
         assert result.extension_reapply == reapplied
         assert result.host_value_lines
 
-    def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes, stateful=False):
+    def _adopting_deploy(
+        self,
+        monkeypatch,
+        tmp_path,
+        plan_changes,
+        stateful=False,
+        manifest_extra=None,
+        calls_factory=None,
+    ):
         """Deploy a module whose manifest adopts one awscc queue, over a state
         that holds it, with ``plan_changes`` as the plan's resource changes. With
         ``stateful`` the state is a ``_StatefulCalls`` one that ``state rm`` and
-        ``state push`` change."""
+        ``state push`` change. ``manifest_extra`` is merged into the manifest, and
+        ``calls_factory(outputs)`` replaces ``_Calls``."""
         manifest = dict(
             MANIFEST,
             formatVersion=4,
@@ -1390,6 +1415,7 @@ class TestDeployOperation:
                 }
             ],
         )
+        manifest.update(manifest_extra or {})
         data = _module_zip(manifest)
         pointer = tf.build_pointer("1", MODULE_URL, hashlib.sha256(data).hexdigest())
         monkeypatch.setattr(
@@ -1421,7 +1447,7 @@ class TestDeployOperation:
             (tmp_path / tf.LOCAL_STATE_FILE).write_text(json.dumps(state))
             calls = _StatefulCalls(outputs, state)
         else:
-            calls = _Calls(outputs)
+            calls = (calls_factory or _Calls)(outputs)
         monkeypatch.setattr(tf.subprocess, "run", calls)
         client = IDPClient(stack_name="tfidp", region=REGION)
 
@@ -1471,6 +1497,58 @@ class TestDeployOperation:
         assert 'provider "awscc"' not in main_tf and "hashicorp/awscc" not in main_tf
         # Nothing awscc is left in state, so no provider is kept for leftovers.
         assert not (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
+
+    def _vanished_queue_calls(self):
+        """``_Calls`` whose first plan (streamed, then captured) fails with
+        Terraform's error for an adopted object that no longer exists."""
+
+        class Calls(_Calls):
+            failures = 2
+
+            def __call__(self, cmd, **kwargs):
+                if cmd[1] == "plan" and Calls.failures:
+                    Calls.failures -= 1
+                    self.cmds.append(cmd[1:])
+                    return subprocess.CompletedProcess(cmd, 1, VANISHED_PLAN_OUTPUT, "")
+                return super().__call__(cmd, **kwargs)
+
+        return Calls
+
+    def test_a_vanished_object_that_holds_no_data_is_created_anew(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        created = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["create"]},
+        }
+        calls, deploy = self._adopting_deploy(
+            monkeypatch,
+            tmp_path,
+            [created],
+            calls_factory=self._vanished_queue_calls(),
+        )
+        with caplog.at_level("WARNING"):
+            deploy()
+        plans = [c for c in calls.cmds if c[0] == "plan"]
+        assert len(plans) == 3  # refused (streamed, captured), then planned again
+        assert any(c[0] == "apply" for c in calls.cmds)
+        assert "module.idp.aws_sqs_queue.queue no longer exists" in caplog.text
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+
+    def test_a_vanished_object_the_module_lists_as_stateful_is_refused(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        calls, deploy = self._adopting_deploy(
+            monkeypatch,
+            tmp_path,
+            [],
+            manifest_extra={"statefulAddresses": ["aws_sqs_queue.queue"]},
+            calls_factory=self._vanished_queue_calls(),
+        )
+        with pytest.raises(IDPStackError, match="holding data") as err:
+            deploy()
+        assert "module.idp.aws_sqs_queue.queue" in str(err.value)
+        assert not any(c[0] == "apply" for c in calls.cmds)
 
     def test_awscc_leftovers_keep_an_awscc_provider_for_their_destroy(
         self, monkeypatch, tmp_path, no_cfn_stack

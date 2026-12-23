@@ -2425,6 +2425,79 @@ def prepare_adoption(
     return adopt.read_adoption_file(directory)
 
 
+#: How many times a plan is made again after leaving out vanished objects.
+#: Terraform reports every missing import of one plan together, so one retry is
+#: the usual case; the bound stops a loop that makes no progress.
+MAX_VANISHED_REPLANS = 3
+
+
+def plan_adopting(
+    runner: "TerraformRunner",
+    directory: Path,
+    manifest: Dict[str, Any],
+    imports: List[Any],
+    plan_file: str,
+    module_address: str = "module.idp",
+) -> Tuple[bool, List[Any]]:
+    """``runner.plan_or_cycle``, leaving out an adopted object deleted outside
+    Terraform when losing it loses nothing. Returns ``(cycled, imports)``, the
+    imports the plan now performs.
+
+    An import whose object is gone fails the whole plan
+    (``terraform_adopt.MISSING_IMPORT_MARKER``). Such an import is left out of
+    the adoption file, so the plan creates the resource anew, as CloudFormation
+    recreates a resource deleted outside it, only when the module lists the
+    resource as neither stateful nor retained (``terraform_adopt.keeps_data``):
+    an alarm, a queue subscription, an API Gateway method. For a stateful or
+    retained one (a bucket, a table, a key, a user pool, a secret) the deploy is
+    refused, because creating it anew would hide that its data is gone. Each
+    left-out import is logged. An address no expected import names is refused.
+    """
+    from idp_sdk._core import terraform_adopt as adopt
+
+    for _ in range(MAX_VANISHED_REPLANS + 1):
+        try:
+            return runner.plan_or_cycle(plan_file), imports
+        except adopt.MissingImportObjects as e:
+            expected = {i.to for i in imports}
+            foreign = [a for a in e.addresses if a not in expected]
+            kept = [
+                a for a in e.addresses if adopt.keeps_data(a, manifest, module_address)
+            ]
+            if foreign or kept:
+                raise IDPStackError(
+                    "The plan was refused: an object the upgrade adopts no longer "
+                    "exists in AWS (Terraform: "
+                    f"{adopt.MISSING_IMPORT_MARKER!r}).\n"
+                    + "".join(
+                        f"  - {a}: the module lists it as holding data, so it is "
+                        "not created anew in silence\n"
+                        for a in kept
+                    )
+                    + "".join(
+                        f"  - {a}: not an import this deploy wrote\n" for a in foreign
+                    )
+                    + "Nothing was applied, and the deploy puts the state back as it "
+                    "was. Find out what happened to the resource. If it is gone for "
+                    "good and you accept its loss, remove its earlier awscc address "
+                    "from state (`terraform state rm`) and deploy again: the plan "
+                    "then creates it empty. See docs/terraform.md, 'Upgrading from a "
+                    "module that used awscc'."
+                ) from e
+            for address in e.addresses:
+                logger.warning(
+                    "Adopted object %s no longer exists in AWS (deleted outside "
+                    "Terraform); its import is left out, and the plan creates it anew",
+                    address,
+                )
+            adopt.drop_imports(directory, e.addresses)
+            imports = [i for i in imports if i.to not in set(e.addresses)]
+    raise IDPStackError(
+        f"The plan still reports missing adopted objects after {MAX_VANISHED_REPLANS} "
+        f"attempts; see {Path(directory) / adopt.ADOPTION_FILE}"
+    )
+
+
 def refuse_incomplete_adoption(
     plan: Dict[str, Any], imports: List[Any], directory: Path
 ) -> None:
@@ -2443,11 +2516,14 @@ def refuse_incomplete_adoption(
 
 
 def finish_adoption(directory: Path, imports: List[Any]) -> None:
-    """After a successful apply the imports are in state; drop their file."""
+    """After a successful apply the imports are in state; drop their file. Also
+    when none is left (every one was of an object that no longer existed,
+    :func:`plan_adopting`): the file then holds no import, and the apply has
+    created those resources. ``imports`` is kept for callers."""
     from idp_sdk._core import terraform_adopt as adopt
 
-    if imports:
-        adopt.remove_adoption_file(directory)
+    del imports
+    adopt.remove_adoption_file(directory)
 
 
 #: The first module whose inline-policy addresses differ from 0.6.15's. An
@@ -3449,6 +3525,14 @@ class TerraformRunner:
             # leave out (terraform_adopt.target_key_suffix): refused, never dropped.
             raise IDPStackError(
                 adopt.absent_target_message(adopt.read_adoption_file(self.directory))
+            )
+        missing = adopt.missing_import_addresses(output)
+        if missing:
+            # Adopted objects deleted outside Terraform; plan_adopting decides.
+            raise adopt.MissingImportObjects(
+                missing,
+                "the plan was refused because these imported objects no longer "
+                "exist: " + ", ".join(missing),
             )
         raise IDPStackError(
             f"`{Path(self.binary).name} plan -input=false -out={plan_file}` failed "

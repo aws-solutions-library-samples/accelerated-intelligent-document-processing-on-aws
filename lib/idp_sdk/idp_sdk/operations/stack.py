@@ -556,7 +556,12 @@ class StackOperation:
             )
             # A plan refused for a cycle that the state's recorded dependencies make
             # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
-            if runner.plan_or_cycle(tf.PLAN_FILE):
+            # An adopted object deleted outside Terraform is left out of the
+            # imports, or the deploy refused, by tf.plan_adopting.
+            cycled, imports = tf.plan_adopting(
+                runner, directory, manifest, imports, tf.PLAN_FILE
+            )
+            if cycled:
                 if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
                     runner, directory
                 ):
