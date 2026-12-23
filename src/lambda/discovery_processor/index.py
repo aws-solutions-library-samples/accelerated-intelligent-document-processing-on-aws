@@ -13,6 +13,7 @@ import boto3
 import requests
 from aws_requests_auth.aws_auth import AWSRequestsAuth
 from idp_common.config.configuration_manager import ConfigurationValidationError
+from idp_common.config.hook_only import HookOnlyFeatureRefused
 from idp_common.discovery.classes_discovery import ClassesDiscovery
 from idp_common.discovery.rules_discovery import PolicyGroupChangeRefused, RulesDiscovery
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -161,15 +162,21 @@ def _written_refusal(error):
     ``Exception``. The refusal is still the wrapper's ``__cause__`` or
     ``__context__``, so it is found there rather than recognised by its wording.
 
-    Only an exact ``ValueError`` counts, and ``ConfigurationValidationError``, a
-    refused profile save written for the person who ran discovery (for example a
-    hook-only profile the discovered class would break, #2611). Other subclasses,
-    such as the ``JSONDecodeError`` raised on malformed model output, carry the
-    parser's text, which is not written for anyone, and get the generic hint.
+    Only an exact ``ValueError`` counts, and two subclasses written for the person
+    who ran discovery: ``ConfigurationValidationError``, a refused profile save (for
+    example a hook-only profile the discovered class would break, #2611), and
+    ``HookOnlyFeatureRefused``, the model-routing policy refusing a model call under
+    a hook-only profile (#2779). That includes its subclass
+    ``HookOnlyPolicyUnconfirmed``, whose message says the policy could not be
+    confirmed and to retry. Other subclasses, such as the ``JSONDecodeError`` raised
+    on malformed model output, carry the parser's text, which is not written for
+    anyone, and get the generic hint.
     """
     seen = 0
     while error is not None and seen < 8:
-        if type(error) is ValueError or isinstance(error, ConfigurationValidationError):
+        if type(error) is ValueError or isinstance(
+            error, (ConfigurationValidationError, HookOnlyFeatureRefused)
+        ):
             return str(error)
         error = error.__cause__ or error.__context__
         seen += 1

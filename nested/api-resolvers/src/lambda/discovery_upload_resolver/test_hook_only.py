@@ -245,3 +245,53 @@ def test_a_refused_replace_mode_clear_is_a_400_with_its_message(monkeypatch):
         module._clear_version_schema("mine", "classes")
     assert type(refused.value) is ValueError
     assert str(refused.value) == refusal
+
+
+# ---------------------------------------------------------------------------
+# LambdaHook as the analysis model (#2778), with the profile not hook-only
+# ---------------------------------------------------------------------------
+
+
+def _multi_doc(analysis, embedding="us.cohere.embed-v4:0"):
+    return {
+        "model_routing": {"require_lambda_hook": False},
+        "discovery": {
+            "multi_document": {
+                "analysis_model_id": analysis,
+                "embedding_model_id": embedding,
+            }
+        },
+    }
+
+
+def test_lambdahook_as_the_analysis_model_refuses_the_start_as_a_400(world):
+    from idp_common.config.lambda_hook_coverage import MULTI_DOC_ANALYSIS_HOOK_MESSAGE
+
+    world["target"]["mine"] = _multi_doc("LambdaHook")
+    with pytest.raises(ValueError) as refused:
+        world["start"]("mine")
+    assert type(refused.value) is ValueError
+    assert "'mine'" in str(refused.value)
+    assert MULTI_DOC_ANALYSIS_HOOK_MESSAGE in str(refused.value)
+    _nothing_happened(world)
+
+
+@pytest.mark.parametrize("embedding", ["us.cohere.embed-v4:0", "LambdaHook"])
+def test_a_bedrock_analysis_model_starts_whatever_the_embedding_model(world, embedding):
+    world["target"]["mine"] = _multi_doc("us.amazon.nova-pro-v1:0", embedding)
+    result = world["start"]("mine")
+    assert result["status"] == "QUEUED"
+    world["sfn"].start_execution.assert_called_once()
+
+
+def test_an_unreadable_profile_does_not_block_the_analysis_model_check(
+    world, monkeypatch
+):
+    """Not a policy check: when the profile cannot be read for it, the job starts
+    as before (the hook-only check, which is one, is replaced here)."""
+    monkeypatch.setattr(
+        world["module"], "_refuse_multi_doc_if_hook_only", lambda v: None
+    )
+    monkeypatch.setattr(ConfigurationManager, "get_merged_configuration", _unreadable)
+    result = world["start"]("mine")
+    assert result["status"] == "QUEUED"

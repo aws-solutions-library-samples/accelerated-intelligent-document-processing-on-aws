@@ -2181,14 +2181,46 @@ Key behaviors:
   > each agent's work stays bounded. Raise `shard_token_budget` for
   > large-context (`:1m`) models if you want fewer, larger shards.
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
-  row lives on one page, so splits fall between rows; list fields are
-  concatenated in page order on merge (no row loss/duplication).
+  row lives on one page, so splits fall between rows; top-level list fields
+  are concatenated in page order on merge.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and
   page-1 scalar context survive the split.
 - **Scalar merge.** Each shard extracts what it can see; scalars take the
   **first non-null** value across shards. If two shards disagree on a scalar, the
   first is kept and the conflict is recorded in `metadata.shard_scalar_conflicts`.
+  The first is the shard covering the earlier pages, where a section normally
+  states its value of record.
+- **Nested objects merge leaf by leaf.** The scalar rule applies at every depth,
+  so a shard that returns an object's keys with null values (the shard transport
+  model allows null leaves, #782 and #1078) does not hide a later shard's values.
+  A conflict names the leaf's dotted path. Lists inside an object concatenate in
+  page order, so a list that several shards each return in full (one repeated
+  in a page header) appears once per shard, and they are not phantom-filtered:
+  the phantom rule and its assessment prune apply to top-level list fields
+  only. When in-shard assessment ran, `collate_shard_assessments` passes
+  each shard's data to `merge_assessment_dicts`, so each leaf's confidence comes
+  from the shard whose value was kept.
+- **Phantom rows.** `_phantom_row_indices` judges each shard's list as a whole.
+  A sparse row (3+ fields, fewer than 2 values) is dropped only when it is in the
+  trailing run of sparse rows, a dense row of the same shard precedes that run,
+  and its one value, if any, is an integer one above the same field of the row
+  before it: the made-up continuation a model appends past a table's last row.
+  A row with no value at all in that tail is dropped too. Every other sparse row
+  is real data and is kept, including a one-row list, a list whose rows are all
+  sparse, and a row with no values in the middle of a list. The same function
+  prunes the shard's assessment, both the separate in-shard pass and the
+  extraction agent's inline (integrated) confidence, so the two stay
+  index-aligned. Drops are recorded in `metadata.shard_dropped_rows`, with the
+  dropped rows themselves, because a real last row whose only legible value is
+  the next counter number is indistinguishable from a continuation. A lone
+  counter-only row in a shard of its own is kept, because without a preceding
+  row in that shard it cannot be told apart from a real one-value row.
+  `collate_shard_assessments` also refuses to collate (and leaves the section to
+  the standalone Assessment step) when a shard before the last one carries a
+  different number of assessment rows than the data rows the merge keeps from
+  it, as a shard persisted under an earlier phantom rule can, because every
+  later row would be scored with another row's confidence.
 
 > If a single shard's input *still* exceeds the model context window, extraction
 > raises a clear, actionable error (enable table parsing / lower
@@ -2231,7 +2263,14 @@ Step Functions Distributed Map — one implementation, no behaviour divergence.
   result for the shard's page range, it is loaded and returned instead of
   re-inferring. This is the asyncio task body AND the SFN Map iteration body.
 - `merge_shard_results(...)` / `merge_shard_dicts(...)` — concatenate list fields
-  in page order and take first-non-null scalars (recording conflicts).
+  in page order and take first-non-null scalars (recording conflicts). Nested
+  objects merge leaf by leaf with the same rule (`_merge_value`), and lists inside
+  them concatenate. The merge also writes `_shard_process_trace` (shard count and
+  page ranges; the in-process runtime adds `runtime` and `max_parallelism`, the
+  Step Functions merge adds `runtime` only, because the Distributed Map's
+  concurrency is set in the state machine) and `_shard_dropped_rows` into the
+  merged metering; `_save_results` pops them into `metadata.shard_trace` and
+  `metadata.shard_dropped_rows`.
 - `ShardPersistence` protocol + `S3ShardPersistence`, keyed at
   `checkpoints/{execution_arn}/{section_id}/shards/shard_{start}_{end}.json`.
 
