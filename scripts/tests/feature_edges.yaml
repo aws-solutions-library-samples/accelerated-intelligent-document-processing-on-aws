@@ -957,6 +957,7 @@ edges:
       host-upgrade:
         - lib/idp_sdk/idp_sdk/_core/host_value_drift.py
         - lib/idp_sdk/idp_sdk/operations/upgrade.py
+        - lib/idp_sdk/idp_sdk/operations/stack.py
         - feature-platform/main-stack-extensions/lambdas/list_installed_features/index.py
       feature-sdk:
         - lib/idp_feature_sdk/idp_feature_sdk/host_values.py
