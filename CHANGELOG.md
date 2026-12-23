@@ -95,6 +95,7 @@ Every Lambda function is now an arm64 container image that `idp-cli publish` bui
 - **Quick Start says why attached documents were not discovered,** instead of "Upload failed". See [Quick Start](docs/quick-start.md).
 - **A Terraform deployment with API Gateway hosting keeps its Web UI sign-in URLs when `terraform apply` is run again.** **Action:** none; the next apply rewrites the URLs once. See [API Gateway hosting](docs/apigateway-hosting.md#oauth--cognito-callbacks).
 - **A Terraform deployment's REST API resource policy no longer changes on every plan,** and its new queues get SQS's 1 MiB maximum message size, as a CloudFormation stack's do. See [Differences from CloudFormation](docs/terraform.md#differences-from-cloudformation-and-current-limitations).
+- **The Terraform translator maps a DynamoDB table whose encryption key follows a condition,** such as an extension's optional customer-managed key, which was refused, and each branch gets the key CloudFormation would use. A key on a branch where encryption is not on, which used to be ignored silently, is now refused, naming the branch. A later switch from a customer-managed key to the AWS-managed key plans no change. See [DynamoDB table encryption](terraform/README.md#dynamodb-table-encryption).
 
 ## Templates
    - us-west-2: `https://s3.us-west-2.amazonaws.com/aws-ml-blog-us-west-2/artifacts/genai-idp/idp-main_0.7.0.yaml`
