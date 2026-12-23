@@ -892,8 +892,13 @@ Three closed forms were tried before this and all were wrong:
   `[1, 41, 1, …]` at Sonnet 4.6's real 18,400-token budget. Reporting 5 there missed
   the clamp entirely.
 
-`max_images_per_agent` is the only hard ceiling on the attached count —
-`_cap_agent_images` truncates the list before every invocation.
+`max_images_per_agent` is the only hard ceiling on the attached count — the
+prompt's images are trimmed to it before every invocation. It does not hide the rest
+of the section from the single agent: the `view_image` tool is given every page and
+may open at most `max_images_per_agent` **different** pages (a page already opened
+can be opened again; `0` means no limit), so a diagram on page 22 of a 27-page
+section can be read (#2872). Each model call is still held to Bedrock's limits by the
+request-size guard below.
 
 The result is then **doubled**, because Strands re-sends the attached page images on
 every turn and a `view_image` tool result adds a further copy of a page to the same

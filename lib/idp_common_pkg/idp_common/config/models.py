@@ -596,7 +596,8 @@ class AgenticConfig(BaseModel):
         "first turns (a long doc with 25+ page images is the classic case). When "
         "the section (or a shard) has more images than this, only the first N are "
         "attached and a warning is logged; the agent still has the full OCR text "
-        "and can fetch specific pages with the view_image tool. 0 = unlimited "
+        "and can fetch any page of the section with the view_image tool, which may "
+        "open at most this many different pages. 0 = unlimited "
         "(legacy behavior). Per-shard sharding already bounds this; the cap is the "
         "backstop for the single-agent path.",
     )

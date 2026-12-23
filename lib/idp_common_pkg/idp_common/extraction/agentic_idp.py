@@ -359,17 +359,30 @@ def apply_patches_to_data(
 # NOTE: page_images here (and in the prompt builder below) come from
 # ExtractionService._page_images, which _load_document_images has already
 # fitted to Bedrock's per-image limit (#778). Do not pass raw page bytes in.
-def create_view_image_tool(page_images: list[bytes]) -> Any:
+def create_view_image_tool(
+    page_images: list[bytes], max_distinct_pages: int = 0
+) -> Any:
     """
     Create a view_image tool that has access to page images.
 
+    The tool can open every page it is given (#2872). ``max_distinct_pages``
+    (``extraction.agentic.max_images_per_agent``) bounds how many DIFFERENT pages
+    the agent may open through it; 0 means no limit. Opening a page already
+    opened is always allowed, and Bedrock's request size and many-image limits
+    are applied to every model call by the request-size guard (#2601), so the
+    distinct-page bound is what keeps a long conversation from collecting every
+    page of a large section.
+
     Args:
-        page_images: List of page image bytes (with grid overlay already applied)
-        sorted_page_ids: List of page IDs in sorted order
+        page_images: Every page image of the section, in page order (already
+            fitted to Bedrock's per-image limit)
+        max_distinct_pages: How many different pages the tool may return; 0
+            means no limit
 
     Returns:
         A Strands tool function for viewing images
     """
+    opened: set[int] = set()
 
     @tool
     def view_image(image_index: int, agent: Agent) -> dict:
@@ -380,11 +393,23 @@ def create_view_image_tool(page_images: list[bytes]) -> Any:
         # Validate image index exists
         if not page_images:
             raise ValueError("No images available to view.")
-        if image_index >= len(page_images):
+        if image_index < 0 or image_index >= len(page_images):
             raise ValueError(
                 f"Invalid image_index {image_index}. "
                 f"Valid range: 0-{len(page_images) - 1}"
             )
+        if (
+            max_distinct_pages > 0
+            and image_index not in opened
+            and len(opened) >= max_distinct_pages
+        ):
+            raise ValueError(
+                f"Page image limit reached: this extraction may open at most "
+                f"{max_distinct_pages} different pages with view_image, and it has "
+                f"opened {sorted(opened)}. You can view those again; use the OCR "
+                f"text for the other pages."
+            )
+        opened.add(image_index)
 
         # Get the base image (already has grid overlay)
         img_bytes = page_images[image_index]
@@ -398,6 +423,7 @@ def create_view_image_tool(page_images: list[bytes]) -> Any:
                 "image_index": image_index,
                 "image_size_bytes": len(img_bytes),
                 "image_format": img_format,
+                "distinct_pages_opened": len(opened),
             },
         )
 
@@ -2596,7 +2622,12 @@ async def structured_output_async(
 
     image_tools = []
     if page_images:
-        image_tools.append(create_view_image_tool(page_images))
+        image_tools.append(
+            create_view_image_tool(
+                page_images,
+                max_distinct_pages=config.extraction.agentic.max_images_per_agent,
+            )
+        )
 
     # Prepare tools list
     tools = [

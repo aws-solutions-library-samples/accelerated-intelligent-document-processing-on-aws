@@ -7157,14 +7157,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             #   ``view_image`` remains available in addition to the
             #   attached images (a page N > cap can still be fetched).
             #
-            # ``_cap_agent_images`` is applied to the pool so ``view_image``
-            # respects the operator's ``max_images_per_agent`` cap — the
-            # original PR (#396) capped this pool and a later refactor
-            # dropped it. Without the cap, ``view_image`` could pull a
-            # page beyond the operator's constraint on demand.
-            agentic_images = (
-                self._cap_agent_images(self._page_images) if prompt_wants_images else []
-            )
+            # The pool holds EVERY page of the section, so the agent can open a
+            # page past ``max_images_per_agent`` (#2872). That setting bounds
+            # how many different pages ``view_image`` may open instead (see
+            # ``create_view_image_tool``), which keeps the operator's limit
+            # without hiding the end of a long section, and the request-size
+            # guard (#2601) bounds each model call.
+            agentic_images = self._page_images if prompt_wants_images else []
 
             if not prompt_wants_images and self._page_images:
                 logger.info(

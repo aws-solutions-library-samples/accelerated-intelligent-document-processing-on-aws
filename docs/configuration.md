@@ -2479,7 +2479,9 @@ there. **We have not measured extraction accuracy with and without it.** If you
 process dense small print on a high-resolution-tier model, prefer keeping requests
 under the threshold rather than relying on the clamp. `agentic.max_images_per_agent`
 is the only hard ceiling on images per agent request, so it is the lever that always
-works; raising `max_concurrent_batches` splits a section across more, smaller
+works (it bounds the pages attached up front and, separately, how many different
+pages the agent's `view_image` tool may open; that tool can reach any page of the
+section); raising `max_concurrent_batches` splits a section across more, smaller
 requests; lowering `max_pages_per_shard` also closes shards earlier, which on the
 shipped defaults is what bounds any section up to 50 pages; and splitting the
 documents themselves works in any mode.

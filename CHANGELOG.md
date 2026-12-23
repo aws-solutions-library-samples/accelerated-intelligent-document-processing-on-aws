@@ -9,6 +9,10 @@ SPDX-License-Identifier: MIT-0
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
 
+### Fixed
+
+- **Advanced extraction's `view_image` tool can open any page of a long section.** It was given only the first `max_images_per_agent` pages (20 by default), so a drawing or chart past page 20 was out of reach. The tool now gets every page, and `max_images_per_agent` limits how many different pages it may open (`0` means no limit). See [the extraction README](lib/idp_common_pkg/idp_common/extraction/README.md). ([#2872](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2872))
+
 ## [0.7.0]
 
 Every Lambda function is now an arm64 container image that `idp-cli publish` builds (apart from the inline function in each stack that delivers its images), and a deployed stack builds nothing. An existing stack upgrades from 0.6.14 or any later release with one stack update, and from 0.5.16 through 0.6.13 with two (first to 0.6.16); a Terraform deployment on 0.6.15 or 0.6.16 upgrades through 0.6.18 first, as the ⚠️ entry below describes. Read [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) before upgrading if you have extensions installed, publish from source, deploy with the example service role or with Terraform or OpenTofu, or have automation that names the stack's functions or custom resources: the ⚠️ entries below need action in those cases.
