@@ -163,13 +163,17 @@ def replace_local_locations(template: Dict[str, Any]) -> Dict[str, str]:
     the definition it was written with (none, or its own ``DefinitionBody``), which
     SAM then fills in.
 
-    An API (``Api`` or ``HttpApi``) that names a definition *file* is treated as
-    cfn-lint treats it: the file is not read, so its location becomes a placeholder
-    (or an ``Api`` that also has inline settings gets an empty body), and an
-    integration written only in that file adds no edge. A cycle through such an API
-    is therefore not seen; every bundled extension writes its API definition inline.
-    Unlike cfn-lint, a local ``HttpApi`` file location is replaced too, so such a
-    template expands rather than failing the transform.
+    An API (``Api`` or ``HttpApi``) that names a definition *file* does not have the
+    file read: its location becomes a placeholder, so an integration written only in
+    that file adds no edge and a cycle through it is not seen. Every bundled
+    extension writes its API definition inline. Two differences from cfn-lint here:
+    a local ``HttpApi`` file location gets the placeholder too, so that template
+    expands rather than failing; and an ``Api`` that has a definition file *and* an
+    inline body, ``Auth``, ``Cors`` or ``DisableExecuteApiEndpoint`` keeps them as
+    written. SAM refuses that combination when the stack deploys as well, so the
+    translator's own reason ("Cors works only with inline Swagger ...") is what the
+    check reports, where cfn-lint's empty-string body produced "'DefinitionBody'
+    should be a map".
     """
     parameters: Dict[str, str] = {}
     declared = template.get("Parameters") or {}
@@ -201,13 +205,7 @@ def replace_local_locations(template: Dict[str, Any]) -> Dict[str, str]:
         ):
             properties["Location"] = _S3_PLACEHOLDER
         elif kind == "AWS::Serverless::Api" and "DefinitionUri" in properties:
-            if any(
-                k in properties
-                for k in ("DefinitionBody", "Auth", "Cors", "DisableExecuteApiEndpoint")
-            ):
-                properties["DefinitionBody"] = ""
-            else:
-                _to_s3(properties, "DefinitionUri")
+            _to_s3(properties, "DefinitionUri")
         elif kind in (
             "AWS::Serverless::StateMachine",
             "AWS::Serverless::HttpApi",

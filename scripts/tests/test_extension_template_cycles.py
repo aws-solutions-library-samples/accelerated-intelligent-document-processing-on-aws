@@ -502,22 +502,75 @@ def test_a_globals_auto_publish_alias_parameter_gets_a_value():
     assert sam_cycles.replace_local_locations(template) == {"AliasName": "Alias"}
 
 
-@pytest.mark.parametrize("key", ["DefinitionBody", "Auth", "Cors"])
-def test_an_api_with_a_definition_file_and_inline_settings_has_its_body_blanked(key):
-    """As cfn-lint does: the definition file is not read, so an inline body (or the
-    settings SAM writes into one) gets an empty body rather than a placeholder file."""
-    template = {
-        "Resources": {
-            "Api": {
-                "Type": "AWS::Serverless::Api",
-                "Properties": {"DefinitionUri": "api.yaml", key: {"x": 1}},
-            }
-        }
-    }
-    sam_cycles.replace_local_locations(template)
-    properties = template["Resources"]["Api"]["Properties"]
-    assert properties["DefinitionBody"] == ""
-    assert properties["DefinitionUri"] == "api.yaml"
+#: One valid value for each inline setting, as a template line under Properties.
+API_SETTING_LINES = {
+    "DefinitionBody": "      DefinitionBody: {swagger: '2.0', info: {title: t, version: '1'}, paths: {}}",
+    "Auth": "      Auth:\n        ApiKeyRequired: true",
+    "Cors": "      Cors: \"'*'\"",
+    "DisableExecuteApiEndpoint": "      DisableExecuteApiEndpoint: true",
+}
+
+API_FROM_FILE = """
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Rest:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      DefinitionUri: api.yaml
+{setting}
+  Fn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      CodeUri: src/
+      Events:
+        Get:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Rest
+            Path: /x
+            Method: get
+"""
+
+
+#: What SAM says when it refuses each setting beside a definition file. Measured by
+#: translating the packaged form of the same template (DefinitionUri an S3 URI, no
+#: preparation at all), which is what CloudFormation's transform runs on deploy.
+API_SETTING_REFUSALS = {
+    "DefinitionBody": "Specify either 'DefinitionUri' or 'DefinitionBody'",
+    "Auth": "Auth works only with inline Swagger",
+    "Cors": "Cors works only with inline Swagger",
+    "DisableExecuteApiEndpoint": "DisableExecuteApiEndpoint works only within",
+}
+
+
+def test_every_api_setting_has_its_refusal():
+    assert API_SETTING_LINES
+    assert set(API_SETTING_REFUSALS) == set(API_SETTING_LINES)
+
+
+@pytest.mark.parametrize("key", sorted(API_SETTING_LINES))
+def test_an_api_with_a_definition_file_and_inline_settings_reports_sams_reason(
+    tmp_path, key
+):
+    """SAM refuses this combination when the stack deploys, so the check must refuse
+    it too, and say why in SAM's words. cfn-lint's preparation blanked the body to
+    "", so the reason it gave was "'DefinitionBody' should be a map", which names
+    neither the setting nor the file."""
+    path = tmp_path / "template.yaml"
+    path.write_text(API_FROM_FILE.format(setting=API_SETTING_LINES[key]), "utf-8")
+    with pytest.raises(ValueError, match=re.escape(API_SETTING_REFUSALS[key])):
+        sam_cycles.expanded_resources(path)
+
+
+def test_an_api_with_only_a_definition_file_expands(tmp_path):
+    path = tmp_path / "template.yaml"
+    path.write_text(API_FROM_FILE.format(setting=""), "utf-8")
+    resources = sam_cycles.expanded_resources(path)
+    assert resources["Rest"]["Type"] == "AWS::ApiGateway::RestApi"
 
 
 def test_a_language_extensions_template_has_its_parameter_defaults_resolved():
