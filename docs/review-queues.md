@@ -629,7 +629,9 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
 
 - **Assign to…** picks one of the queue's Annotators. The item appears in their Tasks and
   they get an Inbox message. Assigning an item that already has an assignee
-  reassigns it.
+  reassigns it. An Annotator whose configuration-profile scope
+  (`allowedConfigVersions`) does not include the item's profile cannot be assigned
+  it, because they could not open it.
 - **Unassign** returns the item to the queue. Its draft is kept, and the former
   assignee is told.
 - **Move…** sends the item to another queue, with an optional review note. It is
