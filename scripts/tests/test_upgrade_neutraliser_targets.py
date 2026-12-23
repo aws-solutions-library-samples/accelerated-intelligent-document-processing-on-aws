@@ -124,8 +124,12 @@ def test_the_version_being_built_is_not_a_source_release(tmp_path):
         f"# Changelog\n\n## [9.9.9]\n\n## [9.9.8]\n\n## [{unt.SUPPORTED_FROM}]\n",
         encoding="utf-8",
     )
-    (tmp_path / "VERSION").write_text("9.9.9\n", encoding="utf-8")
-    assert unt.released_changelog_versions(tmp_path) == [unt.SUPPORTED_FROM, "9.9.8"]
+    for stamp in ("9.9.9\n", "9.9.9.dev2\n", "9.9.9rc1\n"):
+        (tmp_path / "VERSION").write_text(stamp, encoding="utf-8")
+        assert unt.released_changelog_versions(tmp_path) == [
+            unt.SUPPORTED_FROM,
+            "9.9.8",
+        ], stamp
     (tmp_path / "VERSION").write_text("9.9.10.dev1\n", encoding="utf-8")
     assert unt.released_changelog_versions(tmp_path) == [
         unt.SUPPORTED_FROM,
@@ -244,6 +248,11 @@ def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
     # At or after SUPPORTED_FROM, release tags only, in numeric order.
     versions = unt.release_tags(repo)
     assert versions == ["0.5.16", "0.6.0", "0.10.0"]
+
+    # The release the tree builds is not a source release, tagged or not.
+    (repo / "VERSION").write_text("0.10.0\n", encoding="utf-8")
+    assert unt.release_tags(repo) == ["0.5.16", "0.6.0"]
+    (repo / "VERSION").unlink()
 
     # A path the tag does not hold reads as absent rather than raising.
     assert unt.tag_reader("v0.5.16", repo)("nested/child/template.yaml") is None
