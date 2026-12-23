@@ -129,6 +129,42 @@ class TestTheRules:
         assert "placeholder" in text and "pattern" in text
 
 
+class TestTheRulesOnOtherShapes:
+    def test_items_through_a_ref_are_judged(self):
+        schema = {
+            "$defs": {"Claim": ROW},
+            "properties": {
+                "Claims": {"type": "array", "items": {"$ref": "#/$defs/Claim"}}
+            },
+        }
+        data = {"Claims": _claims(5, full=False, lines=False)}
+        kinds = [f["kind"] for f in find_unfinished_lists(data, schema)]
+        assert kinds == ["sparse_rows"]
+
+    def test_a_top_level_array_through_a_ref_is_judged(self):
+        schema = {
+            "$defs": {"ClaimList": {"type": "array", "items": ROW}},
+            "properties": {"Claims": {"$ref": "#/$defs/ClaimList"}},
+        }
+        assert [f["kind"] for f in find_unfinished_lists({}, schema)] == ["empty"]
+
+    def test_shapes_it_cannot_judge_report_nothing(self):
+        assert find_unfinished_lists("not a dict", SCHEMA) == []  # type: ignore[arg-type]
+        # A declared list that came back as a string is another check's finding.
+        assert [
+            f["field"]
+            for f in find_unfinished_lists(
+                {"Claims": "x", "Adjustments": [{"a": 1}]}, SCHEMA
+            )
+        ] == []
+        plain = {"properties": {"Tags": {"type": "array", "items": True}}}
+        assert find_unfinished_lists({"Tags": ["a"]}, plain) == []
+        scalars = {
+            "properties": {"Tags": {"type": "array", "items": {"type": "string"}}}
+        }
+        assert find_unfinished_lists({"Tags": ["a", "b"]}, scalars) == []
+
+
 class _Claims(BaseModel):
     Payer: str | None = None
     Claims: list[dict] | None = None
