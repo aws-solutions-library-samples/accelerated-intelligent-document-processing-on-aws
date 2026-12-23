@@ -1552,6 +1552,31 @@ upgrade adopts each of them instead, and nothing is recreated:
    Cognito app client's token validity expressed in hours), but it must not replace
    one.
 
+Each `import` block names the instance the new module declares, not the instance key
+the earlier module used, because a resource can have gained `count` between the two.
+The stack KMS key (`CustomerManagedEncryptionKey`) and its alias are the case: 0.6.15
+declared them with no `count`, and this module declares them with `count`, created only
+while `CustomerManagedKmsKeyArn` is empty, so they are imported at `[0]`. Each target
+in `adoptions` carries an `instanceKind` (`count`, `for_each` or `single`) that decides
+the key: `[0]` for `count`, none for `single`, and the earlier string key for
+`for_each`.
+
+⚠️ **An upgrade that leaves an adopted resource out is refused, not completed.** When
+the deployment's settings for the new module turn off a resource the earlier module
+created through `awscc` (for example, setting `CustomerManagedKmsKeyArn` on an upgrade
+from 0.6.15, which leaves the stack KMS key out), there is no instance to import it
+at. Terraform refuses the plan with `Configuration for import target does not exist`,
+`idp-cli` explains the refusal and names the imports a setting can leave out, and the
+state is put back as it was. Nothing is destroyed and nothing is removed from state
+without being imported, because the resource may hold data: data encrypted under the
+KMS key cannot be read once the key is deleted. Either upgrade with the settings the
+earlier release had and change the setting in a later deploy, when the ordinary plan
+shows what it does to the resource, or decide what happens to the resource yourself
+and remove it from state with `terraform state rm <address>` before you deploy again.
+With a root configuration of your own, `terraform plan` reports the same error after
+`idp-cli terraform adopt-awscc`; delete the matching `import` block only once you have
+made that decision.
+
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an
 adopted resource, applying nothing. One replacement is accepted: a function's own

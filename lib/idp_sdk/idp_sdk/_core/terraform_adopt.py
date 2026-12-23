@@ -129,13 +129,92 @@ def _split(address: str) -> Tuple[str, str, str]:
     return ".".join(parts[:-2]), parts[-2], parts[-1]
 
 
+def target_key_suffix(target: Dict[str, Any], index_key: Any, old: str) -> str:
+    """The instance key an import of ``old`` (whose key is ``index_key``) uses
+    at ``target``, from how the new module keys it (``instanceKind``).
+
+    The old key is an earlier release's, and a resource may have gained ``count``
+    since (the stack KMS key and its alias in 0.7.0 have ``count =
+    local.c_create_stack_kms_key ? 1 : 0``; 0.6.15's awscc ones had none) or lost
+    it, so the old key is not carried over: a ``count`` target is imported at
+    ``[0]`` (a CloudFormation condition renders as ``count = <cond> ? 1 : 0``,
+    so it has no other instance) and a ``single`` one at no key. When the
+    deployment's settings leave a ``count`` target out, ``[0]`` names an instance
+    the configuration does not have and Terraform refuses the plan, which the
+    deploy turns into an explanation and undoes; the old resource is never left
+    out of state (:data:`ADOPTION_TARGET_ABSENT_MARKER`). A ``for_each`` target
+    keeps the old key only when it is a string, the only key ``for_each`` has.
+
+    A manifest from before ``instanceKind`` (none written by a release that has
+    the field) carries the old key over, as earlier versions of idp-cli did.
+    """
+    kind = target.get("instanceKind")
+    if kind is None:
+        return _key_suffix(index_key)
+    if kind == "single":
+        return ""
+    if kind == "count":
+        if index_key not in (None, 0):
+            raise IDPConfigurationError(
+                f"cannot adopt {old} as {target['address']}: a counted resource "
+                "of this module has only the instance [0]"
+            )
+        return "[0]"
+    if kind == "for_each":
+        if not isinstance(index_key, str):
+            raise IDPConfigurationError(
+                f"cannot adopt {old} as {target['address']}: that resource is "
+                "keyed with for_each, and the old instance has no string key to "
+                "import it at"
+            )
+        return _key_suffix(index_key)
+    raise IDPConfigurationError(
+        f"cannot adopt {old}: the module names instance kind {kind!r} for "
+        f"{target['address']}, which this version of idp-cli does not know"
+    )
+
+
+#: Terraform's error for an ``import`` block whose ``to`` instance the
+#: configuration does not have: here, a ``count`` target the deployment's
+#: settings leave out (:func:`target_key_suffix`).
+ADOPTION_TARGET_ABSENT_MARKER = "Configuration for import target does not exist"
+
+
+def counted_imports(imports: Iterable[Import]) -> List[str]:
+    """The import addresses with a ``[0]`` (a counted resource, or one in a counted
+    module): the ones a setting can leave out."""
+    return sorted(i.to for i in imports if "[0]" in i.to)
+
+
+def absent_target_message(imports: Iterable[Import]) -> str:
+    """Why a plan that hit :data:`ADOPTION_TARGET_ABSENT_MARKER` was refused."""
+    counted = counted_imports(imports)
+    return (
+        "The plan was refused: an import in "
+        f"{ADOPTION_FILE} names an instance this module's configuration does not "
+        f"have (Terraform: {ADOPTION_TARGET_ABSENT_MARKER!r}). That happens when "
+        "an earlier release's awscc resource is adopted at an address this module "
+        "creates only under some settings, and this deployment's settings leave "
+        "it out. The deploy does not drop the old "
+        "resource out of state or destroy it, because it may hold data (a KMS "
+        "key, for example, encrypts the deployment's data). The state is put "
+        "back as it was. Either deploy with the settings the earlier release "
+        "had (for the stack KMS key: CustomerManagedKmsKeyArn empty), or decide "
+        "the old resource's fate yourself and remove it from state with "
+        "`terraform state rm` before deploying again; see docs/terraform.md, "
+        "'Upgrading from a module that used awscc'. Imports a setting can "
+        "leave out: " + (", ".join(counted) if counted else "none")
+    )
+
+
 def _adopt_instances(
     res: Dict[str, Any], targets: List[Dict[str, Any]], from_module_rel: str, where: str
 ) -> List[Adoption]:
     state_module = res.get("module") or ""
     out = []
     for inst in res.get("instances") or []:
-        suffix = _key_suffix(inst.get("index_key"))
+        index_key = inst.get("index_key")
+        suffix = _key_suffix(index_key)
         old = f"{state_module}.{res['type']}.{res['name']}{suffix}"
         attributes = inst.get("attributes") or {}
         adoption = Adoption(old=old)
@@ -146,9 +225,10 @@ def _adopt_instances(
                     f"adoption of {where} names {target['address']} in another "
                     "module, which this version of idp-cli cannot adopt"
                 )
+            to_suffix = target_key_suffix(target, index_key, old)
             adoption.imports.append(
                 Import(
-                    to=f"{state_module}.{to_type}.{to_name}{suffix}",
+                    to=f"{state_module}.{to_type}.{to_name}{to_suffix}",
                     id=fill_import_id(target["importId"], attributes, old),
                 )
             )

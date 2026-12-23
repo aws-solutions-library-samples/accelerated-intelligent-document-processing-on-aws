@@ -2356,6 +2356,54 @@ class TestStatefulResourceGuard:
         ) == {address: "retained"}
 
 
+class TestAbsentAdoptionTarget:
+    """A plan Terraform refuses because an adoption imports at an instance the
+    deployment's settings leave out (the stack KMS key with
+    CustomerManagedKmsKeyArn set) is explained, naming the counted imports;
+    any other failure keeps the plain message."""
+
+    def _runner(self, monkeypatch, tmp_path, output):
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/" + b)
+
+        def run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 1, stdout=output, stderr="")
+
+        monkeypatch.setattr(tf.subprocess, "run", run)
+        return tf.TerraformRunner("terraform", tmp_path)
+
+    def test_the_refusal_is_explained(self, monkeypatch, tmp_path):
+        adopt.write_adoption_file(
+            tmp_path,
+            [
+                adopt.Adoption(
+                    old="module.idp.awscc_kms_key.customer_managed_encryption_key",
+                    imports=[
+                        adopt.Import(
+                            to="module.idp.aws_kms_key.customer_managed_encryption_key[0]",
+                            id="k1",
+                        )
+                    ],
+                )
+            ],
+        )
+        runner = self._runner(
+            monkeypatch,
+            tmp_path,
+            "\x1b[31mError: \x1b[0mConfiguration for import target does not exist\n",
+        )
+        with pytest.raises(IDPStackError) as err:
+            runner.plan_or_cycle(tf.PLAN_FILE)
+        message = str(err.value)
+        assert "aws_kms_key.customer_managed_encryption_key[0]" in message
+        assert "CustomerManagedKmsKeyArn" in message
+        assert "state rm" in message
+
+    def test_another_failure_keeps_the_plain_message(self, monkeypatch, tmp_path):
+        runner = self._runner(monkeypatch, tmp_path, "Error: Something else\n")
+        with pytest.raises(IDPStackError, match="failed with exit code 1"):
+            runner.plan_or_cycle(tf.PLAN_FILE)
+
+
 class TestOpenTofuFloor:
     """``init`` refuses OpenTofu before 1.10, which cannot parse the module's
     ``removed { lifecycle { destroy = false } }`` blocks; ``required_version``

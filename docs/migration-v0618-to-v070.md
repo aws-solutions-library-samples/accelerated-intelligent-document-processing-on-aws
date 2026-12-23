@@ -621,6 +621,16 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   wrote), and a state that another apply, from someone sharing the backend, changed in
   between. **Action:** after a deploy that was killed, whose apply failed, or that logs
   that it could not put the state back, deploy again before you delete the deployment.
+- **An upgrade from 0.6.15 imports the stack KMS key and its alias at `[0]`.** 0.6.15
+  declared them through `awscc` with no `count`; v0.7.0 declares them with `count`,
+  created only while `CustomerManagedKmsKeyArn` is empty, so each `import` block now
+  names the instance key the new module declares rather than the one the state had.
+  If you set `CustomerManagedKmsKeyArn` in the same upgrade, the new module has no key
+  to import into, so Terraform refuses the plan with `Configuration for import target
+  does not exist` and the state is put back as it was: the key is neither destroyed
+  nor removed from state. **Action:** upgrade with `CustomerManagedKmsKeyArn` as it was
+  (empty), and change it in a later deploy. See
+  [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
   stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not
   size its own default of 256 KiB. A queue keeps the size it was created with, so an

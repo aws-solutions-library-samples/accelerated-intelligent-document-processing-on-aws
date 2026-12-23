@@ -3439,8 +3439,17 @@ class TerraformRunner:
         sys.stderr.write(proc.stdout or "")
         if proc.returncode == 0:
             return False
-        if PLAN_CYCLE_MARKER in strip_ansi(proc.stdout or ""):
+        output = strip_ansi(proc.stdout or "")
+        if PLAN_CYCLE_MARKER in output:
             return True
+        from idp_sdk._core import terraform_adopt as adopt
+
+        if adopt.ADOPTION_TARGET_ABSENT_MARKER in output:
+            # An awscc resource whose new address this deployment's settings
+            # leave out (terraform_adopt.target_key_suffix): refused, never dropped.
+            raise IDPStackError(
+                adopt.absent_target_message(adopt.read_adoption_file(self.directory))
+            )
         raise IDPStackError(
             f"`{Path(self.binary).name} plan -input=false -out={plan_file}` failed "
             f"with exit code {proc.returncode}"

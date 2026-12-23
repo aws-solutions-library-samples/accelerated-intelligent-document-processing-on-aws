@@ -125,6 +125,87 @@ def test_a_counted_resource_keeps_its_instance_key():
     assert only.imports[0].to == "module.idp.aws_sqs_queue.queue[0]"
 
 
+def _keyed_manifest(kind):
+    return {
+        "adoptions": [
+            {
+                "logicalId": "Key",
+                "cfnType": "AWS::KMS::Key",
+                "from": "awscc_kms_key.key",
+                "to": [
+                    {
+                        "address": "aws_kms_key.key",
+                        "importId": "{key_id}",
+                        "instanceKind": kind,
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def _key_state(*instance_keys):
+    return _state(
+        _res(
+            "module.idp",
+            "awscc_kms_key",
+            "key",
+            *(
+                {
+                    **({} if k is None else {"index_key": k}),
+                    "attributes": {"key_id": "k1"},
+                }
+                for k in instance_keys
+            ),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "kind, old_key, new_suffix",
+    [
+        # The case found live: 0.6.15's awscc key had no count, 0.7.0's has.
+        ("count", None, "[0]"),
+        ("count", 0, "[0]"),
+        # A resource that lost its count since the earlier release.
+        ("single", 0, ""),
+        ("single", None, ""),
+        ("for_each", "a", '["a"]'),
+    ],
+)
+def test_the_new_module_s_keying_decides_the_import_address(kind, old_key, new_suffix):
+    (only,) = adopt.plan_adoptions(_key_state(old_key), _keyed_manifest(kind))
+    assert only.imports[0].to == f"module.idp.aws_kms_key.key{new_suffix}"
+    # The old address is the state's, keyed as the state keys it.
+    assert only.old == "module.idp.awscc_kms_key.key" + adopt._key_suffix(old_key)
+
+
+@pytest.mark.parametrize(
+    "kind, old_key, needle",
+    [
+        ("count", 1, "only the instance \\[0\\]"),
+        ("for_each", None, "no string key"),
+        ("for_each", 0, "no string key"),
+        ("ordered", None, "does not know"),
+    ],
+)
+def test_an_instance_the_new_module_cannot_hold_is_refused(kind, old_key, needle):
+    with pytest.raises(IDPConfigurationError, match=needle):
+        adopt.plan_adoptions(_key_state(old_key), _keyed_manifest(kind))
+
+
+def test_a_counted_target_is_named_where_the_settings_can_leave_it_out():
+    imports = [
+        adopt.Import(to="module.idp.aws_kms_key.key[0]", id="k1"),
+        adopt.Import(to="module.idp.aws_sqs_queue.queue", id=QUEUE_URL),
+    ]
+    message = adopt.absent_target_message(imports)
+    assert "module.idp.aws_kms_key.key[0]" in message
+    assert "aws_sqs_queue" not in message
+    assert adopt.ADOPTION_TARGET_ABSENT_MARKER in message
+    assert "state rm" in message
+
+
 def test_a_resource_with_no_counterpart_is_forgotten_not_imported():
     state = _state(
         _res("module.idp", "awscc_lambda_version", "version", {"attributes": {}})
