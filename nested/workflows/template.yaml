@@ -5,7 +5,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
   AWS GenAI IDP Accelerator - Workflows (created only when EnableWorkflows is true).
-  The DMN decision engine: Apache KIE Drools DMN in a Java 21 Lambda with SnapStart,
+  The DMN decision engine: Apache KIE Drools DMN in a Java 21 Lambda,
   built into a container image when the release is published (Maven runs in a
   container, so publishing needs no JDK on the host).
   See docs/workflows-design.md.
@@ -149,6 +149,7 @@ Parameters:
 
 Conditions:
   DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseDmnSnapStart: !Equals [!Ref AWS::Partition, aws]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
   HasInstalledFeaturesTable: !Not [!Equals [!Ref InstalledFeaturesTableName, ""]]
@@ -166,7 +167,7 @@ Conditions:
 
 Resources:
   ###########################################################################
-  # The engine function, a published SnapStart version, and the `live` alias
+  # The engine function, a published version, and the `live` alias
   # callers invoke.
   ###########################################################################
   DmnEngineFunctionLogGroup:
@@ -222,6 +223,11 @@ Resources:
     Type: AWS::Lambda::Function
     Metadata:
       SkipBuild: True
+      cfn-lint:
+        config:
+          # E2530 checks both Fn::If branches in GovCloud. The region-specific
+          # branch omits SnapStart there.
+          ignore_checks: [E2530]
       IdpImage:
         source: nested/workflows/src/dmn_engine
         recipe: java
@@ -249,15 +255,14 @@ Resources:
       Role: !GetAtt DmnEngineFunctionRole.Arn
       Code:
         ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:dmn-engine>"
-      SnapStart:
-        ApplyOn: PublishedVersions
+      SnapStart: !If [UseDmnSnapStart, {ApplyOn: PublishedVersions}, !Ref AWS::NoValue]
       TracingConfig:
         Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
       LoggingConfig:
         LogGroup: !Ref DmnEngineFunctionLogGroup
 
-  # A new version, with a new SnapStart snapshot, whenever the image, the tracing
-  # setting or the log level changes: the description carries all three, so
+  # A new version whenever the image, the tracing setting or the log level
+  # changes. The description carries all three, so
   # changing any of them replaces the version (a version keeps the code, the
   # tracing mode and the environment it was published with). The publisher
   # replaces the digest token here as it does in the ImageUri.
