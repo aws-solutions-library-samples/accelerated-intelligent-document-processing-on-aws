@@ -97,11 +97,18 @@ class _Ec2:
         self.page_size = 1000
         self.bpa_error = None
         self.bpa_reads = 0
+        self.exclusions_allowed = "allowed"
+        self.subnets_error = None
 
     def describe_vpcs(self, Filters):
         return {"Vpcs": [{"VpcId": "vpc-default"}]}
 
     def describe_subnets(self, Filters):
+        if self.subnets_error:
+            raise ClientError(
+                {"Error": {"Code": self.subnets_error, "Message": "slow down"}},
+                "DescribeSubnets",
+            )
         return {"Subnets": [{"SubnetId": "subnet-b"}, {"SubnetId": "subnet-a"}]}
 
     def describe_vpc_block_public_access_options(self):
@@ -112,7 +119,10 @@ class _Ec2:
                 "DescribeVpcBlockPublicAccessOptions",
             )
         return {
-            "VpcBlockPublicAccessOptions": {"InternetGatewayBlockMode": self.bpa_mode}
+            "VpcBlockPublicAccessOptions": {
+                "InternetGatewayBlockMode": self.bpa_mode,
+                "ExclusionsAllowed": self.exclusions_allowed,
+            }
         }
 
     def describe_vpc_block_public_access_exclusions(self, MaxResults, NextToken=None):
@@ -397,25 +407,78 @@ def test_block_public_access_refuses_the_run_before_anything_starts(env, mode):
         ValueError, match=f"Block Public Access in {REGION} is {mode}"
     ) as exc:
         _start(env)
-    assert "DeployInVPC=true" in str(exc.value) and "allow-egress" in str(exc.value)
+    text = str(exc.value)
+    assert "DeployInVPC=true" in text and "your own pipeline" in text
+    # The exclusion it names is one that would work under this mode.
+    assert "exclusion with allow-" in text
+    if mode == "block-ingress":
+        assert "allow-egress" not in text
     assert env["mod"]._ecs.started == []
     assert env["ddb"].Table("Runs").scan()["Items"] == []
 
 
-def test_an_egress_exclusion_on_the_default_vpc_lets_the_run_use_every_subnet(env):
+def test_an_allow_egress_exclusion_does_not_pass_under_block_ingress(env):
+    """allow-egress applies only when the account mode is block-bidirectional,
+    so under block-ingress it leaves the task stranded and the run is refused,
+    naming allow-bidirectional as the exclusion to add."""
     env["mod"]._ec2.bpa_mode = "block-ingress"
-    env["mod"]._ec2.exclusions = [_exclusion("vpc-default", mode="allow-bidirectional")]
+    env["mod"]._ec2.exclusions = [_exclusion("vpc-default", mode="allow-egress")]
+    with pytest.raises(ValueError, match="exclusion with allow-bidirectional for"):
+        _start(env)
+    assert env["mod"]._ecs.started == []
+
+
+def test_with_exclusions_forbidden_the_refusal_does_not_offer_one(env):
+    env["mod"]._ec2.bpa_mode = "block-bidirectional"
+    env["mod"]._ec2.exclusions_allowed = "not-allowed"
+    with pytest.raises(ValueError) as exc:
+        _start(env)
+    assert "exclusion" not in str(exc.value)
+    assert "DeployInVPC=true" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("mode", "exclusion_mode"),
+    [
+        ("block-ingress", "allow-bidirectional"),
+        ("block-bidirectional", "allow-bidirectional"),
+        ("block-bidirectional", "allow-egress"),
+    ],
+)
+def test_an_exclusion_on_the_default_vpc_lets_the_run_use_every_subnet(
+    env, mode, exclusion_mode
+):
+    env["mod"]._ec2.bpa_mode = mode
+    env["mod"]._ec2.exclusions = [_exclusion("vpc-default", mode=exclusion_mode)]
     _start(env)
     assert _started_subnets(env) == ["subnet-a", "subnet-b"]
 
 
-def test_with_only_some_subnets_excluded_the_task_runs_in_those(env):
-    env["mod"]._ec2.bpa_mode = "block-ingress"
+@pytest.mark.parametrize(
+    ("mode", "exclusion_mode"),
+    [("block-ingress", "allow-bidirectional"), ("block-bidirectional", "allow-egress")],
+)
+def test_with_only_some_subnets_excluded_the_task_runs_in_those(
+    env, mode, exclusion_mode
+):
+    env["mod"]._ec2.bpa_mode = mode
     # On the second page, so the exclusions are read past the first.
     env["mod"]._ec2.page_size = 1
-    env["mod"]._ec2.exclusions = [_exclusion("subnet-x"), _exclusion("subnet-b")]
+    env["mod"]._ec2.exclusions = [
+        _exclusion("subnet-x", mode=exclusion_mode),
+        _exclusion("subnet-b", mode=exclusion_mode),
+    ]
     _start(env)
     assert _started_subnets(env) == ["subnet-b"]
+
+
+def test_a_failed_subnet_lookup_is_reported_with_its_cause(env):
+    """A throttled DescribeSubnets reaches the caller as a described fault, and,
+    the network being chosen first, leaves no run record or lock behind."""
+    env["mod"]._ec2.subnets_error = "RequestLimitExceeded"
+    with pytest.raises(env["mod"].ReportedServerError, match="RequestLimitExceeded"):
+        _start(env)
+    assert env["ddb"].Table("Runs").scan()["Items"] == []
 
 
 def test_block_public_access_off_changes_nothing(env):
