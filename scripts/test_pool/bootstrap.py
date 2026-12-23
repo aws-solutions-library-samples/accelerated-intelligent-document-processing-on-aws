@@ -394,24 +394,30 @@ def run(
                 region,
                 lambda model=model, region=region: ensure_model(bedrock, model, region),
             )
-        steps.append(
-            probe(
+        # The client is built inside the guard too: an older botocore raises
+        # UnknownServiceError from session.client() itself.
+        guarded(
+            "bda",
+            region,
+            lambda region=region: probe(
                 session.client("bedrock-data-automation", region_name=region),
                 "list_blueprints",
                 "bda",
                 region,
                 "open Bedrock > Data Automation in the console once",
                 blueprintStageFilter="ALL",
-            )
+            ),
         )
-        steps.append(
-            probe(
+        guarded(
+            "textract insights",
+            region,
+            lambda region=region: probe(
                 session.client("textract", region_name=region),
                 "list_projects",
                 "textract insights",
                 region,
                 "check that Textract Insights is offered in this Region",
-            )
+            ),
         )
     guarded(
         "s3 block public access",

@@ -356,7 +356,12 @@ def profile_block(
 
 
 def remove_profile(text: str, name: str) -> str:
-    """Remove the managed block for profile ``name``; leave everything else."""
+    """Remove the managed block for profile ``name``; leave everything else.
+
+    Refuses, changing nothing, when a block has a begin marker and no end marker:
+    reading to the end of the file as "the block" would delete every profile after
+    it, which is the user's configuration, not ours.
+    """
     begin = PROFILE_BEGIN.format(name=name)
     end = PROFILE_END.format(name=name)
     out: List[str] = []
@@ -371,6 +376,11 @@ def remove_profile(text: str, name: str) -> str:
                 inside = False
             continue
         out.append(line)
+    if inside:
+        raise ValueError(
+            f"the {begin!r} block in your AWS config has no {end!r} line; fix the "
+            "file by hand (remove that block), then re-run. Nothing was changed."
+        )
     return "".join(out)
 
 
@@ -395,13 +405,30 @@ def write_profile(text: str, block: str, name: str) -> str:
 
 
 def _update_config(path: Path, transform: Callable[[str], str]) -> None:
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    new = transform(text)
+    """Read, transform and atomically replace the AWS config file, under a lock.
+
+    The lock (an flock on a sibling file) serialises this tool's own concurrent
+    acquire and release, whose read-to-replace windows would otherwise overlap and
+    drop one of the two profile blocks. It cannot hold off a program that does not
+    take it, such as `aws configure`. The file keeps its mode; a new one is 0600.
+    """
+    import fcntl
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".idp-test-pool.tmp")
-    tmp.write_text(new, encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    lock_path = path.with_name(path.name + ".idp-test-pool.lock")
+    with open(lock_path, "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            exists = path.exists()
+            text = path.read_text(encoding="utf-8") if exists else ""
+            new = transform(text)
+            mode = (path.stat().st_mode & 0o777) if exists else 0o600
+            tmp = path.with_name(path.name + ".idp-test-pool.tmp")
+            tmp.write_text(new, encoding="utf-8")
+            os.chmod(tmp, mode)
+            os.replace(tmp, path)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 # -- the driver-facing API --------------------------------------------------------

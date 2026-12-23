@@ -75,18 +75,38 @@ def render_baseline(args: argparse.Namespace, out_path: Path) -> Path:
     return out_path
 
 
+#: Statuses of a baseline stack that is in place and working.
+BASELINE_USABLE = frozenset(
+    {"CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE"}
+)
+
+
 def deploy_baseline(session: Any, spec: providers.AccountSpec, log=print) -> str:
-    """Create the baseline stack if absent and wait for it. Returns its status."""
+    """Create the baseline stack if absent and wait for it. Returns its status.
+
+    A stack that already works (BASELINE_USABLE) is left alone, which is what makes
+    a re-run safe. Any other status is refused with what to do, rather than read as
+    done: a ROLLBACK_COMPLETE stack holds nothing and CloudFormation will not update
+    it, and a *_FAILED or *_IN_PROGRESS one is not a baseline anyone can rely on.
+    Deleting it is left to the operator.
+    """
     cfn = session.client("cloudformation", region_name=spec.region)
+    status = "DELETE_COMPLETE"
     try:
         stacks = cfn.describe_stacks(StackName=spec.baseline_stack_name)["Stacks"]
-        status = stacks[0]["StackStatus"]
-        if not status.startswith("DELETE"):
-            log(f"  baseline stack already {status}; left as it is")
-            return status
+        status = stacks[0]["StackStatus"] if stacks else status
     except Exception as e:  # noqa: BLE001 - absent is the normal case
         if "does not exist" not in str(e):
             raise
+    if status in BASELINE_USABLE:
+        log(f"  baseline stack already {status}; left as it is")
+        return status
+    if status != "DELETE_COMPLETE":
+        raise RuntimeError(
+            f"baseline stack {spec.baseline_stack_name} is {status}, not usable. "
+            "Read its events, delete it once nothing is in progress (disable "
+            "termination protection first), then re-run this command."
+        )
     cfn.create_stack(
         StackName=spec.baseline_stack_name,
         TemplateBody=pc.BASELINE_TEMPLATE.read_text(encoding="utf-8"),

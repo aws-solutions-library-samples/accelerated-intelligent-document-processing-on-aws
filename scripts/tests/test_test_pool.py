@@ -1152,3 +1152,147 @@ def test_the_model_list_is_the_shipped_defaults_as_base_ids() -> None:
         "anthropic.claude-sonnet-5"
     )
     assert set(models) <= set(bootstrap.models_from_pricing()) | set(models)
+
+
+def test_a_probe_whose_client_cannot_be_built_is_one_manual_step() -> None:
+    class NoTextract(BootstrapAWS):
+        def client(self, service: str, region_name: Any = None):
+            if service == "textract":
+                raise RuntimeError("Unknown service: 'textract'")
+            return super().client(service, region_name)
+
+    _, steps = bootstrap.run(NoTextract(), ["us-east-1"], MODELS)
+    status = _by_item(steps)
+    assert status["textract insights@us-east-1"] == "manual"
+    assert status["bda@us-east-1"] == "ok"
+    assert steps[-1].item == "cognito email"
+
+
+# -- baseline stack status --------------------------------------------------------
+
+
+class FakeCfn:
+    def __init__(self, status: Any):
+        self.status = status
+        self.created: List[Dict[str, Any]] = []
+
+    def describe_stacks(self, StackName: str):
+        if self.status is None:
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ValidationError",
+                        "Message": f"Stack with id {StackName} does not exist",
+                    }
+                },
+                "DescribeStacks",
+            )
+        return {"Stacks": [{"StackStatus": self.status}]}
+
+    def create_stack(self, **kw: Any):
+        self.created.append(kw)
+
+    def get_waiter(self, name: str):
+        class W:
+            def wait(self, **_: Any) -> None:
+                return None
+
+        return W()
+
+
+class FakeCfnSession:
+    def __init__(self, cfn: FakeCfn):
+        self.cfn = cfn
+
+    def client(self, service: str, region_name: Any = None):
+        assert service == "cloudformation"
+        return self.cfn
+
+
+def _spec() -> Any:
+    args = create_accounts.parse_args(
+        [
+            "--email",
+            "j@example.com",
+            "--alias",
+            "jane",
+            "--trusted-principal-arn",
+            ROLE_ARN,
+        ]
+    )
+    return create_accounts.build_spec(args, 1, Path("/dev/null"))
+
+
+@pytest.mark.parametrize("status", [None, "DELETE_COMPLETE"])
+def test_a_missing_baseline_is_created(status: Any) -> None:
+    cfn = FakeCfn(status)
+    assert create_accounts.deploy_baseline(
+        FakeCfnSession(cfn), _spec(), log=lambda _m: None
+    ) == ("CREATE_COMPLETE")
+    assert len(cfn.created) == 1
+    assert cfn.created[0]["EnableTerminationProtection"] is True
+
+
+@pytest.mark.parametrize("status", sorted(create_accounts.BASELINE_USABLE))
+def test_a_working_baseline_is_left_alone(status: str) -> None:
+    cfn = FakeCfn(status)
+    assert (
+        create_accounts.deploy_baseline(
+            FakeCfnSession(cfn), _spec(), log=lambda _m: None
+        )
+        == status
+    )
+    assert cfn.created == []
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "ROLLBACK_COMPLETE",
+        "CREATE_FAILED",
+        "UPDATE_ROLLBACK_FAILED",
+        "CREATE_IN_PROGRESS",
+        "DELETE_FAILED",
+    ],
+)
+def test_a_failed_or_unfinished_baseline_is_refused_not_reported_done(
+    status: str,
+) -> None:
+    cfn = FakeCfn(status)
+    with pytest.raises(RuntimeError, match=status):
+        create_accounts.deploy_baseline(
+            FakeCfnSession(cfn), _spec(), log=lambda _m: None
+        )
+    assert cfn.created == []
+
+
+# -- the AWS config file ---------------------------------------------------------------
+
+
+def test_an_unterminated_block_changes_nothing(tmp_path: Path) -> None:
+    cfg = tmp_path / "config"
+    text = (
+        "[profile default]\nregion = us-east-1\n"
+        "# BEGIN idp-test-pool idp-pool-1 lease=x expires=1\n[profile idp-pool-1]\n"
+        "role_arn = arn:aws:iam::111111111111:role/R\n"
+        "[profile mine]\nregion = eu-west-1\n"
+    )
+    cfg.write_text(text)
+    with pytest.raises(ValueError, match="no '# END idp-test-pool idp-pool-1' line"):
+        lease._update_config(cfg, lambda t: lease.remove_profile(t, "idp-pool-1"))
+    assert cfg.read_text() == text
+
+
+def test_the_config_file_keeps_its_mode(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    cfg = tmp_path / "config"
+    cfg.write_text("[profile default]\n")
+    os.chmod(cfg, 0o640)
+    block = lease.profile_block(_lease(), "us-east-1", "default")
+    lease._update_config(cfg, lambda t: lease.write_profile(t, block, "idp-pool-1"))
+    assert stat.S_IMODE(cfg.stat().st_mode) == 0o640
+    fresh = tmp_path / "new" / "config"
+    lease._update_config(fresh, lambda t: lease.write_profile(t, block, "idp-pool-1"))
+    assert stat.S_IMODE(fresh.stat().st_mode) == 0o600
