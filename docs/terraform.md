@@ -38,7 +38,7 @@ published and uploads it beside them, unless run with `--no-terraform`, so a mod
 and the CloudFormation templates of the same version deploy the same resources with
 the same settings. `idp-cli publish` does the same when given `--terraform`.
 
-The generated module uses two providers:
+The generated module uses these providers:
 
 - `hashicorp/aws`, version 6, for every resource;
 - `hashicorp/time`, for the short waits that let IAM changes propagate before they are

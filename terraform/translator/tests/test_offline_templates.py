@@ -1047,14 +1047,16 @@ def test_no_generated_secret_is_an_id_or_a_displayed_attribute(variant, variant_
 
 
 def _handler_sources() -> dict[str, set[str]]:
-    """``{custom type: {handler source directory}}`` over the main template and
-    every nested template, from each custom resource's ServiceToken function's
+    """``{custom type: {handler source directory}}`` over the main template,
+    every nested template and every extension template, from each custom
+    resource's ServiceToken function's
     ``Metadata.IdpImage.source``."""
     out: dict[str, set[str]] = {}
     paths = [
         REPO / "template.yaml",
         *sorted(REPO.glob("nested/*/template.yaml")),
         *sorted(REPO.glob("patterns/*/template.yaml")),
+        *sorted(REPO.glob("feature-platform/*/template.yaml")),
     ]
     for path in paths:
         resources = load_template(path).get("Resources", {})
