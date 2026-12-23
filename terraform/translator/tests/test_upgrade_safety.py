@@ -3162,6 +3162,84 @@ def test_every_awscc_adoption_imports_at_an_instance_this_module_has(
         assert set(STACK_KEY_IMPORTS) <= {_root_relative(i.to) for i in imports}
 
 
+def _forgotten(tree: Path) -> set[str]:
+    """Every address a ``removed`` block in ``tree`` forgets, from the root
+    module and without instance keys, as the manifest's ``adoptions`` name them."""
+    out: set[str] = set()
+    for path in tree.rglob("removed.tf"):
+        parts = path.parent.relative_to(tree).parts
+        prefix = "".join(f"module.{parts[i + 1]}." for i in range(0, len(parts), 2))
+        text = path.read_text()
+        out.update(
+            prefix + a for a in re.findall(r"^removed \{\n  from = (\S+)", text, re.M)
+        )
+    return out
+
+
+def test_every_awscc_adoption_is_forgotten_by_the_module(standard):
+    """A root configuration that upgrades without ``idp-cli terraform
+    adopt-awscc`` must not destroy what an earlier release wrote with awscc:
+    each adoption's ``from`` has a ``removed`` block with ``destroy = false`` in
+    the module that holds it, so such a plan forgets the old resource instead."""
+    manifest = json.loads((standard / "idp-terraform.json").read_text())
+    adopted = {entry["from"] for entry in manifest["adoptions"] if "from" in entry}
+    assert adopted, "no adoption at all would pass vacuously"
+    missing = sorted(adopted - _forgotten(standard))
+    assert not missing, missing
+
+
+def _one_queue_template(path: Path) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "AWSTemplateFormatVersion": "2010-09-09",
+                "Resources": {"Queue": {"Type": "AWS::SQS::Queue"}},
+            }
+        )
+    )
+    return path
+
+
+def test_an_adoption_the_previous_manifest_already_forgot_is_forgotten_once(tmp_path):
+    """A carried ``forgottenAddresses`` entry naming an adoption's ``from`` gets one
+    ``removed`` block, not two (Terraform refuses a duplicate), and stays the only
+    entry ``forgottenAddresses`` records: the awscc forgets are not written there."""
+    template = _one_queue_template(tmp_path / "template.json")
+    out = tmp_path / "m"
+    assert main([str(template), "--offline", "--out", str(out)]) == 0
+    adopted = [
+        e["from"]
+        for e in json.loads((out / "idp-terraform.json").read_text())["adoptions"]
+        if "from" in e
+    ]
+    assert adopted == ["awscc_sqs_queue.queue"], adopted
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (out / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    assert (
+        json.loads((out / "idp-terraform.json").read_text())["forgottenAddresses"] == []
+    )
+
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps({"resources": [], "forgottenAddresses": adopted, "moves": []})
+    )
+    again = tmp_path / "again"
+    argv = [str(template), "--offline", "--out", str(again)]
+    assert main([*argv, "--previous-manifest", str(previous)]) == 0
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (again / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    manifest = json.loads((again / "idp-terraform.json").read_text())
+    assert manifest["forgottenAddresses"] == adopted
+
+
 def _import_blocks(imports: list) -> str:
     return "".join(
         f"import {{\n  to = {_root_relative(i.to)}\n  id = {json.dumps(i.id)}\n}}\n\n"

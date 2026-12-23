@@ -776,6 +776,19 @@ directories, and revert any `baseline.json` promotion — a promoted baseline wh
 has no record leaves the next release's `--compare` diffing against a grid nothing
 documents.
 
+**A defect the battery finds is fixed in the batch when its cause is in the batch.** The
+batch under test is the code this release added since `PREV`. When a tier fails, find
+the commit that introduced the defect before doing anything else. If it is in the batch,
+fix it in this validation's own fix PRs to `develop` (the patch release, when the
+published artifact is affected) and re-run the tier that found it; do not file it and
+move on. Only a defect that was already in `PREV` and lies outside what this release
+changed becomes a new issue. Label every issue the validation files `bug`, plus
+`escaped` when the defective code was merged to `develop` within the 14 days before you
+file it; "Escapes and the closure ratio" in
+[work-the-backlog](../work-the-backlog/SKILL.md#escapes-and-the-closure-ratio) has the
+commands for deciding that. The record's Findings section says, for each finding, which
+of the two it was.
+
 Redaction applies to the validation record too: account ids, VPC/subnet/SG/VPCE
 ids, API hostnames, pool ids, stack physical ids and local paths become
 `<ACCOUNT_ID>`, `<VPC_ID>`, `<API_HOST>`, …. Raw logs stay in gitignored `scratch/`.
@@ -827,7 +840,15 @@ context first, then the verdict, in prose, per the writing-style memory:
    - surprising **improvements** too — v0.6.6 found a defect open since v0.6.0 had
      quietly closed, which was the most useful line in that record.
 4. Findings in test/tooling code, marked as such, separately from product findings.
-5. Links to the two PRs.
+   For each finding, say whether it was fixed in the batch or filed as pre-existing,
+   with the issue number and whether it carries `escaped`.
+5. The number of new `escaped` issues in the last seven days and the repository's net
+   closure ratio over the same seven days (issues closed divided by issues opened,
+   both counts shown), measured as "Escapes and the closure ratio" in
+   [work-the-backlog](../work-the-backlog/SKILL.md#escapes-and-the-closure-ratio)
+   describes. Give the same two figures in every interim status report during the
+   run, not only in the final one.
+6. Links to the two PRs.
 
 Never report a failure count without saying whether the environment was correctly
 installed, never call a failure pre-existing without reproducing it on `develop`

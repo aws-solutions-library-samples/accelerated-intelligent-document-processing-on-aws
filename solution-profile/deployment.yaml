@@ -791,10 +791,10 @@ live_commands:
     effect: upload
     evidence: [docs/idp-cli.md#publish, docs/deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder]
   - id: cli-upgrade
-    pattern: '\bidp-cli\s+(upgrade\s+(reapply-extensions|restore-shims)|terraform\s+adopt-awscc)\b'
-    description: Re-apply installed extensions after a host update, remove an upgrade shim a failed rollback left, or prepare a Terraform root configuration's state for the module without awscc
+    pattern: '\bidp-cli\s+(upgrade\s+(reapply-extensions|restore-shims)|terraform\s+(adopt-awscc|rewrite-dependencies))\b'
+    description: Re-apply installed extensions after a host update, remove an upgrade shim a failed rollback left, prepare a Terraform root configuration's state for the module without awscc, or remove the recorded dependencies that make its upgrade plan cycle
     effect: update
-    evidence: [docs/migration-v0618-to-v070.md#after-a-failed-upgrade, docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value, docs/terraform.md#upgrading-from-a-module-that-used-awscc, lib/idp_cli_pkg/idp_cli/upgrade.py]
+    evidence: [docs/migration-v0618-to-v070.md#after-a-failed-upgrade, docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value, docs/terraform.md#upgrading-from-a-module-that-used-awscc, docs/idp-cli.md#terraform-rewrite-dependencies, lib/idp_cli_pkg/idp_cli/upgrade.py]
   - id: cli-read
     pattern: '\bidp-cli\s+(status|list-batches|list-versions|download-results|config-download|config-list|config-revisions|test-result|test-compare|upgrade\s+check)\b'
     description: Read status, results, configuration or test results from a deployed stack, or run the upgrade pre-flight (upgrade check creates and deletes a change set when given a template, and changes nothing in the stack)

@@ -286,6 +286,21 @@ def test_every_extension_translates_reading_parameter_store_only(template, tmp_p
     assert "HostValueSource" not in manifest["parameters"]
     assert {"MainStackName", "FeatureBucket"} <= set(manifest["parameters"])
     assert "UpgradeNeutraliser" not in {r["logicalId"] for r in manifest["resources"]}
+    assert not list(out.rglob("removed.tf")), "an extension forgets nothing"
+
+
+def test_an_extension_module_forgets_no_awscc_address(tmp_path):
+    """The main module forgets the old awscc address of every resource it adopts
+    (``cli.tree_adopted_awscc``); an extension module has no earlier release that
+    used awscc, so it writes no ``removed`` block for one, although its manifest
+    lists adoptions for the adoptable types it holds (here a queue)."""
+    t = tmp_path / "template.json"
+    t.write_text(json.dumps(_template({"Q": _queue(QueueName="q")})))
+    out = tmp_path / "m"
+    assert main([str(t), "--offline", "--extension", "--out", str(out)]) == 0
+    manifest = json.loads((out / "idp-terraform.json").read_text())
+    assert [e["from"] for e in manifest["adoptions"]] == ["awscc_sqs_queue.q"]
+    assert not list(out.rglob("removed.tf"))
 
 
 def test_an_unsupported_resource_type_refuses_naming_the_resource(tmp_path, capsys):

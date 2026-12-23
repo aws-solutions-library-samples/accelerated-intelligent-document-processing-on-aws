@@ -131,6 +131,69 @@ def test_host_values_with_no_published_values_does_not_run(client, monkeypatch):
     assert not plan.ran and "publishes no host values" in plan.notes[0]
 
 
+def _published_none(client, monkeypatch):
+    """The plan of a pre-flight that stopped because the host published nothing."""
+    monkeypatch.setattr(drift, "snapshot", lambda ssm, host: {})
+    plan = client.upgrade.host_values(stack_name="H", template_url="https://x/t")
+    assert not plan.ran and plan.before == {}
+    return plan
+
+
+def test_after_an_update_that_created_the_host_values_the_note_says_so(
+    client, monkeypatch
+):
+    """An own-backend Terraform upgrade from 0.6.x creates /idp/<host>/ in its
+    apply; the report printed after it must not repeat the earlier reading as
+    current (measured live: 23 parameters existed while the note said none)."""
+    plan = _published_none(client, monkeypatch)
+    monkeypatch.setattr(
+        drift, "snapshot", lambda ssm, host: {"UserPoolId": "p", "WebUIBucketName": "w"}
+    )
+    lines = client.upgrade.lines_after_update(plan, stack_name="H")
+    assert lines == [
+        "Note: H published no host values (/idp/H/) before this update and "
+        "publishes 2 after it; no installed extension was reading them from "
+        "Parameter Store before the update"
+    ]
+    assert not any("publishes no host values" in line for line in lines)
+
+
+def test_after_an_update_that_created_none_the_note_says_none_before_or_after(
+    client, monkeypatch
+):
+    plan = _published_none(client, monkeypatch)
+    lines = client.upgrade.lines_after_update(plan, stack_name="H")
+    assert lines == [
+        "Note: H publishes no host values (/idp/H/), before or after this update, "
+        "so no extension reads them from Parameter Store"
+    ]
+
+
+def test_after_an_update_a_failed_reread_claims_only_the_state_before_it(
+    client, monkeypatch
+):
+    plan = _published_none(client, monkeypatch)
+
+    def refuse(ssm, host):
+        raise RuntimeError("denied")
+
+    monkeypatch.setattr(drift, "snapshot", refuse)
+    (line,) = client.upgrade.lines_after_update(plan, stack_name="H")
+    assert line.startswith("Note: H published no host values (/idp/H/) before")
+    assert "could not be read" in line and "denied" in line
+
+
+def test_after_an_update_a_plan_that_ran_prints_its_own_lines(client, monkeypatch):
+    plan = drift.HostValuePlan(host="H", before={"UserPoolId": "p"})
+    plan.notes.append("something")
+
+    def unexpected(ssm, host):
+        raise AssertionError("a pre-flight that ran is not read again")
+
+    monkeypatch.setattr(drift, "snapshot", unexpected)
+    assert client.upgrade.lines_after_update(plan, stack_name="H") == plan.lines()
+
+
 def test_a_change_set_that_cannot_be_created_treats_every_value_as_one_that_may_change(
     client, monkeypatch
 ):

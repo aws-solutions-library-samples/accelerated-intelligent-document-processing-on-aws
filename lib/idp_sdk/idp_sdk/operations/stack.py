@@ -528,6 +528,16 @@ class StackOperation:
                 "UPDATE" if (directory / tf.LOCAL_STATE_FILE).exists() else "CREATE"
             )
         runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))
+        # A backend the directory's owner wrote (tf.initialised_backend_type), a
+        # remote one or a local one whose path is not terraform.tfstate, holds
+        # state the checks above cannot see. `state list` tolerates a backend
+        # holding none and does not transfer the state.
+        if (
+            operation == "CREATE"
+            and tf.initialised_backend_type(directory) is not None
+            and runner.state_list()
+        ):
+            operation = "UPDATE"
         tf.record_module_sha256(directory, module_sha256)
         defaults = tf.read_module_defaults_from_dir(directory)
         for level, line in tf.parameter_report(
@@ -632,6 +642,7 @@ class StackOperation:
             plan_path.unlink(missing_ok=True)
         tf.clear_previous_manifest(directory)
         tf.finish_adoption(directory, imports)
+        tf.finish_leftovers(runner, directory)
         tf.record_effective_parameters(directory, manifest, values, defaults)
         # The module before the upgrade, not the one a refused attempt installed.
         upgraded_from = before_upgrade or previous_manifest
@@ -673,7 +684,11 @@ class StackOperation:
         error is set when the re-apply could not run at all."""
         if plan is None:
             return [], None, None
-        lines: List[str] = plan.lines(allow_stale=allow_stale)
+        # The pre-flight read the host values before the apply, which may have
+        # created them; lines_after_update reads them again in that case.
+        lines: List[str] = self._client.upgrade.lines_after_update(
+            plan, stack_name=name, allow_stale=allow_stale
+        )
         reapplied = None
         error_text: Optional[str] = None
         if plan.before is not None:

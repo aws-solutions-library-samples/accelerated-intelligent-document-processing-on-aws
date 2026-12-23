@@ -914,7 +914,10 @@ neither `idp-cli` nor Terraform can update or delete the deployment. To use a ba
 of your own, create the directory before the first deploy and put a
 `terraform { backend "..." { ... } }` block in a file of its own, such as `backend.tf`.
 `idp-cli` writes `main.tf` itself and marks it with a comment; it does not overwrite a
-`main.tf` or a `backend.tf` it did not write.
+`main.tf` or a `backend.tf` it did not write. A deploy into such a directory whose
+backend already holds the deployment's state, including a `backend "local"` whose
+`path` is not `terraform.tfstate`, runs as an update, with the checks only an update
+runs.
 
 #### Keeping the state in S3
 
@@ -1381,6 +1384,16 @@ To upgrade, point the module at the new release's URL and apply:
    .terraform/modules/idp ...` as
    [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
    describes, so the plan imports those resources instead of recreating them.
+   If you skip this step, the module does not destroy the resources it adopts: it
+   forgets each one (`will no longer be managed by Terraform, but will not be
+   destroyed`) and the plan creates a new resource for it, which fails on a name
+   already in use or duplicates the resource. The `awscc` resources the module does
+   not adopt, listed under
+   [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
+   (the Lambda layer versions, earlier API Gateway deployments, and resources the
+   new release no longer has), still plan as destroys, so the plan also needs your
+   `awscc` provider block. Do not apply such a plan: run `adopt-awscc` and plan
+   again.
 4. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
    tables, the user pool, keys, the knowledge base) deserve a close look before you
    apply; `jq -r '.statefulAddresses[]'
@@ -1586,8 +1599,16 @@ the rewrite waits for Terraform to refuse it: a removal that does nothing is no 
 ordered against the kept resources it depended on; a kept resource the plan replaces
 no longer has its old object destroyed before the removed resources it depended on;
 and a kept resource the plan updates in place no longer waits for their delete. A plan without a cycle is applied with the state's records unchanged. A
-root configuration of your own does not get this: if its plan reports a cycle on such
-an upgrade, deploy through `idp-cli`.
+root configuration of your own gets the same rewrite on request: if its plan reports
+`Error: Cycle` on such an upgrade, run
+`idp-cli terraform rewrite-dependencies --terraform-dir <your root directory>` to see
+how many records it would remove, add `--apply` to back up the state (under
+`~/.idp-cli/terraform-backups/`, outside the root directory; delete the backup once the
+upgrade has applied) and push the rewritten one, and plan again. It reads the module where `terraform init` installed
+it, so run it after `terraform init`, and after `adopt-awscc --apply` when the
+deployment held `awscc` resources: it refuses a state that still holds resources the
+module adopts. Only recorded dependencies change, and the next apply records them
+again from the configuration.
 
 What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
 from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded
@@ -1608,8 +1629,28 @@ CloudFormation update sends them too. The upgraded deployment was then destroyed
 checks, passed with OpenTofu 1.10.10 and 1.13.9, and with Terraform 1.7.5 on a
 deployment made with `DeployInVPC=true` in a VPC with the endpoints
 `scripts/create_vpc_endpoints.sh` creates and a supplied customer managed key
-(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key. A
-hand-written root configuration has not been run through this upgrade.
+(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key.
+
+A root configuration of your own has been run through the same upgrade (measured
+2026-12-23 on the 0.7.1.dev1 development build, Terraform 1.17.2, state in an S3
+backend). A 0.6.18 deployment made from the root configuration in
+[Your own root configuration](#your-own-root-configuration) with the published 0.6.18
+module was upgraded by the documented steps: `terraform init` on the new module,
+`idp-cli terraform adopt-awscc --apply`, `idp-cli terraform rewrite-dependencies
+--apply`, `terraform plan` and `terraform apply`. The plan was 100 to import, 559 to
+add, 208 to change and 345 to destroy, with no `Error: Cycle`; it applied in one run,
+and the plan after it was empty. Every resource the upgrade adopted kept its physical
+id; the one bucket destroyed is the custom-resource bridge bucket of the multi-document
+discovery stack, which the new module does not declare. A new document was processed.
+A second deployment made the same way and planned without `adopt-awscc` shows what
+skipping the adoption does: the plan forgets the 96 resources the adoption would have
+kept in state, still plans the destroy of the three Lambda layer versions and an API
+Gateway deployment, and is refused with `Error: Cycle`, and `rewrite-dependencies`
+refuses that state, naming the `adopt-awscc` command to run first. Run with the
+adoption, that deployment upgraded like the first. Upgrades of a 0.6.18 deployment that
+`idp-cli deploy --terraform` made, with the state in an S3 backend of its owner's and
+in a `backend "local"` with a `path` of its own, each completed with one
+`idp-cli deploy --terraform`, with the same checks.
 
 ### Upgrading from a module that used awscc
 
@@ -1747,7 +1788,10 @@ The output names every adoption. Three kinds of `awscc` resource are not adopted
 
 Destroying the layer versions and those resources goes through `awscc`, so for that
 one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers.tf`,
-and deletes the file once no such resource is left.
+and deletes the file at the end of the deploy whose apply leaves no `awscc` resource in
+state, so the directory no longer declares the `awscc` provider once the upgrade is
+done. When the state cannot be read after the apply the file stays, and the next deploy
+removes it.
 
 A root configuration you wrote yourself needs the same preparation once, before the
 first `terraform plan` against the new module:
