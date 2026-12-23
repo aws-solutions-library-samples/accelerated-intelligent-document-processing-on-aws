@@ -786,6 +786,39 @@ class TestInlineAssessmentAndCollationAlignment:
         results = self._ledger_shards({"transactions": []})
         assert collate_shard_assessments(results, Ledger) is None
 
+    def test_the_refusal_names_the_field_and_the_step_that_scores_it(self, caplog):
+        results = self._ledger_shards({})
+        with caplog.at_level("WARNING", logger="idp_common.extraction.runtime"):
+            assert collate_shard_assessments(results, Ledger) is None
+        assert "['transactions']" in caplog.text
+        assert "no assessment list" in caplog.text
+        assert "standalone Assessment step" in caplog.text
+
+    def test_a_scalar_whose_confidence_is_wrapped_in_a_list_does_not_refuse(self):
+        """``total`` is not a row-aligned list, so its odd confidence shape must
+        not discard the correctly aligned list fields' confidence."""
+        results = [
+            (
+                Doc(total=5),
+                {
+                    "_shard_assessment": {
+                        "assessment": {"total": [{"confidence": 0.9}]},
+                        "page_start": 0,
+                    }
+                },
+            ),
+            (
+                Doc(total=None),
+                {
+                    "_shard_assessment": {
+                        "assessment": {"total": [{"confidence": 0.2}]},
+                        "page_start": 4,
+                    }
+                },
+            ),
+        ]
+        assert collate_shard_assessments(results, Doc) is not None
+
     def test_a_middle_shard_with_no_rows_but_confidence_rows_refuses(self):
         """Its confidence rows are concatenated with nothing to score, so the
         last shard's rows would be scored with them."""
