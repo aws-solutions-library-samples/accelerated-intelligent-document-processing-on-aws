@@ -39,7 +39,7 @@ follows the mode each document was processed under, not a deployment-time choice
 
 ### 3. Processing Infrastructure
 
-- **AWS Lambda**: Costs based on request count, duration, and memory usage.
+- **AWS Lambda**: Costs based on request count, duration, and memory usage. Every function in the solution runs on arm64, so the default pricing uses the arm64 `us-east-1` list prices: $0.0000133334 per GB-second (`lambda/duration`) and $0.20 per million requests (`lambda/requests`).
 - **AWS Step Functions**: Costs based on state transitions for workflow orchestration.
 - **Amazon SQS**: Costs based on message count for document queue management.
 

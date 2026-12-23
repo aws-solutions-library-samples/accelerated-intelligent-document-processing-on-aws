@@ -530,9 +530,13 @@ class TerraformOperation:
                 "delete that file"
             )
         else:
+            # The dry run's remedy is worded by each caller (the CLI: --apply),
+            # so this note states only the fact.
             notes.append(
-                "nothing was removed from state; re-run with apply=True (--apply), or "
-                "remove the old addresses yourself, before planning"
+                "nothing was removed from state: this was a dry run, and the old "
+                "addresses must leave the state before the first plan (this step "
+                "removes them when it makes its changes, or remove them yourself "
+                "with `terraform state rm`)"
             )
         return TerraformMigrationStepResult(
             phase="adopt-awscc",
@@ -658,9 +662,8 @@ class TerraformOperation:
                 + ("" if clear_declared else f"; {second}")
             )
         else:
-            notes.append(
-                "nothing was pushed; re-run with apply=True (--apply) to rewrite them"
-            )
+            # The dry run's remedy is worded by each caller (the CLI: --apply).
+            notes.append("nothing was pushed: this was a dry run")
         change = (
             f"{'removed' if apply else 'remove'} {count} recorded {noun} of "
             "resources the configuration declares"
@@ -753,7 +756,8 @@ def _awscc_before_rewrite(
                 return (
                     f"the state still holds {len(pending)} awscc resource(s) the "
                     f"module at {address} adopts ({_listed(pending)}); run "
-                    f"`{command} --module {module_dir} --apply` first, then plan, "
+                    f"`{command} --module {module_dir} --module-address {address} "
+                    "--apply` first, then plan, "
                     "and run this only if that plan still reports Error: Cycle"
                 )
         return ""
@@ -763,7 +767,8 @@ def _awscc_before_rewrite(
         f"the state holds {len(undeclared)} awscc resource(s) the configuration "
         f"does not declare ({_listed(undeclared)}), and no module "
         f"`terraform init` installed carries the {tf.MANIFEST_NAME} that says "
-        f"which of them it adopts; run `{command} --module <the module> --apply` "
+        f"which of them it adopts; run `{command} --module <the module> "
+        "--module-address <its address in the configuration> --apply` "
         "first, or, if it has already run, pass awscc_adopted=True "
         "(--awscc-adopted)"
     )

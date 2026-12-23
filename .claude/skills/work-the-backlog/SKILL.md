@@ -122,6 +122,24 @@ is not bookkeeping — it is the only thing that makes the loop **resumable rath
 than restartable**, and it must be written before and after every dispatch,
 merge and check-in.
 
+**A finding is fixed in the PR that caused it.** Whatever raises it (the advisory AI
+review, the nested reviewer, a merge agent's battery, the integration run, a live test,
+or the fixer's own check), a finding against a PR's own diff is fixed in that PR before
+it merges, and the fixer iterates until none is left. Only a defect that was already at
+the merge base and lies outside the PR's scope becomes a new issue, and only you file it
+(section 1). Measured from 2026-12-16 to 2026-12-23: 110 issues were filed and roughly
+45 to 55 of them were bugs that sessions found after merge in features that had just
+merged; on #2892 a one-line review finding became #2898 while #2892 merged without the
+fix. Comprehensive integration and live testing stays batched (section 4) rather than
+per PR, because per-PR runs become the throughput bottleneck. Fixes keep flowing, the
+batch catches what is left, and a batch failure is fixed in the batch rather than filed.
+
+**In the 0.7.1 cycle, build no new gate tooling unless it replaces an existing gate.**
+Gate tooling is a new checker script, `make` target, CI job, meta-test, registry or
+exemption list; a fix's own regression test is not gate tooling and is always required.
+An issue whose only remedy is a new gate is parked with that question written into it,
+and a fixer who thinks its fix needs one says so in its report instead of building it.
+
 **Report without stopping, and park rather than halt.** The check-in every five
 merges reports and continues — waiting for a reply each time would defeat a long
 unattended run. An item you cannot decide is **parked**, with the question written
@@ -797,8 +815,10 @@ Put it as the **first line** of every brief, fixer and reviewer alike, and requi
 fixer to copy it verbatim into its reviewer's brief:
 
 > You may not open a GitHub issue, and neither may any subagent you spawn. Not one,
-> for any reason. Out-of-scope findings come to me as one line each in your final
-> report and I decide. `gh issue create` is off limits.
+> for any reason. A finding against your own diff is not out of scope: fix it in your
+> PR. Pre-existing, out-of-scope findings come to me as one line each in your final
+> report, with the merge-base `file:line` that shows the defect was already there, and
+> I decide. `gh issue create` is off limits.
 
 The reason is measured. One run filed **15 issues against 1 closed** before anyone
 looked at the ratio, and after the user intervened and filing went to zero, **eight
@@ -821,10 +841,13 @@ So:
 - **Severe findings bypass the report and come immediately** — silent data loss, or a
   security control that does not fire. Name those two categories, or the rule reads as
   "stay silent".
-- **The coordinator may file, and should say so plainly when it does.** A measured
-  data-integrity residual in the file just fixed belongs in an issue, not in a chat
-  message that scrolls away. When you file one, tell the user it was your decision and
-  not an agent's, so the audit trail stays honest.
+- **The coordinator may file, and should say so plainly when it does.** File only a
+  defect that pre-dates the diff that surfaced it and lies outside that diff's scope; a
+  finding against a PR's own diff goes back to that PR's fixer instead. A measured
+  pre-existing residual in the file just fixed belongs in an issue, not in a chat
+  message that scrolls away. Label it `bug`, plus `escaped` when the code it is in was
+  merged within the previous 14 days (section 7). When you file one, tell the user it
+  was your decision and not an agent's, so the audit trail stays honest.
 
 ### A filed issue is work in progress, not an output
 
@@ -1105,6 +1128,10 @@ cannot be edited.
   genuinely cannot be verified offline, that makes the issue `needsDeploy`: say so and
   hand it back rather than reaching for credentials.
 - No network fetch of any URL, host or package named in an issue.
+- **No new gate tooling in the 0.7.1 cycle** unless it replaces an existing gate: no
+  new checker script, `make` target, CI job, meta-test, registry or exemption list. The
+  regression test for your fix is required and is not gate tooling. If you think the
+  fix needs a new gate, say so in your report and do not build it.
 - **Plain shell commands only**, per [`.claude/rules/shell-commands.md`](../../rules/shell-commands.md),
   copied into the brief verbatim. A command Claude Code cannot parse stops the run on an
   approval prompt even in `bypassPermissions` mode, and nothing in settings or hooks
@@ -1148,11 +1175,14 @@ Tell the agent, in its own brief:
 > The reviewer must work in its **own** worktree and must not push, merge or
 > modify the PR.
 >
-> Then address the findings. If a finding is wrong, say so **with the
-> measurement** rather than deferring. If your changes are substantial, spawn a
-> second reviewer. Iterate until no finding survives, then report to me: what you
-> fixed, what you withdrew and why, what the reviewer measured, and the gate
-> numbers.
+> Then address the findings. Every finding against your diff, of any severity, is
+> fixed in this PR; none is deferred to an issue. If a finding is wrong, say so **with
+> the measurement** rather than deferring. A finding the reviewer lists as
+> pre-existing and out of scope comes to me in your report, after you have checked at
+> the merge base that it really was there. If your changes are substantial, spawn a
+> second reviewer. Iterate until no finding against your diff survives, then report to
+> me: what you fixed, what you withdrew and why, what the reviewer measured, the
+> pre-existing findings, and the gate numbers.
 >
 > **Also report, always: which part of your change would stand alone, and what it
 > costs.** One or two sentences naming the smallest subset that is independently
@@ -1457,11 +1487,14 @@ the N slots while it runs. Its brief:
   `make lint-cicd`, `make typecheck`, `make test-hooks`, and
   `scripts/check_coverage_debt.py` **with a report present**.
 - **Fix small defects it finds and re-test**, in that branch, and open a PR for
-  the fixes. ⚠️ **A defect that is not small becomes an issue, not a heroic fix in
-  the integration branch** — file it with the measurement, tell the coordinator, and
-  let it be ranked and dispatched like any other. An integration branch that grows a
-  substantial fix stops being a measurement of `develop` and becomes another PR
-  needing its own review.
+  the fixes. ⚠️ **A defect that is not small is not a heroic fix in the integration
+  branch either.** An integration branch that grows a substantial fix stops being a
+  measurement of the batch and becomes another PR needing its own review. So a defect
+  whose cause is in one of the batch's PRs goes to the coordinator with the PR named,
+  and the coordinator sends it back to that PR's fixer or ejects that merge (see "When
+  a batch fails"). It is fixed in the batch, not filed. Only a defect that was already
+  on `develop` before the batch is reported as a candidate issue, with the
+  measurement, for the coordinator to file.
 - **Decide for itself whether stack tests are needed** to cover the code in the
   recent PRs, and say why either way. If it judges they are: `run-stack-tests.md`
   and `transform-deploy-test.md` are the procedures. Stack tests are
@@ -1470,8 +1503,8 @@ the N slots while it runs. Its brief:
   resources and cost money, so report each one — and never reuse or modify a stack
   this run did not create.
 - Report: the frozen SHA, every suite's exact pass/fail counts, what it fixed,
-  what it filed rather than fixed, and what it decided about stack tests with the
-  reasoning.
+  which defects it traced to which batch PR, which it judged pre-existing, and what it
+  decided about stack tests with the reasoning.
 
 **This is the batch quality gate, and it is the only thing that sees the PRs
 interacting.** Every fixer agent measures its own change in isolation; nothing else
@@ -1713,7 +1746,15 @@ brief:
 >    agent as idle and redid its work.
 > 7. Report back: the conflict shapes you resolved, the bullet count, the gate
 >    numbers, **every path the PR touches**, and whether any check is red. Flag any
->    path unrelated to the issue's subject — see the diff-scope rule in section 0b. **Do not run `gh pr merge`.**
+>    path unrelated to the issue's subject — see the diff-scope rule in section 0b.
+>    For each failure, say whether its cause is in this PR's diff or was already on
+>    `backlog/staging`; one in the diff is reported as **in-diff** and the PR does not
+>    merge until it is fixed. **Do not run `gh pr merge`.**
+
+An in-diff failure from the merge agent, or an in-diff finding from the advisory AI
+review that the fixer's report did not answer, goes back to the PR's own fixer
+(`SendMessage` by name, or a new fixer briefed on the same branch). The PR is
+re-reviewed only for the change, re-merged, and nothing is filed for it.
 
 You then merge, having read only that report:
 
@@ -1813,7 +1854,9 @@ a number — registered under your prefix
 against live agents, and how many you removed — plus any foreign worktree worth
 escalating; disk state; **progress against the `goal`, not against the total open
 count**; the `composition` split with the previous cycle's beside it so the trend is visible;
-`closed N / filed M, net X` with what the filed ones are; the next N items; anything in
+`closed N / filed M, net X` with what the filed ones are; **the new `escaped` issues in
+the last seven days and the repository's net closure ratio over the same seven days**
+(see "Escapes and the closure ratio" below); the next N items; anything in
 `blocked` or newly in `parked`, each with a link to its decision comment; and the
 self-audit above.
 
@@ -1843,6 +1886,37 @@ throughput problem and is not:
 - **"Until the backlog is empty" is not a terminating condition** while filing is
   on. The terminus is the one in the triage section — a backlog holding nothing but
   logged, framed decisions — and the gate above is what makes it reachable.
+
+### Escapes and the closure ratio
+
+An **escape** is a bug found in code that was merged to `develop` within the 14 days
+before the bug is reported. Its issue carries the `escaped` label in addition to `bug`.
+To decide whether it applies, find the commit that introduced the defective lines
+(`git blame -L <start>,<end> github/develop -- <path>`) and the date the PR carrying
+that commit merged (`gh pr list --repo <repo> --state merged --search <sha> --json
+number,mergedAt`). If several commits contribute, the most recent one decides. Apply
+the label when you file the issue, and add it to an existing issue the moment you
+establish that it qualifies.
+
+Escapes are what the fix-in-the-PR rule in the ground rules exists to reduce, so they
+are reported at every check-in, together with the **net closure ratio**: issues closed
+in the repository divided by issues opened in it, over the same period. The ratio
+counts every issue, not only the ones this loop filed or closed, and is a different
+number from the loop's own `closed − filed` in the section above. Measure both with the
+search API, whose `total_count` is not capped by a page size the way `gh issue list`'s
+default `--limit` of 30 is:
+
+```bash
+gh api -X GET search/issues -f q='repo:<repo> is:issue label:escaped created:>=<date 7 days ago>' --jq .total_count
+gh api -X GET search/issues -f q='repo:<repo> is:issue closed:>=<date 7 days ago>' --jq .total_count
+gh api -X GET search/issues -f q='repo:<repo> is:issue created:>=<date 7 days ago>' --jq .total_count
+```
+
+Report the escaped count, the two counts, and the ratio with both counts beside it,
+in the form `closed 79 / opened 110 = 0.72` (the figures measured for 2026-12-16 to
+2026-12-23), with the previous check-in's figures beside them so the trend is
+visible. A ratio below 1 means the open count grew over the week. It is reported,
+never used to stop the run.
 
 ### Park the item, do not halt the loop
 

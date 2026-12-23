@@ -44,6 +44,19 @@ own changes before returning them to the user).
    (`pr-review-ci.md`) holds no shell, so there the bar is a cited `file:line`
    plus the failure walked step by step, and each such finding says it was
    not run.
+7. **Say where each finding's cause is, because that decides what happens to
+   it.** A finding against the PR's own diff (code, tests or docs the PR adds or
+   changes, including a pre-existing defect the diff newly makes reachable or
+   worse) is fixed **in this PR, before it merges**. A finding about a defect
+   that pre-dates the diff and lies outside its scope does not block the PR and
+   is a **candidate issue**. Decide which by reading the file at the merge base
+   (`git show <merge-base>:<path>`, or `.ai-review/base/` in the CI review). The
+   reason for the split is measured: from 2026-12-16 to 2026-12-23, 110 issues
+   were filed here and roughly 45 to 55 of them were bugs that sessions found
+   after merge in features that had just merged. On #2892 the advisory review
+   raised a one-line finding that became #2898 while #2892 merged without the
+   fix. A finding raised against the diff and filed as an issue instead is the
+   cheapest bug this repository ships.
 
 ## Step 1 — Detect the URL and fetch PR metadata
 
@@ -393,6 +406,9 @@ Interpreting results:
 - CI / pipeline green ✅
 - No unresolved review comments on the latest commit
 - No merge conflicts
+- Every finding against this diff, from this review or an earlier one, is fixed
+  in this PR or refuted on it with a measurement. None has been moved to a new
+  issue (ground rule 7)
 - `VERSION` / version bump done if required by change scope
 - No leftover `TODO` / `FIXME` / debug prints / commented-out code blocks
 - Migration notes provided for any breaking change
@@ -428,10 +444,15 @@ Output the review in this exact structure so the user can paste it or act on it:
 walked / run / reproduced — with the command and its output when run. Or
 "unproven".>
 
-### Findings
+### Findings in this diff — fix in this PR before merge
 - 🔴 **Blocking** — <file>:<line> — description + suggested fix
 - 🟡 **Should fix** — <file>:<line> — description
 - 🟢 **Nice to have** — <file>:<line> — description
+
+### Pre-existing, out of scope — candidate issues
+<Defects that were already at the merge base and that this diff neither touches
+nor makes worse, each with <file>:<line> and how you know it pre-dates the diff.
+They do not block this PR. Omit the heading when there are none.>
 
 ### Unverified
 <Behavioural concerns you could not run, each with what would confirm it. Omit
@@ -444,9 +465,14 @@ the heading when there are none.>
 ```
 
 Legend:
-- ✅ pass / 🟢 nit — non-blocking
-- ⚠️ / 🟡 — should fix before merge
-- ❌ / 🔴 — blocking; must fix before merge
+- ✅ pass / 🟢 nit — non-blocking; the author fixes it in this PR or declines it
+  on the PR with a reason
+- ⚠️ / 🟡 — fix in this PR before merge
+- ❌ / 🔴 — blocking; must fix in this PR before merge
+
+Severity orders the work. It does not decide whether a finding against the diff
+can wait for a later issue: none can. Recommend **Request changes** while any 🔴
+or 🟡 in this diff is open, whatever the pre-existing section holds.
 
 ## Step 4 — After delivering the review
 

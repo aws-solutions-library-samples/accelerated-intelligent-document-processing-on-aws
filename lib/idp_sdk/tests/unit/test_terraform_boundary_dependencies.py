@@ -378,6 +378,9 @@ class TestRewriteDependenciesOperation:
             "longer declares"
         ]
         assert runner.pushed is None
+        # The CLI prints its own dry-run line (--apply); the SDK's note names
+        # neither surface's spelling of the flag.
+        assert result.notes == ["nothing was pushed: this was a dry run"]
 
     def test_apply_pushes_the_rewritten_state(self, monkeypatch, tmp_path):
         result, runner = self._run(
@@ -553,6 +556,12 @@ class TestRewriteWaitsForTheAwsccAdoption:
         assert "module.idp.awscc_sqs_queue.queue" in result.findings[0]
         assert "adopt-awscc" in result.findings[0]
         assert "--apply" in result.findings[0]
+        # The command it names is one that can be run as printed: adopt-awscc
+        # needs the module's address as well as its directory.
+        assert (
+            f"--module {root / '.terraform' / 'modules' / 'idp'} "
+            "--module-address module.idp --apply"
+        ) in result.findings[0]
         assert runner.pushed is None
         assert result.backup_path is None
 
