@@ -917,6 +917,25 @@ The default brings up:
 - the `InstalledFeatures` DDB table + feature-platform Lambdas,
 - `catalog.json` in the ConfigurationBucket, listing the [bundled extensions](#bundled-extensions).
 
+### Extension parameters from the CLI
+
+`idp-feature-cli deploy` installs or updates one extension on a running host, and
+takes the extension template's parameters as `idp-cli deploy` takes the host's:
+
+```bash
+idp-feature-cli deploy --template-url <extension template URL> \
+  --host-stack-name my-idp \
+  --parameters "CoreWorkflowsIamApiUrl=https://api.example.com/v1,CoreWorkflowsIamApiId=abc123"
+```
+
+A key the template does not declare is refused with the list of keys it takes.
+On an update, every parameter not given keeps its current value, so re-running the
+command without `--parameters`, or with only the one value that changes, leaves the
+others as they are. `deploy-pack` takes `--parameters` for its wrapper the same way,
+and with `--terraform` `deploy` keeps the values in the extension's root configuration.
+The rules, including how `deploy-pack` moves a republished wrapper's defaults, are in
+[Template parameters](feature-platform-developer-guide.md#template-parameters---parameters).
+
 ### Extensions on a Terraform host
 
 A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publishes
@@ -924,9 +943,8 @@ A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publis
 `/idp/<StackName>/ContractVersion`, and its extension pages never open the
 CloudFormation console. Install, Update and Uninstall open a dialog with two tabs.
 Each extension's module is published beside its template: `idp-cli publish
---terraform` publishes one for every bundled extension (except one that declares
-`workflowServiceRoles`), and `idp-feature-cli publish --terraform` for an extension
-published on its own.
+--terraform` publishes one for every bundled extension, and `idp-feature-cli publish
+--terraform` for an extension published on its own.
 
 - **Terraform configuration**, always. It shows the root configuration that installs,
   updates or uninstalls the extension from your own pipeline: `main.tf`, whose module

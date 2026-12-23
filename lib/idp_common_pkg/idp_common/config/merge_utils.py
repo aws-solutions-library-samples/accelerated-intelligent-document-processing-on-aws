@@ -1060,6 +1060,7 @@ def validate_config(
     _validate_prompt_cache_prefix(sent_prompts, result)
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
+    _validate_multi_doc_analysis_not_hook(merged, result)
     _validate_pipeline_hook_reachability(merged, result)
     _validate_hook_only(validated, result)
 
@@ -1806,6 +1807,24 @@ def _validate_multi_doc_discovery_forced_tool(
             "intermittently rather than consistently. Choose another Anthropic or Nova "
             "model."
         )
+
+
+def _validate_multi_doc_analysis_not_hook(
+    merged_config: Dict[str, Any], result: Dict[str, Any]
+) -> None:
+    """Error when ``discovery.multi_document.analysis_model_id`` is ``LambdaHook``.
+
+    The cluster analysis agent has no hook path, so that value is sent to Bedrock
+    as a model id and every analysis fails (#2778). The same rule refuses a
+    profile save that sets it (``ConfigurationManager``) and a multi-document
+    discovery job whose profile has it (``startMultiDocDiscovery``).
+    """
+    from idp_common.config.lambda_hook_coverage import multi_doc_analysis_hook_refusal
+
+    refusal = multi_doc_analysis_hook_refusal(merged_config)
+    if refusal:
+        result["valid"] = False
+        result["errors"].append(refusal)
 
 
 def _dict_at(root: Any, *path: str) -> Dict[str, Any]:

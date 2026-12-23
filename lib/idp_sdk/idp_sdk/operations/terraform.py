@@ -136,6 +136,7 @@ class TerraformOperation:
         module_url: Optional[str] = None,
         module_sha256: Optional[str] = None,
         optional_parameters: Optional[Dict[str, Optional[str]]] = None,
+        extra_parameters: Optional[Dict[str, str]] = None,
         terraform_state: Optional[str] = None,
         terraform_lock_table: Optional[str] = None,
         terraform_use_lockfile: bool = False,
@@ -158,6 +159,11 @@ class TerraformOperation:
             module_sha256: Its checksum, when known.
             optional_parameters: Values passed only where the module declares the
                 parameter; ``None`` values are skipped.
+            extra_parameters: The operator's values (``--parameters``), by
+                CloudFormation name. Each must be a parameter the module declares
+                and not one of ``parameters``; anything else is refused with the
+                names the module takes. One for the same key as
+                ``optional_parameters`` wins, as in ``idp-cli deploy``.
             terraform_state: ``local`` (default) or ``s3://<bucket>/<key>``.
             terraform_lock_table: A DynamoDB lock table for an S3 state.
             terraform_use_lockfile: Lock an S3 state with S3-native locking
@@ -166,8 +172,16 @@ class TerraformOperation:
             allow_replace_stateful: Apply a plan that deletes or replaces a
                 resource holding data.
 
+        Every parameter of the module not given here keeps the value the
+        directory's previous deploy gave it (``idp-cli-parameters.json``, or
+        ``terraform.tfvars`` in a directory written before that record), as
+        ``idp-cli deploy --terraform`` keeps a host's and a CloudFormation update
+        keeps each parameter it is not given; a parameter new in the module takes
+        its default.
+
         Returns:
-            ``{"directory", "moduleUrl", "sha256", "outputs"}``.
+            ``{"directory", "moduleUrl", "sha256", "outputs", "kept"}``, ``kept``
+            the names of the parameters kept from the previous deploy.
         """
         from idp_sdk._core import extension_terraform as ext
         from idp_sdk._core import terraform_deploy as tf
@@ -182,10 +196,27 @@ class TerraformOperation:
             url, sha = ext.resolve_module(None, pointer)
         data = tf.load_module_zip(url, sha)
         declared = set((tf.manifest_from_zip(data).get("parameters") or {}).keys())
+        extra = dict(extra_parameters or {})
+        managed = sorted(k for k in extra if k in parameters or k == "HostValueSource")
+        if managed:
+            raise IDPConfigurationError(
+                f"the installer sets {', '.join(managed)} itself; use its own "
+                "option instead of --parameters"
+            )
+        unknown = sorted(k for k in extra if k not in declared)
+        if unknown:
+            valid = sorted(declared - set(parameters) - {"HostValueSource"})
+            raise IDPConfigurationError(
+                f"the extension module declares no parameter {', '.join(unknown)}. "
+                f"It takes: {', '.join(valid) or '(none)'}"
+            )
         values = dict(parameters)
         for key, value in (optional_parameters or {}).items():
             if value is not None and key in declared:
                 values[key] = value
+        # Last, so a --parameters value wins over the option for the same key, as
+        # in idp-cli deploy.
+        values.update(extra)
         deployment = ext.ExtensionDeployment(
             directory=Path(terraform_dir).resolve(),
             region=region,
@@ -202,6 +233,7 @@ class TerraformOperation:
             "moduleUrl": url,
             "sha256": deployment.module_sha256,
             "outputs": deployment.outputs(),
+            "kept": list(deployment.kept),
         }
 
     def destroy_extension(
