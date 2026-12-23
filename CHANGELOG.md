@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Assign to… in Review Management now checks the Annotator's configuration-profile scope.** An item can be assigned only to an Annotator whose `allowedConfigVersions` includes the item's profile, the same rule their own review calls follow, so an item is no longer assigned to someone who cannot open it. See [Review queues](docs/review-queues.md).
+
 ## [0.7.0]
 
 Every Lambda function is now an arm64 container image that `idp-cli publish` builds (apart from the inline function in each stack that delivers its images), and a deployed stack builds nothing. An existing stack upgrades from 0.6.14 or any later release with one stack update, and from 0.5.16 through 0.6.13 with two (first to 0.6.16); a Terraform deployment on 0.6.15 or 0.6.16 upgrades through 0.6.18 first, as the ⚠️ entry below describes. Read [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) before upgrading if you have extensions installed, publish from source, deploy with the example service role or with Terraform or OpenTofu, or have automation that names the stack's functions or custom resources: the ⚠️ entries below need action in those cases.

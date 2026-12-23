@@ -781,7 +781,11 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
 - Work reaches an Annotator two ways. They **claim** an item from one of their
   queues (`claimReviewItem`, `claimNextReviewItem`), or an Admin assigns it with
   `reassignReviewItem` (and unassigns it with `forceReleaseReviewItem`). Either way
-  the Annotator must be in the `Annotator` group and on the queue's list.
+  the Annotator must be in the `Annotator` group and on the queue's list, and their
+  `allowedConfigVersions` must admit the item's profile. For an assignment the
+  service reads the assignee's scope with the same fail-closed lookup their own
+  calls use (`caller_scope.user_scope_lookup`), and refuses with
+  `ASSIGNEE_NOT_ELIGIBLE` when the scope does not admit the item or cannot be read.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with
