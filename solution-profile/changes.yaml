@@ -88,6 +88,10 @@ releases:
         kind: action
         applies_if: "a Terraform deployment on 0.6.15 or 0.6.16"
         affects: [deployment:terraform]
+      - text: Give the credentials that deploy a Terraform deployment with an external OIDC identity provider secretsmanager:GetSecretValue on the client secret, and kms:Decrypt on its customer managed key if it has one; if providers are installed from a mirror, add hashicorp/random 3.9.1 or later to it.
+        kind: action
+        applies_if: "Terraform deployments with an external OIDC identity provider, or that install providers from a mirror"
+        affects: [deployment:terraform]
       - text: Upgrade OpenTofu to 1.10 or later before deploying or deleting the Terraform module with it; Terraform 1.7 or later is unchanged.
         kind: action
         applies_if: "the Terraform module is deployed with OpenTofu 1.7 to 1.9"

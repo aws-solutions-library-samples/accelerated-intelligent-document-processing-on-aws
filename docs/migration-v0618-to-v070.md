@@ -621,6 +621,16 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   before you apply it.
 - A Terraform deployment sends no CloudFormation Deletes, so the upgrade neutraliser is
   not part of the module.
+- **The module needs the `hashicorp/random` provider, and keeps secret values out of
+  plan and apply output.** It generates the MCP caller signing secret's value with a
+  `random_password` resource, and reads the external OIDC identity provider's client
+  secret with a data source, so neither value appears in a plan or apply log. No
+  secret value changes on the upgrade: the MCP caller signing secret keeps its value
+  and the MCP callers keep working. **Action:** if you install providers from a
+  mirror, add `hashicorp/random` 3.9.1 or later to it; with an external OIDC identity
+  provider, give the deploying credentials `secretsmanager:GetSecretValue` on the
+  client secret (and `kms:Decrypt` on its customer managed key, if it has one). See
+  [What an upgrade does to the module's secret values](./terraform.md#what-an-upgrade-does-to-the-modules-secret-values).
 - **A failed upgrade plan leaves the state as it was.** The upgrade adopts the
   deployment's `awscc` resources by taking them out of state and importing them in the
   plan. When the plan fails, or the deploy's check refuses it, `idp-cli deploy

@@ -685,8 +685,8 @@ probe the template rule `DeployInVPCRequiresParams` must refuse. That evaluates
 what `validate` cannot, because `validate` sees every variable as unknown: `count`
 and `for_each`, parameter-keyed mapping lookups, conversions of concrete values,
 variable validations and the template's rules. A real `terraform plan` is not
-possible offline, because the module's `aws_caller_identity` and
-`aws_secretsmanager_random_password` data sources call AWS even under
+possible offline, because the module's `aws_caller_identity` data source
+calls AWS even under
 `-refresh=false` and every `skip_*` provider setting. A mock plan skips the real
 provider's own plan logic, the mocks report each variant's own partition (the
 `govcloud` variant plans in `aws-us-gov`), and the plan runs with no credentials
@@ -930,6 +930,26 @@ cd lib/idp_cli_pkg && python -m pytest -v
 pytest -m "unit"
 pytest -m "integration"
 ```
+
+#### Running the heavy gates remotely — `make premerge-remote`
+
+When the shared development host is loaded, run `make premerge` (or one heavy
+target) on the **remote gate runner** instead: `make premerge-remote`, or
+`make remote-gate TARGET="test-packages-cicd"`. It uploads the working tree
+(`git ls-files` plus untracked files git does not ignore, never `.venv`,
+`.aws-sam` or `node_modules`) to a CodeBuild project in the development account,
+streams the log here, puts the result files under `test-reports/remote/<run id>/`,
+and exits with the gate's exit code (`make` itself reports any failure as 2; call
+`python3 scripts/remote_gate.py run` directly for the exact code). The gates run in
+the image both CIs use, in a virtualenv built from the uploaded tree for that run,
+so a host-specific result such as a foreign editable install does not reach them,
+and with no AWS credentials in their environment. Runs
+share nothing, so several sessions can use it at once. A full `make premerge` takes
+about an hour on the default `BUILD_GENERAL1_XLARGE` and costs about $5; a single
+target costs cents. It is a developer tool, not a CI gate, and is in neither CI. Configure it once per host with
+`python3 scripts/remote_gate.py configure --account <dev account id> --region us-west-2`;
+the stack is `scripts/sdlc/cfn/remote-gate-runner.yml`, and the design, cost and
+measured differences are in `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
 
 #### A run measures the checkout you started it from — through `make`
 

@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.7 |
+| **Document Version** | 3.8 |
 | **Last Updated** | 2026-12-22 |
 | **Applies to release** | v0.7.0 |
 | **Classification** | Internal |
@@ -158,8 +158,6 @@
 | HOOK.T05 | Privilege Escalation via Hook IAM Role | **3** | Lambda Hooks | Mitigated |
 | HOOK.T08 | Decision Model Answers Set Classification and Confidence Without an Independent Check | **3** | Lambda Hooks | Partially Mitigated |
 | HOOK.T09 | `GENAIIDP-*` Grant Lets Configuration Send Document Content to Any Function So Named | **3** | Lambda Hooks | Partially Mitigated |
-| JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | **3** | Jobs API | Partially Mitigated — the stack test asserts the unauthenticated refusal; the per-scope and cross-client cases are untested |
-| JOB.T03 | Static Client Secret with No Rotation Mechanism | **3** | Jobs API | Partially Mitigated |
 | MCP.T02 | Malicious Tool Injection | **3** | MCP Integration | Partially Mitigated |
 | MCP.T07 | MCP Client Secret Exposure and Credential Mismanagement | **3** | MCP Integration | Mitigated |
 | PII.T02 | Redaction Loop / Re-Entrancy via Input-Bucket Writeback | **3** | PII Anonymization | Partially Mitigated |
@@ -196,6 +194,8 @@
 | HITL.T03 | Review Metadata Reaches Readers Beyond the Queue's Audience | **2** | Review Queues | Partially Mitigated |
 | HITL.T07 | The Document History Keeps Review Notes and Edited Values for the Document's Retention | **2** | Review Queues | Partially Mitigated |
 | HOOK.T11 | A Hook-Only Profile's Content Reaches a Model Outside the Hook | **2** | Lambda Hooks | Partially Mitigated |
+| JOB.T02 | Jobs API Is Outside the Automated Authorization Test Harness | **2** | Jobs API | Partially Mitigated — the stack test asserts the unauthenticated refusal; the per-scope and cross-client cases are untested |
+| JOB.T03 | Static Client Secret with No Rotation Mechanism | **2** | Jobs API | Partially Mitigated |
 | KB.T03 | Vector Store Data Exposure | **2** | Knowledge Base | Partially Mitigated |
 | MCP.T06 | AgentCore Gateway Lifecycle Attacks | **2** | MCP Integration | Mitigated |
 | PM.T07 | Few-Shot Example Poisoning | **2** | Pipeline Mode | Mitigated |
@@ -216,8 +216,8 @@
 pie title Risk Distribution (141 Threats)
     "Critical (8-9)" : 8
     "High (6-7)" : 35
-    "Medium (3-5)" : 75
-    "Low (1-2)" : 23
+    "Medium (3-5)" : 73
+    "Low (1-2)" : 25
 ```
 
 ### By Component
@@ -229,7 +229,7 @@ pie title Risk Distribution (141 Threats)
 | BDA Mode | 0 | 0 | 3 | 2 | 5 |
 | Companion Chat | 1 | 1 | 4 | 0 | 6 |
 | Feature Platform | 1 | 1 | 4 | 2 | 8 |
-| Jobs API | 0 | 1 | 2 | 0 | 3 |
+| Jobs API | 0 | 1 | 0 | 2 | 3 |
 | Knowledge Base | 0 | 2 | 1 | 1 | 4 |
 | Lambda Hooks | 1 | 2 | 7 | 1 | 11 |
 | MCP Integration | 1 | 2 | 3 | 1 | 7 |
@@ -242,7 +242,7 @@ pie title Risk Distribution (141 Threats)
 | Tenant Isolation | 0 | 1 | 3 | 1 | 5 |
 | Web UI | 0 | 3 | 1 | 3 | 7 |
 | Workflows | 0 | 1 | 5 | 1 | 7 |
-| **Total** | **8** | **35** | **75** | **23** | **141** |
+| **Total** | **8** | **35** | **73** | **25** | **141** |
 
 ### By STRIDE Category
 

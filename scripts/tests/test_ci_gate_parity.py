@@ -191,8 +191,11 @@ LIVE_STACK_SECTION_PREFIXES = ("Stack tests",)
 #: reads CloudTrail and destroys the deployment, so it needs live AWS of its own.
 #: 33 since ``stacktest-pii-tokenize`` joined: it pushes a document through a
 #: deployed host with the PII Anonymization extension installed and reads the
-#: Output and restricted buckets back, so it cannot run without one.
-LIVE_STACK_SECTION_TARGET_COUNT = 33
+#: Output and restricted buckets back, so it cannot run without one. 34 since
+#: ``stacktest-cfn-upgrade`` joined: it deploys a published release's stack and
+#: extension, upgrades both in place and deletes them, so it needs live AWS of its
+#: own.
+LIVE_STACK_SECTION_TARGET_COUNT = 34
 
 #: Name shapes that make a target a check wherever it lives. This is what stops
 #: :data:`GATE_SECTION_PREFIXES` from being a section-scoped hole: a ``check-*`` or
