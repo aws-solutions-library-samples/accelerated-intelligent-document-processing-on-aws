@@ -1024,7 +1024,7 @@ egress-only paths, so the task could not pull its image (`ResourceInitialization
 ... GetAuthorizationToken ... i/o timeout`). Run by hand without the VPC parameters,
 the driver still deploys outside a VPC, which needs a default VPC whose internet
 gateway traffic is not blocked. ⚠️ So no CI run starts the runner on a host outside a
-VPC any more: that branch of the runner's network choice (`_network` in
+VPC: that branch of the runner's network choice (`_network` in
 `feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py`) is
 covered by its unit tests and by a manual run of the driver in an account without
 Block Public Access, not by a schedule.

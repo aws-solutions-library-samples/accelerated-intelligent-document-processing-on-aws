@@ -15995,6 +15995,27 @@ def terraform_no_cloudformation_timeout_shortfall(codebuild=None) -> str | None:
     )
 
 
+#: Why a no-CloudFormation run cannot start without the persistent test VPC.
+TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT = (
+    "the no-CloudFormation run deploys its host into the persistent test VPC, "
+    "which is not configured (IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS / "
+    "IDP_TEST_LAMBDA_SG_ID / IDP_TEST_APIGW_VPCE_ID); deploy the CI account's "
+    "codepipeline stack with CreateTestVpc=true (scripts/sdlc/cfn/codepipeline-s3.yml)"
+)
+
+
+def terraform_no_cloudformation_vpc_shortfall(
+    environ: dict | None = None,
+) -> str | None:
+    """Why this build has no test VPC for a no-CloudFormation run, or None;
+    checked before publish, as the timeout is, so a build without one stops in
+    seconds. run_terraform_no_cloudformation checks again before it creates
+    anything."""
+    if _test_vpc_params(environ) is None:
+        return TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT
+    return None
+
+
 def terraform_no_cloudformation_driver_command(
     stack_name,
     admin_email,
@@ -16065,13 +16086,7 @@ def run_terraform_no_cloudformation(
         # runner phases cannot pass.
         vpc_params = _test_vpc_params()
         if vpc_params is None:
-            return False, summary + (
-                "❌ the no-CloudFormation run deploys its host into the persistent "
-                "test VPC, which is not configured (IDP_TEST_VPC_ID / "
-                "IDP_TEST_PRIVATE_SUBNET_IDS / IDP_TEST_LAMBDA_SG_ID / "
-                "IDP_TEST_APIGW_VPCE_ID); deploy the CI account's codepipeline stack "
-                "with CreateTestVpc=true (scripts/sdlc/cfn/codepipeline-s3.yml)"
-            )
+            return False, summary + f"❌ {TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT}"
         # The driver deploys the host with the extension Terraform runner on.
         role_arn, boundary_arn = create_iam_resources(
             stack_name,
@@ -16863,6 +16878,7 @@ def main():
             refusal = (
                 terraform_no_cloudformation_unsupported_reason()
                 or terraform_no_cloudformation_timeout_shortfall()
+                or terraform_no_cloudformation_vpc_shortfall()
             )
             if refusal:
                 raise ValueError(refusal)

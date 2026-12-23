@@ -258,6 +258,9 @@ def test_main_refuses_before_publish_and_dispatches_the_driver():
     check = main.index("terraform_no_cloudformation_timeout_shortfall()")
     assert check < main.index("publish_success = True")
     assert main.index("terraform_no_cloudformation_unsupported_reason()") < check
+    # A build without the test VPC is refused before publish too.
+    vpc_check = main.index("terraform_no_cloudformation_vpc_shortfall()")
+    assert vpc_check < main.index("publish_success = True")
     branch = main.split("# A weekly Terraform-migration run ends here", 1)[1]
     branch = branch.split("os._exit(", 1)[0]
     assert "if migration or upgrade or no_cloudformation or cfn_upgrade:" in branch
@@ -377,6 +380,14 @@ def test_the_driver_runs_on_this_builds_module_with_the_deny_on_the_tfdeployrole
     assert host["PrivateSubnetIds"] == "subnet-a,subnet-b"
     assert host["LambdaSubnetIds"] == "subnet-a,subnet-b"
     assert host["EnableExtensionTerraformRunner"] == "true"
+
+
+def test_the_vpc_shortfall_names_the_missing_test_vpc_and_its_remedy():
+    assert cbd.terraform_no_cloudformation_vpc_shortfall(dict(TEST_VPC_ENV)) is None
+    for missing in TEST_VPC_ENV:
+        env = {k: v for k, v in TEST_VPC_ENV.items() if k != missing}
+        reason = cbd.terraform_no_cloudformation_vpc_shortfall(env)
+        assert reason is not None and "CreateTestVpc=true" in reason
 
 
 def test_a_build_with_no_test_vpc_is_refused_before_anything_is_created(
