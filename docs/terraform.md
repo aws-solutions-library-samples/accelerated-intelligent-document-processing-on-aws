@@ -1541,17 +1541,45 @@ upgrade from an earlier module is an ordinary `terraform apply` of the new modul
 `idp-cli deploy --terraform` with the new module URL), with nothing to run before it,
 except from 0.6.15 or 0.6.16.
 
-⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
-release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
-cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
-Upgrade it in this order:
+⚠️ **From 0.6.15 or 0.6.16, use `idp-cli` 0.7.1 or later, or upgrade through 0.6.18.**
+A Terraform deployment on either release cannot plan a direct upgrade with the 0.7.0
+`idp-cli` or with a root configuration of your own that has had only the first
+dependency rewrite, because Terraform reports a dependency cycle
+([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+`idp-cli deploy --terraform` from 0.7.1 on upgrades it directly: its plan is refused
+twice, and the deploy rewrites the recorded dependencies each time (see below). An
+upgrade from 0.6.15 also crosses the inline-policy rename of 0.6.16, and its apply can
+remove an inline policy it has just written
+([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861));
+the deploy then applies the follow-up plan that creates it again. Run `idp-cli upgrade
+check --terraform-dir <dir>` first to read the plan. For a root configuration of your
+own, run `idp-cli terraform rewrite-dependencies --apply` and then, if the plan still
+reports the cycle, `--clear-declared --apply`; after the apply, run `terraform plan`
+and apply again if it creates an `aws_iam_role_policy`. With the 0.7.0 `idp-cli`, upgrade
+in this order instead:
 
 1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
 2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
    empty. From 0.6.15, one extra run is needed to restore an inline policy the first
-   apply removes
-   ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+   apply removes.
 3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
+
+What has been measured on the direct path: a 0.6.15 and a 0.6.16 deployment, each made
+with that release's `idp-cli deploy --terraform` and module with its state local, were
+upgraded with one `idp-cli deploy --terraform` of a development build of 0.7.1 to a
+module published from the same build, with Terraform 1.17.2. On both, `idp-cli upgrade
+check --terraform-dir` first reported the plan after both rewrites and put the state
+back with every resource unchanged. On both, the deploy's plan was refused after the
+first rewrite and succeeded after the second, the apply completed, the plan after it
+was empty, every inline policy the state records existed in IAM, every user pool, app
+client, key, queue, table, Glue table, secret, parameter and topic kept its identity,
+and a document was processed. The 0.6.15 upgrade's apply removed
+`document_processing_state_machine_role_policy15`, the policy #2861 names, and the
+deploy created it again with the follow-up plan. The one bucket that went is the
+multi-document discovery stack's custom-resource bridge bucket, which this module no
+longer has, as on an upgrade from 0.6.18. Two orders the second rewrite gives up (the
+destroys of replaced old objects) cannot be seen in a plan; on these two deployments
+nothing in the apply failed for them.
 
 What the plan does, and why it is safe:
 

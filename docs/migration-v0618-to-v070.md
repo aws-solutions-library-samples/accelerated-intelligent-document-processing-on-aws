@@ -607,6 +607,8 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
      ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
   3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
 
+  From 0.7.1, `idp-cli deploy --terraform` upgrades a 0.6.15 or 0.6.16 deployment
+  directly, and restores the inline policy itself.
   See [Upgrading to the release whose functions are container images](terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 - **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0
   renames custom resources, and the module forgets each old one with a `removed` block
