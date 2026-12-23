@@ -500,12 +500,23 @@ def release_tags(root: Path = REPO_ROOT) -> list[str]:
 
 
 def released_changelog_versions(root: Path = REPO_ROOT) -> list[str]:
-    """The released versions CHANGELOG.md records, at or after ``SUPPORTED_FROM``."""
+    """The released versions CHANGELOG.md records, at or after ``SUPPORTED_FROM``.
+
+    The version in ``VERSION`` is the one this tree builds, so it is the current
+    side of an upgrade, not a release anyone upgrades from, even once release
+    preparation has given it a CHANGELOG heading: that heading is written before
+    the ``v<version>`` tag the snapshot is read from exists. It becomes a source
+    release when ``VERSION`` moves to the next development version.
+    """
     text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    building = (root / "VERSION").read_text(encoding="utf-8").strip()
     found = set()
     for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE):
-        if version_key(match.group(1)) >= version_key(SUPPORTED_FROM):
-            found.add(match.group(1))
+        version = match.group(1)
+        if version == building:
+            continue
+        if version_key(version) >= version_key(SUPPORTED_FROM):
+            found.add(version)
     return sorted(found, key=version_key)
 
 
