@@ -48,6 +48,7 @@ const messages = defineMessages<{
   testSetsNoneNote: NoMessageValues;
   testSetsPlaceholder: NoMessageValues;
   testSetsEmpty: NoMessageValues;
+  testSetsNoneCell: NoMessageValues;
 }>({
   testSetsLabel: {
     id: 'userManagement.testSets.label',
@@ -88,6 +89,12 @@ const messages = defineMessages<{
     id: 'userManagement.testSets.empty',
     defaultMessage: 'No test sets found',
     description: 'Shown inside the test-set selector in the Create user and Edit access scope dialogs when the deployment has no test set.',
+  },
+  testSetsNoneCell: {
+    id: 'userManagement.testSets.noneCell',
+    defaultMessage: 'None (Production queues only)',
+    description:
+      'Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them.',
   },
 });
 
@@ -287,9 +294,6 @@ const UserManagementLayout = (): React.JSX.Element => {
       return;
     }
 
-    // No test set is a valid Annotator: the server's test-set check denies every
-    // set, and the account works the Production review queues that list it
-    // (QueueDirectory.is_member keys on the Cognito group and the queue's list).
     if (!awsConfig) {
       setError('Configuration not ready');
       return;
@@ -553,7 +557,9 @@ const UserManagementLayout = (): React.JSX.Element => {
         }
         const sets = (item.allowedTestSets ?? []).filter((v): v is string => v !== null);
         if (sets.length === 0) {
-          return <StatusIndicator type="warning">None assigned</StatusIndicator>;
+          // Not a warning: an Annotator with no test set works only the Production
+          // review queues that list them, which is a supported configuration.
+          return <Box color="text-body-secondary">{intl.formatMessage(messages.testSetsNoneCell)}</Box>;
         }
         return (
           <SpaceBetween direction="horizontal" size="xxs">

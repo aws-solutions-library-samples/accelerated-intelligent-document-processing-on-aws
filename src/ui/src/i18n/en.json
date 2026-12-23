@@ -16603,6 +16603,10 @@
     "defaultMessage": "Assigned test sets <em>- optional</em>",
     "description": "Label of the test-set field in the Create user dialog, shown only when the persona is Annotator. <em> marks the word that says the field may be left empty."
   },
+  "userManagement.testSets.noneCell": {
+    "defaultMessage": "None (Production queues only)",
+    "description": "Test Set Scope column of the users table, for an Annotator with no test set: they open no test set and work only the Production review queues that list them."
+  },
   "userManagement.testSets.noneNote": {
     "defaultMessage": "With no test set, this annotator can open no test set and works only the Production review queues that list them in Eligible Annotators.",
     "description": "Note under the test-set field in the Create user and Edit access scope dialogs, shown for an Annotator while no test set is selected. \"Eligible Annotators\" is the name of a review queue setting."

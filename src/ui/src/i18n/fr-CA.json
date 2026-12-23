@@ -16603,6 +16603,10 @@
     "message": "Jeux de tests attribués <em>- facultatif</em>",
     "sourceHash": "c1ae32029c2d9b3c"
   },
+  "userManagement.testSets.noneCell": {
+    "message": "Aucun (files d’attente de production seulement)",
+    "sourceHash": "3038e2acdd09dd57"
+  },
   "userManagement.testSets.noneNote": {
     "message": "Sans jeu de tests, cet annotateur ne peut ouvrir aucun jeu de tests et traite uniquement les files d’attente de révision de production qui l’inscrivent parmi les Annotateurs admissibles.",
     "sourceHash": "e74bb209166d2e63"

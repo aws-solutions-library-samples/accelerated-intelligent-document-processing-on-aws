@@ -216,7 +216,7 @@ const ConfigPairingView: React.FC<{
       setResult({
         initiating: initiatingName,
         companion: '',
-        warnings: [...new Set([...(hookOnlyWarning ? [hookOnlyWarning] : []), ...built.warnings, ...saveWarnings])],
+        warnings: [...new Set([...built.warnings, ...saveWarnings])],
       });
       refresh();
     } catch (e) {

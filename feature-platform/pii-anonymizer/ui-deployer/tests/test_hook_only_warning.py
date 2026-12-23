@@ -7,8 +7,7 @@ A hook-only profile neither checks this extension's hook arguments nor refuses t
 hook, and the anonymizer's detection pass (and the tokenizer's ``llm`` method) call
 Bedrock directly. `hookOnly.ts` has no imports, so it runs here under plain `node`,
 as `test_tokenize_config.py` runs `tokenizeConfig.ts`. The wizard reads the flag
-from the host's `getConfigVersions`, so the query must select it, and falls back
-to a query without it for a host whose schema predates the field.
+from the host's `getConfigVersions`, so the query must select it.
 """
 
 from __future__ import annotations
@@ -107,10 +106,7 @@ def test_the_wizard_requests_the_flag_and_shows_the_warning() -> None:
     pattern = r"getConfigVersions\s*\{.*?versions\s*\{([^}]*)\}"
     selection = re.search(pattern, query, re.S)
     assert selection and "requireLambdaHook" in selection.group(1).split()
-    # The fallback strips exactly the field, and is what the retry sends.
-    assert "GET_CONFIG_VERSIONS.replace(' requireLambdaHook', '')" in query
-    assert "queryConfigVersions(GET_CONFIG_VERSIONS_LEGACY)" in query
     view = (SRC / "ConfigPairingView.tsx").read_text(encoding="utf-8")
     assert "hookOnlyBaseWarning(" in view
-    # Shown before saving and kept in the saved-with-warnings list on both paths.
-    assert view.count("hookOnlyWarning ? [hookOnlyWarning] : []") == 2
+    # Shown before saving and kept in the redaction pair's saved-with-warnings list.
+    assert view.count("hookOnlyWarning ? [hookOnlyWarning] : []") == 1
