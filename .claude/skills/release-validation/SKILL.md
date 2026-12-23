@@ -618,7 +618,7 @@ create the runner's ECS cluster and task definition and the extension's resource
 a network the runner's task can leave: either a default VPC in the Region whose
 internet gateway traffic VPC Block Public Access does not block (check with
 `aws ec2 describe-vpc-block-public-access-options`; `block-ingress` or
-`block-bidirectional` breaks that path), or `--parameters` with `DeployInVPC=true` and
+`block-bidirectional` breaks that path), or `--parameters` (`PARAMETERS=` on the make target) with `DeployInVPC=true` and
 the ids of a VPC whose private subnets have a NAT gateway, which is how CI runs it. It
 creates no IAM role of its own.
 

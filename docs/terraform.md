@@ -1240,8 +1240,8 @@ driven, so a call one of them makes only when used is not seen. The update chang
 parameter of the published version, not one version for another. The
 deny is on the deploying identity, not a service control policy over the account, so
 the deployment's own roles are covered by the CloudTrail check alone. The live test is wired into GitLab CI as a weekly schedule
-(`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`), but no such schedule exists yet, so it
-has not run in CI; see [Testing](./testing.md) for what each tier covers.
+(`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`), which runs while that schedule is active in the GitLab project, and it
+deploys its host into the pipeline's test VPC; see [Testing](./testing.md) for what each tier covers.
 
 ## Using `idp-cli` and the SDK
 
