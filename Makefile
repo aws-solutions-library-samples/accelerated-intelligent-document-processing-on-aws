@@ -879,7 +879,7 @@ terraform-check: ## Translate template.yaml to Terraform offline, init + validat
 # binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
 	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
-	tests/test_forget_old.py
+	tests/test_forget_old.py tests/test_aws_mappers_storage.py
 TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
     scripts/tests/test_terraform_stale_dependency_cycle.py \
     scripts/tests/test_terraform_plan_check.py
