@@ -1115,13 +1115,15 @@ configuration in `--terraform-dir`, following each module where `terraform init`
 installed it, and the state, and removes the dependencies the state recorded between
 resources the configuration still declares and resources it no longer declares, which
 is what makes the plan order those deletes in a cycle. With `--apply` it first writes
-the state it pulled to `idp-rewrite-dependencies-backup-<timestamp>.tfstate` in
-`--terraform-dir`, readable by its owner only, and then pushes the rewritten state;
-without, it counts the records and pushes nothing. Then plan again. Only recorded
-dependencies change, and the next apply records them again from the configuration;
+the state it pulled to `idp-rewrite-dependencies-backup-<timestamp>.tfstate` under
+`~/.idp-cli/terraform-backups/<root directory name>-<hash of its path>/`, readable by
+its owner only and outside `--terraform-dir`, which is often a git repository, and
+then pushes the rewritten state; without, it counts the records and pushes nothing.
+It prints the backup's absolute path. Then plan again. Only recorded dependencies
+change, and the next apply records them again from the configuration;
 `terraform state push -force <backup>` before that apply puts the state back as it
-was. The backup holds every value in the state, so delete it once the upgrade has
-applied.
+was. The backup holds every value in the state, secret ones included, so delete it
+once the upgrade has applied.
 
 It refuses, and exits non-zero:
 

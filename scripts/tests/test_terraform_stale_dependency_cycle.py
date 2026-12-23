@@ -215,7 +215,9 @@ def test_init_records_a_local_module_as_the_rewrite_reads_it(spec, tmp_path):
 
 
 @pytest.mark.parametrize("spec", pinned_binaries())
-def test_the_rewrite_clears_the_cycle_through_a_module_init_installed(spec, tmp_path):
+def test_the_rewrite_clears_the_cycle_through_a_module_init_installed(
+    spec, tmp_path, monkeypatch
+):
     """The case the command exists for: the module comes from a source that is
     not a local path (here `git::file://`, which needs no network), so only
     modules.json says where its declarations are. The upgrade's plan answers
@@ -245,6 +247,9 @@ def test_the_rewrite_clears_the_cycle_through_a_module_init_installed(spec, tmp_
     assert before.returncode != 0
     assert "Error: Cycle" in before.stdout + before.stderr
 
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
     client = IDPClient(region="us-west-2").terraform
     dry = client.rewrite_dependencies(str(work), terraform_bin=str(exe))
     assert dry.ok and not dry.applied, dry.findings
@@ -253,6 +258,8 @@ def test_the_rewrite_clears_the_cycle_through_a_module_init_installed(spec, tmp_
     assert result.ok and result.applied, result.findings
     assert result.details["removedDependencies"] == 2
     assert result.backup_path and Path(result.backup_path).is_file()
+    assert home in Path(result.backup_path).parents
+    assert work not in Path(result.backup_path).parents
 
     after = _run(exe, work, "plan", "-input=false", "-detailed-exitcode")
     assert after.returncode == 2, after.stdout + after.stderr

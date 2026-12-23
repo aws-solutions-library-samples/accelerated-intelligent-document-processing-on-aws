@@ -8,9 +8,22 @@ scripts/tests/test_terraform_stale_dependency_cycle.py."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
+import pytest
+
 from idp_sdk._core import terraform_deploy as tf
+
+
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    """Keep the state backup an apply writes under the user's home directory out
+    of the real one."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
 
 
 def _write(path: Path, text: str) -> None:
@@ -316,11 +329,18 @@ class TestRewriteDependenciesOperation:
         assert runner.pushed["serial"] == 8
 
     def test_apply_backs_up_the_pulled_state_first(self, monkeypatch, tmp_path):
-        root = _installed_root(tmp_path)
+        root = _installed_root(tmp_path / "root")
+        home = Path(os.environ["HOME"])
         result, runner = self._run(monkeypatch, root, _state(), True)
         assert result.backup_path
         backup = Path(result.backup_path)
-        assert backup.parent == root
+        assert backup.is_absolute()
+        # Outside the root configuration, which is typically a git repository.
+        assert root not in backup.parents
+        assert backup.parent.parent == home / ".idp-cli" / "terraform-backups"
+        assert backup.parent.name.startswith("root-")
+        for folder in (home / ".idp-cli", backup.parent.parent, backup.parent):
+            assert folder.stat().st_mode & 0o777 == 0o700, folder
         assert backup.name.startswith("idp-rewrite-dependencies-backup-")
         assert backup.name.endswith(".tfstate")
         assert backup.stat().st_mode & 0o777 == 0o600
@@ -330,10 +350,20 @@ class TestRewriteDependenciesOperation:
         assert any(str(backup) in step for step in result.back_out)
 
     def test_a_dry_run_writes_no_backup(self, monkeypatch, tmp_path):
-        root = _installed_root(tmp_path)
+        root = _installed_root(tmp_path / "root")
+        home = Path(os.environ["HOME"])
         result, _ = self._run(monkeypatch, root, _state(), False)
         assert result.backup_path is None
-        assert not list(root.glob("idp-rewrite-dependencies-backup-*"))
+        assert not list(root.rglob("idp-rewrite-dependencies-backup-*"))
+        assert not (home / ".idp-cli").exists()
+
+    def test_roots_with_the_same_name_get_their_own_backup_directory(self, tmp_path):
+        from idp_sdk.operations.terraform import state_backup_directory
+
+        one = state_backup_directory(tmp_path / "a" / "infra")
+        two = state_backup_directory(tmp_path / "b" / "infra")
+        assert one != two
+        assert one.name.startswith("infra-") and two.name.startswith("infra-")
 
     def test_one_record_is_one_dependency(self, monkeypatch, tmp_path):
         state = _state()

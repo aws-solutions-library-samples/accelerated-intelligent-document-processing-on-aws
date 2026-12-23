@@ -12,8 +12,11 @@ pool. The logic is in :mod:`idp_sdk._core.terraform_migrate`; see
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -573,8 +576,10 @@ class TerraformOperation:
         reads the configuration in ``terraform_dir`` (following the modules
         ``terraform init`` installed) and the state, and removes the records
         that cross what the configuration still declares: with ``apply`` it
-        writes the state it pulled to a backup file readable by its owner only
-        (``backup_path``) and pushes the rewritten state; without, it counts
+        writes the state it pulled to a backup file readable by its owner only,
+        under ``~/.idp-cli/terraform-backups/`` rather than in ``terraform_dir``
+        (:func:`state_backup_directory`; ``backup_path``), and pushes the
+        rewritten state; without, it counts
         them. Run it only after ``terraform plan`` reports the cycle, then plan
         again.
 
@@ -740,15 +745,45 @@ def _awscc_before_rewrite(
     )
 
 
+#: Where ``rewrite_dependencies`` backs up the state, under the user's home
+#: directory: never inside the root configuration, which is typically a git
+#: repository, while the state holds the module's secret values.
+STATE_BACKUP_DIR = Path(".idp-cli") / "terraform-backups"
+
+
+def state_backup_directory(directory: Path) -> Path:
+    """The per-user directory the state of the root configuration in
+    ``directory`` is backed up to: its name, made safe for a path, and a hash of
+    its absolute path, so two roots with the same name do not share one."""
+    resolved = str(Path(directory).resolve())
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(resolved).name).strip("._") or "root"
+    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+    return Path.home() / STATE_BACKUP_DIR / f"{name}-{digest}"
+
+
+def _private_directory(path: Path) -> None:
+    """Create ``path`` and any missing parent, each readable by its owner only."""
+    missing = []
+    for candidate in (path, *path.parents):
+        if candidate.exists():
+            break
+        missing.append(candidate)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for created in (*missing, path):
+        os.chmod(created, 0o700)
+
+
 def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:
-    """Write ``state`` to a new file in ``directory`` readable by its owner only:
-    it holds every value in the state."""
+    """Write ``state`` to a new file in :func:`state_backup_directory`, readable
+    by its owner only: it holds every value in the state."""
     from idp_sdk._core import terraform_deploy as tf
     from idp_sdk._core import terraform_migrate as tm
 
-    path = directory / f"idp-rewrite-dependencies-backup-{tm.timestamp()}.tfstate"
+    folder = state_backup_directory(directory)
+    _private_directory(folder)
+    path = folder / f"idp-rewrite-dependencies-backup-{tm.timestamp()}.tfstate"
     tf.write_private(path, json.dumps(state, indent=1))
-    return path
+    return path.resolve()
 
 
 def _read_module_manifest(path: Path) -> Dict[str, Any]:
