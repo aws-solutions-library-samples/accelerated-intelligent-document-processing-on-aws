@@ -1616,8 +1616,28 @@ CloudFormation update sends them too. The upgraded deployment was then destroyed
 checks, passed with OpenTofu 1.10.10 and 1.13.9, and with Terraform 1.7.5 on a
 deployment made with `DeployInVPC=true` in a VPC with the endpoints
 `scripts/create_vpc_endpoints.sh` creates and a supplied customer managed key
-(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key. A
-hand-written root configuration has not been run through this upgrade.
+(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key.
+
+A root configuration of your own has been run through the same upgrade (measured
+2026-12-23 on the 0.7.1.dev1 development build, Terraform 1.17.2, state in an S3
+backend). A 0.6.18 deployment made from the root configuration in
+[Your own root configuration](#your-own-root-configuration) with the published 0.6.18
+module was upgraded by the documented steps: `terraform init` on the new module,
+`idp-cli terraform adopt-awscc --apply`, `idp-cli terraform rewrite-dependencies
+--apply`, `terraform plan` and `terraform apply`. The plan was 100 to import, 559 to
+add, 208 to change and 345 to destroy, with no `Error: Cycle`; it applied in one run,
+and the plan after it was empty. Every resource the upgrade adopted kept its physical
+id; the one bucket destroyed is the custom-resource bridge bucket of the multi-document
+discovery stack, which the new module does not declare. A new document was processed.
+A second deployment made the same way and planned without `adopt-awscc` shows what
+skipping the adoption does: the plan forgets the 96 resources the adoption would have
+kept in state, still plans the destroy of the three Lambda layer versions and an API
+Gateway deployment, and is refused with `Error: Cycle`, and `rewrite-dependencies`
+refuses that state, naming the `adopt-awscc` command to run first. Run with the
+adoption, that deployment upgraded like the first. Upgrades of a 0.6.18 deployment that
+`idp-cli deploy --terraform` made, with the state in an S3 backend of its owner's and
+in a `backend "local"` with a `path` of its own, each completed with one
+`idp-cli deploy --terraform`, with the same checks.
 
 ### Upgrading from a module that used awscc
 
