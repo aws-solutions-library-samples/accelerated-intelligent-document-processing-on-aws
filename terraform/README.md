@@ -146,7 +146,7 @@ resource, and the translation fails if one does not:
   old <type>.<name>, targets)`, used when the exact old address is not in state and
   exactly one resource of the module matches.
 
-`cli.tree_adoptions` writes the result into `idp-terraform.json` (format 4) as
+`cli.tree_adoptions` writes the result into `idp-terraform.json` (since format 4) as
 `adoptions`: per resource, the old address (`from`, or `fromPattern` with
 `fallbackFor`) and each new address with its `importId` and its `instanceKind`
 (`count`, `for_each` or `single`, read from the rendered resource block), which decides

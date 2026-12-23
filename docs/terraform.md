@@ -1574,8 +1574,13 @@ earlier release had and change the setting in a later deploy, when the ordinary 
 shows what it does to the resource, or decide what happens to the resource yourself
 and remove it from state with `terraform state rm <address>` before you deploy again.
 With a root configuration of your own, `terraform plan` reports the same error after
-`idp-cli terraform adopt-awscc`; delete the matching `import` block only once you have
-made that decision.
+`idp-cli terraform adopt-awscc --apply`, but there nothing puts the state back: that
+command has already removed the old address from state, and the resource is in AWS
+with no address managing it. Keep the setting the earlier release had (for the stack
+KMS key, `CustomerManagedKmsKeyArn` empty) so the import has an instance to land on,
+and plan again. Deleting the matching `import` block leaves the resource unmanaged,
+so do that only once you have decided its fate. To keep the setting instead, put the
+resource back under its earlier address with `terraform import`.
 
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an
