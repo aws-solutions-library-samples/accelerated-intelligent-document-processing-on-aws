@@ -511,9 +511,9 @@ def test_block_public_access_off_changes_nothing(env):
     assert _started_subnets(env) == ["subnet-a", "subnet-b"]
 
 
-def test_an_unreadable_setting_starts_the_run_as_before(env):
-    """An older role or a partition without the API: the runner behaves as it
-    did before the check rather than refusing a network that may be fine."""
+def test_an_unreadable_setting_starts_the_run_unchecked(env):
+    """A read the role is denied, or a partition without the API: the task
+    starts in the default subnets rather than refusing a network that may be fine."""
     env["mod"]._ec2.bpa_error = "UnauthorizedOperation"
     _start(env)
     assert _started_subnets(env) == ["subnet-a", "subnet-b"]

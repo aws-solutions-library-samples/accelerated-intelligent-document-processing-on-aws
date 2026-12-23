@@ -454,8 +454,8 @@ def _subnets_with_internet_egress(vpc_id: str, subnet_ids: List[str]) -> List[st
     host is better deployed with DeployInVPC=true naming those subnets.
 
     If the setting cannot be read (a permissions boundary or SCP denying it, or a
-    partition without the API), the subnets are used as they are, which is how
-    the runner behaved before this check, rather than refusing a host whose
+    partition without the API), the subnets are used as they are and a warning is
+    logged, rather than refusing a host whose
     network may be fine.
     """
     try:
