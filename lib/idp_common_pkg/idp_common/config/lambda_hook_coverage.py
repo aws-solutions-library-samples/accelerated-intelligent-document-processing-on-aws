@@ -316,8 +316,9 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         ("discovery/embedding",),
         note=(
             "An 'embed' request (protocolVersion 2) per document. The reflection "
-            "report reads the same hook field when analysis_model_id is LambdaHook, "
-            "so one function serving both reads the request's operation."
+            "report would read the same hook field when analysis_model_id is "
+            "LambdaHook, but that value is refused (multi_doc_analysis_hook_refusal), "
+            "so the embed requests are the only calls that reach this hook."
         ),
     ),
 )
@@ -398,8 +399,9 @@ UNCOVERED_MODEL_SETTINGS: dict[str, UncoveredModelSetting] = {
             "discovery.multi_document.analysis_model_id",
             "the per-cluster analysis agent reads this setting and is "
             + _AGENT_REASON
-            + "; only the single-call reflection report honours "
-            "discovery.multi_document.model_lambda_hook_arn",
+            + "; the setting therefore cannot be LambdaHook "
+            "(multi_doc_analysis_hook_refusal), which also keeps the reflection "
+            "report, the one call here that could take the hook, off it",
         ),
         UncoveredModelSetting(
             "extraction.agentic.review_agent_model", _REVIEW_AGENT_REASON
