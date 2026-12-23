@@ -185,9 +185,13 @@ _BYTES_PER_TB = 10**12  # decimal TB — matches AWS billing.
 # these constants are declared under, and it errs high.
 _ATHENA_MIN_BYTES_PER_QUERY = 10 * 1024**2
 # Lambda Duration is billed in GB-seconds; the rate depends on the function's
-# architecture. Missing invocation request pricing before → ~20% under-count
-# on any control-plane Lambda that isn't ARM64 (most of the root-stack
-# Lambdas don't set Architectures and default to x86_64).
+# architecture, which is read per function from GetFunctionConfiguration.
+# Every function this solution deploys is arm64 since 0.7.0, so the arm64 rate
+# is the one that applies to its own functions; the x86_64 rate stays for any
+# function the lookup reports as x86_64 (and is what an unreadable architecture
+# falls back to, since x86_64 is the Lambda default). Both are us-east-1 list
+# prices from the AWS Lambda price list offer file, the same arm64 figure as
+# `lambda/duration` in config_library/pricing.yaml.
 LAMBDA_ARM64_GB_SECOND_PRICE = 0.0000133334  # per GB-second on arm64
 LAMBDA_X86_64_GB_SECOND_PRICE = 0.0000166667  # per GB-second on x86_64
 LAMBDA_REQUEST_PRICE = 0.20 / 1_000_000  # $0.20 per 1M requests, both archs

@@ -561,8 +561,10 @@ class TrackingTableSearcher:
 
                 console.print(table)
 
-                # Add cost estimate (AWS Lambda pricing: $0.0000166667 per GB-second)
-                cost_per_gb_second = 0.0000166667
+                # Cost estimate at the arm64 us-east-1 Lambda rate ($0.0000133334 per
+                # GB-second, `lambda/duration` in config_library/pricing.yaml): every
+                # function in this solution is arm64 since 0.7.0.
+                cost_per_gb_second = 0.0000133334
                 total_cost = stage_stats["total"] * cost_per_gb_second
                 avg_cost = stage_stats["average"] * cost_per_gb_second
                 console.print(
