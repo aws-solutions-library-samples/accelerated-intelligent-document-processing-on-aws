@@ -215,6 +215,31 @@ def apply_modality_to_prompt(task_prompt: str, classification: Any, stage: str) 
     return result
 
 
+def _class_confidence_block(confidence_cfg: Any, packet: bool) -> str:
+    """The class-confidence instruction block for ``confidence_cfg.mode``, or "".
+
+    The packet variant names the key it goes in and scopes the instruction per
+    segment; the page one speaks about "this page". Falling back to the page block
+    keeps a custom configuration written before packet granularity working rather
+    than silently dropping the request. An empty result means no confidence is
+    requested, which the packet schema follows too (#2041).
+    """
+    if confidence_cfg.mode == "topk":
+        return (
+            confidence_cfg.task_prompt_topk_packet or confidence_cfg.task_prompt_topk
+            if packet
+            else confidence_cfg.task_prompt_topk
+        ) or ""
+    if confidence_cfg.mode == "verbalized":
+        return (
+            confidence_cfg.task_prompt_verbalized_packet
+            or confidence_cfg.task_prompt_verbalized
+            if packet
+            else confidence_cfg.task_prompt_verbalized
+        ) or ""
+    return ""
+
+
 def compose_class_confidence_prompt(
     task_prompt: str, classification: Any, stage: str, num_classes: int
 ) -> str:
@@ -253,26 +278,12 @@ def compose_class_confidence_prompt(
         and stage != STAGE_SECTION_CLASSIFICATION
     )
 
-    if mode == "topk":
-        top_k = resolve_top_k(confidence_cfg.top_k_candidates, num_classes)
-        # The packet variant names the key it goes in and scopes the
-        # instruction per segment; the page one speaks about "this page".
-        # Falling back to the page block keeps a custom configuration
-        # written before packet granularity working rather than silently
-        # dropping the request.
-        block = (
-            confidence_cfg.task_prompt_topk_packet or confidence_cfg.task_prompt_topk
-            if packet
-            else confidence_cfg.task_prompt_topk
-        )
-    else:  # verbalized
-        top_k = None
-        block = (
-            confidence_cfg.task_prompt_verbalized_packet
-            or confidence_cfg.task_prompt_verbalized
-            if packet
-            else confidence_cfg.task_prompt_verbalized
-        )
+    block = _class_confidence_block(confidence_cfg, packet)
+    top_k = (
+        resolve_top_k(confidence_cfg.top_k_candidates, num_classes)
+        if mode == "topk"
+        else None
+    )
 
     if not block:
         logger.warning(
@@ -7416,11 +7427,15 @@ class ClassificationService:
             return {}
         stage = config.get("stage", self.STAGE_CLASSIFICATION)
         require_class = stage != self.STAGE_SPLITTING
-        confidence_mode = (
-            _stage_llm(self.config.classification, stage).confidence.mode
-            if require_class
-            else "off"
-        )
+        # Required in the schema only when the prompt asks for it: a mode whose
+        # prompt block is empty requests no confidence (see
+        # compose_class_confidence_prompt), so requiring one would make the model
+        # invent it. The splitting call reports no class and has no confidence.
+        confidence_mode = "off"
+        if require_class:
+            confidence_cfg = _stage_llm(self.config.classification, stage).confidence
+            if _class_confidence_block(confidence_cfg, packet=True):
+                confidence_mode = confidence_cfg.mode
         request, skip = schema_enforcement.plan_request(
             mode,
             config["model_id"],

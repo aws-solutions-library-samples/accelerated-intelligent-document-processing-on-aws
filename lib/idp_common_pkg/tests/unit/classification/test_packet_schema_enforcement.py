@@ -69,7 +69,11 @@ def _packet(mode: Optional[str]) -> Dict[str, Any]:
 
 
 def _combined_service(
-    mode: Optional[str], *, model: str = HAIKU, confidence: str = "verbalized"
+    mode: Optional[str],
+    *,
+    model: str = HAIKU,
+    confidence: str = "verbalized",
+    block: str = "<class-confidence/>",
 ) -> ClassificationService:
     return ClassificationService(
         region="us-west-2",
@@ -84,8 +88,10 @@ def _combined_service(
                         "model": model,
                         "confidence": {
                             "mode": confidence,
-                            "task_prompt_verbalized_packet": "<class-confidence/>",
-                            "task_prompt_topk_packet": "<class-confidence/>",
+                            "task_prompt_verbalized_packet": block,
+                            "task_prompt_verbalized": block,
+                            "task_prompt_topk_packet": block,
+                            "task_prompt_topk": block,
                         },
                     },
                 },
@@ -362,6 +368,21 @@ class TestRequest:
         assert items["properties"]["type"]["enum"] == list(CLASSES)
         assert "confidence" in items["required"]
         assert "tool_config" not in kwargs
+
+    @pytest.mark.parametrize("confidence", ["verbalized", "topk"])
+    def test_no_confidence_is_required_when_its_prompt_block_is_empty(self, confidence):
+        """An empty block means the prompt asks for no confidence, so the schema
+        must not require one either, or the model is made to invent it."""
+        _, invoke = _run(
+            _combined_service("native", confidence=confidence, block=""),
+            _document(3),
+            [_text_reply(SEGMENTS)],
+        )
+        fmt = invoke.call_args.kwargs["output_config"]["textFormat"]
+        sent = json.loads(fmt["structure"]["jsonSchema"]["schema"])
+        items = sent["properties"]["segments"]["items"]
+        assert "confidence" not in items["properties"]
+        assert "candidates" not in items["properties"]
 
     def test_the_splitting_call_gets_the_ranges_only_schema(self):
         service = _splitting_service("native")
