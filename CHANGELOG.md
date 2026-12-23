@@ -9,6 +9,10 @@ SPDX-License-Identifier: MIT-0
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
 
+### Fixed
+
+- **Claude Opus 4.5 to Opus 5 calls through `us.` and `eu.` profiles are priced at the regional rate.** Those rows carried the global rate, so their reported costs were 10% low; they now carry the regional band of the public Bedrock price list ($5.50 input and $27.50 output per 1M tokens), and Claude Haiku 4.5's cache write is the published $1.375 rather than a rounded $1.40. Claude Opus 5.5 gains a `us-gov.` pricing row at the GovCloud rate, and a test checks every Claude row against its band (#2852).
+
 ## [0.7.0]
 
 Every Lambda function is now an arm64 container image that `idp-cli publish` builds (apart from the inline function in each stack that delivers its images), and a deployed stack builds nothing. An existing stack upgrades from 0.6.14 or any later release with one stack update, and from 0.5.16 through 0.6.13 with two (first to 0.6.16); a Terraform deployment on 0.6.15 or 0.6.16 upgrades through 0.6.18 first, as the ⚠️ entry below describes. Read [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) before upgrading if you have extensions installed, publish from source, deploy with the example service role or with Terraform or OpenTofu, or have automation that names the stack's functions or custom resources: the ⚠️ entries below need action in those cases.
