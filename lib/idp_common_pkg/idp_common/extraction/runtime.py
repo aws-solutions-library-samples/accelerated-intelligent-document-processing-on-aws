@@ -1505,11 +1505,12 @@ def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
     A field no later shard has confidence rows for is unscored after the gap
     rather than misplaced, so it is not refused.
 
-    Only fields whose data is a list in some shard are judged. A scalar or
-    object field whose confidence a model returned wrapped in a list is not a
-    row-aligned list, so it must not discard the collation of the fields that
-    are; and a list field no shard returned rows for merges to an empty list,
-    which reconciliation truncates any confidence rows to, so nothing shifts.
+    Only fields that some shard returns as a non-empty list are judged. A
+    scalar or object field whose confidence a model returned wrapped in a list
+    is not a row-aligned list, so it must not discard the collation of the
+    fields that are; and a list field no shard returned rows for (missing, null
+    or ``[]`` everywhere) merges to an empty list, which reconciliation
+    truncates any confidence rows to, so nothing shifts.
     """
     per_field: dict[str, list[tuple[int, Any]]] = {}
     shards: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -1520,7 +1521,9 @@ def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
         assessment = assessment if isinstance(assessment, dict) else {}
         shards.append((data, assessment))
         for field in data:
-            if isinstance(data.get(field), list):
+            # A non-empty data list: an empty one in every shard merges to [],
+            # which reconciliation truncates any confidence rows to.
+            if isinstance(data.get(field), list) and data[field]:
                 per_field.setdefault(field, [])
     for data, assessment in shards:
         for field, column in per_field.items():

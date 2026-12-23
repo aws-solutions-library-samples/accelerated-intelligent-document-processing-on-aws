@@ -819,6 +819,23 @@ class TestInlineAssessmentAndCollationAlignment:
         ]
         assert collate_shard_assessments(results, Doc) is not None
 
+    def test_a_list_every_shard_returned_empty_does_not_refuse(self):
+        """The merged list is [] whatever the confidence says, so nothing can
+        land on the wrong row and the section keeps its inline confidence."""
+        results = [
+            (
+                Ledger(transactions=[]),
+                {
+                    "_shard_assessment": {
+                        "assessment": {"transactions": [{"c": 0.5}, {"c": 0.6}]},
+                        "page_start": start,
+                    }
+                },
+            )
+            for start in (0, 4, 8)
+        ]
+        assert collate_shard_assessments(results, Ledger) is not None
+
     def test_a_middle_shard_with_no_rows_but_confidence_rows_refuses(self):
         """Its confidence rows are concatenated with nothing to score, so the
         last shard's rows would be scored with them."""
