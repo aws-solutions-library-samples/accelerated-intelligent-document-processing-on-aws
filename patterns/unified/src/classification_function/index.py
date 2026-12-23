@@ -17,6 +17,7 @@ from idp_common.classification import apply_forced_document_class
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import record_failed_attempt
+from idp_common.run_plan.mode import blueprint_fallback_error
 from idp_common.utils import (
     calculate_lambda_metering,
     failure_metering,
@@ -131,6 +132,15 @@ def _handle(event, context):
         logger.info(f"Classification skipped - Response: {json.dumps(response, default=str)}")
         return response
     
+    # A Blueprint-mode profile with no blueprint project linked that reached this
+    # step (a run that started here, or whose OCR was already done) and has no
+    # Pipeline classification prompt fails with its cause, not a missing-prompt
+    # error (#2891).
+    fallback_error = blueprint_fallback_error(config, config_version)
+    if fallback_error is not None:
+        logger.error(str(fallback_error))
+        raise fallback_error
+
     # Normal classification processing
     # Update document status to CLASSIFYING
     document.status = Status.CLASSIFYING

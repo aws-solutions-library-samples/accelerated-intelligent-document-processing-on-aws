@@ -47,7 +47,10 @@ optimization during discovery, which uses a Bedrock Data Automation API.
    creates one blueprint per document class, and links the project to the
    profile.
 3. Upload documents as usual. Each document runs on the service its linked
-   project belongs to.
+   project belongs to. A document of a profile with no linked project fails before
+   OCR with a message naming the profile and this step, unless the profile also
+   carries Pipeline-mode classification prompts; see
+   [Configuration profiles](configuration-profiles.md).
 
 If a profile was linked to a Bedrock Data Automation project before you changed
 the setting, the next sync to the service creates a Textract Insights project and
