@@ -1579,8 +1579,10 @@ command has already removed the old address from state, and the resource is in A
 with no address managing it. Keep the setting the earlier release had (for the stack
 KMS key, `CustomerManagedKmsKeyArn` empty) so the import has an instance to land on,
 and plan again. Deleting the matching `import` block leaves the resource unmanaged,
-so do that only once you have decided its fate. To keep the setting instead, put the
-resource back under its earlier address with `terraform import`.
+so do that only once you have decided its fate. To back out instead, import the
+resource into its earlier `awscc` address with the earlier module, as the command's
+back-out note says. Changing the setting on a later upgrade is refused the same way
+until you have decided what happens to the resource.
 
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an

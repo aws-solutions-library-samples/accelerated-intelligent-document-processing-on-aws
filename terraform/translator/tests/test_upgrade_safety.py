@@ -3125,7 +3125,12 @@ def test_every_awscc_adoption_imports_at_an_instance_this_module_has(
     module holding it) has ``count``, no key where it has neither ``count`` nor
     ``for_each``. A resource keyed differently in the published module (the
     stack KMS key and its alias had no ``count`` in 0.6.15) is the case the
-    old instance key must not be carried over for."""
+    old instance key must not be carried over for.
+
+    The expected kinds are read with the same ``moved.instance_kinds`` the
+    manifest's ``instanceKind`` comes from, so this checks the SDK's use of the
+    field against the published states; whether Terraform accepts the result is
+    pinned by the ``terraform validate`` and mock-plan tests below."""
     kinds, counted = _module_tree_kinds(standard)
     imports = _published_adoption(standard, fixture_path)
     assert imports, f"{fixture_path.name}: no adoption at all would pass vacuously"
@@ -3287,3 +3292,34 @@ def test_the_stack_key_adoption_plans_and_is_refused_when_the_settings_leave_it_
     assert 'run "supplied_key"... fail' in text, text[-3000:]
     assert adopt.ADOPTION_TARGET_ABSENT_MARKER in text, text[-3000:]
     assert "aws_kms_key.customer_managed_encryption_key[0]" in text, text[-3000:]
+
+
+def _queue_template(condition: bool) -> dict:
+    queue: dict = {"Type": "AWS::SQS::Queue", "Properties": {}}
+    template: dict = {"Resources": {"Queue": queue}}
+    if condition:
+        queue["Condition"] = "Make"
+        template["Parameters"] = {"Make": {"Type": "String", "Default": "true"}}
+        template["Conditions"] = {"Make": {"Fn::Equals": [{"Ref": "Make"}, "true"]}}
+    return template
+
+
+@pytest.mark.parametrize("condition, kind", [(False, "single"), (True, "count")])
+def test_an_adoption_target_records_how_this_module_keys_it(schema, condition, kind):
+    """``instanceKind`` comes from the rendered block: a conditional resource has
+    ``count``, an unconditional one has neither."""
+    from idp_tf.cli import tree_adoptions
+
+    tr = translated(_queue_template(condition), schema)
+    (entry,) = tree_adoptions(tr)
+    assert [t["instanceKind"] for t in entry["to"]] == [kind]
+
+
+def test_an_adoption_target_the_module_did_not_write_fails_the_translation(schema):
+    """A target with no rendered resource block has no known key, so the
+    translation fails rather than writing an import an upgrade would get wrong."""
+    from idp_tf.cli import tree_adoptions
+
+    tr = translated(_queue_template(False), schema)
+    with pytest.raises(translate.TranslationError, match="instance key"):
+        tree_adoptions(tr, kinds={})

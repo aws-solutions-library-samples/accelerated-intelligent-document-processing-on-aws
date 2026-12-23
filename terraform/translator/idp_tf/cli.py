@@ -308,7 +308,9 @@ HEADER = re.compile(
 #: Version 4 adds ``adoptions``, the awscc resources an upgrade adopts as
 #: hashicorp/aws ones (:func:`tree_adoptions`).
 #: Version 5 adds ``forgottenAddresses``, the renamed custom resources the
-#: module forgets rather than moves (:func:`moved.plan_forgets`).
+#: module forgets rather than moves (:func:`moved.plan_forgets`). Within version
+#: 5, each adoption target gained ``instanceKind`` (:func:`tree_adoptions`), an
+#: optional key no reader requires a version for.
 MANIFEST_FORMAT_VERSION = 5
 
 

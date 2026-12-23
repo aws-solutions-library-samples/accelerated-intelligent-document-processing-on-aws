@@ -512,6 +512,21 @@ class TestAdoptAwsccOperation:
         assert not [c for c in cmds if c[:2] == ["state", "rm"]]
         assert (root / adopt.ADOPTION_FILE).exists()
         assert not result.applied
+        # No import here has [0], so nothing is named as a setting-dependent one.
+        assert not any(adopt.ADOPTION_TARGET_ABSENT_MARKER in n for n in result.notes)
+
+    def test_an_import_a_setting_can_leave_out_is_named(self, monkeypatch, tmp_path):
+        state = _state(
+            _res(
+                "module.idp",
+                "awscc_sqs_queue",
+                "queue",
+                {"index_key": 0, "attributes": {"queue_url": QUEUE_URL}},
+            )
+        )
+        result, _, _ = self._run(monkeypatch, tmp_path, state, apply=False)
+        (note,) = [n for n in result.notes if adopt.ADOPTION_TARGET_ABSENT_MARKER in n]
+        assert "module.idp.aws_sqs_queue.queue[0]" in note
 
 
 URL = "module.idp.aws_lambda_function_url.chat_url"

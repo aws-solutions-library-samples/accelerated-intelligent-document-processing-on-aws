@@ -145,8 +145,10 @@ def target_key_suffix(target: Dict[str, Any], index_key: Any, old: str) -> str:
     out of state (:data:`ADOPTION_TARGET_ABSENT_MARKER`). A ``for_each`` target
     keeps the old key only when it is a string, the only key ``for_each`` has.
 
-    A manifest from before ``instanceKind`` (none written by a release that has
-    the field) carries the old key over, as earlier versions of idp-cli did.
+    No published module has ``adoptions`` without ``instanceKind``: the two
+    first ship in the same release. A target without it can come only from a
+    module built from an unreleased development commit, and for that one the
+    old key is carried over, which is wrong wherever the keying changed.
     """
     kind = target.get("instanceKind")
     if kind is None:
@@ -197,9 +199,10 @@ def absent_target_message(imports: Iterable[Import]) -> str:
         "creates only under some settings, and this deployment's settings leave "
         "it out. The deploy does not drop the old "
         "resource out of state or destroy it, because it may hold data (a KMS "
-        "key, for example, encrypts the deployment's data). The deploy now "
-        "puts the state back as it was, and logs whether it could. Either deploy with the settings the earlier release "
-        "had (for the stack KMS key: CustomerManagedKmsKeyArn empty), or decide "
+        "key, for example, encrypts the deployment's data). The deploy puts "
+        "the state back as it was, and logs whether it could. Either deploy "
+        "with the settings the earlier release had (for the stack KMS key: "
+        "CustomerManagedKmsKeyArn empty), or decide "
         "the old resource's fate yourself and remove it from state with "
         "`terraform state rm` before deploying again; see docs/terraform.md, "
         "'Upgrading from a module that used awscc'. Imports a setting can "
@@ -243,8 +246,9 @@ def plan_adoptions(
 
     ``module_address`` is where the root configuration calls the IDP module
     (``module.idp`` for an idp-cli directory). Manifest addresses are relative to
-    it and carry no instance keys; each state instance's own keys (a counted
-    nested module, a counted resource) are carried over to its new addresses.
+    it and carry no instance keys. A counted nested module's key is carried over
+    from the state; a resource's own key comes from how the new module keys the
+    target (:func:`target_key_suffix`), not from the state.
 
     An entry with ``fromPattern`` instead of ``from`` is a fallback for the entry
     whose ``from`` is its ``fallbackFor``: used only when that address is not in
