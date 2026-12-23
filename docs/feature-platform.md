@@ -530,7 +530,7 @@ including a hook that declares `onError: fail`.
 | `preprocessing` | ✅ runs (first, before the routing decision, on a run that starts at the beginning) | ✅ runs |
 | `postOcr` | ✅ runs | ❌ **no such state — hook never invoked** |
 | `postClassification` | ✅ runs | ❌ **no such state — hook never invoked** |
-| `postExtraction` | ✅ runs (inside the `ProcessSections` Map, or for a document of more than 40 sections in each section's child execution of `ProcessSectionsDistributed`) | ❌ **no such state — hook never invoked** |
+| `postExtraction` | ✅ runs (inside the `ProcessSections` Map, or for a document of more than 30 sections in each section's child execution of `ProcessSectionsDistributed`) | ❌ **no such state — hook never invoked** |
 | `postRuleValidation` | ✅ runs | ✅ runs (shared tail) |
 | `postSummarization` | ✅ runs | ✅ runs (shared tail) |
 | `postprocessing` | ✅ runs | ✅ runs (shared tail) |

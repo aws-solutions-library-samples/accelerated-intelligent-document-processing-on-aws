@@ -921,7 +921,7 @@ def test_orchestration_passes_this_runs_section_uris_to_consolidation():
 def test_orchestration_reads_the_section_maps_s3_export_in_document_order(monkeypatch):
     """The same URIs, in the same order, when the Map exports its results (#2498).
 
-    ``ValidatePolicyRulesBySectionDistributed``, which runs a document of more than 40
+    ``ValidatePolicyRulesBySectionDistributed``, which runs a document of more than 30
     sections, has a ``ResultWriter``, so after it the consolidation state receives the
     Map Run ARN and a manifest location instead of the result array. The export does
     not promise the item order, and the order of ``section_uris`` is the order

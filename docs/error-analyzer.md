@@ -161,7 +161,7 @@ dispatching router tool between the model and the tools.
    - Retrieves execution history, analyzes state transitions and identifies
      the failure point in the workflow
    - When a failed document ended in a Distributed Map (the section loop of a
-     document of more than 40 sections, or a section's shard Map), it follows the Map
+     document of more than 30 sections, or a section's shard Map), it follows the Map
      Run to the failed child execution and reports that child's failing state, error,
      cause, Lambda function and request id with the child execution ARN, beside the
      document's own reading (`ProcessSectionsFailed` or

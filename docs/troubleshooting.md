@@ -63,7 +63,7 @@ documents failing this way at once points at the dispatcher itself, not at the
 documents. See [Pipeline hook failures](./monitoring.md#pipeline-hook-failures--every-stack-hooks-or-not).
 
 **The execution fails with `ProcessSectionsFailed` or
-`ValidatePolicyRulesBySectionFailed`.** A section of a document of more than 40
+`ValidatePolicyRulesBySectionFailed`.** A section of a document of more than 30
 sections failed. A document that large runs its section loops as Distributed Maps,
 each section a child execution, so the section's own error is recorded on that child
 rather than on the document's execution. The web UI's flow view and the Error Analyzer
@@ -81,7 +81,7 @@ console:
 
 **The execution fails with `ExtractionShardMapFailed` (or, before 0.6.10, a bare
 `States.ExceedToleratedFailureThreshold`) and the document has zero rows extracted.**
-For a document of more than 40 sections it is the section's child execution that fails,
+For a document of more than 30 sections it is the section's child execution that fails,
 with the same `ExtractionShardMapFailed` error at its `ChildExtractionShardMapFailed`
 state, and the document fails with
 `ProcessSectionsFailed` (above).

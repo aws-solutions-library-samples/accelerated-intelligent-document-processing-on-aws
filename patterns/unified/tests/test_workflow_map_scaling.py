@@ -353,6 +353,17 @@ def _rest_of_the_execution() -> int:
 SIZED_KEY_LENGTH = 200
 SIZED_BUCKET_LENGTH = 63
 
+#: The longest execution ARN a document can carry: the GovCloud partition and
+#: Region, and a state machine name and an execution name each at Step Functions'
+#: 80-character maximum.
+SIZED_EXECUTION_ARN = (
+    f"arn:aws-us-gov:states:us-gov-west-1:{'1' * 12}:execution:{'s' * 80}:{'e' * 80}"
+)
+
+#: The longest test set id: the id is the test set's name, which the test set
+#: resolver caps at 50 characters (``validate_test_set_name``).
+SIZED_TEST_SET_ID_LENGTH = 50
+
 #: What every path out of a section iteration returns, and all the step after the
 #: Map reads of a section result.
 SECTION_RESULT_PARAMETERS = {"section_id.$": "$.section_id", "document.$": "$.document"}
@@ -392,7 +403,9 @@ def _largest_section_result(sections: int) -> int:
     validation step's skip branch both return the whole document. It is sized with the
     longest object key and bucket name above, a configuration mapping prefix as long as
     the key (a prefix of it), the longest configuration source and the longest
-    configuration profile name the configuration accepts.
+    configuration profile name the configuration accepts. The reference also carries
+    the document's identity (``DOCUMENT_IDENTITY_FIELDS``), sized with the longest
+    execution ARN, test set id and submission source.
     """
     from idp_common.config import prefix_mappings
     from idp_common.models import Document, Section, Status
@@ -403,6 +416,11 @@ def _largest_section_result(sections: int) -> int:
         value
         for attribute, value in vars(prefix_mappings).items()
         if attribute.startswith("SOURCE_") and isinstance(value, str)
+    ]
+    submission_sources = [
+        value
+        for attribute, value in vars(prefix_mappings).items()
+        if attribute.startswith("SUBMISSION_SOURCE_") and isinstance(value, str)
     ]
     document = Document(
         id=key,
@@ -415,6 +433,9 @@ def _largest_section_result(sections: int) -> int:
         config_revision=9999,
         config_source=max(sources, key=len),
         config_mapping_prefix=key,
+        workflow_execution_arn=SIZED_EXECUTION_ARN,
+        test_set_id="t" * SIZED_TEST_SET_ID_LENGTH,
+        submission_source=max(submission_sources, key=len),
         sections=[
             Section(section_id=str(i), classification="c", page_ids=[str(i)])
             for i in range(1, sections + 1)

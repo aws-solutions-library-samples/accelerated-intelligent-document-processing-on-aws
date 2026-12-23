@@ -892,11 +892,11 @@
     },
     "CheckSectionCount": {
       "Type": "Choice",
-      "Comment": "A document of more than 40 sections goes to ProcessSectionsDistributed, where each section is a child execution; any other, zero sections included, goes to the INLINE ProcessSections. Both write $.ExtractionResults and go on to Pipeline_AssembleDocumentStep. The threshold, and why it is 40, is in patterns/unified/tests/test_workflow_map_scaling.py.",
+      "Comment": "A document of more than 30 sections goes to ProcessSectionsDistributed, where each section is a child execution; any other, zero sections included, goes to the INLINE ProcessSections. Both write $.ExtractionResults and go on to Pipeline_AssembleDocumentStep. The threshold, and why it is 30, is in patterns/unified/tests/test_workflow_map_scaling.py.",
       "Choices": [
         {
           "Variable": "$.SectionCount.sections",
-          "NumericGreaterThan": 40,
+          "NumericGreaterThan": 30,
           "Next": "ProcessSectionsDistributed"
         }
       ],
@@ -904,7 +904,7 @@
     },
     "ProcessSections": {
       "Type": "Map",
-      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is. INLINE, and reached only for a document of at most 40 sections: CheckSectionCount sends a larger one to ProcessSectionsDistributed, whose processor is this one with every state name carrying Child and the execution context read from the child's input. patterns/unified/tests/test_workflow_map_scaling.py holds the two processors in step and derives the threshold. An INLINE Map adds every iteration's events to this execution's history and its result array to this execution's state, so the threshold is the largest round count that keeps both inside their limits on the worst run the definition allows: every retrier on every section's longest path exhausted (about 180 events for extraction and 50 for rule validation per section, against about 31 and 9 with no retries), every other state of the execution exhausted too, and both result arrays at their largest, each section result being {section_id, document} with a document reference that lists every section id (the extraction and rule-validation skip branches), a 63-character bucket name, a 200-character object key, a configuration mapping prefix as long as the key, the longest configuration source and the longest configuration profile name, with half of the 256 KiB kept for the rest of the state. Those bounds are about 103 sections for the history and 45 for the payload. A document at or under it keeps one execution history, no Map Run and no S3 export (#2498).",
+      "Comment": "One iteration per section id in $.SectionItems.ids, which is every section of the document or the ones a run plan names. $.SectionItems.start says where each section starts (extraction or assessment). The assembly step merges the results over the document's sections by id, so a section that is not iterated stays as it is. INLINE, and reached only for a document of at most 30 sections: CheckSectionCount sends a larger one to ProcessSectionsDistributed, whose processor is this one with every state name carrying Child and the execution context read from the child's input. patterns/unified/tests/test_workflow_map_scaling.py holds the two processors in step and derives the threshold. An INLINE Map adds every iteration's events to this execution's history and its result array to this execution's state, so the threshold is the largest round count that keeps both inside their limits on the worst run the definition allows: every retrier on every section's longest path exhausted (about 180 events for extraction and 50 for rule validation per section, against about 31 and 9 with no retries), every other state of the execution exhausted too, and both result arrays at their largest, each section result being {section_id, document} with a document reference that lists every section id (the extraction and rule-validation skip branches), a 63-character bucket name, a 200-character object key, a configuration mapping prefix as long as the key, the longest configuration source and the longest configuration profile name, with half of the 256 KiB kept for the rest of the state. Those bounds are about 103 sections for the history and 45 for the payload. A document at or under it keeps one execution history, no Map Run and no S3 export (#2498).",
       "ItemsPath": "$.SectionItems.ids",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -1501,7 +1501,7 @@
     },
     "ProcessSectionsDistributed": {
       "Type": "Map",
-      "Comment": "The DISTRIBUTED copy of ProcessSections, for a document of more than 40 sections (CheckSectionCount). Each section is a child execution with its own history, so the section count is not bounded by this execution's 25,000 history events, which an INLINE Map spends at about 31 per section (#2498). STANDARD, because a section runs Lambdas of up to 900 s with retry ladders and an EXPRESS child stops at 5 minutes. Its processor is ProcessSections' with two changes and no others (test_workflow_map_scaling.py): every state name carries Child, because a state machine may not hold two states of one name, and every read of $$.Execution goes through the child's input, because inside a child execution $$.Execution is the child's own. So this ItemSelector, which runs in the document's execution, carries that execution's ARN (execution_arn) and input (execution_input). ToleratedFailurePercentage 0: one failed section fails the Map, as one failed iteration fails ProcessSections. ResultWriter puts the section results in the working bucket instead of in the state, whose 256 KiB limit a result array of this size would pass; the Map's output is then the Map Run ARN and the manifest location, at the same ResultPath, and Pipeline_AssembleDocumentStep reads either shape through idp_common.s3.read_map_results. This Map Run stays open for the whole section stage, and each sharded section opens a ChildExtractionShardMap run of its own. An account holds at most 1,000 open Map Runs and a run beyond that waits to start, so a deployment running on the order of 1,000 large documents at once can hold every slot with section stages whose sharded sections are waiting for one.",
+      "Comment": "The DISTRIBUTED copy of ProcessSections, for a document of more than 30 sections (CheckSectionCount). Each section is a child execution with its own history, so the section count is not bounded by this execution's 25,000 history events, which an INLINE Map spends at about 31 per section (#2498). STANDARD, because a section runs Lambdas of up to 900 s with retry ladders and an EXPRESS child stops at 5 minutes. Its processor is ProcessSections' with two changes and no others (test_workflow_map_scaling.py): every state name carries Child, because a state machine may not hold two states of one name, and every read of $$.Execution goes through the child's input, because inside a child execution $$.Execution is the child's own. So this ItemSelector, which runs in the document's execution, carries that execution's ARN (execution_arn) and input (execution_input). ToleratedFailurePercentage 0: one failed section fails the Map, as one failed iteration fails ProcessSections. ResultWriter puts the section results in the working bucket instead of in the state, whose 256 KiB limit a result array of this size would pass; the Map's output is then the Map Run ARN and the manifest location, at the same ResultPath, and Pipeline_AssembleDocumentStep reads either shape through idp_common.s3.read_map_results. This Map Run stays open for the whole section stage, and each sharded section opens a ChildExtractionShardMap run of its own. An account holds at most 1,000 open Map Runs and a run beyond that waits to start, so a deployment running on the order of 1,000 large documents at once can hold every slot with section stages whose sharded sections are waiting for one.",
       "ItemsPath": "$.SectionItems.ids",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -2376,11 +2376,11 @@
     },
     "CheckPolicyRuleSectionCount": {
       "Type": "Choice",
-      "Comment": "As CheckSectionCount: more than 40 sections goes to ValidatePolicyRulesBySectionDistributed, any other count to the INLINE ValidatePolicyRulesBySection. Both write $.RuleValidationResults and go on to PolicyRuleConsolidationStep.",
+      "Comment": "As CheckSectionCount: more than 30 sections goes to ValidatePolicyRulesBySectionDistributed, any other count to the INLINE ValidatePolicyRulesBySection. Both write $.RuleValidationResults and go on to PolicyRuleConsolidationStep.",
       "Choices": [
         {
           "Variable": "$.PolicyRuleSectionCount.sections",
-          "NumericGreaterThan": 40,
+          "NumericGreaterThan": 30,
           "Next": "ValidatePolicyRulesBySectionDistributed"
         }
       ],
@@ -2388,7 +2388,7 @@
     },
     "ValidatePolicyRulesBySection": {
       "Type": "Map",
-      "Comment": "One iteration per section, for policy rule validation. INLINE, and reached only for a document of at most 40 sections: CheckPolicyRuleSectionCount sends a larger one to ValidatePolicyRulesBySectionDistributed, whose processor is this one with every state name carrying Child (test_workflow_map_scaling.py). At that size the iterations' history events and result array stay far below this execution's limits, beside ProcessSections' (#2498).",
+      "Comment": "One iteration per section, for policy rule validation. INLINE, and reached only for a document of at most 30 sections: CheckPolicyRuleSectionCount sends a larger one to ValidatePolicyRulesBySectionDistributed, whose processor is this one with every state name carrying Child (test_workflow_map_scaling.py). At that size the iterations' history events and result array stay far below this execution's limits, beside ProcessSections' (#2498).",
       "ItemsPath": "$.PolicyClassificationResult.document.sections",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",
@@ -2461,7 +2461,7 @@
     },
     "ValidatePolicyRulesBySectionDistributed": {
       "Type": "Map",
-      "Comment": "The DISTRIBUTED copy of ValidatePolicyRulesBySection, for a document of more than 40 sections, for the reasons given on ProcessSectionsDistributed: each section is a STANDARD child execution with its own history (#2498). Its processor is ValidatePolicyRulesBySection's with every state name carrying Child; nothing inside reads $$.Execution. The ItemSelector runs in the document's execution, so execution_arn is that execution's ARN. ToleratedFailurePercentage 0: one failed section fails the Map. ResultWriter keeps the section results out of the state, and PolicyRuleConsolidationStep reads either shape through idp_common.s3.read_map_results.",
+      "Comment": "The DISTRIBUTED copy of ValidatePolicyRulesBySection, for a document of more than 30 sections, for the reasons given on ProcessSectionsDistributed: each section is a STANDARD child execution with its own history (#2498). Its processor is ValidatePolicyRulesBySection's with every state name carrying Child; nothing inside reads $$.Execution. The ItemSelector runs in the document's execution, so execution_arn is that execution's ARN. ToleratedFailurePercentage 0: one failed section fails the Map. ResultWriter keeps the section results out of the state, and PolicyRuleConsolidationStep reads either shape through idp_common.s3.read_map_results.",
       "ItemsPath": "$.PolicyClassificationResult.document.sections",
       "ItemSelector": {
         "execution_arn.$": "$$.Execution.Id",

@@ -8921,7 +8921,7 @@ Resources:
             FunctionName: !Ref PipelineHooksDispatcherFunction
         - CloudWatchLogsFullAccess
         # Distributed Maps over this state machine's own child workflows. For a
-        # document of more than 40 sections, ProcessSectionsDistributed and
+        # document of more than 30 sections, ProcessSectionsDistributed and
         # ValidatePolicyRulesBySectionDistributed run one child execution per
         # section, and ChildExtractionShardMap runs one per shard inside a
         # section's child. For a smaller one the INLINE ProcessSections and

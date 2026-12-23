@@ -154,7 +154,7 @@ OCR → Classification → Extraction → Assessment → Policy Rule Validation 
 
 The step has three states:
 1. **Policy classification** (`PolicyClassificationStep`): determines which policy types apply to the document
-2. **Validation by section** (the `ValidatePolicyRulesBySection` Map state, running `PolicyRuleValidationStep`): processes sections in parallel for matched policy types only. A document of more than 40 sections runs it as `ValidatePolicyRulesBySectionDistributed`, a Distributed Map in which each section is a child execution with its own history, and a failed section then fails the document as `ValidatePolicyRulesBySectionFailed` (see [configuration.md](configuration.md#the-section-maps-inline-for-most-documents-child-executions-for-large-ones))
+2. **Validation by section** (the `ValidatePolicyRulesBySection` Map state, running `PolicyRuleValidationStep`): processes sections in parallel for matched policy types only. A document of more than 30 sections runs it as `ValidatePolicyRulesBySectionDistributed`, a Distributed Map in which each section is a child execution with its own history, and a failed section then fails the document as `ValidatePolicyRulesBySectionFailed` (see [configuration.md](configuration.md#the-section-maps-inline-for-most-documents-child-executions-for-large-ones))
 3. **Consolidation** (`PolicyRuleConsolidationStep`): consolidates the results and gives every policy rule its verdict
 
 In the web UI the step is called **Policy Rule Validation**. Its policy rules are

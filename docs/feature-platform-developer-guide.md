@@ -1080,7 +1080,7 @@ because the dispatcher is deliberately packaged boto3-only and cannot import
 catches that error name **before** its `States.ALL` catcher and routes to a
 terminal Fail state — `PreprocessingHookFailed`, `PostStepHookFailed`, or, inside
 the section Map, `PostExtractionHookFailed`. The execution ends FAILED and no later
-step runs. A document of more than 40 sections runs its sections as child executions
+step runs. A document of more than 30 sections runs its sections as child executions
 of `ProcessSectionsDistributed`, where the same hook state is `PostChildExtractionHook`
 and its Fail states `PostChildExtractionHookFailed` and
 `PostChildExtractionHookUnconfirmedFailed`; the section's child execution fails there,
@@ -1147,7 +1147,7 @@ it runs in both modes; the BDA branch (`CheckExistingBdaData`) reaches only
 `PostRuleValidationHook`, `PostSummarizationHook` and `PostprocessingHook`; the
 Pipeline branch (`OCRStep`) additionally reaches `PostOcrHook`,
 `PostClassificationHook` and — inside the `ProcessSections` Map —
-`PostExtractionHook`, which for a document of more than 40 sections is
+`PostExtractionHook`, which for a document of more than 30 sections is
 `PostChildExtractionHook` inside `ProcessSectionsDistributed`. In Blueprint mode
 there is no state to invoke the dispatcher for those three points, so nothing raises
 `HookFatalError` and no catcher fires.
@@ -1184,7 +1184,7 @@ post-step points, `PostStepHookFailed` and `PostExtractionHookFailed` build thei
 `cause` with `CausePath`/`States.Format` from the dispatcher's own message, which
 is `Pipeline hook <featureId> at <point> failed and onError=fail: <error>`, so
 the `ExecutionFailed` event names the hook directly. For `postExtraction` in a
-document of more than 40 sections that event is on the section's child execution:
+document of more than 30 sections that event is on the section's child execution:
 the document's own `ExecutionFailed` event reports `ProcessSectionsFailed`, and the
 child is reached through the Map Run on the `ProcessSectionsDistributed` entry of its
 history. The web UI's flow view and the Error Analyzer read that child for you. `PreprocessingHookFailed`

@@ -3,9 +3,9 @@
 
 """A large document's section Maps export their results to S3; the assembly reads them.
 
-``ProcessSectionsDistributed``, which runs a document of more than 40 sections
+``ProcessSectionsDistributed``, which runs a document of more than 30 sections
 (#2498), has a ``ResultWriter``: its output is the Map Run ARN and the location of a
-manifest, not the result array, because an array of about 470 bytes per section
+manifest, not the result array, because an array of up to about 2 KB per section
 passes the 256 KiB state payload limit at around 500 sections. The INLINE
 ``ProcessSections`` that runs any smaller document returns the array.
 ``idp_common.s3.read_map_results`` turns either shape back into the list the assembly
