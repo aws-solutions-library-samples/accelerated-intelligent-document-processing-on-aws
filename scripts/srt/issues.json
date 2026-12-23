@@ -104,6 +104,21 @@
   },
   {
     "source": "security-matrix",
+    "path": "scripts/sdlc/cfn/remote-gate-runner.yml",
+    "resourceType": "AWS::S3::Bucket",
+    "resourceName": "StagingBucket",
+    "issue": "S3 bucket violates access logging or least privilege requirements",
+    "fix": "Add LoggingConfiguration property to enable S3 access logging with a dedicated log bucket.",
+    "priority": "HIGH",
+    "check_id": "S3-001",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-22T22:13:10.679Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: developer-tooling staging bucket for the remote gate runner, deployed by hand in a development account and not part of the product. It holds uploaded copies of this public repository's working tree and the resulting test reports, every object expires after 3 days, public access is blocked and non-TLS access is denied, and only the stack's CodeBuild role and the developers' own account credentials can reach it; an access log bucket would outlive every object it records."
+  },
+  {
+    "source": "security-matrix",
     "path": "scripts/sdlc/cfn/codepipeline-s3.yml",
     "resourceType": "AWS::KMS::Key",
     "resourceName": "PipelineKMSKey",
