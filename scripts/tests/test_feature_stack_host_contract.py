@@ -1184,6 +1184,39 @@ def test_the_host_publishes_what_deployed_it():
     assert sorted(parameter["AllowedValues"]) == sorted(host_values.DEPLOYMENT_TOOLS)
 
 
+def test_register_feature_knows_what_deployed_the_host():
+    """registerFeature accepts a Terraform install's service principals only on a
+    Terraform host, which it reads from ``HOST_DEPLOYMENT_TOOL``. That must be the
+    parameter the translator fixes, so the host's module sets ``terraform`` and a
+    CloudFormation stack keeps the ``cloudformation`` default."""
+    template = image_inventory.load_template(HOST_TEMPLATE, REPO)
+    variables = template["Resources"]["RegisterFeatureFunction"]["Properties"][
+        "Environment"
+    ]["Variables"]
+    assert variables["HOST_DEPLOYMENT_TOOL"] in (
+        {"Ref": "HostDeploymentTool"},
+        {"!Ref": "HostDeploymentTool"},
+    )
+    # A Terraform install's deployment must be <MainStackName>-feature-<featureId>,
+    # the name the extensions' InvokeHostResolvers grant builds the function's from.
+    assert variables["MAIN_STACK_NAME"] in (
+        {"Ref": "MainStackName"},
+        {"!Ref": "MainStackName"},
+    )
+    translator = REPO / "terraform" / "translator"
+    if str(translator) not in sys.path:
+        sys.path.insert(0, str(translator))
+    from idp_tf.expand import fix_parameters, load_template
+
+    fixed = fix_parameters(load_template(REPO / HOST_TEMPLATE))
+    assert (
+        fixed["Resources"]["RegisterFeatureFunction"]["Properties"]["Environment"][
+            "Variables"
+        ]["HOST_DEPLOYMENT_TOOL"]
+        == "terraform"
+    )
+
+
 def test_the_extension_pages_read_modules_where_the_catalog_publishes_them():
     """The catalog's OSS entries are under ``<prefix>/extensions/<id>`` with the
     version-free publish prefix (``publish.py``'s ``artifactPrefix``), so that is
