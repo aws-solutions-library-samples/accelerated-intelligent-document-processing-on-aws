@@ -270,7 +270,9 @@ whose profile names it in its `preprocessing` section, and it calls
 tokenizer the anonymizer uses in tokenize-and-restore mode holds its own
 `bedrock-runtime` client too. A hook-only profile neither checks the hook's
 arguments when it is saved nor refuses the hook while it runs, and the call does
-not go through the profile's `LambdaHook`. The data generator's feature API calls
+not go through the profile's `LambdaHook`. The anonymizer's Config Pairing wizard
+writes that model into the profile it derives, and warns before saving when the
+base profile it starts from is hook-only. The data generator's feature API calls
 Bedrock directly when it suggests scenario themes for a test set, outside any
 profile. On a deployment that
 must not call Bedrock directly, do not install the extensions that call a model,

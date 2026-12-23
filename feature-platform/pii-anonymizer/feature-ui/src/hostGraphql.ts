@@ -55,7 +55,7 @@ const GET_CONFIG_VERSIONS = /* GraphQL */ `
   query GetConfigVersions {
     getConfigVersions {
       success
-      versions { versionName isActive description }
+      versions { versionName isActive description requireLambdaHook }
       error { message }
     }
   }
@@ -132,6 +132,10 @@ export interface ConfigVersion {
   versionName: string;
   isActive?: boolean;
   description?: string;
+  // True when the profile is hook-only: every model call it selects must go
+  // through a LambdaHook. The wizard warns, because this extension's detection
+  // calls Bedrock directly (see hookOnly.ts).
+  requireLambdaHook?: boolean | null;
 }
 
 export async function listConfigVersions(): Promise<ConfigVersion[]> {

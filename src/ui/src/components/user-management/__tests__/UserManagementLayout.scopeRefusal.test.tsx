@@ -12,6 +12,7 @@
  */
 
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 
@@ -35,6 +36,8 @@ vi.mock('../../../contexts/settings', () => ({ default: () => stable.settings })
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: () => stable.versions }));
 
 import UserManagementLayout from '../UserManagementLayout';
+
+const intl = { wrapper: ({ children }: { children: React.ReactNode }) => <IntlProvider locale="en">{children}</IntlProvider> };
 
 const REFUSAL = 'This scope spans tenants acme, globex.';
 
@@ -62,7 +65,7 @@ describe('UserManagementLayout scope refusal', () => {
   });
 
   it('shows the server refusal inside the still-open modal', async () => {
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit scope' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save Scope' }));
 
@@ -75,7 +78,7 @@ describe('UserManagementLayout scope refusal', () => {
   it('does not describe an empty scope as unrestricted when the tenant settings cannot be read', async () => {
     // listTenants answers with no data in this harness, so neither the isolation
     // mode nor the grant source is known, and the scope is shown read-only.
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit scope' }));
     expect((await screen.findAllByText(/could not be read, so scope is not editable here/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/unrestricted access to all versions/)).not.toBeInTheDocument();
@@ -88,7 +91,7 @@ describe('UserManagementLayout scope refusal', () => {
         ? Promise.resolve({ data: { listTenants: { success: true, isolationMode: 'Strict', grantSource: 'Manual', tenants: [] } } })
         : base(args),
     );
-    render(<UserManagementLayout />);
+    render(<UserManagementLayout />, intl);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit scope' }));
     expect((await screen.findAllByText(/a non-admin user with no scope sees no documents/)).length).toBeGreaterThan(0);
   });

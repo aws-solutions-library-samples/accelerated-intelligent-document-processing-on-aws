@@ -16583,6 +16583,34 @@
     "message": "{user} ({role})",
     "sourceHash": "14223c70c8acd1b7"
   },
+  "userManagement.testSets.createDescription": {
+    "message": "Les jeux de tests que cet annotateur peut ouvrir et annoter dans le Studio de test. Il ne verra aucun autre jeu de tests. Laissez vide pour un annotateur qui traite uniquement des files d’attente de révision de production.",
+    "sourceHash": "437053088b0fd6fb"
+  },
+  "userManagement.testSets.editDescription": {
+    "message": "Les jeux de tests que cet annotateur peut ouvrir dans le Studio de test. Vider ce champ retire l’accès à chaque jeu; cela ne donne pas accès à tous les jeux.",
+    "sourceHash": "fc0a3e9ec322790d"
+  },
+  "userManagement.testSets.empty": {
+    "message": "Aucun jeu de tests trouvé",
+    "sourceHash": "1787d63b6fa462b6"
+  },
+  "userManagement.testSets.label": {
+    "message": "Jeux de tests attribués",
+    "sourceHash": "eea7ac3d81e34911"
+  },
+  "userManagement.testSets.labelOptional": {
+    "message": "Jeux de tests attribués <em>- facultatif</em>",
+    "sourceHash": "c1ae32029c2d9b3c"
+  },
+  "userManagement.testSets.noneNote": {
+    "message": "Sans jeu de tests, cet annotateur ne peut ouvrir aucun jeu de tests et traite uniquement les files d’attente de révision de production qui l’inscrivent parmi les Annotateurs admissibles.",
+    "sourceHash": "e74bb209166d2e63"
+  },
+  "userManagement.testSets.placeholder": {
+    "message": "Choisir des jeux de tests",
+    "sourceHash": "fce54699a43d8aaa"
+  },
   "welcome.page.description": {
     "message": "Obtenez une configuration fonctionnelle en quelques minutes — ou sautez directement dans la console.",
     "sourceHash": "af5c05ea7cd19337"
