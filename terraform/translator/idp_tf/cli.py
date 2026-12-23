@@ -278,23 +278,14 @@ def tree_adoptions(
     return out
 
 
-def tree_adopted_awscc(tr: Translator, prefix: str = "") -> list[str]:
+def tree_adopted_awscc(tr: Translator) -> list[str]:
     """The awscc address of every resource an earlier release wrote as awscc and
     this one adopts as hashicorp/aws, from the root module and without instance
-    keys: the ``from`` of each :func:`tree_adoptions` entry. The module forgets
-    each one, so a root configuration that upgrades without the adoption keeps
-    the resource instead of destroying it."""
-    out: list[str] = []
-    for plan in tr.plans.values():
-        if plan.kind == "module":
-            out.extend(
-                tree_adopted_awscc(
-                    tr.children[plan.name], f"{prefix}module.{plan.name}."
-                )
-            )
-        elif mapper_registry.needs_adoption(tr, plan):
-            out.append(f"{prefix}{awscc_type_name(plan.cfn_type)}.{plan.name}")
-    return out
+    keys: the ``from`` of each exact :func:`tree_adoptions` entry (a fallback
+    entry matches by pattern, which a ``removed`` block cannot name). The module
+    forgets each one, so a root configuration that upgrades without the adoption
+    keeps the resource instead of destroying it."""
+    return [e["from"] for e in tree_adoptions(tr) if "from" in e]
 
 
 def tree_claimed(tr: Translator, prefix: str = "") -> list[str]:
@@ -739,9 +730,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         forget = moved.plan_forgets(previous, resources, renames, moves)
         errors.extend(forget.errors)
-        forgotten = forget.addresses + [
-            a for a in tree_adopted_awscc(tr) if a not in forget.addresses
-        ]
+        # An extension module has no earlier release that used awscc, so no
+        # extension state holds one of these addresses. A survey reports the
+        # translation's failures and writes no module.
+        adopted = [] if args.extension or args.survey else tree_adopted_awscc(tr)
+        forgotten = forget.addresses + [a for a in adopted if a not in forget.addresses]
         errors.extend(moved.forget_conflicts(forgotten, moves))
         warnings = (
             move.warnings + rekeyed_attachments.warnings + dropped + forget.warnings

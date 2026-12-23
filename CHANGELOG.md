@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **A Terraform upgrade that skips `idp-cli terraform adopt-awscc` no longer destroys the resources earlier releases created with `awscc`.** In a root configuration of your own, planning the upgrade from 0.6.18 or earlier without that step planned to destroy every such resource (the customer managed key, the Cognito app clients, the Glue tables, the queues) and create a copy. The module now forgets each of them instead, with a `removed` block that keeps the resource; the plan's new copies then fail on a name already in use or duplicate the resource, so nothing is destroyed. Do not apply such a plan: run `adopt-awscc` and plan again. See [Upgrading](docs/terraform.md#upgrading).
+- **A Terraform upgrade that skips `idp-cli terraform adopt-awscc` no longer destroys the resources earlier releases created with `awscc`.** In a root configuration of your own, planning the upgrade from 0.6.18 or earlier without that step planned to destroy every such resource (the customer managed key, the Cognito app clients, the Glue tables, the queues) and create a copy. The module now forgets each resource it adopts instead, with a `removed` block that keeps the resource; the plan's new copies then fail on a name already in use or duplicate the resource. The `awscc` resources the module does not adopt (the Lambda layer versions, earlier API Gateway deployments, and resources the new release no longer has) still plan as destroys. Do not apply such a plan: run `adopt-awscc` and plan again. See [Upgrading](docs/terraform.md#upgrading).
 
 ## [0.7.0]
 

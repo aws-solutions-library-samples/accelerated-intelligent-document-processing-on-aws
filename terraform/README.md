@@ -197,9 +197,19 @@ from each published module with `awscc` resources
 `scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
 Each exact `from` also gets a `removed` block with `destroy = false` in the module that
 holds it (`cli.tree_adopted_awscc`, written with the `forget_old` renames by
-`moved.removed_tf`), so a root configuration that upgrades without the adoption forgets
-the old resource instead of destroying it; a `removed` block names a resource type, not
-a provider requirement, so a fresh deployment still installs no `awscc` provider.
+`moved.removed_tf`; see [`removed` blocks for `forget_old` renames](#removed-blocks-for-forget_old-renames)),
+so a root configuration that upgrades without the adoption forgets the old resource
+instead of destroying it. A fallback entry (`fromPattern`) gets none, since a `removed`
+block cannot name a pattern, and neither does a resource that is not adopted (a
+mapper's `not_adopted`, an API Gateway deployment whose logical id changed, a resource
+the new release no longer has): those still plan as destroys when the adoption is
+skipped, and `idp-cli` destroys or forgets them on purpose when it adopts (forgetting
+them in the module would orphan them on that path too). An extension module writes
+none (`--extension`): an extension's root configuration has never configured an `awscc` provider, so no extension state holds an `awscc` resource. A
+`removed` block names a resource type, not a provider requirement, so a fresh
+deployment still installs no `awscc` provider: `tests/test_forget_old.py` measures
+that with every pinned binary, on a fixture with nothing but an empty provider mirror
+and on the whole main module (`terraform get` and `terraform providers`).
 `usesAwscc` says whether the
 module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
 provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
@@ -610,6 +620,15 @@ forgotten too, with both ends of each recorded move mapped through the module
 moves first, so a resource renamed inside a nested stack that is renamed later is
 still found. The old address is read from the previous manifest when it records
 the resource.
+
+The same `removed.tf` files carry a second source of blocks: the old `awscc` address
+of every resource the module adopts (`cli.tree_adopted_awscc`, described under the
+awscc adoption above), merged with these addresses without duplicates. Those are
+derived from the tree on every release, so they are deliberately not recorded in
+`forgottenAddresses`, and the plan guard of `idp-cli` (`protected_addresses` in
+`idp_sdk/_core/terraform_deploy.py`) does not list them. It does not need to, because
+`idp-cli deploy --terraform` and `adopt-awscc --apply` remove those addresses from
+state before planning, which makes the blocks no-ops there.
 
 A move recorded inside a nested stack names the stack's path at that release at
 both ends, so when a later release renames or moves the stack, `carry_history`

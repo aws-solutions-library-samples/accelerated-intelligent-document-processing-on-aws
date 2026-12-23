@@ -3188,6 +3188,58 @@ def test_every_awscc_adoption_is_forgotten_by_the_module(standard):
     assert not missing, missing
 
 
+def _one_queue_template(path: Path) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "AWSTemplateFormatVersion": "2010-09-09",
+                "Resources": {"Queue": {"Type": "AWS::SQS::Queue"}},
+            }
+        )
+    )
+    return path
+
+
+def test_an_adoption_the_previous_manifest_already_forgot_is_forgotten_once(tmp_path):
+    """A carried ``forgottenAddresses`` entry naming an adoption's ``from`` gets one
+    ``removed`` block, not two (Terraform refuses a duplicate), and stays the only
+    entry ``forgottenAddresses`` records: the awscc forgets are not written there."""
+    template = _one_queue_template(tmp_path / "template.json")
+    out = tmp_path / "m"
+    assert main([str(template), "--offline", "--out", str(out)]) == 0
+    adopted = [
+        e["from"]
+        for e in json.loads((out / "idp-terraform.json").read_text())["adoptions"]
+        if "from" in e
+    ]
+    assert adopted == ["awscc_sqs_queue.queue"], adopted
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (out / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    assert (
+        json.loads((out / "idp-terraform.json").read_text())["forgottenAddresses"] == []
+    )
+
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps({"resources": [], "forgottenAddresses": adopted, "moves": []})
+    )
+    again = tmp_path / "again"
+    argv = [str(template), "--offline", "--out", str(again)]
+    assert main([*argv, "--previous-manifest", str(previous)]) == 0
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (again / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    manifest = json.loads((again / "idp-terraform.json").read_text())
+    assert manifest["forgottenAddresses"] == adopted
+
+
 def _import_blocks(imports: list) -> str:
     return "".join(
         f"import {{\n  to = {_root_relative(i.to)}\n  id = {json.dumps(i.id)}\n}}\n\n"
