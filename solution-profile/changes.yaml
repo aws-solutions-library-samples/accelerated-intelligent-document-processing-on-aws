@@ -84,6 +84,10 @@ releases:
         kind: action
         applies_if: "headless or GovCloud deployments"
         affects: [deployment:headless, deployment:govcloud]
+      - text: Upgrade a Terraform deployment on 0.6.15 or 0.6.16 to 0.6.18 first, with the 0.6.18 idp-cli and module, then to 0.7.0; a direct upgrade cannot be planned because Terraform reports a dependency cycle.
+        kind: action
+        applies_if: "a Terraform deployment on 0.6.15 or 0.6.16"
+        affects: [deployment:terraform]
       - text: Upgrade OpenTofu to 1.10 or later before deploying or deleting the Terraform module with it; Terraform 1.7 or later is unchanged.
         kind: action
         applies_if: "the Terraform module is deployed with OpenTofu 1.7 to 1.9"

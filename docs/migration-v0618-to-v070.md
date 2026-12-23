@@ -591,6 +591,11 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
 
 ## Terraform
 
+- ⚠️ **From 0.6.15 or 0.6.16, upgrade in two steps.** A Terraform deployment on either
+  release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
+  cycle. Upgrade to 0.6.18 first, with the 0.6.18 `idp-cli` and module, then to 0.7.0
+  (#TBD-direct-upgrade). See
+  [Upgrading to the release whose functions are container images](terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 - **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0
   renames custom resources, and the module forgets each old one with a `removed` block
   carrying `lifecycle { destroy = false }`, so Terraform drops it from the state without

@@ -1392,7 +1392,14 @@ or retained resource (see
 
 From this release every Lambda function of the module is a container image, and the
 upgrade from an earlier module is an ordinary `terraform apply` of the new module (or
-`idp-cli deploy --terraform` with the new module URL), with nothing to run before it.
+`idp-cli deploy --terraform` with the new module URL), with nothing to run before it,
+except from 0.6.15 or 0.6.16.
+
+⚠️ **From 0.6.15 or 0.6.16, upgrade in two steps.** A Terraform deployment on either
+release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
+cycle. Upgrade to 0.6.18 first, with the 0.6.18 `idp-cli` and module, then to 0.7.0
+(#TBD-direct-upgrade).
+
 What the plan does, and why it is safe:
 
 - **Every function is replaced.** Each function becomes an `arm64` image
