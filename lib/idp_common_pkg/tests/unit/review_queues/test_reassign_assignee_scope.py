@@ -184,6 +184,33 @@ def test_user_scope_lookup_passes_the_issued_identity(monkeypatch):
 
 
 @pytest.mark.unit
+def test_user_scope_lookup_builds_its_dynamodb_resource_once_on_first_use(
+    monkeypatch,
+):
+    built = []
+    resource = object()
+
+    def fake_resource(name):
+        built.append(name)
+        return resource
+
+    seen = []
+    monkeypatch.setattr("boto3.resource", fake_resource)
+    monkeypatch.setattr(
+        "idp_common.review_queues.caller_scope.resolve_allowed_config_versions",
+        lambda email, **kwargs: seen.append(kwargs["dynamodb"]),
+    )
+    monkeypatch.setenv("USERS_TABLE_NAME", "UsersFromEnv")
+    lookup = user_scope_lookup(cache={})
+    assert built == []
+    info = UserInfo(email="a@example.com", exists=True, issued_email="a@example.com")
+    lookup(info)
+    lookup(info)
+    assert built == ["dynamodb"]
+    assert seen == [resource, resource]
+
+
+@pytest.mark.unit
 def test_cognito_user_lookup_reports_the_stored_address_and_sub():
     from idp_common.review_queues.annotators import cognito_user_lookup
 
