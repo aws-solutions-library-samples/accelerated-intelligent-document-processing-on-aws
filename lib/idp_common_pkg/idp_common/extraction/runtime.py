@@ -93,9 +93,9 @@ def _list_valued_fields(data_format: type[BaseModel]) -> set[str]:
 # branch below does ``dict(mv)`` and then sums the inner items — which raises on
 # a bool and produces nonsense on a rate.
 #
-# The three shard-merge markers (``_shard_scalar_conflicts``,
-# ``_shard_dropped_rows`` and ``_shard_process_trace``) are written once, by the
-# merge, and popped by the service. They are lists and a dict of lists, so the
+# The markers in ``_SHARD_MERGE_MARKER_KEYS`` are written either by the merge or
+# by the agent run that produced the result (``_unfinished_lists``), and popped by
+# the service in ``_save_results``. They are lists and a dict of lists, so the
 # additive branch would raise on them too; if one ever reaches an accumulation
 # the value already held is kept (the trace) or the lists are joined.
 _SHARD_MERGE_MARKER_KEYS = frozenset(

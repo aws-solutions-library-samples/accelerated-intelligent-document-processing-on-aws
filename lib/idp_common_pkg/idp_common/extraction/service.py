@@ -10379,6 +10379,13 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         + completeness checks as the in-process path, and saves results — so the
         SFN path and in-process path produce identical output.
 
+        One deliberate difference: when a shard's agent was cut short by the
+        Lambda time limit (``_time_limit_reached``, #2875), the in-process path
+        skips escalation, because its merge runs in that same nearly-spent
+        invocation. This merge runs in a fresh invocation with its own budget, so
+        an escalation call cannot cost the kept extraction, and it escalates as
+        usual.
+
         ``deadline_epoch`` (from the merge Lambda's remaining time) bounds any
         residual confidence self-healing done here (e.g. re-scoring reconcile-padded
         rows) so it can't run the merge Lambda into its 900s wall.

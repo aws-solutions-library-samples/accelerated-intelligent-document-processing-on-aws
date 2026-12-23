@@ -1351,10 +1351,13 @@ correction turn (a schema-validator feedback round) with less than
 the extraction it already has instead. The run is marked `_time_limit_reached` in
 its metering (ORed across shards by the merge), and the rest of that invocation
 starts no model call: the run's inline confidence is dropped, a shard skips its
-in-shard confidence pass, the single-agent path skips its confidence pass and
-`_validate_and_maybe_escalate` skips escalation (`escalation_skipped` in
-`metadata.validation`), so the section's confidence comes from the standalone
-Assessment step. `_save_results` turns the marker into
+in-shard confidence pass, and the single-agent path and the in-process sharded
+path skip their confidence pass and `_validate_and_maybe_escalate` skips escalation
+(`escalation_skipped` in `metadata.validation`), so the section's confidence comes
+from the standalone Assessment step. On the Step Functions runtime the merge
+(`merge_section_shards`) runs in a fresh invocation with its own time budget, so it
+validates and escalates the merged result as usual; only the time-limited shard's
+own invocation is the one starting no model call. `_save_results` turns the marker into
 `metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
 A shard kept this way is persisted as complete, so on the in-process runtime a
 retry of the section reuses it and reruns only the shards that had nothing to keep.
