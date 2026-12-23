@@ -332,8 +332,9 @@ neutraliser also names the multi-document group for deleting by hand (`delete by
 hand` in the custom resource's reason, `to delete by hand` in its log), but only
 after it has checked with `DescribeLogGroups` that the group exists; a stack that
 never ran that build without a log group of its own has none, and then the group
-is not named. If the check itself fails, the name is given under `delete by hand if
-it exists (not checked)`, with the reason the check failed. If the delete answers
+is not named. If the check itself fails, the name is given with the reason the check
+failed, under `delete by hand if it exists (not checked)` in the reason and as a group
+whose existence was not checked in the log. If the delete answers
 `ResourceNotFoundException`, there is nothing to remove.
 
 ## Publishing from source

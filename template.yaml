@@ -20097,8 +20097,10 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build"
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build:*"
                 # END upgrade-neutraliser legacy-build-log-group-arns
-            # Checking that a group this role may not delete (UnscopedBuildProjects)
-            # exists before reporting it for deleting by hand. DescribeLogGroups
+            # Checking that a group this role may not delete exists before reporting
+            # it for deleting by hand: an UnscopedBuildProjects project's, or a
+            # LegacyBuildProjects project's whose name does not start with this
+            # stack's. DescribeLogGroups
             # cannot be scoped to individual log group names, so it is scoped to
             # this account's and Region's log groups; it returns group metadata
             # (names, retention, key), never log events. The alternative, naming
