@@ -284,6 +284,15 @@ OUTSIDE_CMK_TEMPLATES: dict[str, tuple[str, set[str]]] = {
         "throwaway verification fixture, deleted at end of run, 1-day retention",
         {"IdpFunctionLogGroup"},
     ),
+    # The remote gate runner (scripts/sdlc/docs/REMOTE_GATE_RUNNER.md): developer
+    # tooling deployed by hand in a development account, outside the main
+    # deployment, with no key of its own to reach. Its one group holds build logs of
+    # this public repository's offline gates, kept for its own retention parameter.
+    "scripts/sdlc/cfn/remote-gate-runner.yml": (
+        "developer-tooling CodeBuild log group outside the main deployment; logs of "
+        "public-source gate runs under the stack's own retention parameter",
+        {"BuildLogGroup"},
+    ),
     # --- Encrypted today, but not through the main stack's parameters, so rules 1
     # --- and 2 do not describe them. Pinned at empty so a regression still fails.
     "feature-platform/idp-data-generator/template.yaml": (

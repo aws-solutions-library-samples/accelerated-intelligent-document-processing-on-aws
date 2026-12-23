@@ -14,6 +14,8 @@ exemptions are handled, and how CI parity is kept.
   or its CI definition, so it is not a check every PR gets.
 - Use `make lint-cicd` when you need the CI-equivalent run. A UI-lint checksum hit
   is a skip, not a pass.
+- When the shared host is loaded, run heavy gates with `make premerge-remote`
+  (or `make remote-gate TARGET="<target>"` for one of them).
 - To find out whether a file is linted, run
   `python3 scripts/check_lint_debt.py --explain <path>`. Ruff's own probes
   misreport excluded files.
@@ -111,3 +113,5 @@ exemptions are handled, and how CI parity is kept.
   exemption
 - [.claude/skills/work-the-backlog/SKILL.md](../skills/work-the-backlog/SKILL.md): batching
   PRs behind one CI run
+- [scripts/sdlc/docs/REMOTE_GATE_RUNNER.md](../../scripts/sdlc/docs/REMOTE_GATE_RUNNER.md):
+  running the gates on the remote gate runner
