@@ -108,6 +108,7 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 ## Integration & Extensions
 
 - [Post-Processing Lambda Hook](./post-processing-lambda-hook.md) - Custom downstream processing integration
+- [Document Status Events](./document-status-events.md) - The EventBridge event published after a document's final status is written
 - [Lambda Hook Inference](./lambda-hook-inference.md) - Custom LLM integration via Lambda hooks
 - [Decision Models](./decision-models.md) - Classify sections with a decision model that returns a probability for every class
 - [Nova Fine-Tuning](./nova-finetuning.md) - Fine-tuning Amazon Nova models for IDP tasks

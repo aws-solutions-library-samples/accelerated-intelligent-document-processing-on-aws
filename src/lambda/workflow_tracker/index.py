@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import boto3
+import status_event
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
 from idp_common.docs_service import (
@@ -48,6 +50,7 @@ logging.getLogger("idp_common.bedrock.client").setLevel(
 # Get LOG_LEVEL from environment variable with INFO as default
 
 METRIC_NAMESPACE = os.environ["METRIC_NAMESPACE"]
+STACK_NAME = os.environ.get("STACK_NAME")
 REPORTING_BUCKET = os.environ.get("REPORTING_BUCKET")
 SAVE_REPORTING_FUNCTION_NAME = os.environ.get("SAVE_REPORTING_FUNCTION_NAME")
 OUTPUT_BUCKET = os.environ.get("OUTPUT_BUCKET")
@@ -72,6 +75,16 @@ cloudwatch = boto3.client("cloudwatch")
 s3 = boto3.client("s3")
 lambda_client = boto3.client("lambda")
 sns = boto3.client("sns")
+# The status-change event (status_event.py). Short timeouts and no SDK retries:
+# its own bounded loop retries it, within the invocation's remaining time.
+events = boto3.client(
+    "events",
+    config=BotoConfig(
+        connect_timeout=2,
+        read_timeout=4,
+        retries={"max_attempts": 1, "mode": "standard"},
+    ),
+)
 document_service = create_document_service()
 
 # Review queues (idp_common.review_queues): no store when HITL_TABLE_NAME
@@ -485,6 +498,9 @@ def update_document_completion(
     *,
     execution_arn: Optional[str] = None,
     input_data: Optional[Dict[str, Any]] = None,
+    execution_error: Optional[str] = None,
+    execution_cause: Optional[str] = None,
+    remaining_ms: Any = None,
 ) -> Document:
     """
     Update document completion status via document service
@@ -499,6 +515,10 @@ def update_document_completion(
             usage is reported once under it, whatever its status.
         input_data: The execution input, read for the start document when the
             execution did not succeed (see ``_unsuccessful_run_document``)
+        execution_error: The execution's ``error``, carried on the status event
+        execution_cause: The execution's ``cause``, carried on the status event
+        remaining_ms: The invocation's ``get_remaining_time_in_millis``, which
+            bounds the status event's retries
 
     Returns:
         The updated Document object
@@ -645,6 +665,24 @@ def update_document_completion(
         if not is_item_size_error(e):
             raise
         updated_doc = _write_terminal_status_alone(object_key, document, e)
+
+    # The final status is written: announce it (#2437). After the write, so a
+    # consumer that reads the tracking record on this event reads the final one;
+    # never fails the tracker.
+    status_event.publish(
+        events,
+        status_event.build_detail(
+            document_id=object_key,
+            status=getattr(document.status, "value", str(document.status)),
+            execution_arn=execution_arn,
+            workflow_status=workflow_status,
+            error=execution_error,
+            cause=execution_cause,
+            stack_name=STACK_NAME,
+        ),
+        remaining_ms=remaining_ms,
+        emit_metric=_emit_event_metric,
+    )
     if workflow_status == "TIMED_OUT":
         _record_workflow_timeout(object_key)
 
@@ -1365,6 +1403,9 @@ def handler(event, context):
             review_ctx,
             execution_arn=execution_arn,
             input_data=input_data,
+            execution_error=event["detail"].get("error"),
+            execution_cause=event["detail"].get("cause"),
+            remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
         )
 
         # A REDACTED_SUPERSEDED original was deleted (redact-copy-and-stop): there

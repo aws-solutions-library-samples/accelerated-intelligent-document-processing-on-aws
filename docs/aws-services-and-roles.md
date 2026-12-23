@@ -219,6 +219,11 @@ Key role scopes include:
   * `cloudwatch:PutMetricData` (restricted by an `IAM` condition to the stack's own metric namespace — publishes the concurrency-counter drift the `ConcurrencyCounterDriftAlarm` watches)
   * `logs:CreateLogStream`, `logs:PutLogEvents`, with `logs:CreateLogGroup` denied on its own log group
 
+* **Workflow Tracker Role**:
+  * `events:PutEvents` on the account's `default` event bus only, conditioned on `events:source` being `idp.workflow-tracker`: publishes the [IDP Document Status Change](document-status-events.md) event after it writes a document's final status
+  * `cloudwatch:PutMetricData` (restricted to the stack's own metric namespace)
+  * the Tracking, Concurrency, review-queue and Inbox table, Working, Output and Input bucket, and reporting-function grants its other work needs
+
 * **Step Functions Execution Role**:
   * `lambda:InvokeFunction`
   * `states:*`
