@@ -23,6 +23,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 GITLAB = ROOT / ".gitlab-ci.yml"
+GOVCLOUD = ROOT / ".gitlab" / "govcloud.yml"
 TRANSFORM_TEST = ROOT / "scripts" / "sdlc" / "transform_deploy_test.py"
 LAYOUT = ".aws-sam/images/oci"
 
@@ -30,7 +31,7 @@ pytestmark = pytest.mark.unit
 
 
 def _ci():
-    return yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    return yaml.safe_load(GOVCLOUD.read_text(encoding="utf-8"))
 
 
 def _flatten(items):
@@ -114,6 +115,14 @@ def test_the_deploy_needs_the_build_artifact_and_names_it(ci):
     assert exports == [f'export IDP_PREBUILT_IMAGES="$CI_PROJECT_DIR/{LAYOUT}"']
 
 
+def test_teardown_can_run_after_a_failed_deploy_or_test(ci):
+    assert ci["govcloud_deploy"]["allow_failure"] is True
+    assert ci["govcloud_test"]["allow_failure"] is True
+    assert ci["govcloud_teardown"]["needs"] == ["govcloud_deploy", "govcloud_test"]
+    assert ci["govcloud_deploy"]["artifacts"]["when"] == "always"
+    assert "transform-deploy-state.json" in ci["govcloud_deploy"]["artifacts"]["paths"]
+
+
 def test_the_deploy_checks_the_layout_before_it_deploys(ci):
     lines = _script(ci["govcloud_deploy"])
     verify = next(
@@ -132,6 +141,61 @@ def test_the_deploy_uses_no_docker(ci):
     assert not any("setup_build_tools.sh" in line for line in lines), lines
 
 
-def test_both_govcloud_buttons_have_the_same_rules(ci):
-    assert ci["govcloud_build_images"]["rules"] == ci["govcloud_deploy"]["rules"]
-    assert ci["govcloud_build_images"]["rules"] == ci[".govcloud_rules_manual"]
+def test_govcloud_validation_has_one_optional_manual_trigger():
+    parent = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    trigger = parent["govcloud_validation"]
+    assert trigger["needs"] == []
+    assert trigger["inherit"] == {"variables": False}
+    assert trigger["trigger"] == {
+        "include": [{"local": ".gitlab/govcloud.yml"}],
+        "strategy": "mirror",
+    }
+    assert trigger["rules"] == [
+        {
+            "if": '$GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""',
+            "when": "never",
+        },
+        {
+            "if": '$CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"',
+            "when": "manual",
+            "allow_failure": True,
+        },
+        {
+            "if": '$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"',
+            "when": "manual",
+            "allow_failure": True,
+        },
+        {"when": "never"},
+    ]
+    child = yaml.safe_load(GOVCLOUD.read_text(encoding="utf-8"))
+    assert child["workflow"]["rules"] == [
+        {"if": '$CI_PIPELINE_SOURCE == "parent_pipeline"'},
+        {"when": "never"},
+    ]
+    jobs = {
+        name for name, job in child.items() if isinstance(job, dict) and "script" in job
+    }
+    assert jobs == {
+        "govcloud_build_images",
+        "govcloud_deploy",
+        "govcloud_test",
+        "govcloud_teardown",
+        "govcloud_notification",
+    }
+    assert jobs.isdisjoint(parent)
+    for name in jobs:
+        assert child[name].get("when", "on_success") == "on_success"
+        assert "rules" not in child[name]
+    assert not child["govcloud_build_images"].get("allow_failure", False)
+
+
+def test_child_uses_the_same_setup_and_runner_defaults_as_the_parent(ci):
+    parent = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    for key in (
+        "variables",
+        ".python_setup",
+        ".node_setup",
+        ".docker_in_docker_service",
+        ".wait_for_docker_daemon",
+    ):
+        assert ci[key] == parent[key], key

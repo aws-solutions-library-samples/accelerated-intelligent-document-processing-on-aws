@@ -113,19 +113,18 @@ Never report a green commercial `govcloud` run as "GovCloud works".
 
 ## In CI: the GovCloud jobs (manual)
 
-`--govcloud` in a real GovCloud account has a manual button on GitLab:
-`govcloud_deploy`, then `govcloud_test`, then `govcloud_teardown` (which runs
-whatever happened before it). They run on the GovCloud runners (`gov:amd64`),
+`--govcloud` in a real GovCloud account starts with the manual
+`govcloud_validation` job on GitLab. Its child pipeline runs
+`govcloud_deploy`, `govcloud_test`, and `govcloud_teardown` on the GovCloud runners (`gov:amd64`),
 which vend credentials that last **one hour** and cannot be refreshed. A whole run
 measured 61 minutes in `us-gov-west-1`, so it is split into three jobs, each with
 its own hour, sharing the stack name through a state file artifact.
 
 Those runners cannot run Docker (their pods are not privileged, so the
 docker-in-docker service cannot start), so the container images are built first by
-`govcloud_build_images`, a manual button of its own on the commercial
-`sandbox:amd64` runner with no AWS access, and `govcloud_deploy` publishes that
-layout with `IDP_PREBUILT_IMAGES` and no Docker. Press `govcloud_build_images`
-first; `govcloud_deploy` becomes playable once it passes. See
+`govcloud_build_images` on the commercial `sandbox:amd64` runner with no AWS
+access. After it succeeds, `govcloud_deploy` publishes that layout with
+`IDP_PREBUILT_IMAGES`. See
 [Publishing images built on another host](../../../docs/deployment.md#publishing-images-built-on-another-host-idp_prebuilt_images).
 
 The same split runs locally with `PHASE=deploy|test|teardown`:
@@ -140,8 +139,8 @@ Teardown deletes only the stack the state file names, and refuses a name that is
 not this runner's own `idp-MMDD-HHMMSS-<variant>` shape.
 
 The jobs exist only when the `GOVCLOUD_CI_ROLE_ARN` project variable is set, and
-the person clicking must be on the GovCloud runner access list. The setup is in
-the comment above the jobs in `.gitlab-ci.yml`.
+the person clicking must be on the GovCloud runner access list. The trigger is
+in `.gitlab-ci.yml` and the child jobs are in `.gitlab/govcloud.yml`.
 
 `--headless`, and `--govcloud` in a commercial account, stay on-demand (same
 reasoning as `stacktest-*`: a ~1h deploy per run, and these transforms rarely

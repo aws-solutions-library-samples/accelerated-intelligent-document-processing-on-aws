@@ -3684,8 +3684,9 @@ additions.
       `govcloud_build_images`, on the privileged commercial `sandbox:amd64`
       runner, which builds the container images the deploy publishes through
       `IDP_PREBUILT_IMAGES`, because the GovCloud runners cannot run Docker.
-      Both `govcloud_build_images` and `govcloud_deploy` are manual buttons,
-      pressed in that order. Not a gate.
+      The optional manual `govcloud_validation` trigger starts the child
+      pipeline as the person who plays it. The child deploys after the image
+      build succeeds.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
       `pytest.ini` registers the `unit` / `integration` markers, so the ~12
       per-Lambda/resolver dirs without their own config no longer emit

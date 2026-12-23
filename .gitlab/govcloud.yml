@@ -1,0 +1,358 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# The manual govcloud_validation job starts this child pipeline as the user who
+# plays it. The GovCloud runner checks that user's access and vends a fresh
+# one-hour AWS session for each GovCloud job.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "parent_pipeline"
+    - when: never
+
+default:
+  image: public.ecr.aws/docker/library/python:3.13-bookworm
+
+stages:
+  - integration_tests
+  - notify
+
+# YAML anchors are local to a file. The GovCloud CI tests keep these runner
+# defaults and setup fragments in sync with .gitlab-ci.yml.
+variables:
+  # code.aws.dev runs jobs as EKS pods (default 1 CPU / 1Gi). Baseline for untagged jobs; bigger jobs set their own KUBERNETES_* below. See sites.aws.dev/gitlab/Documentation/Amazon%20Customizations/cicd.html
+  KUBERNETES_CPU_REQUEST: "4"
+  KUBERNETES_CPU_LIMIT: "4"
+  KUBERNETES_MEMORY_REQUEST: "8Gi"
+  KUBERNETES_MEMORY_LIMIT: "8Gi"
+  KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "20Gi"
+  # The helper container (credential vendor setup, artifact/cache upload) defaults
+  # to 256Mi on code.aws.dev and was OOMKilled uploading static_checks' reports.
+  KUBERNETES_HELPER_MEMORY_REQUEST: "2Gi"
+  KUBERNETES_HELPER_MEMORY_LIMIT: "2Gi"
+  KUBERNETES_HELPER_CPU_REQUEST: "1"
+  KUBERNETES_HELPER_CPU_LIMIT: "2"
+
+.python_setup: &python_setup
+  - python --version
+  - apt-get update -y
+  - apt-get install make curl git -y
+  - pip install uv
+  - uv venv .venv
+  - source .venv/bin/activate
+  # Every `uv pip install` below is constrained to lib/idp_common_pkg/uv.lock, so CI
+  # tests the dependency set the lock records rather than whatever the index
+  # resolves to today. The tool pins take the same `-c`, so a tool installed first
+  # cannot hold a shared dependency at an unlocked version. Passed per command
+  # rather than as UV_CONSTRAINT, which would reach every later `uv` call in the
+  # job. Same file, same form as .github/actions/python-env; see LOCK_CONSTRAINTS
+  # in the Makefile (#1707).
+  - export LOCK_CONSTRAINTS="$CI_PROJECT_DIR/build/lock-constraints/idp_common_pkg.txt"
+  - make lock-constraints
+  # Pinned: ruff gates every Python file via `make lint-cicd`, and an unpinned
+  # linter can red-line develop with no code change when a release promotes a
+  # check to ERROR class or changes `ruff format` output. Keep in step with
+  # RUFF_VERSION in the Makefile, which is the single source of truth — the
+  # Makefile installs this version, the GitHub composite action installs it, and
+  # scripts/tests/test_ci_gate_parity.py fails if any of the three drift.
+  - uv pip install -c "$LOCK_CONSTRAINTS" 'ruff==0.15.13'
+  # Needed by publish.py for test imports
+  - uv pip install -c "$LOCK_CONSTRAINTS" typer rich boto3
+  # `agents` for bedrock-agentcore: scripts/sdlc/tests/test_sandbox_network_probe.py
+  # pins the code-interpreter SDK's default, as GitHub's install ([all]) already
+  # provides.
+  - uv pip install -c "$LOCK_CONSTRAINTS"
+                   -e "lib/idp_common_pkg[test,evaluation,agents]"
+                   -e "lib/idp_sdk[test]"
+                   -e "lib/idp_cli_pkg[test]"
+                   -e "lib/idp_feature_sdk[test]"
+  # Fail the build if any first-party package came from an index, not source.
+  - python3 scripts/check_first_party_deps.py
+
+.node_setup: &node_setup
+  - NODE_ARCH=$(case "$(uname -m)" in x86_64) echo x64;; aarch64|arm64) echo arm64;; *) echo x64;; esac)
+  - echo "Runner arch $(uname -m) -> node $NODE_ARCH"
+  - |
+    (
+      NODE_ARCHIVE=$(mktemp)
+      trap 'rm -f "$NODE_ARCHIVE"' EXIT
+      # Retry a dropped transfer into a file so tar never sees a partial download.
+      curl -fsSL --http1.1 --retry 3 --retry-all-errors --retry-max-time 360 \
+        --connect-timeout 15 --max-time 180 --output "$NODE_ARCHIVE" \
+        "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$NODE_ARCH.tar.xz"
+      xz -t "$NODE_ARCHIVE"
+      tar -xJf "$NODE_ARCHIVE" -C /usr/local --strip-components=1
+    )
+  - node --version && npm --version
+
+.docker_in_docker_service: &docker_in_docker_service
+  - name: public.ecr.aws/docker/library/docker:27.5-dind
+    alias: docker
+    command: ["dockerd", "--host=tcp://127.0.0.1:2375", "--tls=false"]
+    variables:
+      DOCKER_TLS_CERTDIR: ""
+
+.wait_for_docker_daemon: &wait_for_docker_daemon
+  - |
+    docker_wait_timeout="${DOCKER_WAIT_TIMEOUT_SECONDS:-60}"
+    case "$docker_wait_timeout" in
+      *[!0-9]*)
+        echo "DOCKER_WAIT_TIMEOUT_SECONDS must be a whole number of seconds, not '$docker_wait_timeout'"
+        exit 1
+        ;;
+    esac
+    docker_waited=0
+    until docker info >/dev/null 2>docker-info.err; do
+      if [ "$docker_waited" -ge "$docker_wait_timeout" ]; then
+        cat docker-info.err
+        echo "Docker daemon at DOCKER_HOST=${DOCKER_HOST:-<unset>} did not become ready within ${docker_wait_timeout}s"
+        exit 1
+      fi
+      echo "waiting for dockerd at DOCKER_HOST=${DOCKER_HOST:-<unset>} (${docker_waited}s)"
+      sleep 2
+      docker_waited=$((docker_waited + 2))
+    done
+
+.govcloud_job: &govcloud_job
+  stage: integration_tests
+  environment:
+    name: govcloud
+    action: access
+  # x86: the CI image and the AWS CLI installer below are both x86_64.
+  tags: ["gov:amd64"]
+  # A cancelled deploy or teardown leaves a stack behind; never auto-cancel.
+  interruptible: false
+  variables:
+    AWS_DEFAULT_REGION: us-gov-west-1
+    AWS_REGION: us-gov-west-1
+    AWS_CREDS_TARGET_ROLE: $GOVCLOUD_CI_ROLE_ARN
+    GOVCLOUD_STATE_FILE: transform-deploy-state.json
+  before_script:
+    # Project variables can override the YAML defaults. Pin both region
+    # variables in the job shell so the AWS CLI and boto3 use GovCloud.
+    - export AWS_DEFAULT_REGION=us-gov-west-1 AWS_REGION=us-gov-west-1
+    # Verify the exact configured role before creating or deleting resources.
+    - apt-get update -y
+    - apt-get install -y curl unzip
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+    - unzip -q awscliv2.zip && ./aws/install && rm -rf awscliv2.zip aws
+    - CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
+    - |
+      case "$GOVCLOUD_CI_ROLE_ARN" in
+        arn:aws-us-gov:iam::*:role/*) ;;
+        *) echo "GOVCLOUD_CI_ROLE_ARN must be a GovCloud IAM role ARN"; exit 1 ;;
+      esac
+      expected_account="${GOVCLOUD_CI_ROLE_ARN#arn:aws-us-gov:iam::}"
+      expected_account="${expected_account%%:*}"
+      expected_role="${GOVCLOUD_CI_ROLE_ARN##*/}"
+      case "$CALLER_ARN" in
+        "arn:aws-us-gov:sts::${expected_account}:assumed-role/${expected_role}/"*) ;;
+        *) echo "GovCloud runner credentials do not match GOVCLOUD_CI_ROLE_ARN"; exit 1 ;;
+      esac
+    - *python_setup
+  after_script:
+    - printf '%s\n' "$CI_JOB_STATUS" > "${CI_JOB_NAME}.status"
+
+# The container image layout govcloud_deploy publishes, built where Docker works.
+# A publish builds every Lambda image with BuildKit, which needs a Docker daemon,
+# and the docker-in-docker service cannot start on the unprivileged `gov:amd64`
+# runner (see `.docker_in_docker_service`). So the images are built here, on the
+# privileged commercial `sandbox:amd64` runner as `images_smoke` builds them, and
+# handed to govcloud_deploy as an artifact. No image input names a Region or a
+# partition (see the cache-key note in idp_sdk/_core/images/engine.py), and a
+# GovCloud stack's image bootstrap copies them from the artifacts bucket into its
+# own ECR repository, as a commercial stack does.
+#
+# No AWS: `python -m idp_sdk._core.prebuilt_images_cli build` builds the images a
+# publish of this commit would build into the publish's own layout directory and
+# calls no AWS API, and there is no `environment:` here, so the govcloud-scoped
+# variables do not reach it. IDP_SKIP_DOCKERFILE_IMAGES must match the deploy's
+# publish, which sets it (scripts/sdlc/transform_deploy_test.py); the publish
+# refuses a layout built with the other setting. The publish also refuses a layout
+# whose image set, image inputs (each image's source directory and lib/ packages,
+# the base-image lock, the recipe versions) or blobs do not match its own checkout,
+# and builds nothing in its place, so this job and govcloud_deploy must run the
+# same commit, which a pipeline guarantees.
+#
+# The manual parent trigger starts this build. It needs the toolchain govcloud_deploy
+# used to install: the distribution's Docker CLI and the pinned buildx plugin
+# scripts/setup_build_tools.sh installs (checksum-verified), and Node, which that
+# script's `required` mode checks too. BUILDKIT_IMAGE and IDP_REGISTRY_MIRRORS
+# reach it as project variables, as they reach images_smoke.
+govcloud_build_images:
+  stage: integration_tests
+  image: public.ecr.aws/docker/library/python:3.12-bookworm
+  services: *docker_in_docker_service
+  tags:
+    - sandbox:amd64
+  needs: []
+  interruptible: true
+  timeout: 2h
+  variables:
+    # Python prepares dependencies in the build container, while BuildKit runs
+    # in the Docker service. The sandbox runner caps service CPU at 8.
+    KUBERNETES_CPU_REQUEST: "12"
+    KUBERNETES_CPU_LIMIT: "12"
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    KUBERNETES_SERVICE_CPU_REQUEST: "8"
+    KUBERNETES_SERVICE_CPU_LIMIT: "8"
+    KUBERNETES_SERVICE_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_SERVICE_MEMORY_LIMIT: "16Gi"
+    DOCKER_HOST: tcp://127.0.0.1:2375
+    IDP_SKIP_DOCKERFILE_IMAGES: "1"
+  before_script:
+    - *python_setup
+  script:
+    - apt-get install -y docker.io
+    - *wait_for_docker_daemon
+    - *node_setup
+    - bash scripts/setup_build_tools.sh required
+    - python3 -m idp_sdk._core.prebuilt_images_cli build --max-workers 12
+    - du -sh .aws-sam/images/oci
+  artifacts:
+    paths:
+      - .aws-sam/images/oci/
+    expire_in: 1 day
+
+govcloud_deploy:
+  <<: *govcloud_job
+  # Match the Lambda build runtime used by the commercial CodeBuild job.
+  image: public.ecr.aws/docker/library/python:3.12-bookworm
+  # Serialise GovCloud deploys: two runs in one account contend for the shared
+  # permissions boundary and the account's IAM mutating-call rate.
+  resource_group: govcloud_deploy
+  needs:
+    - job: govcloud_build_images
+      artifacts: true
+  # Bounded by the one-hour credentials regardless; this only stops a hung job.
+  timeout: 75m
+  # A failed deploy can leave a stack state file that teardown needs.
+  allow_failure: true
+  # No Docker here: the GovCloud runner cannot run the docker-in-docker service
+  # (see `.docker_in_docker_service`). The publish reads the image layout
+  # govcloud_build_images built, which IDP_PREBUILT_IMAGES names; it then skips its
+  # Docker, buildx and builder checks and its image build, checks the layout
+  # against this checkout, and fails rather than building anything if it does not
+  # match. The variables are exported in the script because a job-level
+  # `variables:` would replace the anchor's whole map. IDP_SKIP_DOCKERFILE_IMAGES
+  # is the value transform_deploy_test.py gives its publish, exported here as well
+  # so the `verify` step below checks the layout with the same setting.
+  script:
+    - export IDP_PREBUILT_IMAGES="$CI_PROJECT_DIR/.aws-sam/images/oci"
+    - export IDP_SKIP_DOCKERFILE_IMAGES=1
+    - apt-get install -y zip
+    # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
+    # on the matching Python runtime to resolve Lambda dependencies.
+    - python3.12 -m ensurepip --upgrade
+    - python3.12 -m pip --version
+    # publish --from-code builds the web UI (Node) and the templates (SAM).
+    # SAM is pinned to the version the measured GovCloud run used, in its own
+    # tool environment so it cannot move a locked dependency.
+    - *node_setup
+    - uv tool install 'aws-sam-cli==1.141.0'
+    - export PATH="$HOME/.local/bin:$PATH"
+    - sam --version
+    # Verify the layout before publishing or creating resources.
+    - python3 -m idp_sdk._core.prebuilt_images_cli verify --layout "$IDP_PREBUILT_IMAGES"
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase deploy
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-deploy-result.json
+  artifacts:
+    when: always
+    paths:
+      - transform-deploy-state.json
+      - govcloud-deploy-result.json
+      - govcloud_deploy.status
+    expire_in: 1 week
+
+govcloud_test:
+  <<: *govcloud_job
+  timeout: 45m
+  needs: [govcloud_deploy]
+  # An unsuccessful validation is still visible and must reach teardown.
+  allow_failure: true
+  script:
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase test
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-test-result.json
+  artifacts:
+    when: always
+    paths:
+      - govcloud-test-result.json
+      - govcloud_test.status
+    expire_in: 1 week
+
+govcloud_teardown:
+  <<: *govcloud_job
+  timeout: 45m
+  # The test can fail and teardown still gets the deploy state file.
+  needs: [govcloud_deploy, govcloud_test]
+  # Let the notification report a failed cleanup before failing the pipeline.
+  allow_failure: true
+  script:
+    # No state file means the deploy job never started: nothing to delete.
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase teardown
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-teardown-result.json
+  artifacts:
+    when: always
+    paths:
+      - govcloud-teardown-result.json
+      - govcloud_teardown.status
+    expire_in: 1 week
+
+govcloud_notification:
+  stage: notify
+  needs: [govcloud_deploy, govcloud_test, govcloud_teardown]
+  # Wait for cleanup before reporting the result.
+  variables:
+    GIT_STRATEGY: empty
+  script:
+    - |
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      from urllib.request import Request, urlopen
+
+      phases = ("deploy", "test", "teardown")
+      statuses = {}
+      for phase in phases:
+          marker = Path(f"govcloud_{phase}.status")
+          if marker.is_file():
+              status = marker.read_text().strip()
+              statuses[phase] = status if status in {"success", "failed", "canceled"} else "unavailable"
+      if not statuses:
+          print("No GovCloud job status artifacts; skipping notification")
+          raise SystemExit(0)
+
+      if statuses.get("teardown") == "success" and not Path("govcloud-teardown-result.json").is_file():
+          statuses["teardown"] = "skipped"
+      passed = all(statuses.get(phase) == "success" for phase in phases)
+      outcome = "PASS" if passed else "FAIL"
+      payload = {
+          "status": f"GovCloud integration tests ({outcome})",
+          "commit": os.environ["CI_COMMIT_SHA"][:8],
+          "job_url": os.environ["CI_PIPELINE_URL"],
+          "summary": "\n".join(
+              f"{phase.capitalize()}: {statuses.get(phase, 'unavailable')}" for phase in phases
+          ),
+      }
+      webhook = os.environ.get("SLACK_WEBHOOK_URL")
+      if webhook:
+          try:
+              request = Request(
+                  webhook,
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"},
+              )
+              with urlopen(request, timeout=15):
+                  print("GovCloud integration test result posted to Slack")
+          except (OSError, ValueError):
+              print("GovCloud Slack notification failed")
+      else:
+          print("SLACK_WEBHOOK_URL not set; skipping notification")
+
+      if statuses.get("teardown") not in {"success", "skipped"}:
+          raise SystemExit("GovCloud cleanup failed or did not report a status")
+      PY
