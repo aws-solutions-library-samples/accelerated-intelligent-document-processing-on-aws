@@ -336,10 +336,7 @@ def attempt(cbd, monkeypatch):
         calls["order"].append("iam deleted")
         return cbd.TeardownFindings(findings, stack_deleted=deleted, stack_finding="")
 
-    calls["cleanup_stack"] = _cleanup_stack
-    monkeypatch.setattr(
-        cbd, "cleanup_stack", lambda r, **kw: calls["cleanup_stack"](r, **kw)
-    )
+    monkeypatch.setattr(cbd, "cleanup_stack", _cleanup_stack)
     return calls
 
 
