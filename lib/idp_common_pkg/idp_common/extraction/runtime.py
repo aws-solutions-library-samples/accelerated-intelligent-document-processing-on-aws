@@ -99,10 +99,24 @@ def _list_valued_fields(data_format: type[BaseModel]) -> set[str]:
 # additive branch would raise on them too; if one ever reaches an accumulation
 # the value already held is kept (the trace) or the lists are joined.
 _SHARD_MERGE_MARKER_KEYS = frozenset(
-    {"_shard_scalar_conflicts", "_shard_dropped_rows", "_shard_process_trace"}
+    {
+        "_shard_scalar_conflicts",
+        "_shard_dropped_rows",
+        "_shard_process_trace",
+        # #2874: written by a single agent, never by a shard; listed so an
+        # accumulation joins the lists instead of raising on them.
+        "_unfinished_lists",
+    }
 )
 _NON_ADDITIVE_METERING_KEYS = (
-    frozenset({"_table_parsing_stats", "_output_truncated", "_time_limit_reached"})
+    frozenset(
+        {
+            "_table_parsing_stats",
+            "_output_truncated",
+            "_time_limit_reached",
+            "_completeness_follow_up_turns",
+        }
+    )
     | _SHARD_MERGE_MARKER_KEYS
 )
 
@@ -176,6 +190,8 @@ def _accumulate_metering(
                 )
             elif mk in ("_output_truncated", "_time_limit_reached"):
                 merged_metering[mk] = bool(merged_metering.get(mk)) or bool(mv)
+            elif mk == "_completeness_follow_up_turns":
+                merged_metering[mk] = int(merged_metering.get(mk) or 0) + int(mv or 0)
             elif mk in _SHARD_MERGE_MARKER_KEYS:
                 held = merged_metering.get(mk)
                 if isinstance(held, list) and isinstance(mv, list):

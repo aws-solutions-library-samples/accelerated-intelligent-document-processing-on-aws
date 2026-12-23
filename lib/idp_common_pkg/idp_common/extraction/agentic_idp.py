@@ -2099,7 +2099,190 @@ def _salvage_truncated_extraction(
     return TruncatedAgentRun(agent, reason), result
 
 
+#: How many completeness follow-up turns one agent run may get (#2874).
+MAX_COMPLETENESS_TURNS = 3
+
+
 async def _invoke_agent_for_extraction(
+    agent: Agent,
+    prompt_content: list[ContentBlock],
+    data_format: type[TargetModel],
+    max_extraction_retries: int = 3,
+    schema_validator: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
+    model_id: str | None = None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    | None = None,
+) -> tuple[Any, TargetModel | None]:
+    """Run the agent to a validated extraction, then ask it to finish what it left.
+
+    The first half is :func:`_extract_with_validation_rounds`. When
+    ``completeness_checker`` is given and that produced a validated extraction
+    from a run that finished normally, :func:`_finish_unfinished_lists` asks the
+    agent about each list the checker reports as unfinished (#2874).
+    """
+    response, result = await _extract_with_validation_rounds(
+        agent=agent,
+        prompt_content=prompt_content,
+        data_format=data_format,
+        max_extraction_retries=max_extraction_retries,
+        schema_validator=schema_validator,
+        model_id=model_id,
+    )
+    if (
+        completeness_checker is None
+        or result is None
+        or isinstance(response, TruncatedAgentRun)
+    ):
+        return response, result
+    return await _finish_unfinished_lists(
+        agent=agent,
+        response=response,
+        result=result,
+        data_format=data_format,
+        schema_validator=schema_validator,
+        completeness_checker=completeness_checker,
+        model_id=model_id,
+    )
+
+
+async def _finish_unfinished_lists(
+    *,
+    agent: Agent,
+    response: Any,
+    result: TargetModel,
+    data_format: type[TargetModel],
+    schema_validator: Callable[[dict[str, Any]], tuple[bool, str]] | None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    model_id: str | None,
+) -> tuple[Any, TargetModel]:
+    """Ask the agent to finish the lists it left empty or mostly empty (#2874).
+
+    An agent can end its turn with work left undone, and say so, and the result
+    still validates; the older empty-list check fires only when EVERY declared
+    list is empty. ``completeness_checker`` names each unfinished list
+    (``validation.find_unfinished_lists``). Up to :data:`MAX_COMPLETENESS_TURNS`
+    follow-up turns are sent, each naming what is unfinished. It stops early when
+    nothing is reported, when a turn adds no value, or when there is too little
+    time left for a turn. A turn whose extraction does not validate, breaks a
+    schema check the previous one met, or holds fewer values is discarded and
+    the loop stops, so the kept extraction never gets worse. What is still
+    unfinished at the end is recorded in ``agent.state["unfinished_lists"]``,
+    which the caller turns into a processing issue.
+
+    An integrated confidence assessment the agent did not redo after a kept
+    follow-up no longer matches the rows, so it is cleared and the Assessment
+    step scores the section.
+    """
+    from idp_common.extraction.validation import (
+        _populated_leaves,  # noqa: PLC2701 - the same value count escalation uses
+        build_unfinished_list_feedback,
+    )
+
+    best_result = result
+    best_data = result.model_dump(mode="json")
+    best_valid = schema_validator(best_data)[0] if schema_validator else True
+    findings = completeness_checker(best_data)
+    turns = 0
+    while findings and turns < MAX_COMPLETENESS_TURNS:
+        if no_time_for_follow_up_turn():
+            logger.warning(
+                "Not asking the agent to finish %d unfinished list(s): too little "
+                "of the Lambda invocation is left for another turn.",
+                len(findings),
+            )
+            break
+        turns += 1
+        saved_extraction = agent.state.get("current_extraction")
+        saved_assessment = agent.state.get("field_assessment")
+
+        def _restore() -> None:
+            agent.state.set("current_extraction", saved_extraction)
+            agent.state.set("field_assessment", saved_assessment)
+
+        logger.info(
+            "Asking the agent to finish unfinished list(s)",
+            extra={
+                "turn": turns,
+                "unfinished": [f.get("field") for f in findings],
+            },
+        )
+        try:
+            new_response = await invoke_agent_with_retry(
+                agent=agent,
+                input=[ContentBlock(text=build_unfinished_list_feedback(findings))],
+            )
+        except Exception as e:  # noqa: BLE001 - the kept extraction is valid
+            _restore()
+            agent.state.set(
+                "unfinished_lists", {"findings": findings, "follow_up_turns": turns}
+            )
+            if deadline_stop_in(e) is not None:
+                salvaged = _salvage_time_limited_extraction(
+                    agent,
+                    data_format,
+                    model_id,
+                    "the deadline guard stopped a completeness turn",
+                    result=best_result,
+                )
+                assert salvaged is not None
+                return salvaged
+            logger.warning(
+                "A completeness follow-up turn failed; keeping the extraction from "
+                "before it: %s",
+                e,
+            )
+            return response, best_result
+        new_data = agent.state.get("current_extraction")
+        try:
+            new_result = data_format(**(new_data or {}))
+        except Exception as validation_error:  # noqa: BLE001
+            logger.warning(
+                "Discarding a completeness turn whose extraction does not "
+                "validate: %s",
+                validation_error,
+            )
+            _restore()
+            break
+        new_dump = new_result.model_dump(mode="json")
+        new_valid = schema_validator(new_dump)[0] if schema_validator else True
+        before, after = _populated_leaves(best_data), _populated_leaves(new_dump)
+        if best_valid and not new_valid:
+            logger.warning("Discarding a completeness turn that broke the schema")
+            _restore()
+            break
+        if after < before:
+            logger.warning(
+                "Discarding a completeness turn that lost values (%d -> %d)",
+                before,
+                after,
+            )
+            _restore()
+            break
+        if after == before:
+            # Nothing added: the agent confirmed what it had, or could not do
+            # better. Asking again would cost a turn for the same answer.
+            _restore()
+            break
+        if saved_assessment is not None and agent.state.get(
+            "field_assessment"
+        ) == saved_assessment:
+            agent.state.set("field_assessment", None)
+        best_result, best_data, best_valid = new_result, new_dump, new_valid
+        response = new_response
+        findings = completeness_checker(best_data)
+    agent.state.set(
+        "unfinished_lists", {"findings": findings, "follow_up_turns": turns}
+    )
+    if findings:
+        logger.warning(
+            "Extraction still has unfinished list(s) after %d follow-up turn(s): %s",
+            turns,
+            [f.get("field") for f in findings],
+        )
+    return response, best_result
+
+
+async def _extract_with_validation_rounds(
     agent: Agent,
     prompt_content: list[ContentBlock],
     data_format: type[TargetModel],
@@ -2555,6 +2738,8 @@ async def structured_output_async(
     attach_page_images: bool = True,
     strands_throttle_retries: bool = True,
     table_source_text: str | None = None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    | None = None,
 ) -> tuple[TargetModel, BedrockInvokeModelResponse]:
     """
     Extract structured data using Strands agents with tool-based validation.
@@ -2972,6 +3157,7 @@ async def structured_output_async(
             max_extraction_retries=3,
             schema_validator=schema_validator,
             model_id=model_id,
+            completeness_checker=completeness_checker,
         )
     except Exception as e:
         # Throttle exhaustion, an invalid tool-use sequence, a context overflow, an
@@ -3030,6 +3216,19 @@ async def structured_output_async(
             metering_dict["_time_limit_reached"] = True
         elif isinstance(response, TruncatedAgentRun):
             metering_dict["_output_truncated"] = True
+
+        # #2874: lists the completeness check still reports as unfinished after
+        # the follow-up turns. A list, carried like the other section markers;
+        # ``_save_results`` turns it into an ``extraction_unfinished_lists``
+        # processing issue.
+        unfinished = agent.state.get("unfinished_lists")
+        if isinstance(unfinished, dict):
+            if unfinished.get("findings"):
+                metering_dict["_unfinished_lists"] = list(unfinished["findings"])
+            if unfinished.get("follow_up_turns"):
+                metering_dict["_completeness_follow_up_turns"] = int(
+                    unfinished["follow_up_turns"]
+                )
 
         # Include table parsing stats if tool was used
         tool_stats = agent.state.get("table_parsing_stats")
@@ -3113,6 +3312,8 @@ def structured_output(
     attach_page_images: bool = True,
     strands_throttle_retries: bool = True,
     table_source_text: str | None = None,
+    completeness_checker: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    | None = None,
 ) -> tuple[BaseModel, BedrockInvokeModelResponse]:
     """
     Synchronous version of structured_output_async.
@@ -3209,6 +3410,7 @@ def structured_output(
                         attach_page_images=attach_page_images,
                         strands_throttle_retries=strands_throttle_retries,
                         table_source_text=table_source_text,
+                        completeness_checker=completeness_checker,
                     )
                 )
             except Exception as e:
@@ -3248,6 +3450,7 @@ def structured_output(
                 attach_page_images=attach_page_images,
                 strands_throttle_retries=strands_throttle_retries,
                 table_source_text=table_source_text,
+                completeness_checker=completeness_checker,
             )
         )
 

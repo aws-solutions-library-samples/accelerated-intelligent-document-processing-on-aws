@@ -2651,6 +2651,37 @@ returned a 100-row `Transactions` list as `null`. Schema-valid, scalar accuracy
 state the rule outright — declining the tool obliges direct extraction, and one
 unreadable column means that *cell* is null, not the row and not the list.
 
+**A list the agent left unfinished gets up to three follow-up turns** (#2874). The
+check above is deliberately narrow, so an agent that filled one list and said it left
+the others empty, or returned 71 claims holding only a claim number, was accepted.
+On the **single-agent path**, with the same OCR evidence (a substantial table in the
+pre-flight), `_invoke_agent_for_extraction` therefore runs
+`validation.find_unfinished_lists` over the validated extraction. It reports:
+
+- a declared top-level list with no rows, whether or not a sibling list has rows;
+- a list of objects whose rows fill a quarter or less of their declared fields on
+  average (`UNFINISHED_ROW_FILL_RATIO`; only item schemas with two or more fields);
+- a list inside the rows that is empty in every row.
+
+When it reports anything, `_finish_unfinished_lists` sends a follow-up turn naming
+each finding (`build_unfinished_list_feedback`, which forbids placeholders and values
+continued from a pattern the agent has not checked) and asks the agent to finish it or
+say the document does not hold it. It stops when nothing is reported, when a turn adds
+no value, after `MAX_COMPLETENESS_TURNS` (3) turns, or when less than
+`FOLLOW_UP_TURN_MIN_SECONDS` of the invocation is left. A turn whose extraction does
+not validate, breaks a schema check the previous one met, or holds fewer populated
+values is discarded and ends the loop, so the kept extraction never gets worse. An
+integrated confidence assessment the agent did not redo after a kept turn no longer
+matches the rows and is cleared, so the Assessment step scores the section. What is
+still reported at the end goes to `metadata.unfinished_lists` (with
+`metadata.completeness_follow_up_turns`) and an `extraction_unfinished_lists` warning.
+The check is evidence, not proof: a document can hold no rows for a list, and then the
+agent's turn adds nothing and the warning asks a reviewer to confirm. Results with
+follow-ups vary between runs (one measured document scored 15.7 and 95.0 value F1 in
+two runs), so compare them over repeated runs. Shards are not checked, for the reason
+the empty-list check is not applied to them. Tests:
+`tests/unit/extraction/test_unfinished_lists.py`.
+
 **Null = absent.** Extraction follows the convention "return `null` if a field is
 not found". The generated Pydantic model makes every non-required property
 `Optional[...] = None`, and on the **agentic** path the transport model

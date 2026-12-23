@@ -69,6 +69,7 @@ from idp_common.extraction.topk_resolver import (
 from idp_common.extraction.validation import (
     ValidationReport,
     build_empty_list_feedback,
+    find_unfinished_lists,
     build_subset_schema,
     coerce_numeric_schema_keywords,
     find_empty_declared_lists,
@@ -2686,6 +2687,12 @@ class ExtractionService:
     #: agent may not have finished, so a reviewer should look.
     TIME_LIMIT_CODE = "extraction_time_limit_reached"
 
+    #: The ``ProcessingIssue.code`` for lists an Advanced extraction agent left
+    #: empty or mostly empty while the OCR text holds a substantial table, after
+    #: it was asked to finish them (#2874). ``warning``: the document may
+    #: genuinely hold no such rows, which is why a reviewer is asked to look.
+    UNFINISHED_LISTS_CODE = "extraction_unfinished_lists"
+
     #: The ``ProcessingIssue.code`` for the band ``_OCR_ROW_SHORTFALL_RATIO``
     #: leaves silent: fewer rows than the OCR's matched tables actually hold, by
     #: more than their reprinted headings can explain, but not under half. It is
@@ -4782,6 +4789,43 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
             )
 
+        # 1d) The single agent left lists unfinished and its follow-up turns did
+        # not finish them (#2874).
+        unfinished = metadata.get("unfinished_lists")
+        if isinstance(unfinished, list) and unfinished:
+            described = " ".join(
+                str(f.get("message")) for f in unfinished if isinstance(f, dict)
+            )
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.UNFINISHED_LISTS_CODE,
+                    message=(
+                        "The extraction agent left list fields empty or mostly "
+                        "empty although the section's OCR text holds a substantial "
+                        f"table, and it did not finish them when asked. {described} "
+                        "Check these lists against the document; it may genuinely "
+                        "not hold them."
+                    ),
+                    root_cause=(
+                        "agentic extraction with model "
+                        f"{self._pending_extraction_model or self.config.extraction.model}; "
+                        f"{metadata.get('completeness_follow_up_turns') or 0} "
+                        "completeness follow-up turn(s)"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "fields": [
+                            f.get("field") for f in unfinished if isinstance(f, dict)
+                        ],
+                        "kinds": [
+                            f.get("kind") for f in unfinished if isinstance(f, dict)
+                        ],
+                    },
+                )
+            )
+
         # 2) Off-schema fields dropped by the simple-mode schema-compliance filter.
         # The model returned attributes the class schema does not define; they were
         # dropped (mirroring agentic Pydantic validation) so they can't corrupt
@@ -6203,6 +6247,30 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
 
         return _validate
 
+    def _build_completeness_checker(
+        self, ocr_analysis: dict[str, Any] | None
+    ) -> Callable[[dict[str, Any]], list[dict[str, Any]]] | None:
+        """The single agent's unfinished-list check, or None (#2874).
+
+        Applied only where the OCR pre-flight found a substantial table (the same
+        evidence the empty-list check above uses), because a list with no rows is
+        then likely a loss rather than a genuinely absent table. Never built for a
+        shard: a shard legitimately holds none of most lists' rows.
+        """
+        ocr = ocr_analysis or {}
+        if not (ocr.get("tool_usage_recommended") and ocr.get("tables_detected")):
+            return None
+        class_schema = self._class_schema or {}
+
+        def _check(data: dict[str, Any]) -> list[dict[str, Any]]:
+            from idp_common.extraction.instance_probe import INSTANCE_PROBE_FIELD
+
+            if isinstance(data, dict) and INSTANCE_PROBE_FIELD in data:
+                data = {k: v for k, v in data.items() if k != INSTANCE_PROBE_FIELD}
+            return find_unfinished_lists(data, class_schema)
+
+        return _check
+
     def _coerce_simple_result(
         self, extracted_fields: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -7334,6 +7402,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     # parse_table parses this section text itself rather than
                     # a copy the model retypes (see create_parse_table_tool).
                     table_source_text=self._document_text,
+                    # #2874: ask the agent to finish a list it left empty or
+                    # mostly empty, where the OCR text holds a substantial table.
+                    completeness_checker=self._build_completeness_checker(
+                        ocr_analysis
+                    ),
                 )
 
             extracted_fields = structured_data.model_dump(mode="json")
@@ -8541,6 +8614,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         time_limit_reached = bool(
             (result.metering or {}).pop("_time_limit_reached", False)
         )
+        # #2874: lists the single agent still left unfinished after its
+        # completeness follow-up turns, and how many turns it was given.
+        unfinished_lists = (result.metering or {}).pop("_unfinished_lists", None)
+        completeness_turns = (result.metering or {}).pop(
+            "_completeness_follow_up_turns", None
+        )
         if extraction_method == "agentic" and result.metering:
             table_stats = result.metering.pop("_table_parsing_stats", None)
             tool_used = table_stats is not None
@@ -8765,6 +8844,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             metadata["output_truncated"] = True
         if time_limit_reached:
             metadata["time_limit_reached"] = True
+        if unfinished_lists:
+            metadata["unfinished_lists"] = unfinished_lists
+        if completeness_turns:
+            metadata["completeness_follow_up_turns"] = completeness_turns
         if result.output_repaired:
             metadata["output_repaired"] = True
             metadata["repair_method"] = result.repair_method
