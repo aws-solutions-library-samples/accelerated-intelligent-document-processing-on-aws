@@ -136,6 +136,11 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
 
+    # A leased pool account (scripts/test_pool/lease.py), before any client exists.
+    from pool_account_profile import apply_pool_account_profile
+
+    apply_pool_account_profile()
+
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("suffix", nargs="?", help="stack-test name (see --list)")
     ap.add_argument("--list", action="store_true", help="list available stack-tests")

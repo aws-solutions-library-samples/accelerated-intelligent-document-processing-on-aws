@@ -117,6 +117,15 @@ _SELLER_TESTS = "lib/idp_feature_sdk/tests/test_seller_service.py"
 
 DEPLOYERS = [
     pytest.param(
+        "scripts/test_pool/create_accounts.py",
+        "scripts/test_pool/baseline.yml",
+        # Parameters come from a comprehension over baseline_parameters().
+        False,
+        "scripts/tests/test_test_pool.py"
+        "::test_the_baseline_stack_is_sent_exactly_its_declared_parameters",
+        id="test_pool.create_accounts→baseline",
+    ),
+    pytest.param(
         "scripts/sdlc/codebuild_deployment.py",
         "iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml",
         True,
