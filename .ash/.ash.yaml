@@ -117,9 +117,11 @@ global_settings:
         SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2, the
         cdn.sheetjs.com build vendored in src/ui/vendor/ — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
-    # The entries below twin allowlist entries marked "unmapped": GitHub has not
-    # yet tied these advisories to a package, so a scanner matching by package
-    # reports them only once it does. The full reasons are in the allowlist.
+    # The entries below twin the remaining allowlist entries. Most are marked
+    # "unmapped": GitHub has not yet tied those advisories to a package, so a
+    # scanner matching by package reports them only once it does. The domutils
+    # entries GHSA-67qx-9g9r-35qr and GHSA-42h4-gpjh-8xhf are mapped. The full
+    # reasons are in the allowlist.
     - rule_id: 'GHSA-6xp2-w4qm-823q'
       path: 'src/ui/**'
       reason: >-
