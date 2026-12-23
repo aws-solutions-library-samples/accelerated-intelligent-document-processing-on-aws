@@ -1111,7 +1111,8 @@ def delete_textract_insights_project(stack_name, config_version):
     Step 18 calls this from its own teardown: the project first, since it holds a
     version of each blueprint, then every blueprint it pinned. Best effort and
     never raises; what it misses is the Step 0 sweep's on a later run. Returns the
-    number of blueprints deleted, or None when there was no such project.
+    number of blueprints deleted, or None when there was no such project or the
+    project could not be listed or deleted.
     """
     project_name = f"{stack_name}-{config_version}"
     try:
@@ -17834,9 +17835,9 @@ def main():
     # ONE BLOCK PER SWEEP, and only for the sweeps whose `fails_run` is True —
     # see STARTUP_SWEEPS, where that decision is recorded per member with its own
     # reason. The BDA blueprint sweep, the Textract Insights sweep and the
-    # diagnostics expiry get their table row and no verdict flip; writing those decisions as one loop over the
-    # registry would read as one rule applied to six lookalikes, which is the
-    # defect this fix is the second half of.
+    # diagnostics expiry get their table row and no verdict flip; writing those
+    # decisions as one loop over the registry would read as one rule applied to
+    # a set of lookalikes, which is the defect this fix is the second half of.
     if terraform_sweep_findings:
         stack_success = False
         reason = _report_sweep_not_completed(

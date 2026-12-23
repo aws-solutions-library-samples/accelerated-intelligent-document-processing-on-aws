@@ -120,7 +120,8 @@ class TestStep18Teardown:
 
         assert deleted == 2
         assert fake.calls[0] == ("delete_project", f"arn:fake:project/{project}")
-        # The stack's own OCR project is the stack's to delete, not this step's.
+        # Step 18 deletes only the project its own sync created. The stack's
+        # Textract Insights OCR project is the Step 0 sweep's, once the run is over.
         assert ("delete_project", f"arn:fake:project/{STACK}-ocr") not in fake.calls
         for name in classes:
             arn = f"arn:fake:blueprint/{name}"
