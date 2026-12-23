@@ -2218,13 +2218,29 @@ Key behaviors:
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.
-- **Known limitation: a row several shards each extract appears more than once.**
-  The merge has no notion of row identity, so when shards each extract the same
-  record, for example detail pages plus a summary page of the same records, the
-  merged list holds that row once per shard, and nothing reports it
-  ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
-  Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`,
-  avoids it, at the cost of sharding's benefits.
+- **Row identity: `x-aws-idp-row-key`** ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+  The generated Pydantic model drops `x-aws-idp-*` extensions, so
+  `ExtractionService._shard_transport_model` reads the keys with
+  `runtime.row_keys_from_schema` and records them on the shard model
+  (`runtime.attach_row_keys`), which both merge paths receive. After the
+  concatenation and the phantom-row drop, `_merge_shard_results` groups each keyed
+  list's rows by their normalised key (`_key_groups`: case-folded, whitespace
+  collapsed; a row with an empty key field is its own group) and `_merge_keyed_rows`
+  folds each group into its first row with `_merge_value`, the key fields excluded
+  so a spelling difference there is not a conflict. Merges are recorded as
+  `_shard_merged_rows` (popped to `metadata.shard_merged_rows`).
+  `collate_shard_assessments` applies the same grouping to the concatenated
+  assessment (`_apply_row_keys_to_assessment`, through `_merge_assessed`, so each
+  leaf's confidence comes from the row whose value was kept) and refuses the
+  collation when a keyed list's assessment is not index-aligned with its rows. An
+  unkeyed list is left as it is and checked by `_suspected_duplicates`: rows from
+  different shards that hold at least two scalar values in common, all equal, and
+  covering at least half of the sparser row. Pairwise, so skipped above
+  `DUPLICATE_CHECK_MAX_ROWS` (1,000) rows. Findings ride as
+  `_shard_suspected_duplicate_rows` into `metadata.shard_suspected_duplicate_rows`
+  and an `extraction_suspected_duplicate_rows` warning. `IDPConfig.validate_row_keys`
+  refuses a key naming a field the rows do not declare. Tests:
+  `tests/unit/extraction/test_shard_row_key.py`.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and
   page-1 scalar context survive the split.

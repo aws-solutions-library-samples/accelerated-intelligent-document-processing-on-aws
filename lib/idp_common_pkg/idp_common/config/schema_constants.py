@@ -101,6 +101,16 @@ X_AWS_IDP_SOURCE_PAGE_TYPES = "x-aws-idp-source-page-types"
 # Must name an existing top-level property whose type is an array of objects.
 X_AWS_IDP_INSTANCE_ARRAY = "x-aws-idp-instance-array"
 
+# On a top-level ARRAY property: the item field (or a list of item fields) that
+# identifies one row. When Advanced extraction shards a section, rows that
+# several shards each extracted for the same record are merged into one, field
+# by field, with the rule nested objects use: the first non-null value wins and a
+# different non-null value is recorded as a conflict (#2857). Rows with an empty
+# key are never merged. Without it, rows the shards seem to have extracted twice
+# are reported as an extraction_suspected_duplicate_rows issue and left as they
+# are. Read by idp_common.extraction.runtime.row_keys_from_schema.
+X_AWS_IDP_ROW_KEY = "x-aws-idp-row-key"
+
 # On a class modelled as ONE record (the normal case): replace its EFFECTIVE
 # schema with a List-of-Class wrapper
 #

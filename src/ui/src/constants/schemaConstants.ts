@@ -365,6 +365,14 @@ export const X_AWS_IDP_EXCLUSION_REASON = 'x-aws-idp-exclusion-reason';
 export const X_AWS_IDP_INSTANCE_ARRAY = 'x-aws-idp-instance-array';
 
 /**
+ * On a top-level array property: the item field (or list of item fields) that
+ * identifies one row. When Advanced extraction shards a section, rows several
+ * shards each extracted for the same record are merged into one. Must stay in
+ * sync with schema_constants.py.
+ */
+export const X_AWS_IDP_ROW_KEY = 'x-aws-idp-row-key';
+
+/**
  * Class-level: replace the class's EFFECTIVE schema with a List-of-Class
  * wrapper, `{instances: {type: array, items: <the original class schema>}}`, so
  * a section holding several records of this class extracts every one of them

@@ -6339,6 +6339,18 @@
     "message": "Extraction clairsemée",
     "sourceHash": "18a1fd596267647e"
   },
+  "documents.processingIssue.code.extractionSuspectedDuplicateRows": {
+    "message": "Lignes possiblement en double",
+    "sourceHash": "377ecb193aa0e1ed"
+  },
+  "documents.processingIssue.code.extractionTimeLimitReached": {
+    "message": "Délai d’extraction atteint",
+    "sourceHash": "9a5355b48e38dcf5"
+  },
+  "documents.processingIssue.code.extractionUnfinishedLists": {
+    "message": "Listes d’extraction inachevées",
+    "sourceHash": "fdc8e11ff3afc67d"
+  },
   "documents.processingIssue.code.extractionValidationFailed": {
     "message": "échec de la validation de l’extraction",
     "sourceHash": "11531746392d88f3"
@@ -15850,6 +15862,22 @@
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la qualité, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
+  },
+  "schemaBuilder.rowKey.description": {
+    "message": "Le ou les champs qui identifient une ligne, comme un numéro de subvention. Lorsque l’extraction en mode Avancé divise une longue section en fragments, les lignes que plusieurs fragments ont chacun extraites pour le même enregistrement sont fusionnées en une seule, en conservant la première valeur trouvée pour chaque champ. Sans clé de ligne, les lignes sont conservées telles quelles et celles qui semblent répétées sont signalées comme un problème de traitement.",
+    "sourceHash": "9babfc1149904adb"
+  },
+  "schemaBuilder.rowKey.label": {
+    "message": "Clé de ligne (facultatif)",
+    "sourceHash": "b9521ee7bed2269a"
+  },
+  "schemaBuilder.rowKey.placeholder": {
+    "message": "Aucune clé de ligne",
+    "sourceHash": "0690d6876e3869ac"
+  },
+  "schemaBuilder.rowKey.unknownField": {
+    "message": "{fields} {count, plural, one {n’est pas un champ} other {ne sont pas des champs}} des lignes de cette liste. {count, plural, one {Retirez-le} other {Retirez-les}}, sinon la configuration ne peut pas être enregistrée.",
+    "sourceHash": "1f21d922fff60d89"
   },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",

@@ -2508,6 +2508,7 @@ def _validate_schema_fields(
         "x-aws-idp-page-types",
         "x-aws-idp-source-page-types",
         "x-aws-idp-instance-array",
+        "x-aws-idp-row-key",
     }
 
     non_standard_fields = {}

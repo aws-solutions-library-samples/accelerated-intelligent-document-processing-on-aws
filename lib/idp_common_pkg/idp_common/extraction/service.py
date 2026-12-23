@@ -69,10 +69,10 @@ from idp_common.extraction.topk_resolver import (
 from idp_common.extraction.validation import (
     ValidationReport,
     build_empty_list_feedback,
-    find_unfinished_lists,
     build_subset_schema,
     coerce_numeric_schema_keywords,
     find_empty_declared_lists,
+    find_unfinished_lists,
     required_null_paths,
     select_escalated_fields,
     shard_validation_schema,
@@ -2759,6 +2759,12 @@ class ExtractionService:
     #: genuinely hold no such rows, which is why a reviewer is asked to look.
     UNFINISHED_LISTS_CODE = "extraction_unfinished_lists"
 
+    #: The ``ProcessingIssue.code`` for list rows that several shards each seem
+    #: to have extracted for the same record, in a list whose schema declares no
+    #: ``x-aws-idp-row-key`` (#2857). ``warning``: the rows are left as they are,
+    #: so counts and sums over the list may be inflated.
+    SUSPECTED_DUPLICATE_ROWS_CODE = "extraction_suspected_duplicate_rows"
+
     #: The ``ProcessingIssue.code`` for the band ``_OCR_ROW_SHORTFALL_RATIO``
     #: leaves silent: fewer rows than the OCR's matched tables actually hold, by
     #: more than their reprinted headings can explain, but not under half. It is
@@ -4892,6 +4898,43 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
             )
 
+        # 1e) Rows several shards each extracted for the same record in a list
+        # with no declared row key (#2857). Reported, never changed: merging
+        # them would guess at an identity the schema does not state.
+        suspected = metadata.get("shard_suspected_duplicate_rows")
+        if isinstance(suspected, list) and suspected:
+            entries = [s for s in suspected if isinstance(s, dict)]
+            described = ", ".join(
+                f"'{s.get('field')}' ({s.get('pairs')} pair(s))" for s in entries
+            )
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.SUSPECTED_DUPLICATE_ROWS_CODE,
+                    message=(
+                        "This section was extracted in shards, and rows from "
+                        "different shards look like the same record in "
+                        f"{described}. They were kept as they are, so the list may "
+                        "hold a record more than once and counts or sums over it "
+                        "may be too high. If a field identifies a row, declare it "
+                        "with x-aws-idp-row-key on the list (Row key in the schema "
+                        "editor) so the merge combines such rows."
+                    ),
+                    root_cause=(
+                        "sharded agentic extraction; the shard merge concatenates "
+                        "list rows and the list declares no row key"
+                    ),
+                    section_id=section_id,
+                    details={
+                        "fields": [s.get("field") for s in entries],
+                        "row_indices": {
+                            str(s.get("field")): s.get("rows") for s in entries
+                        },
+                    },
+                )
+            )
+
         # 2) Off-schema fields dropped by the simple-mode schema-compliance filter.
         # The model returned attributes the class schema does not define; they were
         # dropped (mirroring agentic Pydantic validation) so they can't corrupt
@@ -6164,13 +6207,22 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         (``runtime._merge_shard_results``), so for a list the merged value is
         unchanged by this; it is the per-shard round that is saved.
         """
-        return create_pydantic_model_from_json_schema(
+        from idp_common.extraction.runtime import (
+            attach_row_keys,
+            row_keys_from_schema,
+        )
+
+        model = create_pydantic_model_from_json_schema(
             schema=nullable_required_containers_for_shard(
                 nullable_leaves_for_transport(schema)
             ),
             class_label=class_label,
             clean_schema=False,
         )
+        # #2857: the generated model drops x-aws-idp-* extensions, so the row
+        # keys the merge needs are carried on the model both merge paths receive.
+        attach_row_keys(model, row_keys_from_schema(schema))
+        return model
 
     def _shard_schema_validator(self):
         """The in-loop validator for ONE shard: types/formats/enums only.
@@ -7470,9 +7522,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     table_source_text=self._document_text,
                     # #2874: ask the agent to finish a list it left empty or
                     # mostly empty, where the OCR text holds a substantial table.
-                    completeness_checker=self._build_completeness_checker(
-                        ocr_analysis
-                    ),
+                    completeness_checker=self._build_completeness_checker(ocr_analysis),
                 )
 
             extracted_fields = structured_data.model_dump(mode="json")
@@ -8661,6 +8711,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         table_stats = None
         shard_conflicts = None
         shard_dropped_rows = None
+        shard_merged_rows = None
+        shard_suspected_duplicates = None
         merged_assessment = None
         merged_assessment_alerts = None
         alert_rows_shard_local = False
@@ -8696,6 +8748,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # Phantom list rows the shard merge dropped, one record per field and
             # shard (#2800). Popped so it does not leak into metering.
             shard_dropped_rows = result.metering.pop("_shard_dropped_rows", None)
+            # #2857: rows the merge combined by row key, and rows of an unkeyed
+            # list that several shards each seem to have extracted.
+            shard_merged_rows = result.metering.pop("_shard_merged_rows", None)
+            shard_suspected_duplicates = result.metering.pop(
+                "_shard_suspected_duplicate_rows", None
+            )
             # Per-field confidence/bbox assessment collated from in-shard
             # assessment (integrated-assessment feature). Popped here so it does
             # not leak into metering; emitted as explainability_info below.
@@ -8957,6 +9015,10 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # own output is accounted for.
         if shard_dropped_rows:
             metadata["shard_dropped_rows"] = shard_dropped_rows
+        if shard_merged_rows:
+            metadata["shard_merged_rows"] = shard_merged_rows
+        if shard_suspected_duplicates:
+            metadata["shard_suspected_duplicate_rows"] = shard_suspected_duplicates
 
         # Apply BLANK vs MISSING field handling (no-op unless configured + declared).
         fields_for_output, missing_fields_report = self._apply_missing_field_handling(

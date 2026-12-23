@@ -103,6 +103,8 @@ _SHARD_MERGE_MARKER_KEYS = frozenset(
         "_shard_scalar_conflicts",
         "_shard_dropped_rows",
         "_shard_process_trace",
+        "_shard_merged_rows",
+        "_shard_suspected_duplicate_rows",
         # #2874: written by a single agent, never by a shard; listed so an
         # accumulation joins the lists instead of raising on them.
         "_unfinished_lists",
@@ -376,6 +378,211 @@ def _copy_json(value: Any) -> Any:
     return value
 
 
+# --------------------------------------------------------------------------- #
+# Row identity across shards (#2857)
+# --------------------------------------------------------------------------- #
+#: The schema extension on a top-level array property naming the field (or a
+#: list of fields) that identifies one row. Mirrors
+#: ``idp_common.config.schema_constants.X_AWS_IDP_ROW_KEY``; spelled here so this
+#: module stays import-light.
+ROW_KEY_EXTENSION = "x-aws-idp-row-key"
+
+#: The class attribute the service sets on a shard transport model to carry the
+#: class schema's row keys into the merge. The generated Pydantic model drops
+#: ``x-aws-idp-*`` extensions, and both merge paths (in-process and the Step
+#: Functions merge) receive the model the service built, so the model is the one
+#: object both reach without a new parameter on every scheduler.
+_ROW_KEYS_ATTR = "__idp_row_keys__"
+
+#: Above this many rows in one list the unkeyed duplicate check is skipped: it
+#: compares rows from different shards pairwise.
+DUPLICATE_CHECK_MAX_ROWS = 1000
+
+
+def row_keys_from_schema(schema: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
+    """``{list field: key field names}`` for the top-level arrays declaring a key.
+
+    The key is ``x-aws-idp-row-key`` on the array property: one field name, or a
+    list of names for a composite key. A name the item schema does not declare
+    is ignored with a warning, so a typo leaves that list unkeyed (and so under
+    the duplicate check) rather than merging on a field that is never filled.
+    """
+    if not isinstance(schema, dict):
+        return {}
+    from idp_common.config.schema_utils import deref_schema
+
+    keys: dict[str, tuple[str, ...]] = {}
+    for name, spec in (schema.get("properties") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        declared = spec.get(ROW_KEY_EXTENSION)
+        if declared is None:
+            resolved = deref_schema(spec, schema)
+            declared = resolved.get(ROW_KEY_EXTENSION)
+        if declared is None:
+            continue
+        fields = (declared,) if isinstance(declared, str) else tuple(declared or ())
+        fields = tuple(f for f in fields if isinstance(f, str) and f)
+        resolved = deref_schema(spec, schema)
+        items = deref_schema(resolved.get("items") or {}, schema)
+        item_props = items.get("properties") if isinstance(items, dict) else None
+        if not fields or not isinstance(item_props, dict):
+            continue
+        unknown = [f for f in fields if f not in item_props]
+        if unknown:
+            logger.warning(
+                "%s on '%s' names %s, which its rows do not declare; the list is "
+                "merged without a row key",
+                ROW_KEY_EXTENSION,
+                name,
+                unknown,
+            )
+            continue
+        keys[name] = fields
+    return keys
+
+
+def attach_row_keys(
+    data_format: type[BaseModel], keys: dict[str, tuple[str, ...]]
+) -> None:
+    """Record ``keys`` on ``data_format`` for :func:`_merge_shard_results`."""
+    setattr(data_format, _ROW_KEYS_ATTR, dict(keys))
+
+
+def _row_keys_of(data_format: type[BaseModel]) -> dict[str, tuple[str, ...]]:
+    keys = getattr(data_format, _ROW_KEYS_ATTR, None)
+    return keys if isinstance(keys, dict) else {}
+
+
+def _row_key_value(row: Any, fields: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The row's key, normalised, or None when any key field is empty."""
+    if not isinstance(row, dict):
+        return None
+    out: list[str] = []
+    for f in fields:
+        value = row.get(f)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        out.append(" ".join(str(value).split()).casefold())
+    return tuple(out)
+
+
+def _key_groups(rows: list[Any], fields: tuple[str, ...]) -> list[list[int]]:
+    """Indices of ``rows`` grouped by row key, in order of first appearance.
+
+    A row with an empty key is a group of its own, so it is never merged.
+    """
+    groups: list[list[int]] = []
+    by_key: dict[tuple[str, ...], int] = {}
+    for i, row in enumerate(rows):
+        key = _row_key_value(row, fields)
+        if key is None:
+            groups.append([i])
+            continue
+        if key in by_key:
+            groups[by_key[key]].append(i)
+        else:
+            by_key[key] = len(groups)
+            groups.append([i])
+    return groups
+
+
+def _merge_keyed_rows(
+    field: str,
+    rows: list[Any],
+    origins: list[int],
+    fields: tuple[str, ...],
+    conflicts: list[dict[str, Any]],
+) -> tuple[list[Any], list[dict[str, Any]]]:
+    """Merge the rows of one list that share a row key (#2857).
+
+    Rows with the same key are merged field by field with :func:`_merge_value`:
+    the first non-null value wins, objects merge leaf by leaf, lists inside a row
+    concatenate, and a different non-null value is recorded as a conflict under
+    ``<field>[<key>].<leaf>``. The merged row takes the place of the first row
+    with that key. Returns ``(rows, merges)``, one merge record per key that
+    combined more than one row.
+    """
+    merged_rows: list[Any] = []
+    merges: list[dict[str, Any]] = []
+    for group in _key_groups(rows, fields):
+        row = _copy_json(rows[group[0]])
+        if len(group) > 1:
+            key = {f: rows[group[0]].get(f) for f in fields}
+            label = ",".join(f"{f}={key[f]}" for f in fields)
+            for j in group[1:]:
+                # The key fields matched once normalised; a difference in case or
+                # spacing there is not a conflict.
+                incoming = {k: v for k, v in rows[j].items() if k not in fields}
+                row = _merge_value(row, incoming, f"{field}[{label}]", conflicts)
+            merges.append(
+                {
+                    "field": field,
+                    "key": key,
+                    "rows_merged": len(group),
+                    "shards": sorted({origins[j] for j in group}),
+                }
+            )
+        merged_rows.append(row)
+    return merged_rows, merges
+
+
+def _scalar_items(row: Any) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    return {
+        k: v
+        for k, v in row.items()
+        if not isinstance(v, (dict, list))
+        and v is not None
+        and not (isinstance(v, str) and not v.strip())
+    }
+
+
+def _likely_duplicate(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Two rows that look like the same record: every value they both hold agrees,
+    they both hold at least two, and those cover at least half of the sparser row."""
+    common = [k for k in a if k in b]
+    if len(common) < 2:
+        return False
+    if any(
+        " ".join(str(a[k]).split()).casefold() != " ".join(str(b[k]).split()).casefold()
+        for k in common
+    ):
+        return False
+    return len(common) * 2 >= min(len(a), len(b))
+
+
+def _suspected_duplicates(
+    field: str, rows: list[Any], origins: list[int]
+) -> dict[str, Any] | None:
+    """Rows of an unkeyed list that two shards each seem to have extracted.
+
+    Reported, never changed (#2857). Compares only rows from different shards,
+    pairwise, so it is skipped above :data:`DUPLICATE_CHECK_MAX_ROWS` rows.
+    """
+    if len(rows) > DUPLICATE_CHECK_MAX_ROWS or len(set(origins)) < 2:
+        return None
+    items = [_scalar_items(r) for r in rows]
+    pairs: list[list[int]] = []
+    for i in range(len(rows)):
+        if len(items[i]) < 2:
+            continue
+        for j in range(i + 1, len(rows)):
+            if origins[i] == origins[j] or len(items[j]) < 2:
+                continue
+            if _likely_duplicate(items[i], items[j]):
+                pairs.append([i, j])
+    if not pairs:
+        return None
+    return {
+        "field": field,
+        "pairs": len(pairs),
+        "rows": sorted({i for pair in pairs for i in pair}),
+        "examples": pairs[:10],
+    }
+
+
 def _shard_page_range(response: Any) -> tuple[Any, Any]:
     """The ``(page_start, page_end)`` the scheduler attached to a shard response."""
     page_range = (
@@ -414,11 +621,14 @@ def _merge_shard_results(
     Returns ``(merged_dict, merged_metering, conflicts)``.
     """
     list_fields = _list_valued_fields(data_format)
+    row_keys = _row_keys_of(data_format)
     merged_dict: dict[str, Any] = {}
     merged_metering: dict[str, Any] = {}
     conflicts: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
     page_ranges: list[dict[str, Any]] = []
+    # The shard each merged list row came from, for the row-identity pass.
+    origins: dict[str, list[int]] = {}
 
     for shard_index, (result_data, result_response) in enumerate(results):
         result_dict = result_data.model_dump(mode="json")
@@ -432,9 +642,9 @@ def _merge_shard_results(
                     merged_dict[key] = []
                 if isinstance(value, list):
                     drop = set(_phantom_row_indices(value))
-                    merged_dict[key].extend(
-                        v for i, v in enumerate(value) if i not in drop
-                    )
+                    kept = [v for i, v in enumerate(value) if i not in drop]
+                    merged_dict[key].extend(kept)
+                    origins.setdefault(key, []).extend([shard_index] * len(kept))
                     if drop:
                         dropped.append(
                             {
@@ -463,6 +673,40 @@ def _merge_shard_results(
             [{k: v for k, v in d.items() if k != "rows"} for d in dropped],
         )
         merged_metering["_shard_dropped_rows"] = dropped
+
+    # #2857: rows several shards each extracted for the same record. A list whose
+    # schema declares a row key has them merged; any other list is checked for
+    # likely duplicates, which are reported and left as they are.
+    merged_rows: list[dict[str, Any]] = []
+    suspected: list[dict[str, Any]] = []
+    for key, rows in merged_dict.items():
+        if not isinstance(rows, list) or len(results) < 2:
+            continue
+        row_origins = origins.get(key, [])
+        if len(row_origins) != len(rows):
+            continue
+        if key in row_keys:
+            merged_dict[key], merges = _merge_keyed_rows(
+                key, rows, row_origins, row_keys[key], conflicts
+            )
+            merged_rows.extend(merges)
+        else:
+            found = _suspected_duplicates(key, rows, row_origins)
+            if found is not None:
+                suspected.append(found)
+    if merged_rows:
+        logger.info(
+            "Shard merge combined rows sharing a row key: %s",
+            [{k: m[k] for k in ("field", "rows_merged")} for m in merged_rows],
+        )
+        merged_metering["_shard_merged_rows"] = merged_rows
+    if suspected:
+        logger.warning(
+            "Shard merge found list rows that several shards each seem to have "
+            "extracted (no row key declared): %s",
+            [{k: s[k] for k in ("field", "pairs")} for s in suspected],
+        )
+        merged_metering["_shard_suspected_duplicate_rows"] = suspected
     if results:
         merged_metering["_shard_process_trace"] = {
             "num_shards": len(results),
@@ -1509,11 +1753,67 @@ def collate_shard_assessments(
             sorted(misaligned),
         )
         return None
-    return merge_assessment_dicts(
+    collated = merge_assessment_dicts(
         [entry["shard"] for _order, entry in guided],
         list_fields,
         shard_data=[entry["data"] for _order, entry in guided],
     )
+    if len(results) < 2:
+        return collated
+    return _apply_row_keys_to_assessment(
+        collated, [entry["data"] for _order, entry in guided], _row_keys_of(data_format)
+    )
+
+
+def _apply_row_keys_to_assessment(
+    collated: tuple[dict[str, Any], list[dict[str, Any]]],
+    shard_data: list[dict[str, Any] | None],
+    row_keys: dict[str, tuple[str, ...]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    """Combine the confidence rows of rows the merge combined by row key (#2857).
+
+    The data merge (:func:`_merge_keyed_rows`) replaces the rows sharing a key
+    with one row; the concatenated assessment still holds one entry per shard
+    row. The same grouping is applied to it here, from the same page-ordered,
+    phantom-filtered rows, and each leaf's confidence comes from the row whose
+    value the merged row kept (:func:`_merge_assessed`). When the assessment of a
+    keyed list is not index-aligned with those rows, no correct combination
+    exists, so the collation is refused and the Assessment step scores the
+    section.
+    """
+    merged_assessment, alerts = collated
+    for field, fields in row_keys.items():
+        rows: list[Any] = []
+        for data in shard_data:
+            value = (data or {}).get(field)
+            if isinstance(value, list):
+                drop = set(_phantom_row_indices(value))
+                rows.extend(v for i, v in enumerate(value) if i not in drop)
+        groups = _key_groups(rows, fields)
+        if all(len(g) == 1 for g in groups):
+            continue
+        assessed = merged_assessment.get(field)
+        if not isinstance(assessed, list) or len(assessed) != len(rows):
+            logger.warning(
+                "Discarding the per-shard confidence assessment: '%s' had rows "
+                "merged by row key, and its %s assessment row(s) do not line up "
+                "with its %d data row(s). The standalone Assessment step will "
+                "score the section instead.",
+                field,
+                len(assessed) if isinstance(assessed, list) else "no",
+                len(rows),
+            )
+            return None
+        combined: list[Any] = []
+        for group in groups:
+            data_row, assessment_row = rows[group[0]], assessed[group[0]]
+            for j in group[1:]:
+                data_row, assessment_row = _merge_assessed(
+                    data_row, assessment_row, rows[j], assessed[j]
+                )
+            combined.append(assessment_row)
+        merged_assessment[field] = combined
+    return merged_assessment, alerts
 
 
 def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:

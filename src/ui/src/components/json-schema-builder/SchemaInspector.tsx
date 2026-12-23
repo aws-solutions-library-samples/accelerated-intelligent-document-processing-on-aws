@@ -22,6 +22,7 @@ import { describeApiError } from '../../hooks/utils/graphql-error';
 import StringConstraints from './constraints/StringConstraints';
 import NumberConstraints from './constraints/NumberConstraints';
 import ArrayConstraints from './constraints/ArrayConstraints';
+import RowKeyField from './constraints/RowKeyField';
 import ObjectConstraints from './constraints/ObjectConstraints';
 import MetadataFields from './constraints/MetadataFields';
 import ValueConstraints from './constraints/ValueConstraints';
@@ -1044,6 +1045,9 @@ const SchemaInspector = ({
             </FormField>
 
             <ArrayConstraints attribute={selectedAttribute} onUpdate={onUpdate} availableClasses={availableClasses} />
+            {!!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE] && (
+              <RowKeyField attribute={selectedAttribute} availableClasses={availableClasses} onUpdate={onUpdate} />
+            )}
           </>
         )}
 

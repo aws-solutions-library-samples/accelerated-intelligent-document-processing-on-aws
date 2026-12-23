@@ -6384,6 +6384,72 @@ class IDPConfig(BaseModel):
                 )
         return v
 
+    @field_validator("classes", mode="after")
+    @classmethod
+    def validate_row_keys(cls, v: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Validate ``x-aws-idp-row-key`` names fields of the list's rows (#2857).
+
+        The key says which rows of a top-level list are the same record, so the
+        shard merge can combine them. A name the rows do not declare would never
+        match, leaving the rows duplicated with nothing to say why, so it is
+        rejected here, as ``x-aws-idp-instance-array`` is.
+        """
+        from idp_common.config.schema_constants import (
+            SCHEMA_ITEMS,
+            SCHEMA_PROPERTIES,
+            SCHEMA_TYPE,
+            TYPE_ARRAY,
+            X_AWS_IDP_DOCUMENT_TYPE,
+            X_AWS_IDP_ROW_KEY,
+        )
+        from idp_common.config.schema_utils import deref_schema
+
+        for doc_class in v:
+            if not isinstance(doc_class, dict):
+                continue
+            label = (
+                doc_class.get("$id") or doc_class.get(X_AWS_IDP_DOCUMENT_TYPE) or "?"
+            )
+            properties = doc_class.get(SCHEMA_PROPERTIES)
+            if not isinstance(properties, dict):
+                continue
+            for name, spec in properties.items():
+                if not isinstance(spec, dict) or X_AWS_IDP_ROW_KEY not in spec:
+                    continue
+                declared = spec.get(X_AWS_IDP_ROW_KEY)
+                fields = [declared] if isinstance(declared, str) else declared
+                if (
+                    not isinstance(fields, list)
+                    or not fields
+                    or not all(isinstance(f, str) and f for f in fields)
+                ):
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' must be a field "
+                        f"name or a list of field names, got {declared!r}"
+                    )
+                resolved = deref_schema(spec, doc_class)
+                if resolved.get(SCHEMA_TYPE) != TYPE_ARRAY:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', which is "
+                        f"not an array; it names the field that identifies a row "
+                        f"of a list"
+                    )
+                items = deref_schema(resolved.get(SCHEMA_ITEMS) or {}, doc_class)
+                item_props = items.get(SCHEMA_PROPERTIES)
+                if not isinstance(item_props, dict):
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} is set on '{label}.{name}', whose "
+                        f"rows are not objects with properties"
+                    )
+                unknown = [f for f in fields if f not in item_props]
+                if unknown:
+                    raise ValueError(
+                        f"{X_AWS_IDP_ROW_KEY} on '{label}.{name}' names {unknown}, "
+                        f"which its rows do not declare. Available fields: "
+                        f"{sorted(item_props)}"
+                    )
+        return v
+
     policy_classes: List[Dict[str, Any]] = Field(
         default_factory=list,
         description="Policy class definitions for rule validation (JSON Schema). Also receives rule classes extracted by Policy Discovery.",

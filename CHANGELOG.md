@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT-0
 ### Added
 
 - **Advanced extraction can send a section one agent can read to one agent instead of sharding it.** The new `extraction.agentic.single_agent_token_limit` (default `0`, off; **Single agent token limit** on the Configuration page) sends a section whose OCR text is within the limit to one agent, so values that depend on two parts of the section can be worked out; a longer section is sharded as before. The limit is lowered to what the extraction model's context window can hold. See [Extraction and confidence](docs/extraction-and-confidence.md). ([#2873](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2873))
+- **A list can declare the field that identifies a row, and Advanced extraction's shard merge combines rows that share it.** `x-aws-idp-row-key` on a top-level list of objects (**Row key** in the schema editor) names one field or several. When a section is sharded, rows several shards each extracted for the same record are merged into one, keeping the first value of each field and recording a differing value as a conflict, and their confidence follows the values kept. A list without a row key keeps its rows, and rows from different shards that look like the same record are reported as an `extraction_suspected_duplicate_rows` warning. See [Extraction and confidence](docs/extraction-and-confidence.md). ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857))
 
 ### Changed
 

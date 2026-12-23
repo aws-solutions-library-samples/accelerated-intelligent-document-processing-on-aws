@@ -1124,12 +1124,14 @@ Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document 
 `EXTRACTING` while its shards run, as it does on the single-request path: the plan
 step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
 
-**Known limitation:** the merge concatenates each shard's list rows with no notion of
-row identity, so a record that several shards each extract, for example on detail
-pages and on a summary page of the same records, appears once per shard
+**Rows several shards each extract.** A record that several shards each extract,
+for example on detail pages and again on a summary page of the same records, is one
+row per shard after the merge unless the list declares which field identifies a row.
+Set `x-aws-idp-row-key` on the list (**Row key** in the schema editor) and the merge
+combines the rows that share a key, field by field; without it the rows are kept and,
+when rows from different shards look like the same record, the section carries an
+`extraction_suspected_duplicate_rows` warning
 ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
-Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`, avoids
-it, at the cost of sharding's benefits.
 
 Three things about how that Map handles failure, because they interact:
 
