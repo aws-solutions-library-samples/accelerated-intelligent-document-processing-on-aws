@@ -13300,7 +13300,7 @@ def validate_external_image_repository(stack_name):
             "error": "no deploy role was recorded for this stack's ECR probe",
         }
     cfn = boto3.client("cloudformation")
-    # As the deploy role, like every other ECR-probe call: see
+    # As the deploy role, like the probe's preparation and cleanup: see
     # _ECR_PROBE_DEPLOY_ROLES for why the build role cannot read these functions.
     try:
         lam = _role_boto_session(role, f"{stack_name}-ecrval").client("lambda")
@@ -13638,8 +13638,10 @@ def _test_vpc_params(environ: dict | None = None):
     Returns the dict of VPC params a requires_vpc probe must pass, populated
     from the pipeline-stack env vars (IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS
     / IDP_TEST_LAMBDA_SG_ID / IDP_TEST_APIGW_VPCE_ID). Returns None when the
-    core ids are absent (CreateTestVpc=false), signalling the caller to SKIP the
-    probe rather than fail it. Subnet lists are passed verbatim as comma-joined
+    core ids are absent (CreateTestVpc=false). A requires_vpc probe then SKIPS
+    itself; the weekly Terraform VPC and no-CloudFormation runs, which exist to
+    deploy into it, refuse instead.
+    Subnet lists are passed verbatim as comma-joined
     values — idp-cli's --parameters parser splits only on commas followed by a
     `key=`, so an embedded subnet list survives.
     """
@@ -16067,7 +16069,8 @@ def run_terraform_no_cloudformation(
                 "❌ the no-CloudFormation run deploys its host into the persistent "
                 "test VPC, which is not configured (IDP_TEST_VPC_ID / "
                 "IDP_TEST_PRIVATE_SUBNET_IDS / IDP_TEST_LAMBDA_SG_ID / "
-                "IDP_TEST_APIGW_VPCE_ID)"
+                "IDP_TEST_APIGW_VPCE_ID); deploy the CI account's codepipeline stack "
+                "with CreateTestVpc=true (scripts/sdlc/cfn/codepipeline-s3.yml)"
             )
         # The driver deploys the host with the extension Terraform runner on.
         role_arn, boundary_arn = create_iam_resources(
