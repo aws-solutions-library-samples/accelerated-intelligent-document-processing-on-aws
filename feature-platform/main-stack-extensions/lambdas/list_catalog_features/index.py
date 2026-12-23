@@ -75,6 +75,29 @@ _INSTALL_TOOL = (
 _s3 = boto3.client("s3")
 
 
+def _terraform_unavailable(entry: Dict[str, Any]) -> Optional[str]:
+    """On a Terraform host, why the entry's release cannot be installed there, or
+    None (always None on a CloudFormation host).
+
+    A Terraform host publishes its values in Parameter Store only, so a release
+    whose entry does not list ``ssm`` in ``hostValueSources`` reads exports this
+    host does not have and publishes no Terraform module. The same rule and
+    message as ``idp_sdk._core.extension_terraform_host.terraform_unavailable_reason``
+    (this function cannot import the SDK); a test holds the two together."""
+    if _INSTALL_TOOL != "terraform":
+        return None
+    sources = entry.get("hostValueSources") or []
+    if isinstance(sources, list) and "ssm" in sources:
+        return None
+    return (
+        f"{entry.get('featureId')} is not yet available for Terraform deployments: "
+        "its current release reads the host's CloudFormation exports, and "
+        "publishes no Terraform module (its catalog entry does not list ssm in "
+        "hostValueSources). It can be installed on this host once a release of it "
+        "reads host values from Parameter Store."
+    )
+
+
 def _available_regions(entry: Dict[str, Any]) -> List[str]:
     """Sorted regions a marketplace feature publishes artifacts to.
 
@@ -181,6 +204,9 @@ def _to_catalog_feature(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         # How the Install and Update buttons install it on this host, so the UI
         # can name the tool before it is clicked.
         "installTool": _INSTALL_TOOL,
+        # On a Terraform host, why this release cannot be installed there (it
+        # publishes no Terraform module), so the page does not offer the install.
+        "terraformUnavailable": _terraform_unavailable(entry),
     }
 
 

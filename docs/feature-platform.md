@@ -936,6 +936,24 @@ and with `--terraform` `deploy` keeps the values in the extension's root configu
 The rules, including how `deploy-pack` moves a republished wrapper's defaults, are in
 [Template parameters](feature-platform-developer-guide.md#template-parameters---parameters).
 
+### Installing, updating and uninstalling from the Extensions page
+
+Install and Update open one dialog on either kind of host, offering every way the
+host has to do the action. Nothing in the dialog changes the account until you
+confirm a run, or run the console's or the command's action yourself.
+
+| | Host deployed with CloudFormation | Host deployed with Terraform |
+|---|---|---|
+| Run in this account, from the web UI, with no AWS console access | not offered | **Run in this account**, when `EnableExtensionTerraformRunner=true` |
+| Open in the console, or get the configuration | **In the CloudFormation console**: the pre-filled stack, which runs with your own console permissions | **Terraform configuration**: the root configuration for your own pipeline |
+| A command for a terminal | **From a terminal**: `idp-feature-cli deploy` | the `idp-feature-cli deploy --terraform` command, in the Terraform configuration tab |
+
+Every value of the command is filled in by the host (the template URL, the host's
+name, the Region, the stack name or the Terraform directory and state location), so
+it can be pasted as it is. What the host cannot know is said in text beside it, never
+as a placeholder inside it. On a CloudFormation host an extension is uninstalled by
+deleting its stack in the CloudFormation console; the page offers no uninstall there.
+
 ### Extensions on a Terraform host
 
 A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publishes
@@ -952,9 +970,17 @@ Each extension's module is published beside its template: `idp-cli publish
   `?checksum=sha256:<hex>` (so `terraform init` refuses a zip whose SHA-256 differs
   from the one published beside it in its `.sha256`), `terraform.tfvars` with the
   host's values (the host's name, the extension's artifacts bucket, its name
-  `<StackName>-feature-<id>`), a `backend.tf` for an S3 state bucket of your own with
-  S3-native locking (`use_lockfile`, Terraform or OpenTofu 1.10 or later), the
-  commands, and the `idp-feature-cli deploy --terraform` command that does the same.
+  `<StackName>-feature-<id>`), a `backend.tf`, the commands, and the
+  `idp-feature-cli deploy --terraform` command that does the same. With the runner
+  on, `backend.tf` is the runner's own state location (its bucket, the key
+  `extensions/<StackName>-feature-<id>/terraform.tfstate`, the host's KMS key and
+  S3-native locking, `use_lockfile`, Terraform or OpenTofu 1.10 or later), `main.tf`
+  tags every resource `idp:extension-runner=<StackName>` as the runner does, and the
+  command passes `--terraform-state runner`; see
+  [One state per extension](#one-state-per-extension). With the runner off, the host
+  keeps no state location, so `backend.tf` is a commented S3 backend you can fill in
+  with a bucket of your own, and the command keeps the state in its default
+  directory, `./idp-feature-terraform/<StackName>-feature-<id>`.
   You copy or download the files; nothing is applied in the account. These are the
   files `idp-feature-cli deploy --terraform` writes, apart from the module source,
   which the CLI downloads and checks itself
@@ -969,15 +995,42 @@ Each extension's module is published beside its template: `idp-cli publish
   Test Set Generator, whose templates name a resource outside the
   `<StackName>-feature-*` names it may create (the decider function the host's
   decision-model routing reads, and a log group under Lambda's own prefix); apply
-  their Terraform configuration from your pipeline. It manages only extensions it installed itself:
-  an extension installed another way is updated and uninstalled the way it was
-  installed. An install or update whose apply fails is planned and applied once
+  their Terraform configuration from your pipeline. It manages an extension whose
+  state is in its own state location, which is where it, the Terraform configuration
+  and `idp-feature-cli deploy --terraform --terraform-state runner` all keep it. An
+  extension installed with CloudFormation is updated and uninstalled through its
+  stack. One installed from the command line with its state elsewhere is refused,
+  and the refusal names the `idp-feature-cli` command, filled in, that does the
+  action from the directory it was installed from and moves its state to the
+  runner's, after which the runner manages it too. An install or update whose apply fails is planned and applied once
   more after 30 seconds before the run is recorded as failed, because IAM can refuse
   to pass a role the apply created a few seconds earlier, and Terraform does not
   retry that refusal. A run that fails part way leaves its state, so starting the same
   action again (the dialog offers it) continues from where it stopped; an install
   started again after an uninstall failed part way re-applies the extension, which
   can then be uninstalled.
+
+**An extension whose release has no Terraform module.** A Terraform host publishes its
+values in Parameter Store only, so an extension release that reads the host's
+CloudFormation exports (its catalog entry does not list `ssm` in `hostValueSources`)
+publishes no Terraform module and cannot be installed there. Its page says it is
+**not yet available for Terraform deployments** and offers no install or update;
+the configuration and the runner refuse it with the same message, before reading
+anything. A module pointer S3 reports as missing or refuses to read is reported the
+same way, as a release that publishes no Terraform module, rather than as the raw
+`AccessDenied` S3 answers for a missing object in a bucket the reader cannot list.
+
+#### One state per extension
+
+The runner, the generated configuration and `idp-feature-cli deploy --terraform
+--terraform-state runner` keep an extension's state in one place: the runner's state
+bucket, which the host publishes as `/idp/<StackName>/ExtensionTerraformStateBucketName`
+when the runner is on. So an extension installed any of the three ways can be updated
+or uninstalled with either of the others. The command records the module it applied
+beside the state, as the runner does, so the runner's next update guards what that
+release protects and its uninstall destroys with it. See
+[Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform) for
+what the command does with a state already in its directory.
 
 What a caller chooses is the extension and the action. The module is the one the
 host's catalog names, read only from where the release published its extensions (or

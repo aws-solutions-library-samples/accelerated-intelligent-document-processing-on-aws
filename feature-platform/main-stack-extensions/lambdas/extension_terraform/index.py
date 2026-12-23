@@ -63,6 +63,7 @@ _PERMISSIONS_BOUNDARY_ARN = os.environ.get("PERMISSIONS_BOUNDARY_ARN", "")
 _RUNNER_ENABLED = os.environ.get("RUNNER_ENABLED", "false") == "true"
 _RUNS_TABLE = os.environ.get("RUNS_TABLE", "")
 _STATE_BUCKET = os.environ.get("STATE_BUCKET", "")
+_STATE_KMS_KEY_ARN = os.environ.get("STATE_KMS_KEY_ARN", "")
 _RUNNER_CLUSTER = os.environ.get("RUNNER_CLUSTER", "")
 _RUNNER_TASK_DEFINITION = os.environ.get("RUNNER_TASK_DEFINITION", "")
 _RUNNER_LOG_GROUP = os.environ.get("RUNNER_LOG_GROUP", "")
@@ -519,6 +520,10 @@ def get_configuration(args: Dict[str, Any]) -> Dict[str, Any]:
         action=action,
         host=_MAIN_STACK_NAME,
         permissions_boundary_arn=_PERMISSIONS_BOUNDARY_ARN or None,
+        # The runner's state location, so the configuration, idp-feature-cli and
+        # the runner share one state per extension.
+        runner_state_bucket=_STATE_BUCKET if _RUNNER_ENABLED else None,
+        runner_state_kms_key_id=_STATE_KMS_KEY_ARN or None,
     )
     active = None
     if _RUNNER_ENABLED:
@@ -561,16 +566,47 @@ def _check_action_against_install(
             )
         return
     if not _state_exists(names["stateKey"]):
-        where = (
-            "with CloudFormation"
-            if installed
+        if (
+            installed
             and (installed.get("artifact") or {}).get("deployer") != "terraform"
-            else "outside this host's runner"
+        ):
+            raise ValueError(
+                f"{feature_id} was installed with CloudFormation, so the runner, "
+                f"which holds no state for {stack_name}, cannot {action} it; "
+                f"{action} its stack {installed.get('stackName') or stack_name} "
+                "with CloudFormation."
+            )
+        command = None
+        try:
+            command = _terraform.host_extension_refusal_command(
+                _catalog_entry(feature_id),
+                host=_MAIN_STACK_NAME,
+                region=_REGION,
+                action=action,
+                artifact_bucket=_ARTIFACT_BUCKET,
+                artifact_prefix=_ARTIFACT_PREFIX,
+            )
+        except (ResourceNotFound, ReportedServerError):
+            command = None
+        how = (
+            f" From the machine it was installed from, run `{command}` (pass the "
+            "--terraform-dir it was installed with if that is not the default): it "
+            + (
+                "uninstalls it"
+                if action == "uninstall"
+                else f"{action}s it and moves its state to the runner's"
+            )
+            + ", after which the runner can manage it too."
+            if command
+            else " Use idp-feature-cli deploy --terraform --terraform-state runner "
+            "from the directory it was installed from, which moves its state to "
+            "the runner's."
         )
         raise ValueError(
-            f"{feature_id} was not installed by this host's extension Terraform runner "
-            f"(it has no runner state), so the runner cannot {action} it. It was "
-            f"installed {where}; {action} it the way it was installed."
+            f"{feature_id} has no state where this host's extension Terraform runner "
+            f"keeps it (s3://{_STATE_BUCKET}/{names['stateKey']}), so the runner "
+            f"cannot {action} it: it was installed outside the runner, with its "
+            "state somewhere else." + how
         )
 
 
@@ -590,10 +626,11 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
             f"{_MAIN_STACK_NAME}-feature-* names it may create. Apply the "
             "Terraform configuration from your own pipeline instead."
         )
-    # Fail before starting anything when the module cannot be used; the task
-    # checks it again for itself.
-    module = _module(feature_id) if action != "uninstall" else None
+    # How the extension was installed decides first: a refusal for one installed
+    # another way names the way to do it. Then, before starting anything, the
+    # module must be usable; the task checks it again for itself.
     _check_action_against_install(feature_id, action, names)
+    module = _module(feature_id) if action != "uninstall" else None
     # Before the lock and the run record, so a network the task cannot use is a
     # refusal the caller reads, not a run that fails.
     try:

@@ -95,6 +95,7 @@ def test_lists_features_sorted_by_display_name(
         "availableInRegion": True,
         "availableRegions": [],
         "installTool": "cloudformation",
+        "terraformUnavailable": None,
     }
 
 
@@ -368,3 +369,23 @@ def test_each_entry_says_how_this_host_installs_it(
     mod = _preload(monkeypatch, load_lambda, configuration_bucket=configuration_bucket)
     (entry,) = mod.handler(make_appsync_event("listCatalogFeatures"), None)
     assert entry["installTool"] == expected
+
+
+def test_a_terraform_host_marks_a_release_with_no_module(
+    monkeypatch, mock_stack, load_lambda
+):
+    """#2886: the page reads it and offers no Terraform install."""
+    from idp_sdk.operations.terraform import TerraformOperation
+
+    monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", "terraform")
+    mod = load_lambda("list_catalog_features")
+    for entry in (
+        {"featureId": "x"},
+        {"featureId": "x", "hostValueSources": ["exports"]},
+        {"featureId": "x", "hostValueSources": ["exports", "ssm"]},
+    ):
+        assert mod._terraform_unavailable(
+            entry
+        ) == TerraformOperation.host_extension_terraform_unavailable(entry)
+    monkeypatch.setattr(mod, "_INSTALL_TOOL", "cloudformation")
+    assert mod._terraform_unavailable({"featureId": "x"}) is None

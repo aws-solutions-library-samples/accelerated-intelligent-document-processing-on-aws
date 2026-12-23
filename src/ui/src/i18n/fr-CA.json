@@ -9083,6 +9083,50 @@
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
   },
+  "featurePage.cloudformation.cliDescription": {
+    "message": "La même action avec idp-feature-cli, toutes les valeurs remplies. Exécutez-la avec des identifiants AWS de ce compte qui permettent de créer l’extension, y compris ses rôles IAM.",
+    "sourceHash": "869c0cdf1367916d"
+  },
+  "featurePage.cloudformation.cliHeader": {
+    "message": "Depuis un terminal",
+    "sourceHash": "1a41f9b71a0199dd"
+  },
+  "featurePage.cloudformation.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "featurePage.cloudformation.consoleButton": {
+    "message": "{action, select, install {Créer la pile dans la console} other {Mettre à jour la pile dans la console}}",
+    "sourceHash": "687c86ecc8648e9e"
+  },
+  "featurePage.cloudformation.consoleDescription": {
+    "message": "Ouvre la console CloudFormation dans un nouvel onglet, avec le modèle et ses paramètres préremplis. Vérifiez-les et confirmez dans la console. La console utilise vos propres autorisations AWS, qui doivent permettre de créer tout ce que l’extension crée, y compris ses rôles IAM.",
+    "sourceHash": "41718dfcf7bfa62e"
+  },
+  "featurePage.cloudformation.consoleHeader": {
+    "message": "Dans la console CloudFormation",
+    "sourceHash": "c820034ec5a0f894"
+  },
+  "featurePage.cloudformation.copyCliCommand": {
+    "message": "Copier la commande",
+    "sourceHash": "5a677843ab5290b9"
+  },
+  "featurePage.cloudformation.installButton": {
+    "message": "Installer",
+    "sourceHash": "569ca49f4aaf7846"
+  },
+  "featurePage.cloudformation.installHelp": {
+    "message": "Le bouton présente deux façons d’installer l’extension comme pile CloudFormation : dans la console CloudFormation, préremplie avec son modèle et ses paramètres, ou avec une commande depuis un terminal. L’extension s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
+    "sourceHash": "3f0dd29c56b0277d"
+  },
+  "featurePage.cloudformation.intro": {
+    "message": "{action, select, install {{name} est installée comme pile CloudFormation distincte.} other {{name} est mise à jour par la mise à jour de sa pile CloudFormation.}} Choisissez comment : dans la console CloudFormation, ou avec une commande depuis un terminal. Dans les deux cas, l’extension s’enregistre auprès de cette interface une fois sa pile déployée, généralement en quelques minutes.",
+    "sourceHash": "eb64fff1f8c39201"
+  },
+  "featurePage.cloudformation.title": {
+    "message": "{action, select, install {Installer {name}} other {Mettre à jour {name}}}",
+    "sourceHash": "b232289b7bd28bc9"
+  },
   "featurePage.landing.update": {
     "message": "Mettre à jour",
     "sourceHash": "c1c1009d3f37ec05"
@@ -9350,6 +9394,10 @@
   "featurePage.terraform.title": {
     "message": "{action, select, install {Installer {name} avec Terraform} update {Mettre à jour {name} avec Terraform} other {Désinstaller {name} avec Terraform}}",
     "sourceHash": "7a5d2f68ef8c28de"
+  },
+  "featurePage.terraform.unavailableHeader": {
+    "message": "Pas encore disponible pour les déploiements Terraform",
+    "sourceHash": "ab22a1f2e657abcd"
   },
   "featurePage.terraform.uninstall": {
     "message": "Désinstaller",

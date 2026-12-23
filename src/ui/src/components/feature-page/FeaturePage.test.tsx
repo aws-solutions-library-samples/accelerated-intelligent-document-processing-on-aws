@@ -12,6 +12,7 @@ import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
 import FeaturePage from './FeaturePage';
 import type { CatalogFeature, FeatureEntitlement, InstalledFeature } from '../../types/feature-platform';
@@ -77,20 +78,22 @@ const ent = (overrides: Partial<FeatureEntitlement> = {}): FeatureEntitlement =>
  */
 function renderPage(groups: string[], { withMarketplaceUrlsProp = true } = {}) {
   return render(
-    <MemoryRouter initialEntries={['/features/docs-by-status']}>
-      <Routes>
-        <Route
-          path="/features/:featureId"
-          element={
-            <FeaturePage
-              groups={groups}
-              mainStackName="idp-main"
-              marketplaceUrls={withMarketplaceUrlsProp ? { 'docs-by-status': 'https://aws.amazon.com/marketplace/...' } : undefined}
-            />
-          }
-        />
-      </Routes>
-    </MemoryRouter>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter initialEntries={['/features/docs-by-status']}>
+        <Routes>
+          <Route
+            path="/features/:featureId"
+            element={
+              <FeaturePage
+                groups={groups}
+                mainStackName="idp-main"
+                marketplaceUrls={withMarketplaceUrlsProp ? { 'docs-by-status': 'https://aws.amazon.com/marketplace/...' } : undefined}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </IntlProvider>,
   );
 }
 
@@ -231,7 +234,7 @@ describe('FeaturePage 7-state renderer', () => {
     expect(screen.queryByTestId('feature-loader')).not.toBeInTheDocument();
   });
 
-  it('shows Launch Stack button when ACTIVE + not installed + admin', () => {
+  it('shows the Install button when ACTIVE + not installed + admin', () => {
     mockedUseInstalled.mockReturnValue({
       features: [],
       loading: false,
@@ -246,7 +249,7 @@ describe('FeaturePage 7-state renderer', () => {
       refresh: vi.fn(),
     });
     renderPage(['Admin']);
-    expect(screen.getByRole('button', { name: /Launch stack/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument();
     // This screen asserts the subscription is ACTIVE, so it owes the customer the
     // same route to managing it as the installed page — not having launched the
     // stack yet doesn't make the subscription any less billable.
@@ -274,7 +277,7 @@ describe('FeaturePage 7-state renderer', () => {
       refresh: vi.fn(),
     });
     renderPage(['Admin']);
-    expect(screen.getByRole('button', { name: /Launch stack/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Manage subscription/i })).not.toBeInTheDocument();
   });
 

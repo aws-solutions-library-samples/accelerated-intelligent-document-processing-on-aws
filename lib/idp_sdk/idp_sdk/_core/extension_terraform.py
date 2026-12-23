@@ -474,6 +474,30 @@ class ExtensionDeployment:
     kept: List[str] = field(default_factory=list)
     _module_sha: Optional[str] = None
     _previous_manifest: Optional[Dict[str, Any]] = None
+    #: Whether :meth:`write` changed where the directory keeps its state while
+    #: a state is kept where it was, so the next ``init`` moves it
+    #: (:meth:`moves_state`).
+    _moving: bool = False
+
+    def state_kept_elsewhere(self) -> bool:
+        """Whether the directory holds a state at a location other than
+        :attr:`state`: a local ``terraform.tfstate`` holding resources, or a
+        ``backend.tf`` naming another backend. Read before :meth:`write`."""
+        backend_path = self.directory / "backend.tf"
+        new = self.state.backend_tf()
+        if backend_path.is_file():
+            return new is not None and backend_path.read_text() != new
+        local = self.directory / tf.LOCAL_STATE_FILE
+        if new is None or not local.is_file():
+            return False
+        try:
+            return bool(json.loads(local.read_text()).get("resources"))
+        except ValueError:
+            return True
+
+    @property
+    def moves_state(self) -> bool:
+        return self._moving
 
     def _installed_manifest(self) -> Optional[Dict[str, Any]]:
         path = self.directory / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME
@@ -584,6 +608,7 @@ class ExtensionDeployment:
         tf._write_parameters_file(self.directory, manifest, values)
         backend = self.state.backend_tf()
         backend_path = self.directory / "backend.tf"
+        self._moving = self.state_kept_elsewhere()
         if backend:
             backend_path.write_text(backend)
         elif backend_path.exists():
@@ -600,7 +625,7 @@ class ExtensionDeployment:
         runner = self._runner()
         try:
             upgrade = tf.needs_upgrade(self.directory, self._module_sha)
-            runner.init(upgrade=upgrade)
+            self._init(runner, upgrade)
             tf.record_module_sha256(self.directory, self._module_sha)
             runner.plan(PLAN_FILE)
             plan = runner.show_plan(PLAN_FILE)
@@ -631,7 +656,7 @@ class ExtensionDeployment:
             ) from None
         runner = self._runner()
         try:
-            runner.init()
+            self._init(runner, False)
             remove, _ = tf.retained_state_addresses(
                 manifest.get("retainedAddresses") or [], runner.state_list()
             )
@@ -641,6 +666,35 @@ class ExtensionDeployment:
         except Exception as exc:  # noqa: BLE001
             raise ExtensionTerraformError(str(exc)) from None
         return remove
+
+    def _init(self, runner: Any, upgrade: bool) -> None:
+        """``terraform init``; when :meth:`write` changed where the state is kept,
+        ``init -migrate-state -force-copy``, which copies the state to the new
+        location, and a local ``terraform.tfstate`` left behind is renamed so it
+        is no longer read. The caller has refused a destination that already
+        holds a state."""
+        if not self._moving:
+            runner.init(upgrade=upgrade)
+            return
+        runner.check_version()
+        runner.run(
+            "init",
+            "-input=false",
+            "-migrate-state",
+            "-force-copy",
+            *(["-upgrade"] if upgrade else []),
+        )
+        local = self.directory / tf.LOCAL_STATE_FILE
+        if local.is_file():
+            local.rename(self.directory / f"{tf.LOCAL_STATE_FILE}.before-move")
+        logger.warning(
+            "Moved the extension's state to s3://%s/%s; the earlier local state, if "
+            "any, is %s",
+            self.state.bucket,
+            self.state.key,
+            self.directory / f"{tf.LOCAL_STATE_FILE}.before-move",
+        )
+        self._moving = False
 
     def outputs(self) -> Dict[str, Any]:
         try:

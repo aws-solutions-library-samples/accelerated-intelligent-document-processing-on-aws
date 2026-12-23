@@ -1329,6 +1329,7 @@ Resources:
           RUNNER_ENABLED: !If [IsExtensionTerraformRunner, 'true', 'false']
           RUNS_TABLE: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunsTable, '']
           STATE_BUCKET: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformStateBucket, '']
+          STATE_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           RUNNER_CLUSTER: !If [IsExtensionTerraformRunner, !GetAtt ExtensionTerraformRunnerCluster.Arn, '']
           RUNNER_TASK_DEFINITION: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerTaskDefinition, '']
           RUNNER_LOG_GROUP: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerLogGroup, '']
@@ -2378,6 +2379,21 @@ Resources:
       Type: String
       Description: What deployed this host, cloudformation or terraform.
       Value: !Ref HostDeploymentTool
+
+  # Where the extension Terraform runner keeps each extension's state
+  # (idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME), so `idp-feature-cli
+  # deploy --terraform --terraform-state runner` keeps an extension's state where
+  # the runner does, and either can manage what the other installed. A contract
+  # value, like HostDeploymentTool: it has no export, and only a Terraform host
+  # with the runner on publishes it.
+  ExtensionTerraformStateBucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsExtensionTerraformRunner
+    Properties:
+      Name: !Sub '/idp/${MainStackName}/ExtensionTerraformStateBucketName'
+      Type: String
+      Description: The bucket the extension Terraform runner keeps extension state in.
+      Value: !Ref ExtensionTerraformStateBucket
 
   HostValueConfigurationBucketNameParameter:
     Type: AWS::SSM::Parameter

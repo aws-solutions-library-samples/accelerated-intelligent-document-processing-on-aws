@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 #: The tag every resource the extension Terraform runner creates carries
 #: (value: the host's name); the runner's role writes only what carries it.
 RUNNER_TAG = "idp:extension-runner"
+#: ``terraform_state`` of deploy_extension / destroy_extension that keeps the
+#: extension's state where the host's extension Terraform runner keeps it.
+RUNNER_STATE = "runner"
 
 # The saved plan the adopt-user-pool and apply phases check; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
@@ -167,7 +170,17 @@ class TerraformOperation:
                 and not one of ``parameters``; anything else is refused with the
                 names the module takes. One for the same key as
                 ``optional_parameters`` wins, as in ``idp-cli deploy``.
-            terraform_state: ``local`` (default) or ``s3://<bucket>/<key>``.
+            terraform_state: ``local`` (default), ``s3://<bucket>/<key>``, or
+                ``runner``: where the host's extension Terraform runner keeps the
+                extension's state (:meth:`host_extension_runner_state`), so the
+                runner and this method can each update or uninstall what the
+                other installed. With ``runner`` every resource is tagged as the
+                runner tags it, the module applied is recorded beside the state
+                for the runner, a directory holding a state of its own has that
+                state moved there (``terraform init -migrate-state``), and the
+                deploy is refused when both hold a state, or when the extension
+                is registered with the host but neither holds one (it was
+                installed another way: a new plan would install it twice).
             terraform_lock_table: A DynamoDB lock table for an S3 state.
             terraform_use_lockfile: Lock an S3 state with S3-native locking
                 (``use_lockfile``; Terraform or OpenTofu 1.10 or later).
@@ -220,17 +233,36 @@ class TerraformOperation:
         # Last, so a --parameters value wins over the option for the same key, as
         # in idp-cli deploy.
         values.update(extra)
-        deployment = ext.ExtensionDeployment(
-            directory=Path(terraform_dir).resolve(),
-            region=region,
-            stack_name=stack_name,
-            terraform_bin=terraform_bin,
-            state=ext.StateLocation.parse(
-                terraform_state, region, terraform_lock_table, terraform_use_lockfile
-            ),
-        )
+        runner_state = None
+        if terraform_state == RUNNER_STATE:
+            host = parameters.get("MainStackName") or ""
+            runner_state = self._runner_mode(
+                host,
+                stack_name,
+                terraform_dir,
+                terraform_lock_table,
+                terraform_use_lockfile,
+                terraform_bin,
+            )
+            deployment = runner_state.deployment
+            runner_state.before_deploy()
+        else:
+            deployment = ext.ExtensionDeployment(
+                directory=Path(terraform_dir).resolve(),
+                region=region,
+                stack_name=stack_name,
+                terraform_bin=terraform_bin,
+                state=ext.StateLocation.parse(
+                    terraform_state,
+                    region,
+                    terraform_lock_table,
+                    terraform_use_lockfile,
+                ),
+            )
         manifest = deployment.write(data, url, values)
         deployment.apply(manifest, allow_replace_stateful=allow_replace_stateful)
+        if runner_state is not None:
+            runner_state.record_module(data, manifest, values)
         return {
             "directory": str(deployment.directory),
             "moduleUrl": url,
@@ -248,13 +280,33 @@ class TerraformOperation:
         terraform_lock_table: Optional[str] = None,
         terraform_use_lockfile: bool = False,
         terraform_bin: str = "terraform",
+        host: Optional[str] = None,
     ) -> List[str]:
         """Uninstall an extension deployed by :meth:`deploy_extension`:
         ``terraform destroy`` in its root configuration, after removing from
-        state what its template retains. Returns those retained addresses."""
+        state what its template retains. Returns those retained addresses.
+
+        With ``terraform_state="runner"`` (``host`` required) an extension whose
+        state is the runner's is destroyed with that state, and with the module
+        the last apply recorded beside it when the directory holds none, so it
+        works from a new directory; an extension whose state is still in
+        ``terraform_dir`` is destroyed from there. Refused when both, or
+        neither, hold a state."""
         from idp_sdk._core import extension_terraform as ext
 
         region = self._extension_region()
+        if terraform_state == RUNNER_STATE:
+            if not host:
+                raise IDPConfigurationError("terraform_state='runner' needs host")
+            mode = self._runner_mode(
+                host,
+                stack_name,
+                terraform_dir,
+                terraform_lock_table,
+                terraform_use_lockfile,
+                terraform_bin,
+            )
+            return mode.destroy()
         deployment = ext.ExtensionDeployment(
             directory=Path(terraform_dir).resolve(),
             region=region,
@@ -265,6 +317,67 @@ class TerraformOperation:
             ),
         )
         return deployment.destroy()
+
+    def host_extension_runner_state(self, host: str) -> Any:
+        """The host's extension Terraform runner state location, as a
+        ``RunnerState`` (``bucket``, ``kms_key_id``), read from Parameter Store
+        (``/idp/<host>/ExtensionTerraformStateBucketName`` and the host's
+        ``CustomerManagedEncryptionKeyArn``). Raises ``IDPConfigurationError``
+        when the host publishes no runner bucket (its runner is off, or it is not
+        a Terraform host)."""
+        import boto3
+
+        from idp_sdk._core import extension_terraform_host as eth
+
+        ssm = boto3.client("ssm", region_name=self._extension_region())
+
+        def value(name: str) -> str:
+            try:
+                return str(
+                    ssm.get_parameter(Name=f"/idp/{host}/{name}")["Parameter"]["Value"]
+                )
+            except Exception as exc:  # noqa: BLE001 - ClientError, read by its code
+                code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+                if code == "ParameterNotFound":
+                    return ""
+                raise IDPConfigurationError(
+                    f"cannot read /idp/{host}/{name} ({code or exc}); "
+                    "--terraform-state runner needs ssm:GetParameter on it"
+                ) from None
+
+        bucket = value(eth.RUNNER_STATE_BUCKET_PARAMETER)
+        if not bucket:
+            raise IDPConfigurationError(
+                f"host {host!r} publishes no /idp/{host}/"
+                f"{eth.RUNNER_STATE_BUCKET_PARAMETER}: it has no extension Terraform "
+                "runner (EnableExtensionTerraformRunner=true on a Terraform host), "
+                "so there is no runner state to use. Pass --terraform-state local "
+                "or s3://<bucket>/<key> instead"
+            )
+        return eth.RunnerState(
+            bucket=bucket, kms_key_id=value("CustomerManagedEncryptionKeyArn") or None
+        )
+
+    def _runner_mode(
+        self,
+        host: str,
+        stack_name: str,
+        terraform_dir: str,
+        lock_table: Optional[str],
+        use_lockfile: bool,
+        terraform_bin: str,
+    ) -> "_RunnerStateMode":
+        if not host:
+            raise IDPConfigurationError("terraform_state='runner' needs the host name")
+        if lock_table:
+            raise IDPConfigurationError(
+                "--terraform-lock-table does not apply to --terraform-state runner, "
+                "which locks the state with S3-native locking as the runner does"
+            )
+        del use_lockfile  # the runner's state is always use_lockfile
+        return _RunnerStateMode(
+            self, host, stack_name, Path(terraform_dir).resolve(), terraform_bin
+        )
 
     # -- extensions as a Terraform host serves them (web UI and runner) --------
 
@@ -281,6 +394,16 @@ class TerraformOperation:
             "stateKey": eth.state_key(stack),
             "installedModuleKey": eth.installed_module_key(stack),
         }
+
+    @staticmethod
+    def host_extension_terraform_unavailable(
+        catalog_entry: Dict[str, Any],
+    ) -> Optional[str]:
+        """Why a Terraform host cannot install the catalog entry's release (it
+        reads the host's exports and publishes no Terraform module), or None."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.terraform_unavailable_reason(catalog_entry)
 
     @staticmethod
     def check_host_extension_action(action: Any) -> str:
@@ -340,11 +463,16 @@ class TerraformOperation:
         action: str,
         host: str,
         permissions_boundary_arn: Optional[str] = None,
+        runner_state_bucket: Optional[str] = None,
+        runner_state_kms_key_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """The root configuration and commands that install, update or uninstall
         ``module`` from a pipeline of the customer's own (the same files
         :meth:`deploy_extension` writes, with the published zip as the module
-        source and its sha256 checked by ``terraform init``)."""
+        source and its sha256 checked by ``terraform init``). With
+        ``runner_state_bucket`` (the host's runner is on) the backend, the tag and
+        the ``idp-feature-cli`` command use the runner's state location, so an
+        extension installed any of the three ways can be managed by the others."""
         from idp_sdk._core import extension_terraform_host as eth
 
         return eth.generate_configuration(
@@ -352,6 +480,35 @@ class TerraformOperation:
             action=action,
             host=host,
             permissions_boundary_arn=permissions_boundary_arn,
+            runner=(
+                eth.RunnerState(runner_state_bucket, runner_state_kms_key_id or None)
+                if runner_state_bucket
+                else None
+            ),
+        )
+
+    @staticmethod
+    def host_extension_refusal_command(
+        catalog_entry: Dict[str, Any],
+        *,
+        host: str,
+        region: str,
+        action: str,
+        artifact_bucket: str,
+        artifact_prefix: str,
+    ) -> Optional[str]:
+        """The ``idp-feature-cli`` command that does ``action`` on an extension
+        installed from the command line, moving its state to the runner's, for the
+        runner's refusal; None when it cannot be built."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.runner_refusal_command(
+            catalog_entry,
+            host=host,
+            region=region,
+            action=action,
+            artifact_bucket=artifact_bucket,
+            artifact_prefix=artifact_prefix,
         )
 
     def host_extension_apply(
@@ -675,6 +832,206 @@ class TerraformOperation:
             ok=False,
             findings=[finding],
         )
+
+
+class _RunnerStateMode:
+    """``terraform_state="runner"`` of deploy_extension / destroy_extension: the
+    extension's state, the module record and the tag where the host's extension
+    Terraform runner keeps and expects them (``terraform_runner/runner.py``)."""
+
+    def __init__(self, op: Any, host: str, stack_name: str, directory: Path, binary):
+        import boto3
+
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core import extension_terraform_host as eth
+
+        self.op = op
+        self.host = host
+        self.stack_name = stack_name
+        self.region = op._extension_region()
+        self.runner = op.host_extension_runner_state(host)
+        self.location = self.runner.location(stack_name, self.region)
+        self.module_key = eth.installed_module_key(stack_name)
+        self.s3 = boto3.client("s3", region_name=self.region)
+        self.deployment = ext.ExtensionDeployment(
+            directory=directory,
+            region=self.region,
+            stack_name=stack_name,
+            terraform_bin=binary,
+            state=self.location,
+            default_tags={RUNNER_TAG: host},
+        )
+
+    def _exists(self, key: str) -> bool:
+        try:
+            self.s3.head_object(Bucket=self.location.bucket, Key=key)
+            return True
+        except Exception as exc:  # noqa: BLE001 - ClientError, read by its code
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return False
+            raise IDPConfigurationError(
+                f"cannot read s3://{self.location.bucket}/{key} ({code or exc}); "
+                "--terraform-state runner needs read and write access to the "
+                "runner's state bucket"
+            ) from None
+
+    @property
+    def _where(self) -> str:
+        return f"s3://{self.location.bucket}/{self.location.key}"
+
+    def _registered_version(self) -> Optional[str]:
+        """The installed version the host's registration records, or None when
+        it records none; raises when the registration cannot be read."""
+        import boto3
+
+        from idp_sdk._core import host_value_drift as hvd
+
+        feature_id = self.stack_name.removeprefix(f"{self.host}-feature-")
+        try:
+            ssm = boto3.client("ssm", region_name=self.region)
+            table = hvd.installed_features_table(ssm, self.host)
+            item = (
+                boto3.resource("dynamodb", region_name=self.region)
+                .Table(table)
+                .get_item(Key={"featureId": feature_id})
+                .get("Item")
+            )
+        except Exception as exc:  # noqa: BLE001 - refused rather than guessed
+            raise IDPConfigurationError(
+                f"neither {self._where} nor {self.deployment.directory} holds a state "
+                f"of {self.stack_name}, and whether the host already has it installed "
+                f"cannot be read ({exc}), so it is not installed as new. This needs "
+                f"ssm:GetParameter on /{self.host}/feature-platform/"
+                "installed-features-table and dynamodb:GetItem on that table"
+            ) from None
+        if not item:
+            return None
+        return str(item.get("installedVersion") or "an unknown version")
+
+    def before_deploy(self) -> None:
+        """Refuse what would lose or duplicate a state; install the module the
+        last runner-state apply recorded, so the plan guard protects what it
+        holds."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        here = self.deployment.state_kept_elsewhere()
+        there = self._exists(self.location.key)
+        if here and there:
+            raise IDPConfigurationError(
+                f"{self.deployment.directory} keeps a state of {self.stack_name} and "
+                f"{self._where} holds one too, so neither is moved over the other. "
+                "Find out which is the extension's, and remove the other (keep a "
+                "copy) before deploying again"
+            )
+        if not here and not there:
+            version = self._registered_version()
+            if version is not None:
+                raise IDPConfigurationError(
+                    f"{self.stack_name} is already installed on {self.host} "
+                    f"({version}), and neither {self._where} nor "
+                    f"{self.deployment.directory} holds its state: it was installed "
+                    "with CloudFormation, or from another directory. Run this from "
+                    "the directory it was installed from (its state then moves to "
+                    "the runner's), or update it the way it was installed"
+                )
+        if there and not (self.deployment.directory / tf.LOCAL_MODULE_DIR).is_dir():
+            previous = self._recorded_module()
+            if previous is not None:
+                tf.install_module(self.deployment.directory, previous)
+
+    def _recorded_module(self) -> Optional[bytes]:
+        try:
+            response = self.s3.get_object(
+                Bucket=self.location.bucket, Key=self.module_key
+            )
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise IDPConfigurationError(
+                f"cannot read s3://{self.location.bucket}/{self.module_key} ({exc})"
+            ) from None
+        data = response["Body"].read()
+        recorded = (response.get("Metadata") or {}).get("sha256")
+        if hashlib.sha256(data).hexdigest() != recorded:
+            raise IDPConfigurationError(
+                f"s3://{self.location.bucket}/{self.module_key} does not match its "
+                "recorded sha256"
+            )
+        self.recorded_metadata = response.get("Metadata") or {}
+        return data
+
+    def record_module(
+        self, data: bytes, manifest: Dict[str, Any], values: Dict[str, str]
+    ) -> None:
+        """Record the module applied beside the state, as the runner records it,
+        so the runner's next update guards what it protects and its uninstall
+        destroys with it."""
+        self.s3.put_object(
+            Bucket=self.location.bucket,
+            Key=self.module_key,
+            Body=data,
+            Metadata={
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "version": str(manifest.get("version") or ""),
+                "featurebucket": str(values.get("FeatureBucket") or ""),
+            },
+            ContentType="application/zip",
+        )
+
+    def destroy(self) -> List[str]:
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core import terraform_deploy as tf
+
+        directory = self.deployment.directory
+        here = self.deployment.state_kept_elsewhere()
+        there = self._exists(self.location.key)
+        if here and there:
+            raise IDPConfigurationError(
+                f"{directory} keeps a state of {self.stack_name} and {self._where} "
+                "holds one too; find out which is the extension's before destroying"
+            )
+        if here:
+            # Installed from this directory with its own state: destroyed there.
+            local = ext.ExtensionDeployment(
+                directory=directory,
+                region=self.region,
+                stack_name=self.stack_name,
+                terraform_bin=self.deployment.terraform_bin,
+            )
+            backend = directory / "backend.tf"
+            if backend.is_file():
+                raise IDPConfigurationError(
+                    f"{backend} names another state location; destroy with the "
+                    "--terraform-state it was installed with"
+                )
+            return local.destroy()
+        if not there:
+            raise IDPConfigurationError(
+                f"neither {self._where} nor {directory} holds a state of "
+                f"{self.stack_name}, so there is nothing this can destroy"
+            )
+        has_module = (directory / tf.LOCAL_MODULE_DIR).is_dir()
+        if not has_module:
+            data = self._recorded_module()
+            if data is None:
+                raise IDPConfigurationError(
+                    f"{self._where} holds the state, but no module is recorded "
+                    f"beside it and {directory} holds none; uninstall it with the "
+                    "host's runner, or from the directory it was installed from"
+                )
+            meta = getattr(self, "recorded_metadata", {})
+            values = {"MainStackName": self.host}
+            if meta.get("featurebucket"):
+                values["FeatureBucket"] = meta["featurebucket"]
+            self.deployment.write(data, "the recorded module", values)
+        else:
+            backend = self.location.backend_tf()
+            (directory / "backend.tf").write_text(backend or "")
+        kept = self.deployment.destroy()
+        self.s3.delete_object(Bucket=self.location.bucket, Key=self.module_key)
+        return kept
 
 
 #: How many addresses a refusal names before it says how many more there are.

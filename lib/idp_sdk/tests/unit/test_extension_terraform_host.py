@@ -74,6 +74,7 @@ def _entry(**extra) -> dict:
         "source": "oss",
         "artifactBucket": BUCKET,
         "artifactPrefix": BASE,
+        "hostValueSources": ["exports", "ssm"],
         **extra,
     }
 
@@ -155,6 +156,7 @@ def test_a_marketplace_entry_is_read_from_its_regions_seller_bucket():
     entry = {
         "featureId": "paid",
         "source": "marketplace",
+        "hostValueSources": ["exports", "ssm"],
         "regions": {
             REGION: {"sellerBucket": "seller", "templateKey": "x/paid/template.yaml"}
         },
@@ -171,6 +173,91 @@ def test_a_marketplace_entry_is_read_from_its_regions_seller_bucket():
         host.module_location(
             entry, region="eu-west-1", artifact_bucket=BUCKET, artifact_prefix=PREFIX
         )
+
+
+@pytest.mark.parametrize("sources", [None, [], ["exports"], "ssm", {"ssm": True}])
+def test_an_entry_whose_release_reads_exports_is_not_available(sources):
+    """#2886: refused before anything is read, saying why."""
+    entry = _entry()
+    if sources is None:
+        del entry["hostValueSources"]
+    else:
+        entry["hostValueSources"] = sources
+    with pytest.raises(
+        host.TerraformUnavailable, match="not yet available for Terraform"
+    ):
+        host.module_location(
+            entry, region=REGION, artifact_bucket=BUCKET, artifact_prefix=PREFIX
+        )
+    assert "hostValueSources" in host.terraform_unavailable_reason(entry)
+    assert host.terraform_unavailable_reason(_entry()) is None
+
+
+class _S3Error(Exception):
+    def __init__(self, code):
+        super().__init__(f"An error occurred ({code}) when calling GetObject")
+        self.response = {"Error": {"Code": code}}
+
+
+@pytest.mark.parametrize("code", ["AccessDenied", "NoSuchKey", "403", "404"])
+def test_a_release_without_a_module_says_so_rather_than_access_denied(code):
+    objects, _ = _published()
+    del objects[(BUCKET, f"{BASE}/terraform/latest.json")]
+
+    def read(bucket, key):
+        if (bucket, key) not in objects:
+            raise _S3Error(code)
+        return objects[(bucket, key)]
+
+    with pytest.raises(host.TerraformUnavailable) as err:
+        host.load_verified_module(_location(), read)
+    assert "publishes no Terraform module" in str(err.value)
+    assert "Access Denied" not in str(err.value)
+
+
+def test_another_pointer_failure_is_still_reported_as_it_is():
+    def read(bucket, key):
+        raise _S3Error("SlowDown")
+
+    with pytest.raises(host.ExtensionModuleError) as err:
+        host.load_verified_module(_location(), read)
+    assert not isinstance(err.value, host.TerraformUnavailable)
+    assert "SlowDown" in str(err.value)
+
+
+def test_the_runner_refusal_command_is_filled_in():
+    command = host.runner_refusal_command(
+        _entry(),
+        host="xc-host",
+        region=REGION,
+        action="uninstall",
+        artifact_bucket=BUCKET,
+        artifact_prefix=PREFIX,
+    )
+    assert command is not None and "<" not in command
+    assert command.startswith("idp-feature-cli deploy --terraform --template-url ")
+    assert command.endswith("--terraform-state runner --destroy")
+    assert (
+        host.runner_refusal_command(
+            _entry(),
+            host="xc-host",
+            region=REGION,
+            action="update",
+            artifact_bucket="other",
+            artifact_prefix=PREFIX,
+        )
+        is None
+    )
+
+
+def test_the_runner_parameter_name_is_the_contract_name():
+    from idp_feature_sdk import host_values
+
+    assert host.RUNNER_STATE_BUCKET_PARAMETER == host_values.RUNNER_STATE_BUCKET_NAME
+    assert host.RUNNER_STATE_BUCKET_PARAMETER in host_values.CONTRACT_NAMES
+    from idp_sdk.operations.terraform import RUNNER_TAG
+
+    assert host.RUNNER_TAG == RUNNER_TAG
 
 
 # ------------------------------------------------------------ the checks
@@ -293,15 +380,58 @@ def test_the_generated_main_tf_matches_what_the_cli_writes_but_for_the_source(tm
     }["terraform.tfvars"]
 
 
-def test_the_backend_uses_s3_native_locking():
-    out = host.generate_configuration(_module(), action="update", host="xc-host")
-    backend = {f["name"]: f["content"] for f in out["files"]}["backend.tf"]
-    assert "use_lockfile = true" in backend
-    assert host.STATE_BUCKET_PLACEHOLDER in backend
-    assert "encrypt = true" in backend
+RUNNER = host.RunnerState("runner-bucket", "arn:aws:kms:us-west-2:1:key/k")
+
+
+@pytest.mark.parametrize("action", ["install", "update", "uninstall"])
+@pytest.mark.parametrize("runner", [None, RUNNER])
+def test_no_command_or_backend_holds_a_placeholder(action, runner):
+    """A shell reads `<...>` as a redirection (#2888, #2889): every value of the
+    command is filled in, and what the host cannot know is in the note."""
+    out = host.generate_configuration(
+        _module(), action=action, host="xc-host", runner=runner
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    for text in (out["cliCommand"], out["commands"], *files.values()):
+        assert "<" not in text and ">" not in text, text
+    assert f"--template-url {_location().template_url}" in out["cliCommand"]
+    assert "--host-stack-name xc-host" in out["cliCommand"]
+    assert f"--region {REGION}" in out["cliCommand"]
+    assert (
+        "--terraform-dir ./idp-feature-terraform/xc-host-feature-sample-feature"
+        in out["cliCommand"]
+    )
+    assert ("--destroy" in out["cliCommand"]) == (action == "uninstall")
+
+
+def test_with_the_runner_every_path_shares_the_runners_state():
+    out = host.generate_configuration(
+        _module(), action="update", host="xc-host", runner=RUNNER
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    backend = files["backend.tf"]
+    assert 'bucket  = "runner-bucket"' in backend
+    key = host.state_key("xc-host-feature-sample-feature")
+    assert f'key     = "{key}"' in backend
+    assert "use_lockfile = true" in backend and "encrypt = true" in backend
+    assert 'kms_key_id = "arn:aws:kms:us-west-2:1:key/k"' in backend
+    # Tagged as the runner tags, so the runner may change what this installs.
+    assert '"idp:extension-runner" = "xc-host"' in files["main.tf"]
+    assert "--terraform-state runner" in out["cliCommand"]
+    assert f"s3://runner-bucket/{key}" in out["backendNote"]
     assert out["commands"].startswith("terraform init -upgrade\n")
-    assert "--terraform-use-lockfile" in out["cliCommand"]
-    assert "--destroy" not in out["cliCommand"]
+
+
+def test_without_the_runner_the_backend_is_a_commented_example():
+    out = host.generate_configuration(_module(), action="install", host="xc-host")
+    files = {f["name"]: f["content"] for f in out["files"]}
+    assert all(
+        line.startswith("#") for line in files["backend.tf"].splitlines() if line
+    )
+    assert "use_lockfile = true" in files["backend.tf"]
+    assert "--terraform-state" not in out["cliCommand"]
+    assert "idp:extension-runner" not in files["main.tf"]
+    assert "cannot know" in out["backendNote"]
 
 
 def test_an_uninstall_keeps_what_the_template_retains_then_destroys():

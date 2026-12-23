@@ -2144,9 +2144,10 @@ the names it kept. A directory written before that record keeps the values in it
 `terraform.tfvars`. It then runs `terraform
 init`, `plan` and `apply`, and refuses a plan that deletes or replaces a resource
 holding data (`--terraform-allow-replace-stateful` applies it). The state is
-`terraform.tfstate` in that directory, or an object in a bucket you own with
+`terraform.tfstate` in that directory, an object in a bucket you own with
 `--terraform-state s3://<bucket>/<key>` (and `--terraform-lock-table <table>` to
-lock it); either way it is apart from the host's. `--terraform-bin tofu` runs
+lock it), or, with `--terraform-state runner`, where the host's extension Terraform
+runner keeps it (below); in every case it is apart from the host's. `--terraform-bin tofu` runs
 OpenTofu. `--role-arn` is refused, because there is no CloudFormation service role
 to use: the deploying identity creates the extension's resources itself, so it
 needs what a CloudFormation service role would, plus `ssm:GetParameter` on
@@ -2166,6 +2167,47 @@ The wrapper template itself is not used, so its own parameters do not apply, and
 `--parameters` go to the host module, which refuses a name it does not declare
 and keeps the previous value of each parameter it is not given, as `idp-cli deploy
 --terraform` does.
+
+**Sharing the runner's state (`--terraform-state runner`).** On a Terraform host with
+`EnableExtensionTerraformRunner=true`, the host publishes the runner's state bucket as
+`/idp/<host>/ExtensionTerraformStateBucketName`. With `--terraform-state runner` the
+command keeps the extension's state where the runner does:
+`s3://<that bucket>/extensions/<host>-feature-<id>/terraform.tfstate`, with S3-native
+locking and the host's `CustomerManagedEncryptionKeyArn` as `kms_key_id`, as the
+runner writes it. It tags every resource `idp:extension-runner=<host>`, as the runner
+does, because the runner's role changes only resources that carry that tag, and after
+an apply it writes the module it applied beside the state
+(`installed-module.zip`, with its sha256 and `FeatureBucket` as metadata), which the
+runner reads for its next update's plan guard and for an uninstall. The web UI's
+generated configuration and command use the same location, so the runner, a pipeline
+and this command can each update or uninstall what another installed:
+
+- A directory that holds a state of its own (a local `terraform.tfstate`, or a
+  `backend.tf` naming another location) has it moved to the runner's with `terraform
+  init -migrate-state -force-copy` on its next deploy, and a local file left behind is
+  renamed `terraform.tfstate.before-move`. This is how an extension installed from the
+  command line becomes one the runner manages.
+- A deploy is refused when both the directory and the runner's location hold a state,
+  so neither is copied over the other.
+- A deploy from a new directory against a runner state updates it, with the recorded
+  module installed first so the plan guards what it protects.
+- A deploy that finds no state in either place, for an extension the host's
+  registration already lists, is refused: it was installed with CloudFormation or from
+  another directory, and a new plan would install it a second time. This reads
+  `/<host>/feature-platform/installed-features-table` (`ssm:GetParameter`) and the
+  table (`dynamodb:GetItem`), and is refused, not guessed, when either cannot be read.
+- `--destroy --terraform-state runner` destroys a runner state from any directory,
+  writing the configuration from the recorded module when the directory holds none,
+  and removes the record; in a directory that still holds its own state it destroys
+  that one there.
+
+The identity running it needs, beyond what the install needs: `ssm:GetParameter` on
+`/idp/<host>/ExtensionTerraformStateBucketName` and
+`/idp/<host>/CustomerManagedEncryptionKeyArn`; `s3:GetObject`, `s3:PutObject`,
+`s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
+`extensions/<host>-feature-<id>/` (the state, its lock file and the module record);
+and `kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key.
+A host without the runner refuses `--terraform-state runner`, naming the parameter.
 
 The record lives in the root configuration directory, so the values are kept only
 by deploys from that directory. The host's web UI runner (`EnableExtensionTerraformRunner`)

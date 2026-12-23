@@ -216,6 +216,7 @@ def env(mock_stack, monkeypatch, load_lambda):
                         "source": "oss",
                         "artifactBucket": bucket,
                         "artifactPrefix": BASE,
+                        "hostValueSources": ["exports", "ssm"],
                     }
                 ]
             }
@@ -822,3 +823,104 @@ def test_a_task_ecs_does_not_list_yet_is_not_a_dead_run(env):
             featureId="sample-feature",
             action="install",
         )
+
+
+# ------------------------------- one state per extension, no-module releases
+def _catalog(env, **entry):
+    env["s3"].put_object(
+        Bucket=env["bucket"],
+        Key=CATALOG_KEY,
+        Body=json.dumps(
+            {
+                "features": [
+                    {
+                        "featureId": "sample-feature",
+                        "source": "oss",
+                        "artifactBucket": env["bucket"],
+                        "artifactPrefix": BASE,
+                        **entry,
+                    }
+                ]
+            }
+        ),
+    )
+
+
+def test_the_configuration_uses_the_runners_state_location(env):
+    """#2888: the generated backend, tag and CLI command share the runner's
+    state, so each can manage what the others installed."""
+    out = _call(
+        env["mod"],
+        "getExtensionTerraformConfiguration",
+        featureId="sample-feature",
+        action="uninstall",
+    )
+    files = {f["name"]: f["content"] for f in out["files"]}
+    key = f"extensions/{HOST}-feature-sample-feature/terraform.tfstate"
+    assert f'bucket  = "{env["mod"]._STATE_BUCKET}"' in files["backend.tf"]
+    assert f'key     = "{key}"' in files["backend.tf"]
+    assert "--terraform-state runner" in out["cliCommand"]
+    assert "--destroy" in out["cliCommand"]
+    assert "<" not in out["cliCommand"]
+
+
+def test_with_the_runner_off_the_configuration_names_no_state_bucket(env, monkeypatch):
+    monkeypatch.setattr(env["mod"], "_RUNNER_ENABLED", False)
+    out = _call(
+        env["mod"],
+        "getExtensionTerraformConfiguration",
+        featureId="sample-feature",
+        action="install",
+    )
+    assert "--terraform-state" not in out["cliCommand"]
+    assert "<" not in out["cliCommand"]
+
+
+@pytest.mark.parametrize("sources", [None, ["exports"]])
+def test_a_release_with_no_terraform_module_is_refused_saying_so(env, sources):
+    """#2886: before any S3 read, not as an AccessDenied."""
+    extra = {} if sources is None else {"hostValueSources": sources}
+    _catalog(env, **extra)
+    for field in ("getExtensionTerraformConfiguration", "startExtensionTerraformRun"):
+        with pytest.raises(ValueError, match="not yet available for Terraform"):
+            _call(env["mod"], field, featureId="sample-feature", action="install")
+    assert env["mod"]._ecs.started == []
+
+
+def test_a_missing_module_pointer_says_the_release_publishes_none(env):
+    _catalog(env, hostValueSources=["exports", "ssm"])
+    env["s3"].delete_object(Bucket=env["bucket"], Key=f"{BASE}/terraform/latest.json")
+    with pytest.raises(ValueError, match="publishes no Terraform module"):
+        _call(
+            env["mod"],
+            "getExtensionTerraformConfiguration",
+            featureId="sample-feature",
+            action="install",
+        )
+
+
+@pytest.mark.parametrize("action", ["update", "uninstall"])
+def test_an_extension_installed_from_the_cli_names_the_command(env, action):
+    """#2888: the refusal names the idp-feature-cli command, filled in, that does
+    what was asked and moves the state to the runner's."""
+    boto3.resource("dynamodb", region_name=REGION).Table(env["table"]).put_item(
+        Item={
+            "featureId": "sample-feature",
+            "installedVersion": "1.0.0",
+            "artifact": {"deployer": "terraform"},
+        }
+    )
+    with pytest.raises(ValueError) as caught:
+        _call(
+            env["mod"],
+            "startExtensionTerraformRun",
+            featureId="sample-feature",
+            action=action,
+        )
+    message = str(caught.value)
+    assert "idp-feature-cli deploy --terraform --template-url https://" in message
+    assert f"--host-stack-name {HOST}" in message
+    assert "--terraform-state runner" in message
+    assert ("--destroy" in message) == (action == "uninstall")
+    assert "<" not in message
+    assert env["mod"]._ecs.started == []

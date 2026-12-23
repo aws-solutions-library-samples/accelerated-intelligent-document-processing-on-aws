@@ -95,8 +95,13 @@ CONTRACT_VERSION_NAME = "ContractVersion"
 #: it; read its absence as "unknown", not as either value.
 DEPLOYMENT_TOOL_NAME = "HostDeploymentTool"
 DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
+#: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
+#: extension Terraform runner keeps each extension's state in. Published only by a
+#: Terraform host with the runner on; ``idp-feature-cli deploy --terraform
+#: --terraform-state runner`` keeps an extension's state there too.
+RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
 #: Every name under ``/idp/<host>/`` that is not a host value.
-CONTRACT_NAMES = (CONTRACT_VERSION_NAME, DEPLOYMENT_TOOL_NAME)
+CONTRACT_NAMES = (CONTRACT_VERSION_NAME, DEPLOYMENT_TOOL_NAME, RUNNER_STATE_BUCKET_NAME)
 
 #: The extension template parameter that selects the source, and its values.
 SOURCE_PARAMETER = "HostValueSource"
