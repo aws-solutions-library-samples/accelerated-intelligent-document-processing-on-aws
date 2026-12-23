@@ -235,7 +235,14 @@ period.
 
 The host's Output bucket is versioned, so the tokenizer also deletes the earlier
 versions of every artifact and image it rewrites. Otherwise the originals would
-stay as noncurrent versions for the bucket's whole retention period.
+stay as noncurrent versions for the bucket's whole retention period. It keeps one
+kind of earlier version: one that the tokenizer itself wrote on an earlier run and
+that the run's manifest pins for [Document Versions](../document-versions.md). That
+version holds tokens rather than values, so a reprocessed document's earlier runs
+keep their page images and OCR text. A pinned version that holds values, from a run
+before tokenize mode was turned on, is deleted like any other. OCR text written by
+a release before 0.7.1 carries no tokenized marker, so those versions are deleted
+too, and only their page images are kept.
 
 ### Settings
 

@@ -727,14 +727,24 @@ Resources:
             # Read and rewrite a document's page artifacts, and delete the
             # versions a rewrite replaces (the Output bucket is versioned, so
             # the originals would otherwise survive as noncurrent versions).
+            # GetObjectVersion reads a noncurrent version's metadata, so a
+            # tokenized version an earlier run's manifest pins is kept.
             # Section results are read for restoring.
             - Effect: Allow
               Action:
                 - s3:GetObject
+                - s3:GetObjectVersion
                 - s3:PutObject
                 - s3:DeleteObjectVersion
               Resource: !Sub
                 - 'arn:${AWS::Partition}:s3:::${Bucket}/*/pages/*'
+                - Bucket: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/OutputBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-OutputBucketName' }]
+            # The host's run manifests, which say which page versions each
+            # earlier run of the document pins.
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Bucket}/*/runs/*/manifest.json'
                 - Bucket: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/OutputBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-OutputBucketName' }]
             - Effect: Allow
               Action: s3:GetObject

@@ -623,6 +623,113 @@ def test_no_prior_version_of_a_rewritten_artifact_survives(aws):
         assert b"Alex" not in body["Body"].read()
 
 
+_PAGE_FILES = (
+    "image.jpg",
+    "review-image.jpg",
+    "rawText.json",
+    "textConfidence.json",
+    "pageData.json",
+    "result.json",
+)
+
+
+def _write_manifest(s3, run_id: str) -> Dict[str, str]:
+    """A host run manifest pinning the current version of every page-1 object."""
+    prefix = f"{DOC}/pages/1/"
+    files = []
+    for version in (
+        s3.list_object_versions(Bucket=OUTPUT, Prefix=prefix).get("Versions") or []
+    ):
+        if version["IsLatest"]:
+            files.append({"key": version["Key"], "version_id": version["VersionId"]})
+    s3.put_object(
+        Bucket=OUTPUT,
+        Key=f"{DOC}/runs/{run_id}/manifest.json",
+        Body=json.dumps({"run_id": run_id, "files": files}).encode(),
+    )
+    return {f["key"]: f["version_id"] for f in files}
+
+
+def _reprocess_ocr(s3, lines) -> Dict[str, Any]:
+    """What Reprocess and the OCR step do: new, untokenized page artifacts."""
+    return _seed_document(s3, {"1": lines})
+
+
+def test_a_reprocess_keeps_the_tokenized_versions_an_earlier_run_pins(aws):
+    s3, vault, _ = aws
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    pinned = _write_manifest(s3, "run-1")
+    assert set(pinned) == {f"{DOC}/pages/1/{n}" for n in _PAGE_FILES}
+
+    ref = _reprocess_ocr(s3, ["Dear Alex Jones,"])
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+
+    # The earlier run's bytes are still there, by the VersionId its manifest holds,
+    # and they are the tokenized ones.
+    for key, version_id in pinned.items():
+        body = s3.get_object(Bucket=OUTPUT, Key=key, VersionId=version_id)
+        assert body["Metadata"].get("pii-tokenized") == "true", key
+        assert b"Alex" not in body["Body"].read()
+    # Nothing untokenized survives: every version is the current one or a pinned one.
+    for version in (
+        s3.list_object_versions(Bucket=OUTPUT, Prefix=f"{DOC}/pages/1/").get("Versions")
+        or []
+    ):
+        assert (
+            version["IsLatest"] or pinned.get(version["Key"]) == version["VersionId"]
+        ), version["Key"]
+        body = s3.get_object(
+            Bucket=OUTPUT, Key=version["Key"], VersionId=version["VersionId"]
+        )
+        assert b"Alex" not in body["Body"].read()
+
+
+def test_a_pinned_version_holding_values_is_still_deleted(aws):
+    s3, vault, _ = aws
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    # A run from before the feature was on: its manifest pins untokenized artifacts.
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    pinned = _write_manifest(s3, "run-0")
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    for key, version_id in pinned.items():
+        remaining = {
+            v["VersionId"]
+            for v in s3.list_object_versions(Bucket=OUTPUT, Prefix=key).get("Versions")
+            or []
+            if v["Key"] == key
+        }
+        assert version_id not in remaining, f"untokenized pinned {key} survived"
+
+
+def test_an_unreadable_manifest_falls_back_to_deleting_every_prior_version(aws):
+    s3, vault, _ = aws
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/runs/run-1/manifest.json", Body=b"not json"
+    )
+    ref = _reprocess_ocr(s3, ["Dear Alex Jones,"])
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    versions = (
+        s3.list_object_versions(Bucket=OUTPUT, Prefix=f"{DOC}/pages/1/").get("Versions")
+        or []
+    )
+    assert all(v["IsLatest"] for v in versions)
+
+
+def test_tokenized_json_artifacts_are_marked(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+    for name in ("rawText.json", "textConfidence.json", "pageData.json", "result.json"):
+        head = s3.head_object(Bucket=OUTPUT, Key=f"{DOC}/pages/1/{name}")
+        assert head["Metadata"].get("pii-tokenized") == "true", name
+
+
 # A marriage-certificate table: the markdown keeps "ELEANOR ROSE SMITH" in one cell,
 # the Textract lines split it over two lines with other cells between them.
 _CERT_LINES = [
@@ -1037,3 +1144,60 @@ def test_a_line_found_whole_does_not_undo_the_split_of_its_components(aws):
     assert any(c["Text"].lstrip().startswith("|") for c in clients.comprehend.calls), (
         "the confidence pass did not run, so this proves nothing"
     )
+
+
+class _PagedS3:
+    """Lists the runs prefix over two pages and refuses every head_object."""
+
+    def __init__(self, manifests: Dict[str, Dict[str, Any]]):
+        self.manifests = manifests
+        self.deleted: list = []
+
+    def list_object_versions(self, **kwargs):
+        prefix = kwargs["Prefix"]
+        if prefix.endswith("/runs/"):
+            keys = sorted(self.manifests)
+            if "KeyMarker" not in kwargs:
+                return {
+                    "Versions": [{"Key": keys[0], "IsLatest": True}],
+                    "IsTruncated": True,
+                    "NextKeyMarker": keys[0],
+                    "NextVersionIdMarker": "m",
+                }
+            return {"Versions": [{"Key": k, "IsLatest": True} for k in keys[1:]]}
+        return {
+            "Versions": [
+                {"Key": prefix, "VersionId": "new"},
+                {"Key": prefix, "VersionId": "old"},
+            ]
+        }
+
+    def get_object(self, Bucket, Key):
+        return {"Body": io.BytesIO(json.dumps(self.manifests[Key]).encode())}
+
+    def head_object(self, **kwargs):
+        from botocore.exceptions import ClientError
+
+        raise ClientError({"Error": {"Code": "403"}}, "HeadObject")
+
+    def delete_object(self, **kwargs):
+        self.deleted.append(kwargs["VersionId"])
+
+
+def test_every_page_of_manifests_is_read_and_an_unreadable_version_is_deleted():
+    from pii_tokenize.service import PinnedVersions, _purge_prior_versions
+
+    key = f"{DOC}/pages/1/rawText.json"
+    s3 = _PagedS3(
+        {
+            f"{DOC}/runs/a/manifest.json": {"files": []},
+            f"{DOC}/runs/b/manifest.json": {
+                "files": [{"key": key, "version_id": "old"}]
+            },
+        }
+    )
+    pinned = PinnedVersions(s3, DOC)
+    assert pinned.pinned(OUTPUT) == {(key, "old")}
+    # Pinned, but its metadata cannot be read, so it is not known to hold tokens.
+    assert _purge_prior_versions(s3, OUTPUT, key, "new", pinned) == 1
+    assert s3.deleted == ["old"]

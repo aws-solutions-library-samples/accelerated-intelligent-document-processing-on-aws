@@ -102,16 +102,102 @@ def _get_json(s3: Any, uri: str) -> Optional[Dict[str, Any]]:
     return json.loads(body.decode("utf-8"))
 
 
-def _purge_prior_versions(s3: Any, bucket: str, key: str, keep: Optional[str]) -> int:
-    """Delete every version of ``key`` except ``keep``.
+#: The host's per-run manifests, ``<document>/runs/<run_id>/manifest.json`` in the
+#: Output bucket (``idp_common.document_versions``, which this image does not carry).
+RUNS_SEGMENT = "runs"
+MANIFEST_NAME = "manifest.json"
+
+
+class PinnedVersions:
+    """The ``(key, version_id)`` pairs a document's earlier runs pin.
+
+    The host's document versions keep each run's bytes by recording the VersionId
+    of every output object in a run manifest, and the web UI reads a past run's
+    page images and OCR artifacts by that VersionId. Read once per bucket and kept
+    for the invocation. A manifest that cannot be read counts as pinning nothing,
+    so the purge then deletes what it always did.
+    """
+
+    def __init__(self, s3: Any, document_id: str):
+        self.s3 = s3
+        self.prefix = f"{document_id}/{RUNS_SEGMENT}/"
+        self._by_bucket: Dict[str, set] = {}
+
+    def pinned(self, bucket: str) -> set:
+        if bucket not in self._by_bucket:
+            try:
+                self._by_bucket[bucket] = self._read(bucket)
+            except Exception as exc:  # noqa: BLE001 — purge as before
+                logger.warning(
+                    "Run manifests unreadable (%s); earlier runs' page versions "
+                    "are not kept",
+                    type(exc).__name__,
+                )
+                self._by_bucket[bucket] = set()
+        return self._by_bucket[bucket]
+
+    def _manifest_keys(self, bucket: str) -> List[str]:
+        keys: List[str] = []
+        kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": self.prefix}
+        while True:
+            page = self.s3.list_object_versions(**kwargs)
+            for entry in page.get("Versions") or []:
+                key = str(entry.get("Key") or "")
+                run_part = key[len(self.prefix) :]
+                if (
+                    entry.get("IsLatest")
+                    and run_part.endswith("/" + MANIFEST_NAME)
+                    and run_part.count("/") == 1
+                ):
+                    keys.append(key)
+            if not page.get("IsTruncated"):
+                return keys
+            kwargs["KeyMarker"] = page.get("NextKeyMarker")
+            kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
+
+    def _read(self, bucket: str) -> set:
+        pinned: set = set()
+        for key in self._manifest_keys(bucket):
+            body = self.s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+            manifest = json.loads(body.decode("utf-8"))
+            for entry in manifest.get("files") or []:
+                if entry.get("key") and entry.get("version_id"):
+                    pinned.add((entry["key"], entry["version_id"]))
+        return pinned
+
+
+def _is_tokenized_version(s3: Any, bucket: str, key: str, version_id: str) -> bool:
+    """Whether this version of ``key`` was written by the tokenizer.
+
+    Anything that cannot be confirmed reads as not tokenized, so it is deleted.
+    """
+    try:
+        head = s3.head_object(Bucket=bucket, Key=key, VersionId=version_id)
+    except ClientError:
+        return False
+    return (head.get("Metadata") or {}).get(TOKENIZED_METADATA_KEY) == "true"
+
+
+def _purge_prior_versions(
+    s3: Any,
+    bucket: str,
+    key: str,
+    keep: Optional[str],
+    pinned: Optional[PinnedVersions] = None,
+) -> int:
+    """Delete every version of ``key`` except ``keep`` and tokenized pinned ones.
 
     The host's Output bucket is versioned, so overwriting an artifact with its
     tokenized copy leaves the original, PII included, as a noncurrent version for
-    the bucket's whole retention period. Returns the number deleted. Does nothing
-    on an unversioned bucket, where ``put_object`` returns no version id.
+    the bucket's whole retention period. A version an earlier run's manifest pins
+    is kept when the tokenizer wrote it (it holds tokens, not values), so that run
+    stays viewable; a pinned version holding values is deleted like any other.
+    Returns the number deleted. Does nothing on an unversioned bucket, where
+    ``put_object`` returns no version id.
     """
     if not keep:
         return 0
+    pinned_set = pinned.pinned(bucket) if pinned is not None else set()
     deleted = 0
     kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": key}
     while True:
@@ -120,9 +206,14 @@ def _purge_prior_versions(s3: Any, bucket: str, key: str, keep: Optional[str]) -
             *(page.get("Versions") or []),
             *(page.get("DeleteMarkers") or []),
         ]:
-            if entry.get("Key") != key or entry.get("VersionId") == keep:
+            version_id = entry.get("VersionId")
+            if entry.get("Key") != key or version_id == keep:
                 continue
-            s3.delete_object(Bucket=bucket, Key=key, VersionId=entry["VersionId"])
+            if (key, version_id) in pinned_set and _is_tokenized_version(
+                s3, bucket, key, version_id
+            ):
+                continue
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=version_id)
             deleted += 1
         if not page.get("IsTruncated"):
             return deleted
@@ -130,20 +221,32 @@ def _purge_prior_versions(s3: Any, bucket: str, key: str, keep: Optional[str]) -
         kwargs["VersionIdMarker"] = page.get("NextVersionIdMarker")
 
 
-def _put_replacing(s3: Any, bucket: str, key: str, **kwargs: Any) -> None:
+def _put_replacing(
+    s3: Any,
+    bucket: str,
+    key: str,
+    pinned: Optional[PinnedVersions] = None,
+    **kwargs: Any,
+) -> None:
     """Overwrite ``key`` and delete the versions it replaces."""
     response = s3.put_object(Bucket=bucket, Key=key, **kwargs)
-    _purge_prior_versions(s3, bucket, key, response.get("VersionId"))
+    _purge_prior_versions(s3, bucket, key, response.get("VersionId"), pinned)
 
 
-def _put_json(s3: Any, uri: str, value: Any) -> None:
+def _put_json(
+    s3: Any, uri: str, value: Any, pinned: Optional[PinnedVersions] = None
+) -> None:
     bucket, key = _split(uri)
     _put_replacing(
         s3,
         bucket,
         key,
+        pinned,
         Body=json.dumps(value).encode("utf-8"),
         ContentType="application/json",
+        # Marks the artifact as the tokenizer's, so a later run keeps this version
+        # when an earlier run's manifest pins it.
+        Metadata={TOKENIZED_METADATA_KEY: "true"},
     )
 
 
@@ -435,6 +538,7 @@ def _protect_image(
     regions: List[Dict[str, Any]],
     black_boxes: List[Dict[str, float]],
     review_image: bool = True,
+    pinned: Optional[PinnedVersions] = None,
 ) -> Optional[str]:
     """Replace the page image and keep the original; return the review image's URI.
 
@@ -475,13 +579,20 @@ def _protect_image(
     if settings.image_mode == "masked":
         tokenized = tokenized_image(original, regions, black_boxes)
         _put_replacing(
-            s3, bucket, key, Body=tokenized, ContentType="image/jpeg", Metadata=metadata
+            s3,
+            bucket,
+            key,
+            pinned,
+            Body=tokenized,
+            ContentType="image/jpeg",
+            Metadata=metadata,
         )
         return None
     _put_replacing(
         s3,
         bucket,
         key,
+        pinned,
         Body=placeholder_image(original),
         ContentType="image/jpeg",
         Metadata=metadata,
@@ -494,6 +605,7 @@ def _protect_image(
         s3,
         bucket,
         review_key,
+        pinned,
         Body=tokenized,
         ContentType="image/jpeg",
         Metadata={TOKENIZED_METADATA_KEY: "true", "pii-image-mode": "review"},
@@ -516,6 +628,7 @@ def run_post_ocr(
     detectors = build_detectors(settings, clients)
     store = DynamoVaultStore(clients.vault_table)
     vault = store.load(document_id)
+    pinned = PinnedVersions(clients.s3, document_id)
 
     loaded: Dict[str, Dict[str, Any]] = {}
     for page_id, page in sorted(pages.items(), key=lambda kv: _page_order(kv[0])):
@@ -592,13 +705,18 @@ def run_post_ocr(
         result = tokenize_page(page_id=pid, spans=spans[pid], vault=vault, **art)
         if vault.dirty:
             store.save(vault, expires_at)
-        _put_json(clients.s3, page["raw_text_uri"], result.raw_text)
+        _put_json(clients.s3, page["raw_text_uri"], result.raw_text, pinned)
         if page.get("text_confidence_uri"):
-            _put_json(clients.s3, page["text_confidence_uri"], result.text_confidence)
+            _put_json(
+                clients.s3,
+                page["text_confidence_uri"],
+                result.text_confidence,
+                pinned,
+            )
         if page.get("ocr_page_data_uri") and result.page_data is not None:
-            _put_json(clients.s3, page["ocr_page_data_uri"], result.page_data)
+            _put_json(clients.s3, page["ocr_page_data_uri"], result.page_data, pinned)
         if page.get("parsed_text_uri"):
-            _put_json(clients.s3, page["parsed_text_uri"], result.parsed_text)
+            _put_json(clients.s3, page["parsed_text_uri"], result.parsed_text, pinned)
         if page.get("image_uri"):
             if result.unboxed_words and settings.image_mode == "masked":
                 # Models read the tokenized image in masked mode, so a word that
@@ -619,6 +737,7 @@ def run_post_ocr(
                 # In text-only mode a word that cannot be covered costs only that
                 # page's review image: reviewers see the placeholder instead.
                 review_image=not result.unboxed_words,
+                pinned=pinned,
             )
             if result.unboxed_words:
                 logger.warning(

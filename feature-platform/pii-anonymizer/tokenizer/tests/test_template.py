@@ -90,3 +90,30 @@ def test_the_tokenizer_is_tagged_for_the_dispatcher_and_logs_under_the_cmk(resou
     assert function["Timeout"] < 900
     log_group = resources["PiiTokenizerFunctionLogGroup"]["Properties"]
     assert _imports_cmk(log_group["KmsKeyId"])
+
+
+def _grants(resources) -> Dict[str, set]:
+    """``{resource pattern: actions}`` of the tokenizer's Allow statements."""
+    out: Dict[str, set] = {}
+    for policy in resources["PiiTokenizerFunction"]["Properties"]["Policies"]:
+        for statement in policy.get("Statement", []):
+            if statement.get("Effect") != "Allow":
+                continue
+            actions = statement["Action"]
+            actions = {actions} if isinstance(actions, str) else set(actions)
+            resource = statement["Resource"]
+            if isinstance(resource, dict) and "!Sub" in resource:
+                sub = resource["!Sub"]
+                resource = sub[0] if isinstance(sub, list) else sub
+            out.setdefault(str(resource), set()).update(actions)
+    return out
+
+
+def test_the_tokenizer_can_read_what_earlier_runs_pin(resources):
+    """The purge keeps a tokenized version a run manifest pins (service.PinnedVersions):
+    it reads the manifests and a noncurrent version's metadata."""
+    grants = _grants(resources)
+    pages = "arn:${AWS::Partition}:s3:::${Bucket}/*/pages/*"
+    manifests = "arn:${AWS::Partition}:s3:::${Bucket}/*/runs/*/manifest.json"
+    assert "s3:GetObjectVersion" in grants[pages]
+    assert grants[manifests] == {"s3:GetObject"}

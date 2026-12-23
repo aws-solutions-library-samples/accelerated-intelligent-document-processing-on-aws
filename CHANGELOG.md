@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Reprocessing a document in the PII anonymizer's tokenize-and-restore mode no longer deletes its earlier runs' page images and OCR text.** The tokenizer still deletes every earlier version that holds values, and it now keeps the tokenized versions that an earlier run's manifest pins, so [Document Versions](docs/document-versions.md) can still show those runs. The extension's tokenizer role can now read those manifests and the metadata of earlier page versions. See [PII Anonymization](docs/extensions/pii-anonymizer.md#tokenize-and-restore-mode).
+
 ## [0.7.0]
 
 Every Lambda function is now an arm64 container image that `idp-cli publish` builds (apart from the inline function in each stack that delivers its images), and a deployed stack builds nothing. An existing stack upgrades from 0.6.14 or any later release with one stack update, and from 0.5.16 through 0.6.13 with two (first to 0.6.16); a Terraform deployment on 0.6.15 or 0.6.16 upgrades through 0.6.18 first, as the ⚠️ entry below describes. Read [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) before upgrading if you have extensions installed, publish from source, deploy with the example service role or with Terraform or OpenTofu, or have automation that names the stack's functions or custom resources: the ⚠️ entries below need action in those cases.
