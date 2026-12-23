@@ -841,45 +841,47 @@ pricing:
       - name: cacheWriteInputTokens
         price: "6.25E-6"
 
-  # Claude Opus 5.5 — CHEAPER than Opus 5 in every category: $4/$20 per MTok
-  # (vs $5/$25) and, uniquely in the Claude family here, a cache read priced at
-  # 0.05x input rather than the usual 0.1x — $0.20/MTok, not $0.40. Do NOT derive
-  # cacheReadInputTokens from inputTokens by the 0.1x rule that holds for every
-  # other entry in this file; it would overstate cached reads by 2x. The 5-minute
-  # cache write keeps the standard 1.25x ($5/MTok). Source: Anthropic's published
-  # per-model rates, which Bedrock mirrors for Anthropic models.
+  # Claude Opus 5.5, us. geo profile. AWS Price List offer file
+  # "AmazonBedrockFoundationModels" version 20261221193148, serviceName "Claude
+  # Opus 5.5 (Amazon Bedrock Edition)", usage types USE1_*_standard (every
+  # commercial US Region carries the same band): $4.40 input / $22.00 output /
+  # $0.22 cache read / $5.50 5-minute cache write per 1M tokens. That is the
+  # geo-CRIS band, 1.1x the global. row. Cheaper than Opus 5 in every category,
+  # and, unlike most Claude rows here, a cache read priced at 0.05x input rather
+  # than the usual 0.1x. Do NOT derive cacheReadInputTokens from inputTokens by
+  # the 0.1x rule; it would overstate cached reads by 2x. The 5-minute cache
+  # write keeps the standard 1.25x.
   - name: bedrock/us.anthropic.claude-opus-5-5
     units:
       - name: inputTokens
-        price: "4.0E-6"
+        price: "4.4E-6"
       - name: outputTokens
-        price: "2.0E-5"
+        price: "2.2E-5"
       - name: cacheReadInputTokens
-        price: "2.0E-7"
+        price: "2.2E-7"
       - name: cacheWriteInputTokens
-        price: "5.0E-6"
+        price: "5.5E-6"
 
-  # ":1m" long-context variant — same rates as the base entry above. The 1M
-  # context window carries no price premium; see the header note.
+  # ":1m" long-context variant — same rates as the base entry above. The offer
+  # has no long-context usage type for this model; see the header note.
   - name: bedrock/us.anthropic.claude-opus-5-5:1m
     units:
       - name: inputTokens
-        price: "4.0E-6"
+        price: "4.4E-6"
       - name: outputTokens
-        price: "2.0E-5"
+        price: "2.2E-5"
       - name: cacheReadInputTokens
-        price: "2.0E-7"
+        price: "2.2E-7"
       - name: cacheWriteInputTokens
-        price: "5.0E-6"
+        price: "5.5E-6"
 
   # Claude Opus 5.6, us. geo profile. AWS Price List offer file
   # "AmazonBedrockFoundationModels" version 20261221193148 (published
   # 2026-12-21, retrieved the same day), serviceName "Claude Opus 5.6 (Amazon
   # Bedrock Edition)", usage types USE1_*_standard: $4.40 input / $22.00 output /
   # $0.22 cache read / $5.50 5-minute cache write per 1M tokens. That is the
-  # geo-CRIS band, 1.1x the global. row below, read directly from the offer rather
-  # than copied from the Opus 5.5 rows above (which carry the global. figures on
-  # their us. ids). Cache read is 0.05x input, like Opus 5.5, so it must not be
+  # geo-CRIS band, 1.1x the global. row below, and the same band as the Opus 5.5
+  # row above. Cache read is 0.05x input, like Opus 5.5, so it must not be
   # derived by the usual 0.1x rule. No long-context usage type exists for this
   # model, and there is no ":1m" id to price.
   - name: bedrock/us.anthropic.claude-opus-5-6
@@ -1383,32 +1385,33 @@ pricing:
       - name: cacheWriteInputTokens
         price: "6.25E-6"
 
-  # Claude Opus 5.5 — $4/$20 per MTok, and a cache read at 0.05x input
-  # ($0.20/MTok), not the 0.1x that every other model here uses. See the us.
-  # entry above for why that must not be derived.
+  # Claude Opus 5.5, eu. geo profile: the regional band of offer 20261221193148
+  # (usage types EU_* and EUC1_* and every other EU Region's *_standard), the
+  # same as the us. row: $4.40 / $22.00 / $0.22 / $5.50 per 1M tokens. Cache read
+  # is 0.05x input; see the us. entry for why that must not be derived.
   - name: bedrock/eu.anthropic.claude-opus-5-5
     units:
       - name: inputTokens
-        price: "4.0E-6"
+        price: "4.4E-6"
       - name: outputTokens
-        price: "2.0E-5"
+        price: "2.2E-5"
       - name: cacheReadInputTokens
-        price: "2.0E-7"
+        price: "2.2E-7"
       - name: cacheWriteInputTokens
-        price: "5.0E-6"
+        price: "5.5E-6"
 
-  # ":1m" long-context variant — same rates as the base entry above. The 1M
-  # context window carries no price premium; see the header note.
+  # ":1m" long-context variant — same rates as the base entry above. The offer
+  # has no long-context usage type for this model; see the header note.
   - name: bedrock/eu.anthropic.claude-opus-5-5:1m
     units:
       - name: inputTokens
-        price: "4.0E-6"
+        price: "4.4E-6"
       - name: outputTokens
-        price: "2.0E-5"
+        price: "2.2E-5"
       - name: cacheReadInputTokens
-        price: "2.0E-7"
+        price: "2.2E-7"
       - name: cacheWriteInputTokens
-        price: "5.0E-6"
+        price: "5.5E-6"
 
   # ---------------------------------------------------------------------------
   # Amazon Bedrock Models - Amazon Nova (Canada)
@@ -1722,8 +1725,9 @@ pricing:
       - name: cacheWriteInputTokens
         price: "6.25E-6"
 
-  # Claude Opus 5.5 — $4/$20 per MTok, and a cache read at 0.05x input
-  # ($0.20/MTok), not the 0.1x that every other model here uses. See the us.
+  # Claude Opus 5.5, global. band: usage types *_global_standard in offer
+  # 20261221193148 - $4.00 input / $20.00 output / $0.20 cache read / $5.00
+  # 5-minute cache write per 1M tokens. Cache read is 0.05x input; see the us.
   # entry above for why that must not be derived.
   - name: bedrock/global.anthropic.claude-opus-5-5
     units:
@@ -1736,8 +1740,8 @@ pricing:
       - name: cacheWriteInputTokens
         price: "5.0E-6"
 
-  # ":1m" long-context variant — same rates as the base entry above. The 1M
-  # context window carries no price premium; see the header note.
+  # ":1m" long-context variant — same rates as the base entry above. The offer
+  # has no long-context usage type for this model; see the header note.
   - name: bedrock/global.anthropic.claude-opus-5-5:1m
     units:
       - name: inputTokens

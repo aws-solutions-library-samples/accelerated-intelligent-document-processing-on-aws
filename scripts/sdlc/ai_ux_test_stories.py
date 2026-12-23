@@ -280,10 +280,10 @@ DEFAULT_EFFORT = "high"
 #: that), so the harness prices usage without reading a file outside itself.
 MODEL_RATES: dict[str, dict[str, float]] = {
     "us.anthropic.claude-opus-5-5": {
-        "input": 4.0e-6,
-        "output": 2.0e-5,
-        "cache_read": 2.0e-7,
-        "cache_write": 5.0e-6,
+        "input": 4.4e-6,
+        "output": 2.2e-5,
+        "cache_read": 2.2e-7,
+        "cache_write": 5.5e-6,
     },
     "global.anthropic.claude-opus-5-5": {
         "input": 4.0e-6,

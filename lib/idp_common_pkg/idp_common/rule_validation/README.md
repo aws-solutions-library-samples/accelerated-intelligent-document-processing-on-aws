@@ -845,6 +845,14 @@ as a valid reading has one definition rather than one per route:
 | `Int` | any reading that denotes a whole number, whatever its Python type or spelling — `42`, `42.0`, `Decimal("42.0")`, `Fraction(42)`, `"42"`, `"42.0"`, `"1.5e3"`. Arbitrary precision: an exact 401-digit integer binds | a fractional reading (`30.9`, `Decimal("30.9")`, `Fraction(309,10)`, `"30.9"`), a reading merely *close* to whole (`29.999999999999996`), a `bool`, a non-numeral, infinity, NaN |
 | `Real` | any numeral, whole or fractional, that has a `float` to be recorded as. **Bound to the solver exactly**, as a rational — `Decimal("0.1000000000000000000001")` is not equal to `0.1` | a `bool`, a non-numeral, infinity, NaN, a magnitude larger than any `float` |
 
+A `float` `Real` reading is bound as its exact binary value, so a reading of `0.1`
+is not equal to the literal `0.1`: the double nearest 0.1 is slightly above it, and
+`(= n 0.1)` is `unsat` while `(> n 0.1)` is `sat`. Review routing reads a float
+differently, as its shortest decimal form (see
+[the decision-table types](../decision_tables/README.md#types)), although both use
+`idp_common.field_paths.exact_numeric_reading`; routing converts the float before
+calling it, and this validator does not.
+
 An `Int` reading is refused rather than truncated because `int()` rounds toward
 zero, moving the reading by up to a whole unit. That is enough to flip the verdict
 of any rule with an integer threshold, and to flip it in either direction
