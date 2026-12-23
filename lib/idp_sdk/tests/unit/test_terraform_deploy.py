@@ -4629,6 +4629,55 @@ class TestBoundaryRewriteAtDeploy:
             self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
         assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
 
+    @staticmethod
+    def _own_backend(directory, kind="s3"):
+        (directory / "backend.tf").write_text(
+            f'terraform {{\n  backend "{kind}" {{\n    bucket = "own"\n'
+            '    key    = "idp.tfstate"\n  }\n}\n'
+        )
+        (directory / ".terraform").mkdir(exist_ok=True)
+        (directory / ".terraform" / tf.LOCAL_STATE_FILE).write_text(
+            json.dumps({"backend": {"type": kind, "config": {"bucket": "own"}}})
+        )
+
+    def test_a_first_deploy_to_an_empty_backend_of_its_own_rewrites_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path)
+        with pytest.raises(IDPStackError, match="on a first deploy"):
+            self._deploy(monkeypatch, tmp_path, {}, self.CYCLE)
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+    def test_an_update_in_a_backend_of_its_own_is_rewritten_and_planned_again(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path)
+        assert not (tmp_path / tf.LOCAL_STATE_FILE).exists()
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        assert len(plans) == 3
+        push = cmds.index(["state", "push"])
+        assert plans[1] < push < plans[2]
+        assert cmds[-1][:1] == ["apply"]
+
+    def test_an_update_in_a_backend_of_its_own_reports_an_update(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._own_backend(tmp_path)
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: self._zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        outputs = {
+            SHOW_PLAN: json.dumps({"resource_changes": []}),
+            "state pull": json.dumps(self.STATE),
+        }
+        monkeypatch.setattr(tf.subprocess, "run", _LocalInit(tmp_path, outputs))
+        result = IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+        )
+        assert result.operation == "UPDATE"
+
 
 class TestRetriedUpgradeKeepsTheRolePolicyCheck(
     TestRetriedUpgradeKeepsTheEarlierProtection

@@ -528,6 +528,12 @@ class StackOperation:
                 "UPDATE" if (directory / tf.LOCAL_STATE_FILE).exists() else "CREATE"
             )
         runner.init(upgrade=tf.needs_upgrade(directory, module_sha256))
+        if (
+            operation == "CREATE"
+            and tf.initialised_backend_type(directory) not in (None, "local")
+            and runner.state_pull().get("resources")
+        ):
+            operation = "UPDATE"
         tf.record_module_sha256(directory, module_sha256)
         defaults = tf.read_module_defaults_from_dir(directory)
         for level, line in tf.parameter_report(
