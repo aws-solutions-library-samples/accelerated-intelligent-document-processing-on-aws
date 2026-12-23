@@ -273,6 +273,10 @@ LOOKUP_CALL_NAMES = frozenset(
         # The shared review caller helper in idp_common.review_queues.caller_scope,
         # which resolves the scope for the review queue and bulk review resolvers.
         "review_identity_from_claims",
+        # ReviewQueueService's injected resolver for another user's scope
+        # (caller_scope.user_scope_lookup), called as ``self.scope_lookup(info)``
+        # when an item is assigned; a failure there must refuse the assignment.
+        "scope_lookup",
     }
 )
 
