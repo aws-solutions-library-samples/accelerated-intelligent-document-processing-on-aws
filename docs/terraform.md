@@ -1620,6 +1620,71 @@ upgrade adopts each of them instead, and nothing is recreated:
    Cognito app client's token validity expressed in hours), but it must not replace
    one.
 
+Each `import` block names the instance the new module declares, not the instance key
+the earlier module used, because a resource can have gained `count` between the two.
+The stack KMS key (`CustomerManagedEncryptionKey`) and its alias are the case: 0.6.15
+declared them with no `count`, and this module declares them with `count`, created only
+while `CustomerManagedKmsKeyArn` is empty, so they are imported at `[0]`. Each target
+in `adoptions` carries an `instanceKind` (`count`, `for_each` or `single`) that decides
+the key: `[0]` for `count`, none for `single`, and the earlier string key for
+`for_each`.
+
+⚠️ **An upgrade that leaves an adopted resource out is refused, not completed.** When
+the deployment's settings for the new module turn off a resource the earlier module
+created through `awscc` (for example, setting `CustomerManagedKmsKeyArn` on an upgrade
+from 0.6.15, which leaves the stack KMS key out), there is no instance to import it
+at. Terraform refuses the plan with `Configuration for import target does not exist`,
+`idp-cli` explains the refusal and names the imports a setting can leave out, and the
+state is put back as it was. Nothing is destroyed and nothing is removed from state
+without being imported, because the resource may hold data: data encrypted under the
+KMS key cannot be read once the key is deleted. Upgrade with the settings the earlier
+release had. `CustomerManagedKmsKeyArn` in particular is a creation-time choice that
+no update can change in either direction (the module's key check refuses it, as the
+stack's does), so for the stack KMS key this refusal is an earlier form of one the
+upgrade would meet anyway: keep the parameter empty. For any other resource, change
+the setting in a later deploy, whose ordinary plan shows what it does to the
+resource, or decide what happens to the resource yourself and remove it from state
+with `terraform state rm <address>` before you deploy again.
+With a root configuration of your own, `terraform plan` reports the same error after
+`idp-cli terraform adopt-awscc --apply`, but there nothing puts the state back: that
+command has already removed the old address from state, and the resource is in AWS
+with no address managing it. Keep the setting the earlier release had (for the stack
+KMS key, `CustomerManagedKmsKeyArn` empty) so the import has an instance to land on,
+and plan again. Deleting the matching `import` block leaves the resource unmanaged,
+so do that only once you have decided its fate. To back out instead, import the
+resource into its earlier `awscc` address with the earlier module, as the command's
+back-out note says.
+
+An adopted object may no longer exist in AWS: something deleted it outside
+Terraform after the earlier release created it. An email subscription to the alerts
+topic that was never confirmed is the common case, because SNS deletes an
+unconfirmed email subscription after 48 hours. Terraform then refuses the whole plan
+with `Cannot import non-existent remote object`. The same error also follows an
+import id that names the wrong object, and the two cannot be told apart from it. So
+`idp-cli deploy --terraform` reads which imports the error names and decides per
+resource:
+
+- A resource of a type AWS deletes on its own (`VANISHING_TYPES` in
+  `idp_sdk/_core/terraform_adopt.py`: today `aws_sns_topic_subscription`), and that
+  the module's `idp-terraform.json` lists in neither `statefulAddresses` nor
+  `retainedAddresses`, has its import left out of `idp-adopt-awscc.tf`. A warning
+  names it, and the plan creates it anew. A recreated email subscription sends a new
+  confirmation message.
+- Any other missing resource is refused, naming it, and the state is put back. For a
+  stateful or retained one (a bucket, a table, a key, a user pool, a secret, a
+  knowledge base), creating it anew would give the deployment an empty resource
+  while hiding that the data is gone. For any other type, a wrong import id cannot
+  be ruled out, and creating a second resource would leave the real one unmanaged.
+  Find out what happened to it. If it is gone for good and you accept the loss,
+  remove its earlier `awscc` address from state with `terraform state rm` and deploy
+  again, and the plan creates it.
+
+The check is Terraform's own read of each object, so it needs no permission beyond
+what the plan already uses. In particular it makes no Cloud Control call, which an
+account that denies `cloudformation:*` would refuse. With a root configuration of
+your own, apply the same rule by hand: delete the `import` block of an email
+subscription that no longer exists, and plan again.
+
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an
 adopted resource, applying nothing. One replacement is accepted: a function's own

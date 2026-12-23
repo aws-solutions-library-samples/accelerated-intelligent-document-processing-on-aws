@@ -507,6 +507,14 @@ class TerraformOperation:
                 "the plan destroys them through awscc, so keep an awscc provider "
                 "configured for that apply: " + ", ".join(destroyed)
             )
+        counted = adopt.counted_imports(imports)
+        if counted:
+            notes.append(
+                "these imports exist only while the module's settings create them; "
+                "keep the settings the earlier release had (for the stack KMS key, "
+                "CustomerManagedKmsKeyArn empty), or the plan is refused with "
+                f"{adopt.ADOPTION_TARGET_ABSENT_MARKER!r}: " + ", ".join(counted)
+            )
         if not imports:
             notes.append(
                 "nothing to adopt: the state holds no awscc resource the module replaces"

@@ -185,9 +185,17 @@ resource, and the translation fails if one does not:
   old <type>.<name>, targets)`, used when the exact old address is not in state and
   exactly one resource of the module matches.
 
-`cli.tree_adoptions` writes the result into `idp-terraform.json` (format 4) as
+`cli.tree_adoptions` writes the result into `idp-terraform.json` (since format 4) as
 `adoptions`: per resource, the old address (`from`, or `fromPattern` with
-`fallbackFor`) and each new address with its `importId`. `usesAwscc` says whether the
+`fallbackFor`) and each new address with its `importId` and its `instanceKind`
+(`count`, `for_each` or `single`, read from the rendered resource block), which decides
+the instance key the import names: the earlier module's key is not carried over,
+because a resource may have gained or lost `count` since (the stack KMS key and its
+alias gained it after 0.6.15). `tests/test_upgrade_safety.py` runs the SDK's adoption
+from each published module with `awscc` resources
+(`tests/fixtures/<version>-awscc-instance-kinds.json`, written by
+`scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
+`usesAwscc` says whether the
 module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
 provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
 state, writes root `import` blocks, removes the old addresses from state, and refuses a
