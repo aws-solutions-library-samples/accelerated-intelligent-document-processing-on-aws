@@ -243,10 +243,11 @@ of every output object in a per-run manifest, and the web UI shows a past run by
 those pinned versions. The deletion above also removes the versions that earlier
 runs pin, so after a reprocess that runs OCR again the version view of an earlier
 run can no longer show
-its page images or OCR text. The current results are unaffected. Keeping those
-versions would conflict with keeping no untokenized original, for example when a
-later run finds a value an earlier run missed; the trade-off is tracked in
-[issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869).
+its page images or OCR text; the page viewer says so in place of each page image. The
+current results are unaffected. The tokenizer keeps this behaviour on purpose: keeping
+those versions would conflict with keeping no untokenized original, for example when a
+later run finds a value an earlier run missed
+([issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869)).
 
 ### Settings
 
