@@ -236,11 +236,19 @@ def adopt_awscc_cmd(
 )
 @bin_option
 @apply_option
+@click.option(
+    "--awscc-adopted",
+    is_flag=True,
+    help="Confirm `terraform adopt-awscc --apply` has already run. Needed only when "
+    "the state holds awscc resources and the installed module carries no "
+    "idp-terraform.json saying which of them it adopts",
+)
 @json_option
 def rewrite_dependencies_cmd(
     terraform_dir: str,
     terraform_bin: str,
     apply_: bool,
+    awscc_adopted: bool,
     as_json: bool,
 ):
     """Clear the Error: Cycle an upgrade's plan reports, for your own root configuration.
@@ -248,9 +256,11 @@ def rewrite_dependencies_cmd(
     Only for a deployment whose root configuration you wrote yourself;
     `idp-cli deploy --terraform` does this on its own. Run it after terraform
     plan reports Error: Cycle on an upgrade: it removes the dependencies the state
-    recorded on resources the configuration no longer declares (with --apply;
-    without, it counts them), reading the modules terraform init installed. Then
-    plan again. See docs/terraform.md.
+    recorded on resources the configuration no longer declares (with --apply,
+    after writing a backup of the state; without, it counts them), reading the
+    modules terraform init installed. Run terraform adopt-awscc --apply first
+    when the deployment held awscc resources. Then plan again. See
+    docs/terraform.md.
     """
     from idp_sdk import IDPClient, IDPError
 
@@ -259,6 +269,7 @@ def rewrite_dependencies_cmd(
             terraform_dir,
             terraform_bin=terraform_bin,
             apply=apply_,
+            awscc_adopted=awscc_adopted,
         )
     except (IDPError, ValueError) as e:
         _fail(str(e))

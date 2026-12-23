@@ -1114,13 +1114,31 @@ Run it after `terraform plan` reports `Error: Cycle` on an upgrade. It reads the
 configuration in `--terraform-dir`, following each module where `terraform init`
 installed it, and the state, and removes the dependencies the state recorded between
 resources the configuration still declares and resources it no longer declares, which
-is what makes the plan order those deletes in a cycle. With `--apply` it pushes the
-rewritten state; without, it counts the records and pushes nothing. Then plan again.
-Only recorded dependencies change, and the next apply records them again from the
-configuration. It refuses a configuration whose module `terraform init` has not
-installed, and reports nothing to rewrite when no record crosses, in which case the
-cycle has another cause. `--terraform-bin` and `--json` work as for the other
-commands. See [Upgrading](./terraform.md#upgrading).
+is what makes the plan order those deletes in a cycle. With `--apply` it first writes
+the state it pulled to `idp-rewrite-dependencies-backup-<timestamp>.tfstate` in
+`--terraform-dir`, readable by its owner only, and then pushes the rewritten state;
+without, it counts the records and pushes nothing. Then plan again. Only recorded
+dependencies change, and the next apply records them again from the configuration;
+`terraform state push -force <backup>` before that apply puts the state back as it
+was. The backup holds every value in the state, so delete it once the upgrade has
+applied.
+
+It refuses, and exits non-zero:
+
+- a `--terraform-dir` that declares no resources, such as the parent of your root
+  directory; pass the directory where you run `terraform plan`;
+- a configuration whose module `terraform init` has not installed;
+- a state that still holds `awscc` resources the module adopts. Run
+  [`terraform adopt-awscc`](#terraform-adopt-awscc) with `--apply` first: rewritten
+  before it, the records of resources about to be adopted would be dropped as if
+  those resources were being deleted. The module's `idp-terraform.json` says which
+  resources it adopts. When the installed module has none, any `awscc` resource
+  the configuration does not declare is refused the same way, and
+  `--awscc-adopted` confirms that the adoption has already run.
+
+It reports nothing to rewrite when no record crosses, in which case the cycle has
+another cause. `--terraform-bin` and `--json` work as for the other commands. See
+[Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 
 ---
 

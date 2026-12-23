@@ -308,13 +308,30 @@ class TestRewriteDependencies:
         out, op = self._invoke(runner, tmp_path)
         assert out.exit_code == 0, out.output
         op.assert_called_once_with(
-            str(tmp_path), terraform_bin="terraform", apply=False
+            str(tmp_path), terraform_bin="terraform", apply=False, awscc_adopted=False
         )
 
     def test_apply_is_passed_through(self, runner, tmp_path):
         out, op = self._invoke(runner, tmp_path, "--apply")
         assert out.exit_code == 0, out.output
         assert op.call_args.kwargs["apply"] is True
+
+    def test_awscc_adopted_is_passed_through(self, runner, tmp_path):
+        out, op = self._invoke(runner, tmp_path, "--awscc-adopted")
+        assert out.exit_code == 0, out.output
+        assert op.call_args.kwargs["awscc_adopted"] is True
+
+    def test_the_backup_path_is_printed(self, runner, tmp_path):
+        applied = TerraformMigrationStepResult(
+            phase="rewrite-dependencies",
+            applied=True,
+            ok=True,
+            changes=["removed 3 recorded dependencies"],
+            backup_path="/x/idp-rewrite-dependencies-backup-1.tfstate",
+        )
+        out, _ = self._invoke(runner, tmp_path, "--apply", result=applied)
+        assert out.exit_code == 0, out.output
+        assert "idp-rewrite-dependencies-backup-1.tfstate" in out.output
 
     def test_a_refusal_exits_non_zero(self, runner, tmp_path):
         refused = TerraformMigrationStepResult(

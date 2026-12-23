@@ -1589,11 +1589,12 @@ and a kept resource the plan updates in place no longer waits for their delete. 
 root configuration of your own gets the same rewrite on request: if its plan reports
 `Error: Cycle` on such an upgrade, run
 `idp-cli terraform rewrite-dependencies --terraform-dir <your root directory>` to see
-how many records it would remove, add `--apply` to push the rewritten state, and plan
-again. It reads the module where `terraform init` installed it, so run it after
-`terraform init` (and after `adopt-awscc`, when the deployment held `awscc`
-resources). Only recorded dependencies change, and the next apply records them again
-from the configuration.
+how many records it would remove, add `--apply` to back up the state and push the
+rewritten one, and plan again. It reads the module where `terraform init` installed
+it, so run it after `terraform init`, and after `adopt-awscc --apply` when the
+deployment held `awscc` resources: it refuses a state that still holds resources the
+module adopts. Only recorded dependencies change, and the next apply records them
+again from the configuration.
 
 What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
 from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded

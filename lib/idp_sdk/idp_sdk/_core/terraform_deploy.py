@@ -3753,14 +3753,11 @@ def strip_boundary_dependencies(
     return removed
 
 
-def rewrite_boundary_dependencies(
-    runner: "TerraformRunner", directory: Path, *, push: bool = True
-) -> int:
+def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) -> int:
     """Pull the state, strip the records :func:`strip_boundary_dependencies`
-    removes, and push it back when anything changed (with ``push``; without, only
-    count them). Returns how many were, or would be, removed; 0, with nothing
-    pushed, when there is no state, nothing to remove, or the configuration names
-    a module this cannot read (which is logged)."""
+    removes, and push it back when anything changed. Returns how many were
+    removed; 0, with nothing pushed, when there is no state, nothing to remove, or
+    the configuration names a module this cannot read (which is logged)."""
     found = configuration_addresses(directory)
     if found is None:
         logger.info(
@@ -3778,8 +3775,8 @@ def rewrite_boundary_dependencies(
     if not state.get("resources"):
         return 0
     removed = strip_boundary_dependencies(state, declared, forgotten)
-    if not removed or not push:
-        return removed
+    if not removed:
+        return 0
     state["serial"] = int(state.get("serial") or 0) + 1
     _push_private_state(runner, state)
     logger.info(

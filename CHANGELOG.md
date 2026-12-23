@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **A root configuration of your own can upgrade from 0.6.18 again: `idp-cli terraform rewrite-dependencies` clears the plan's `Error: Cycle`.** The upgrade's plan is refused with `Error: Cycle` until the dependencies the state recorded on resources the module no longer declares are removed. `idp-cli deploy --terraform` does that itself, but a root configuration you wrote had no way to, and the documented remedy was to deploy through `idp-cli` instead. The new command (SDK `client.terraform.rewrite_dependencies`) does the same rewrite for such a root, reading the module where `terraform init` installed it; run it when the plan reports the cycle, then plan again. See [Upgrading](docs/terraform.md#upgrading).
+- **A root configuration of your own can upgrade from 0.6.18 again: `idp-cli terraform rewrite-dependencies` clears the plan's `Error: Cycle`.** The upgrade's plan is refused with `Error: Cycle` until the dependencies the state recorded on resources the module no longer declares are removed. `idp-cli deploy --terraform` does that itself, but a root configuration you wrote had no way to, and the documented remedy was to deploy through `idp-cli` instead. The new command (SDK `client.terraform.rewrite_dependencies`) does the same rewrite for such a root, reading the module where `terraform init` installed it; run it when the plan reports the cycle, after `adopt-awscc --apply`, then plan again. With `--apply` it backs up the state it pulled before pushing the rewritten one. See [Upgrading to the release whose functions are container images](docs/terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 
 ## [0.7.0]
 

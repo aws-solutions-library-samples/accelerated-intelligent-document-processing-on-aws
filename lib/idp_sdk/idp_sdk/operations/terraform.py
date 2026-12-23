@@ -561,6 +561,7 @@ class TerraformOperation:
         terraform_bin: str = "terraform",
         *,
         apply: bool = False,
+        awscc_adopted: bool = False,
     ) -> TerraformMigrationStepResult:
         """Rewrite the recorded dependencies that make an upgrade's plan fail with
         ``Error: Cycle``, for a root configuration you wrote yourself.
@@ -572,25 +573,53 @@ class TerraformOperation:
         reads the configuration in ``terraform_dir`` (following the modules
         ``terraform init`` installed) and the state, and removes the records
         that cross what the configuration still declares: with ``apply`` it
-        pushes the rewritten state; without, it counts them. Run it only after
-        ``terraform plan`` reports the cycle, then plan again.
+        writes the state it pulled to a backup file readable by its owner only
+        (``backup_path``) and pushes the rewritten state; without, it counts
+        them. Run it only after ``terraform plan`` reports the cycle, then plan
+        again.
+
+        It refuses a directory that declares no resources (it is not where
+        ``terraform plan`` runs), a module ``terraform init`` has not installed,
+        and a state that still holds ``awscc`` resources the module adopts:
+        ``adopt_awscc`` with ``apply`` comes first, because rewritten before it,
+        the records of resources about to be adopted are read as records of
+        resources being deleted. When the module's adoption list cannot be read,
+        any ``awscc`` resource the configuration does not declare is refused the
+        same way unless ``awscc_adopted`` says the adoption has run.
         """
         from idp_sdk._core import terraform_deploy as tf
 
         directory = Path(terraform_dir).resolve()
-        if tf.configuration_addresses(directory) is None:
-            return TerraformMigrationStepResult(
-                phase="rewrite-dependencies",
-                applied=False,
-                ok=False,
-                findings=[
-                    f"the configuration in {directory} calls a module that is "
-                    "neither a local path nor installed by `terraform init`; run "
-                    "`terraform init` there first"
-                ],
+        found = tf.configuration_addresses(directory)
+        if found is None:
+            return self._rewrite_refused(
+                f"the configuration in {directory} calls a module that is "
+                "neither a local path nor installed by `terraform init`; run "
+                "`terraform init` there first"
+            )
+        declared, forgotten = found
+        if not declared:
+            return self._rewrite_refused(
+                f"{directory} declares no resources and calls no module that "
+                "does, so it is not a root configuration this can read; pass the "
+                "directory where you run `terraform plan`"
             )
         runner = tf.TerraformRunner(terraform_bin, directory)
-        count = tf.rewrite_boundary_dependencies(runner, directory, push=apply)
+        state = runner.state_pull()
+        if state.get("resources"):
+            order = _awscc_before_rewrite(directory, state, declared, awscc_adopted)
+            if order:
+                return self._rewrite_refused(order)
+            pulled = json.loads(json.dumps(state))
+            count = tf.strip_boundary_dependencies(state, declared, forgotten)
+        else:
+            pulled, count = state, 0
+        backup: Optional[str] = None
+        if apply and count:
+            backup = str(_write_state_backup(directory, pulled))
+            state["serial"] = int(state.get("serial") or 0) + 1
+            tf._push_private_state(runner, state)
+        noun = "dependency" if count == 1 else "dependencies"
         notes = []
         if not count:
             notes.append(
@@ -607,8 +636,8 @@ class TerraformOperation:
                 "nothing was pushed; re-run with apply=True (--apply) to rewrite them"
             )
         change = (
-            f"{'removed' if apply else 'remove'} {count} recorded "
-            "dependencies on resources the configuration no longer declares"
+            f"{'removed' if apply else 'remove'} {count} recorded {noun} on "
+            "resources the configuration no longer declares"
         )
         return TerraformMigrationStepResult(
             phase="rewrite-dependencies",
@@ -616,16 +645,110 @@ class TerraformOperation:
             ok=True,
             changes=[change] if count else [],
             notes=notes,
+            backup_path=backup,
             back_out=(
                 [
-                    "only recorded dependencies changed: the next apply records "
-                    "them again from the configuration"
+                    "only recorded dependencies changed, and the next apply records "
+                    "them again from the configuration; to put the state back as "
+                    f"it was, `{Path(terraform_bin).name} state push -force "
+                    f"{backup}` before that apply"
                 ]
-                if apply and count
+                if backup
                 else []
             ),
             details={"removedDependencies": count},
         )
+
+    @staticmethod
+    def _rewrite_refused(finding: str) -> TerraformMigrationStepResult:
+        return TerraformMigrationStepResult(
+            phase="rewrite-dependencies",
+            applied=False,
+            ok=False,
+            findings=[finding],
+        )
+
+
+#: How many addresses a refusal names before it says how many more there are.
+_LISTED_ADDRESSES = 5
+
+
+def _listed(addresses: List[str]) -> str:
+    shown = ", ".join(addresses[:_LISTED_ADDRESSES])
+    more = len(addresses) - _LISTED_ADDRESSES
+    return shown + (f" and {more} more" if more > 0 else "")
+
+
+def _awscc_before_rewrite(
+    directory: Path, state: Dict[str, Any], declared: set, awscc_adopted: bool
+) -> str:
+    """Why the dependency rewrite must wait for ``adopt-awscc --apply``, or "".
+
+    The adoption removes the old ``awscc`` addresses from state and imports the
+    same resources at new ones. Rewritten before it, the records kept resources
+    hold of those old addresses are read as records of resources the module no
+    longer declares, and dropped, although the resources are being adopted
+    rather than deleted. The module's ``idp-terraform.json`` (in the directory
+    ``terraform init`` installed it in) lists what it adopts, so with it this
+    refuses exactly the adoptions not yet made; an ``awscc`` resource it does not
+    adopt is one the plan destroys, which the rewrite is for. Without it any
+    undeclared ``awscc`` resource is refused unless ``awscc_adopted``.
+    """
+    from idp_sdk._core import terraform_adopt as adopt
+    from idp_sdk._core import terraform_deploy as tf
+
+    undeclared = [
+        a
+        for a in adopt.leftover_awscc_addresses(state, [])
+        if tf.strip_instance_keys(a) not in declared
+    ]
+    if not undeclared:
+        return ""
+    manifests: List[Tuple[str, Path, Dict[str, Any]]] = []
+    for key, module_dir in sorted(tf.installed_modules(directory).items()):
+        path = module_dir / tf.MANIFEST_NAME
+        if not key or not path.is_file():
+            continue
+        try:
+            manifest = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(manifest, dict):
+            address = "module." + ".module.".join(key.split("."))
+            manifests.append((address, module_dir, manifest))
+    command = f"idp-cli terraform adopt-awscc --terraform-dir {directory}"
+    if manifests:
+        for address, module_dir, manifest in manifests:
+            pending = [a.old for a in adopt.plan_adoptions(state, manifest, address)]
+            if pending:
+                return (
+                    f"the state still holds {len(pending)} awscc resource(s) the "
+                    f"module at {address} adopts ({_listed(pending)}); run "
+                    f"`{command} --module {module_dir} --apply` first, then plan, "
+                    "and run this only if that plan still reports Error: Cycle"
+                )
+        return ""
+    if awscc_adopted:
+        return ""
+    return (
+        f"the state holds {len(undeclared)} awscc resource(s) the configuration "
+        f"does not declare ({_listed(undeclared)}), and no module "
+        f"`terraform init` installed carries the {tf.MANIFEST_NAME} that says "
+        f"which of them it adopts; run `{command} --module <the module> --apply` "
+        "first, or, if it has already run, pass awscc_adopted=True "
+        "(--awscc-adopted)"
+    )
+
+
+def _write_state_backup(directory: Path, state: Dict[str, Any]) -> Path:
+    """Write ``state`` to a new file in ``directory`` readable by its owner only:
+    it holds every value in the state."""
+    from idp_sdk._core import terraform_deploy as tf
+    from idp_sdk._core import terraform_migrate as tm
+
+    path = directory / f"idp-rewrite-dependencies-backup-{tm.timestamp()}.tfstate"
+    tf.write_private(path, json.dumps(state, indent=1))
+    return path
 
 
 def _read_module_manifest(path: Path) -> Dict[str, Any]:
