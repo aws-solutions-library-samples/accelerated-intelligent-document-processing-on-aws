@@ -1460,12 +1460,16 @@ Resources:
                 - Effect: Allow
                   Action: logs:GetLogEvents
                   Resource: !Sub '${ExtensionTerraformRunnerLogGroup.Arn}'
-                # The default VPC's subnets, for a host not in a VPC. These
-                # Describe actions support no resource-level permissions.
+                # The default VPC's subnets, for a host not in a VPC, and the
+                # account's VPC Block Public Access setting and its exclusions,
+                # which decide whether a public-IP task there can reach AWS.
+                # These Describe actions support no resource-level permissions.
                 - Effect: Allow
                   Action:
                     - ec2:DescribeVpcs
                     - ec2:DescribeSubnets
+                    - ec2:DescribeVpcBlockPublicAccessOptions
+                    - ec2:DescribeVpcBlockPublicAccessExclusions
                   Resource: '*'
           - !Ref AWS::NoValue
 

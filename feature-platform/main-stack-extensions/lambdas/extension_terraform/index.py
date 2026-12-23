@@ -399,7 +399,89 @@ def _network() -> Dict[str, Any]:
     ids = sorted(s["SubnetId"] for s in subnets.get("Subnets") or [])
     if not ids:
         raise ValueError(f"The default VPC {vpc_ids[0]} has no default subnets.")
+    ids = _subnets_with_internet_egress(vpc_ids[0], ids)
     return {"awsvpcConfiguration": {"subnets": ids, "assignPublicIp": "ENABLED"}}
+
+
+#: VPC Block Public Access modes that drop a public-IP task's traffic through an
+#: internet gateway: block-ingress drops the replies to its outbound requests (it
+#: lets only NAT-gateway and egress-only-gateway traffic through), and
+#: block-bidirectional drops both directions.
+_BPA_BLOCKING_MODES = ("block-ingress", "block-bidirectional")
+#: The modes of a Block Public Access exclusion under which a task's own
+#: outbound requests and their replies still pass.
+_BPA_EGRESS_PASS_MODES = ("allow-egress", "allow-bidirectional")
+_BPA_ACTIVE_STATES = ("create-complete", "update-complete")
+
+
+def _bpa_egress_resources() -> set:
+    """The ids (``vpc-...``, ``subnet-...``) of every active Block Public Access
+    exclusion that lets outbound traffic through."""
+    found = set()
+    token = None
+    while True:
+        page = _ec2.describe_vpc_block_public_access_exclusions(
+            MaxResults=1000, **({"NextToken": token} if token else {})
+        )
+        for entry in page.get("VpcBlockPublicAccessExclusions") or []:
+            if (
+                entry.get("State") in _BPA_ACTIVE_STATES
+                and entry.get("InternetGatewayExclusionMode") in _BPA_EGRESS_PASS_MODES
+            ):
+                found.add(str(entry.get("ResourceArn") or "").rsplit("/", 1)[-1])
+        token = page.get("NextToken")
+        if not token:
+            return found
+
+
+def _subnets_with_internet_egress(vpc_id: str, subnet_ids: List[str]) -> List[str]:
+    """``subnet_ids`` of ``vpc_id`` narrowed to those from which a task with a
+    public IP reaches the internet under the account's VPC Block Public Access.
+
+    With the setting off, or an exclusion that lets outbound traffic leave the VPC,
+    that is every subnet; with only some subnets excluded, those. When it blocks
+    every one, the run is refused here, before a task is started: the task would
+    only time out pulling its image from ECR and stop with a
+    ResourceInitializationError that names neither cause nor remedy.
+
+    If the setting cannot be read (an older role, or a partition without the
+    API), the subnets are used as they are, which is how the runner behaved
+    before this check, rather than refusing a host whose network may be fine.
+    """
+    try:
+        options = (
+            _ec2.describe_vpc_block_public_access_options().get(
+                "VpcBlockPublicAccessOptions"
+            )
+            or {}
+        )
+        mode = options.get("InternetGatewayBlockMode") or "off"
+        if mode not in _BPA_BLOCKING_MODES:
+            return subnet_ids
+        passing = _bpa_egress_resources()
+    except ClientError as exc:
+        logger.warning(
+            "Could not read VPC Block Public Access settings (%s); starting the "
+            "runner in %s without checking them",
+            exc.response.get("Error", {}).get("Code"),
+            vpc_id,
+        )
+        return subnet_ids
+    if vpc_id in passing:
+        return subnet_ids
+    reachable = [s for s in subnet_ids if s in passing]
+    if reachable:
+        return reachable
+    raise ValueError(
+        "The extension Terraform runner cannot start. This host is not deployed in "
+        f"a VPC, so the runner's task runs in the default VPC {vpc_id} with a "
+        f"public IP, and VPC Block Public Access in {_REGION} is {mode}, which "
+        "blocks that task's traffic through the internet gateway, so it could not "
+        "pull its image or reach AWS. Add a Block Public Access exclusion with "
+        f"allow-egress for {vpc_id} or one of its default subnets, redeploy the "
+        "host with DeployInVPC=true in subnets with a NAT gateway, or apply the "
+        "Terraform configuration from your own pipeline instead."
+    )
 
 
 # --------------------------------------------------------------------- fields
@@ -488,6 +570,9 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
     # checks it again for itself.
     module = _module(feature_id) if action != "uninstall" else None
     _check_action_against_install(feature_id, action, names)
+    # Before the lock and the run record, so a network the task cannot use is a
+    # refusal the caller reads, not a run that fails.
+    network = _network()
     run_id = f"r{int(time.time() * 1000):013d}-{secrets.token_hex(4)}"
     _acquire_lock(feature_id, run_id)
     item = {
@@ -507,7 +592,7 @@ def start_run(args: Dict[str, Any], started_by: str) -> Dict[str, Any]:
             taskDefinition=_RUNNER_TASK_DEFINITION,
             launchType="FARGATE",
             count=1,
-            networkConfiguration=_network(),
+            networkConfiguration=network,
             startedBy=run_id[:36],
             overrides={
                 "containerOverrides": [
