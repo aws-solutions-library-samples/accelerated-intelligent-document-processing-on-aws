@@ -966,7 +966,9 @@ the validation below is:
    [Provider mapping](#provider-mapping)).
 5. Run the integration steps of `scripts/sdlc/codebuild_deployment.py` against the
    deployment name, with `idp-cli` and the SDK installed from the same checkout so the
-   SDK's hook is in place.
+   SDK's hook is in place. Call the steps from Python rather than running the script:
+   its `main()` first deletes the resources it judges leaked by earlier CI runs, so
+   outside CodeBuild it refuses to start unless `IDP_SDLC_ALLOW_LOCAL=1` is given.
 6. Compare properties with a CloudFormation twin deployed from the same template with
    the same parameters: `make terraform-parity CFN_STACK=<name> TF_STACK=<name>
    [REGION=<region>]` (`tools/parity.py`). It reads every resource of both, main and
