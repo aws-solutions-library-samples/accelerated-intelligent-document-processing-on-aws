@@ -15,6 +15,7 @@ from . import completeness, extension, mapper_registry, moved, safety, suppressi
 from . import plugin as plugins
 from .assets import deterministic_zip
 from .aws_mappers import HYBRID_TYPES
+from .aws_mappers_messaging import generates_secret_value
 from .awscc_schema import AwsccSchema, awscc_type_name
 from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
@@ -169,7 +170,8 @@ def write_module(
     tr: Translator, out: Path, files: dict[str, str], rendered: bool = False
 ) -> None:
     files["versions.tf"] = versions_tf(
-        (tr.schema.version or "1.0.0") if tree_uses_awscc(tr) else None
+        (tr.schema.version or "1.0.0") if tree_uses_awscc(tr) else None,
+        uses_random=tree_generates_secret_value(tr),
     )
     if tr.custom_tokens:
         files["bridge.tf"] = bridge_tf(
@@ -203,6 +205,14 @@ def tree_uses_awscc(tr: Translator) -> bool:
     """Whether this module or any module under it has an awscc resource."""
     return any(p.kind == "awscc" for p in tr.plans.values()) or any(
         tree_uses_awscc(child) for child in tr.children.values()
+    )
+
+
+def tree_generates_secret_value(tr: Translator) -> bool:
+    """Whether this module or any module under it generates a secret's value,
+    and so needs the ``hashicorp/random`` provider."""
+    return any(generates_secret_value(p) for p in tr.plans.values()) or any(
+        tree_generates_secret_value(child) for child in tr.children.values()
     )
 
 

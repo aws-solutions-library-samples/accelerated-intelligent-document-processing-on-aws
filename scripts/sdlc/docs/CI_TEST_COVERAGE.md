@@ -369,7 +369,8 @@ because the run exists only to deploy into a VPC. Both sides also refuse it besi
 `IDP_TERRAFORM_PARITY=true`, because the parity check's CloudFormation twin is
 deployed outside the VPC and every VPC setting would read as a difference. The API keeps its default
 visibility, so the primary suite reaches it unchanged. Like the other schedules it
-is a GitLab project setting and does nothing until it is created. The live apply
+is a GitLab project setting, "Weekly Terraform VPC run (develop)", carrying both
+variables, and it runs weekly while that schedule is active. The live apply
 this variant was added after is recorded under the limitations in
 [`docs/terraform.md`](../../../docs/terraform.md).
 
@@ -968,8 +969,14 @@ refused and reads CloudTrail afterwards. What it proves is in
 
 **How the deny is applied.** The build creates the run's `-iam` pre-stack the way a
 Terraform nightly does, and passes its TFDeployRole to the driver as
-`--deploy-role-arn`. Each phase that runs as the denied identity (the deploy, the
-re-plan and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
+`--deploy-role-arn`. That TFDeployRole also carries
+`TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS` (`create_iam_resources(...,
+extension_runner=True)`): the ECS cluster and task-definition lifecycle and
+`iam:PassRole` of the run's own roles to `ecs-tasks` only, which a host with
+`EnableExtensionTerraformRunner=true` needs and the customer service role it is
+derived from does not grant, because no CloudFormation stack creates the runner.
+Each phase that runs as the denied identity (the deploy, the re-plan, every
+extension phase and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
 the build's own session with an inline session policy that allows `*` and explicitly
 denies `cloudformation:*`, so the deny sits on top of exactly the identity a Terraform
 nightly's providers deploy with. `idp-cli deploy --terraform --terraform-no-label`
@@ -987,6 +994,28 @@ destroy's providers assume the TFDeployRole without the deny
 (`--terraform-assume-role-arn`). The pre-stack's boundary is the deploy's
 `PermissionsBoundaryArn`, as on the upgrade run.
 
+**The extension phases.** The host is deployed with `EnableFeaturePlatform=true` and
+`EnableExtensionTerraformRunner=true`, and the bundled sample extension
+(`docs-by-status`) is installed both ways a Terraform host installs one. First with
+`idp-feature-cli deploy --terraform`, taking the `--template-url` from the command
+`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab; its
+root configuration is then re-planned (it must be empty), updated (`deploy
+--terraform` again into the same directory with `--log-level DEBUG`, after which the
+extension's functions must be the same functions and carry `LOG_LEVEL=DEBUG`), and
+uninstalled with `--destroy`. Then through the extension Terraform runner, the web
+UI's "Run in this account": `startExtensionTerraformRun(install)` and
+`getExtensionTerraformRun` polled until the Fargate task's run ends, which must
+SUCCEED, then the same with `uninstall`. The CLI's install is removed before the
+runner's because the runner refuses an extension installed another way. The web
+UI's API is reached as the UI reaches it: the API and the user pool from the UI's
+`runtime-config.json`, an Admin the driver creates in the pool, signed in with SRP.
+After each install `listInstalledFeatures` must list the extension as installed by
+Terraform, and after each uninstall it must not, with none of the extension's
+functions, repository, HTTP API or log groups left. On a failure the driver removes
+the extension first (`extension-teardown`: the CLI's destroy or a runner uninstall
+run) and then the host. The task runs in the account's default VPC with a public IP,
+so the CI account needs one in the run's Region (it has one in `us-east-1`).
+
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
 the credentials of one `idp-cli deploy` cannot be refreshed while it runs, so the
@@ -999,16 +1028,24 @@ exits non-zero; a re-plan under the deny that is not empty, judged by
 `judge_terraform_replan`, the nightly Terraform run's own verdict; a CloudFormation
 stack named after the deployment, `enable_cfn_stack_label` not `false` in the root
 configuration, or an `aws_cloudformation_*` or `awscc_*` resource in the state; a
-document whose state machine execution does not SUCCEED; and any event from
+document whose state machine execution does not SUCCEED; an extension phase that
+fails any of the checks above; and any event from
 `cloudformation.amazonaws.com` or `cloudcontrolapi.amazonaws.com` since the run
-started that was made by a denied deploy session or by a role whose name starts with
-`<stack>-`. The CloudTrail phase first waits, for at most half an hour, until event
+started that was made by a denied session (the deploy's, the re-plan's or an
+extension phase's) or by a role whose name starts with `<stack>-`. The runner's
+Fargate task role and execution role and every role an extension install creates
+(`<stack>-feature-docs-by-status-...`) fall under that second rule, and the run
+shows it rather than assuming it: the two runner roles (read from the host's state
+by resource name) and the extension's roles must be named after the deployment, and
+event history must hold, during the runner's install, an event by the task role and
+one by a role the run created, each read back with that role's name. The CloudTrail phase first waits, for at most half an hour, until event
 history holds a refused `ListStacks` and a refused Cloud Control `ListResources` from
 both the deploy-time probe and a closing probe made after everything else, and fails
 if any of the four is missing rather than reading an incomplete window, or a service
-whose events never arrived, as clean. The run covers the deploy, the re-plan and one
-document's processing; it does not drive the web UI, the agents or the other
-features, so a call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
+whose events never arrived, as clean. The run covers the deploy, the re-plan, one
+document's processing and the sample extension's lifecycle by both routes; it does
+not drive the agents, the other features or the extension's own page and API, so a
+call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
 do, and are also counted separately; there is no exception. With the label off,
 `idp-cli deploy --terraform` reads no label (`deploy_terraform` in
 `lib/idp_sdk/idp_sdk/operations/stack.py`, pinned by
@@ -1040,6 +1077,107 @@ The CloudTrail phase needs `cloudtrail:LookupEvents` on the build's role, which
 `scripts/sdlc/cfn/codepipeline-s3.yml` grants; the driver's preflight checks for it and
 refuses the run, before anything is deployed, while the deployed stack predates that
 grant. A build that dies mid-run has no state-based reaper, as for the upgrade run.
+
+### Weekly CloudFormation-upgrade run: the newest release, with an extension, to this build's
+
+A weekly schedule carrying `IDP_RUN_CFN_UPGRADE=true`, "Weekly CloudFormation upgrade
+run (develop)", runs `scripts/sdlc/cfn_upgrade_test.py` (`make stacktest-cfn-upgrade`)
+**instead of** the primary suite, while that schedule is active. It is the customer
+path of [docs/migration-v0618-to-v070.md](../../../docs/migration-v0618-to-v070.md)
+("Upgrade order") run end to end with an extension installed: the one case a fresh
+deploy cannot show, and the one the CloudFormation in-place upgrade of tier E does not
+script. What it proves is in [docs/testing.md](../../../docs/testing.md) (the
+live-stack tiers) and in tier N of `.claude/skills/release-validation/SKILL.md`.
+
+**FROM is the newest published release, and its extension.**
+`resolve_cfn_upgrade_from` in `codebuild_deployment.py` reads the public release
+bucket's `idp-main-latest.json` for the run's Region once (the bucket of
+`idp_cli.cli.TEMPLATE_URLS`, imported rather than restated) and takes only its
+`version`: the stack is created from that version's own `idp-main_<version>.yaml`,
+which no publish overwrites, and a pointer whose `templateUrl` is not that key, or a
+template whose Description names another release, is refused. The extension is
+`docs-by-status` (the Sample: Document Status extension), located through that
+release's own catalog, `<version>/config_library/catalog.json`. Its template,
+`extensions/docs-by-status/template.yaml`, is version-free and every publish
+overwrites it, so the run refuses it unless its `InstalledVersion` is the catalog's
+`latestVersion` and it references that release's artifacts; the bytes it checked are
+copied beside the build's own artifacts and the extension is created from that copy,
+so the release bucket moving on mid-run cannot change what is installed. FROM is
+resolved once, before the publish, and passed to the driver as `--from-version`.
+**TO** is the `idp-main.yaml` this build published and the extension template the
+same publish wrote beside it.
+
+**What it does, and fails on.** It creates the stack, installs the extension with
+`idp-feature-cli deploy --template-url` (FeatureBucket the release bucket, where that
+release's UI bundle is), processes one document, creates an Admin in Cognito with the
+invitation suppressed, saves a profile of its own, and checks that the extension's API
+answers. Then it updates the main stack **first**: `idp-cli upgrade check` must refuse,
+naming the extension stack as the importer of each export the build's
+`ImageBootstrapPreflight` lists that the extension's template imports, and a direct
+`UpdateStack` with every previous value (what a console update submits) must fail first
+at `ImageBootstrapPreflight`, with a reason naming the same and ending `Nothing was
+changed.`, with no function or custom resource other than the image bootstrap's own
+completed before the rollback, and end `UPDATE_ROLLBACK_COMPLETE` with the stack still
+on FROM and the extension still answering. When the build changes no export the
+extension imports, that phase is recorded as not applicable. Then it updates the
+extension to the build's version (its own `UpgradeNeutraliser` must complete) and the
+main stack with `idp-cli deploy`, requires `idp-cli upgrade check` to pass after,
+runs the integration suite's Step 3 (`test_step3_default_config`, which processes
+`lending_package.pdf`), and verifies that the extension is registered at the build's
+version and counts at least the documents it counted before, that the seeded document,
+Admin and profile are still there, that no function named after the stack carries the
+upgrade shim, and that the main stack's `UpgradeNeutraliser` completed in this update
+and logged as many shimmed functions as the pre-update check said it would shim. It
+then deletes the extension and the stack (`cleanup_stack`, with the retained buckets
+and key) and fails on anything named after the run that is left.
+
+| Pipeline | `IDP_RUN_CFN_UPGRADE` | Runs |
+|---|---|---|
+| Every other pipeline, buttons included | not set, or ignored off a schedule | as before |
+| Weekly CloudFormation-upgrade schedule | `true` | the CloudFormation-upgrade driver only: no primary suite, no headless check, no probes; labelled `WEEKLY CLOUDFORMATION UPGRADE RUN` in the summary, the failure email and both Slack posts; leaves the UX review stack, the dependency audit, the edge sweep and the nightly story jobs alone |
+
+It is kept apart the way the Terraform runs are: inactive until the schedule on
+`develop` carrying the variable is created (Tuesday 06:00 America/New_York) and only
+while it is active; honoured on a scheduled pipeline only (`cfn_upgrade_requested`),
+and refused beside `IDP_RUN_PROBES`, `IDP_TEST_REGION`, `IDP_IAC=terraform`,
+`IDP_RUN_TERRAFORM_MIGRATION`, `IDP_RUN_TERRAFORM_UPGRADE` or
+`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION`, each of which refuses it in turn; carried to the
+build as `cfn_upgrade` in `ci_run_options.json` (`cfn_upgrade_mode`); not a merge gate,
+and in no shared gate (footnote ⁷); held to the `integration_deploy` resource group;
+labelled by `label_cfn_upgrade_run`, `failure_subject` and both Slack posts
+(`⏫ WEEKLY CLOUDFORMATION UPGRADE RUN`).
+
+**Credentials and time.** The build creates the run's `-iam` pre-stack with a boundary
+of its own, as a nightly does, and every stack the driver creates or updates, the
+extension's included, goes through that service role, with the boundary as both stacks'
+`PermissionsBoundaryArn`. The driver's own reads, seeding and checks run as the build.
+The pre-stack is deleted afterwards only once the stack is confirmed gone, since a
+retry of the stack's delete needs the role. A build whose timeout is below
+`CFN_UPGRADE_MIN_TIMEOUT_MINUTES` is refused before publish
+(`cfn_upgrade_timeout_shortfall`), and the driver's deadline leaves
+`CFN_UPGRADE_RESERVE_SECONDS` of the build's limit for its teardown and the `-iam`
+cleanup.
+
+**Measured once, locally, on 2026-12-22**, from 0.6.18 to a `0.7.0.dev1` build
+published to a bucket of the run's own in `us-west-2`, through the functions
+`run_cfn_upgrade` calls (`create_iam_resources`, then the driver argv
+`cfn_upgrade_driver_command` builds): PASS, with the driver taking 78 minutes (first
+deploy 29, the refused update and its rollback 3, the extension update 2, the main
+update 18, Step 3 2, the two deletes 14) after a 24-minute publish. The refusal named
+the extension stack as the importer of `RegisterFeatureFunctionArn` in both
+`idp-cli upgrade check` and `ImageBootstrapPreflight`, and the neutraliser shimmed the
+26 functions the check predicted. That run's identity could call ListImports; a run as
+the CI build's role has not been measured.
+
+⚠️ **Before the first scheduled run, update the CI account's codepipeline stack.**
+`idp-cli upgrade check` names an importer only when its caller may call
+`cloudformation:ListImports`, which supports no resource-level permission;
+`scripts/sdlc/cfn/codepipeline-s3.yml` grants it to the build's role. Until the deployed
+stack has the grant, the check reports that it could not list the importers, the run
+records that as a note in its summary rather than a finding, and only the stack's own
+`ImageBootstrapPreflight` refusal is checked for the extension's name. A build that dies
+mid-run leaves its stacks to the startup sweeps, which reap stacks, buckets, roles and
+policies by the run's `idp-MMDD-HHMMSS` name and age.
 
 ### Weekly load probe: real volume and concurrency against an existing stack
 
@@ -1338,9 +1476,11 @@ GitHub's own Merge button runs no code from this tree.
 | **Weekly variant-probe schedule** | ✅ | — | ✅ auto | ✅ auto¹, plus the probes | — | — | — | — | — |
 | **Weekly region schedule** (eu-central-1, ca-central-1) | ✅ | — | ✅ auto | ✅ auto¹, in that region | — | — | — | — | — |
 | **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — | — | — |
+| **Weekly Terraform VPC schedule** (`IDP_IAC=terraform`, `IDP_TERRAFORM_VPC=true`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment in the test VPC | — | — | — | — | — |
 | **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — | — |
 | **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — | — |
 | **Weekly Terraform no-CloudFormation schedule** (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the no-CloudFormation driver instead of the primary suite | — | — | — | — | — |
+| **Weekly CloudFormation-upgrade schedule** (`IDP_RUN_CFN_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the CloudFormation-upgrade driver instead of the primary suite⁷ | — | — | — | — | — |
 
 ¹ ⚠️ **THE DEPLOY IS NO LONGER A MERGE GATE.** This is the central trade in the
 current pipeline shape and it has to be read before a green MR pipeline is relied
@@ -2379,6 +2519,15 @@ merge-request pipeline admits it.
   outside the grant, so a default moving to another family turns that test red
   before it turns the nightly job red.
 
+⁷ **The CloudFormation-upgrade run is GitLab-only, and is not a gate.** It is
+`integration_tests` on a schedule of its own, so it needs the AWS credentials only that
+job has, and GitHub has no copy of it, as it has none of `integration_tests`. Its
+driver and the dispatch are absent from `test_ci_gate_parity.py`'s `SHARED_GATES`; what
+both CIs run is its offline tests, `scripts/sdlc/tests/test_cfn_upgrade_test.py` and
+`scripts/sdlc/tests/test_weekly_cfn_upgrade.py`, inside the `scripts/sdlc/tests` suite.
+A red run fails that scheduled pipeline and posts to Slack like the other weekly runs,
+and blocks no merge.
+
 Notes:
 - **Every push runs fast_checks** (all nine jobs but `dep_audit`), so
   lint/typecheck/unit and SRT feedback is immediate on any branch — **including
@@ -3102,6 +3251,7 @@ a validator**, not a copy-pasted deploy/validate/cleanup function.
 | **Tenant isolation (Strict)** | `tenancy` | `TenantIsolationMode=Strict` | no | the live tenant-isolation harness passes every row: cross-tenant reads and uploads refused, strict-mode ingest refusals, generated access points confine each tenant's uploader (see below) |
 | **OCR projects off** | `noocrproj` | `EnableBDAOCRProject=false`, `EnableTextractInsightsOCRProject=false` | no | neither OCR project custom resource (nor its function) is in the pattern stack, the OCR function's `BDA_OCR_PROJECT_ARN` and `TEXTRACT_INSIGHTS_OCR_PROJECT_ARN` are empty, and the lending package **processes end to end in Pipeline mode** (Step 3) — the stack an account that denies either service deploys ([#2575](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2575)) |
 | **PII tokenize and restore** | `piitok` | *(none; the probe installs the PII Anonymization extension from the checkout)* | no | `scripts/pii_tokenize_live_check.py` (`make stacktest-pii-tokenize`) reports all four checks PASS: a generated document with synthetic values completes under a temporary tokenize profile with `detect_on_parsed_text` and `detect_on_confidence_text` on; no synthetic value survives in any text artifact in the Output bucket; every extracted field holds a token, with the right address component types, including two street lines on adjacent lines staying two `ADDRESS` tokens; the restored result in the restricted bucket puts each value back in its field. The extension stack and its two retained buckets are removed afterwards. `match_misread_names` is not covered, because a generated page has no handwriting |
+| **Own ECR repository** | `ecrrepo` | `ExternalImageRepositoryUri`, set by `idp-cli deploy --ecr-repository` | no | the probe creates an ECR repository of its own, with the template's Lambda pull grant as its policy, and publishes this checkout into it with `idp-cli publish --ecr-repository` under a prefix of its own; the stack deployed from that publish creates **no** `ImageRepository`, its `ExternalImageRepositoryUri` is the probe's repository, every container-image function of the root and pattern stacks pulls from it **by digest**, and the lending package **processes end to end** (Step 3). Once the stack is deleted, the repository with its images and the publish's objects are deleted and read back, and anything left fails the probe. Every ECR and S3 call runs as the run's own deploy role, the sibling of the CloudFormation service role in the probe's `-iam` stack that a Terraform run uses, because the CI build role holds no ECR grant. For the same reason no startup sweep can reap a repository a probe left behind (a stack the probe left standing keeps its repository and prefix, and says so, and so does a probe thread the join deadline abandons); such a repository is tagged `idp:probe` with its stack name and must be deleted by hand |
 
 > **Note:** the Jobs API probe exercises the *additive* `EnableJobsApi` CFN
 > parameter on the STANDARD published template — it does **not** exercise the

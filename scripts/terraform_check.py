@@ -70,8 +70,8 @@ evaluated cannot pass. Two corners of the parameter space, not every combination
 the other enumerated parameters keep their defaults.
 
 Why a mock plan and not ``terraform plan``: the module reads
-``aws_caller_identity`` and ``aws_secretsmanager_random_password``, data sources
-the provider answers by calling AWS during plan, so even ``plan -refresh=false``
+``aws_caller_identity``, a data source the provider answers by calling AWS
+during plan, so even ``plan -refresh=false``
 with fake credentials and every ``skip_*`` provider setting stops at
 ``GetCallerIdentity``. Mock providers answer every data source without a call,
 and leave a resource's computed attributes unknown, as a first plan against empty

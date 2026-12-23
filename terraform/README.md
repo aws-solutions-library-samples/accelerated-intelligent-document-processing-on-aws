@@ -127,6 +127,45 @@ of three reasons, each found by a live deploy or re-plan rather than by reading:
 `awscc`, which is how one family can be checked while the others are not yet mapped.
 `--mode awscc` does not produce an empty re-plan or a clean destroy.
 
+### DynamoDB table encryption
+
+A table's `SSESpecification` chooses one of three keys, and the mapper writes each as
+the provider's `server_side_encryption` block, which it always emits when the property
+is present:
+
+| CloudFormation | Key | `server_side_encryption` |
+|---|---|---|
+| `SSEEnabled` false or unset | AWS-owned | `enabled = false` |
+| `SSEEnabled` true, no `KMSMasterKeyId` | AWS-managed (`aws/dynamodb`) | `enabled = true`, `kms_key_arn` unset |
+| `SSEEnabled` true with `KMSMasterKeyId` | customer-managed | `enabled = true`, `kms_key_arn` the key's ARN |
+
+Any of the three properties may be an `Fn::If`, with `AWS::NoValue` branches, which
+is how an extension chooses between the AWS-owned or AWS-managed key and a key the
+deployer supplies. Each argument then renders as a conditional expression, for
+example `enabled = (local.c_has_kms_key ? true : false)` and
+`kms_key_arn = (local.c_has_kms_key ? var.kms_key_arn : null)`. An unset
+`SSEEnabled` is false, CloudFormation's default. The provider sets `SSEType`
+itself, to `KMS` whenever encryption is enabled, so `SSEType` is checked rather than
+written. The mapper evaluates every combination of the conditions the three
+properties use, treating a condition defined as another's `Fn::Not`, or as the same
+expression, as the same choice (so `HasKey` and its complement `NoKey` are never
+both true); conditions that differ in any other way are taken as independent. It
+refuses the property, naming the combination, when a branch
+sets `SSEType` to anything but `KMS` or unset, or names a key while `SSEEnabled`
+is not a literal true there (false, unset, or a parameter or `Condition` whose value
+cannot be read), because the provider drops the key without a word whenever
+encryption is off. It also refuses an `SSESpecification` that is itself an `Fn::If`,
+and one whose properties branch on more than eight independent conditions. `enabled = false` is written rather
+than leaving the block out because the block is optional and computed: an absent
+block would never move a table that holds a KMS key back to the AWS-owned key, and
+the provider shows no change for `enabled = false` on a table that already uses it.
+⚠️ `kms_key_arn` is computed too, so a condition that changes from a customer key to
+the AWS-managed key after the table exists plans no change, and the table keeps the
+customer key until the setting is changed outside Terraform. A change to or from the
+AWS-owned key is planned.
+`translator/tests/test_aws_mappers_storage.py` pins each form, and plans a
+translated module under mock providers for both values of the condition.
+
 ### Adopting a deployment's awscc resources
 
 A type `hybrid` sent to `awscc` has deployments whose state holds an `awscc_*`
@@ -251,6 +290,26 @@ shape also carries the functions' second branch, `LambdaSubnetIds` when
 refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is
 true. With `DeployInVPC=false` it has neither the attachment nor the policy. A module
 whose own functions have no `VpcConfig` gives its bridge none.
+
+A response that answers `NoEcho` comes back with its `Data` left out. CloudFormation
+masks such a response's data; Terraform would keep it in the invocation's `result`,
+which `hashicorp/aws` does not mark sensitive and which plan output prints whenever the
+invocation is updated, replaced or destroyed. A `GetAtt` of a NoEcho custom resource
+is therefore translated as a read from the value's own source, through a data source
+whose attribute the provider marks sensitive: `NO_ECHO_CUSTOM_READS` in
+`translate.py` names each (type, attribute) and how to read it, such as
+`Custom::ResolveSecret`'s `SecretValue`, read with `aws_secretsmanager_secret_version`.
+`test_every_custom_resource_that_answers_no_echo_is_read_from_its_source` fails when a
+handler that answers NoEcho has no entry there, or an entry names a type whose handler
+does not.
+
+Values the module generates are kept out of plan output in the same way. A
+`GenerateSecretString` becomes a `random_password` (`hashicorp/random`), whose
+`result` is sensitive and whose `id` is `none`, rather than the
+`aws_secretsmanager_random_password` data source, whose `id` is the generated value
+and is printed by every plan. `test_no_generated_secret_is_an_id_or_a_displayed_attribute`
+fails if a generated module holds a type whose `id` is a generated value, or a data
+source whose `id` nobody has checked.
 
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
@@ -596,8 +655,9 @@ by type and property path, saying where it went (a DynamoDB key type is the
 attribute name `hash_key`; inline Lambda source is a zip). Measured on 2026-11-07
 against the standard template, the check found 53 values, all on DynamoDB tables
 and in three classes: the key type of a table's and of a GSI's `KeySchema`, and
-`SSESpecification.SSEType`. All three are declared, and the mapper now refuses
-any `SSEType` but `KMS`. Writing the check also showed that the table mapper read
+`SSESpecification.SSEType`. All three are declared, and the mapper refuses any
+`SSEType` but `KMS` or unset (see [DynamoDB table
+encryption](#dynamodb-table-encryption)). Writing the check also showed that the table mapper read
 `PointInTimeRecoverySpecification`, `StreamSpecification`,
 `TimeToLiveSpecification` and a GSI's `Projection` key by key and dropped any other
 key without a word; it now refuses one, and maps `RecoveryPeriodInDays`. No
@@ -1031,7 +1091,7 @@ offline with `terraform test`, `command = plan` and mock providers, under the
 defaults, under every `"true"`/`"false"` parameter inverted, and under a probe a
 template rule must refuse; that evaluates the `count`s, lookups, validations and
 rules `validate` leaves unknown. A real `terraform plan` is not possible offline,
-because `aws_caller_identity` and `aws_secretsmanager_random_password` call AWS
+because the `aws_caller_identity` data source calls AWS
 during plan, and OpenTofu is not planned, because its mocks fill computed attributes
 with random strings that the provider's validators reject;
 `scripts/terraform_check.py` has the detail. Nothing it runs reaches AWS: the

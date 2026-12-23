@@ -217,6 +217,41 @@ ECHOED_CUSTOM_ATTRS: dict[tuple[str, str | None, str], str] = {
 }
 
 
+@dataclass(frozen=True)
+class SourceRead:
+    """How Terraform reads a NoEcho custom resource's attribute from its source:
+    a data source of ``tf_type`` whose ``arguments`` are the resource's own
+    properties (``{argument: property}``), read at ``attribute``."""
+
+    tf_type: str
+    arguments: dict[str, str]
+    attribute: str
+
+
+# Custom-resource types whose handler answers NoEcho, so the bridge leaves the
+# response's Data out of the invocation's result (terraform/bridge/index.py): the
+# provider does not mark aws_lambda_invocation's result sensitive, and Terraform
+# prints it when the invocation is updated, replaced or destroyed. A GetAtt of one
+# of these attributes reads the value from where the handler reads it, through a
+# data source whose attribute the provider marks sensitive, instead of the result.
+# (custom type, attribute) -> read. tests/test_offline_templates.py (translator) ties
+# each entry to a handler that answers NoEcho.
+NO_ECHO_CUSTOM_READS: dict[tuple[str, str], SourceRead] = {
+    # src/lambda/resolve_oidc_client_secret answers GetSecretValue's SecretString
+    # for ResourceProperties.SecretArn.
+    ("Custom::ResolveSecret", "SecretValue"): SourceRead(
+        "aws_secretsmanager_secret_version",
+        {"secret_id": "SecretArn"},  # nosec B105 - a property name, not a credential
+        "secret_string",  # nosec B105 - a Terraform attribute name, not a credential
+    ),
+}
+
+
+def no_echo_reads(cfn_type: str) -> dict[str, SourceRead]:
+    """``{attribute: read}`` for a NoEcho custom resource type, else empty."""
+    return {a: r for (t, a), r in NO_ECHO_CUSTOM_READS.items() if t == cfn_type}
+
+
 def echoed_property(res: dict[str, Any], attr: str) -> Any:
     """The property a custom resource's ``attr`` echoes, or None."""
     props = res.get("Properties") or {}
@@ -772,6 +807,19 @@ class Translator:
             raise TranslationError(f"{self._current}: GetAtt on unknown {name}")
         if plan.kind == "custom" and self._stable:
             return hcl.string(f"custom-resource:{self._stable_name(name)}.{attr}")
+        if plan.kind == "custom" and no_echo_reads(plan.cfn_type):
+            read = no_echo_reads(plan.cfn_type).get(attr)
+            if read is None:
+                raise TranslationError(
+                    f"{self._current}: GetAtt {name}.{attr}: {plan.cfn_type} answers "
+                    "NoEcho, so the bridge returns none of its Data, and "
+                    "NO_ECHO_CUSTOM_READS says how to read no other attribute"
+                )
+            self._refs.add(name)
+            address = f"data.{read.tf_type}.{plan.name}_value"
+            if plan.condition:
+                return f"one({address}[*].{read.attribute})"
+            return f"{address}.{read.attribute}"
         if plan.kind == "custom":
             self._refs.add(name)
             idx = "[0]" if plan.condition else ""
@@ -1327,7 +1375,26 @@ class Translator:
         invocation = hcl.block(
             f'resource "aws_lambda_invocation" "{plan.name}"', head + lines + tail
         )
-        return permission + "\n" + invocation
+        reads = [
+            self.emit_no_echo_read(plan, read, head)
+            for _, read in sorted(no_echo_reads(plan.cfn_type).items())
+        ]
+        return "\n".join([permission, invocation, *reads])
+
+    def emit_no_echo_read(self, plan: Plan, read: SourceRead, head: list[str]) -> str:
+        """The data source a GetAtt of a NoEcho custom resource reads
+        (:data:`NO_ECHO_CUSTOM_READS`). It waits for the invocation, as anything
+        using the attribute waits for the custom resource under CloudFormation."""
+        lines = list(head)
+        for argument, prop in read.arguments.items():
+            if prop not in plan.props:
+                raise TranslationError(
+                    f"{plan.logical_id}: {plan.cfn_type} without {prop}, which "
+                    f"its NoEcho attribute is read from"
+                )
+            lines.append(f"{argument} = {self.expr(plan.props[prop])}")
+        lines.append(f"depends_on = [{plan.address}]")
+        return hcl.block(f'data "{read.tf_type}" "{plan.name}_value"', lines)
 
     # -------------------------------------------------------------- plug-in
     def plugin_refusal(self, plan: Plan) -> str | None:

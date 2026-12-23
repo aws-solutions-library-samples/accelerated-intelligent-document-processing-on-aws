@@ -2,15 +2,15 @@
   "schema": "threat-composer/1.0",
   "projectName": "GenAI IDP Accelerator",
   "description": "STRIDE threat model for the GenAI Intelligent Document Processing Accelerator (unified architecture: Pipeline + Blueprint modes). Generated from the Markdown corpus by scripts/build_threat_model.py \u2014 do not edit by hand.",
-  "version": "3.30",
+  "version": "3.31",
   "lastUpdated": "2026-12-22",
   "appliesToRelease": "v0.7.0",
   "lastReviewedAgainstVersion": "0.7.0",
   "threatCount": 141,
   "riskDistribution": {
     "High": 35,
-    "Medium": 75,
-    "Low": 23,
+    "Medium": 73,
+    "Low": 25,
     "Critical": 8
   },
   "mitigationStatus": {
@@ -1048,7 +1048,7 @@
       "impact": "An authorization regression on the Jobs API reaches production without a failing test, unlike the equivalent regression on the UI API.",
       "likelihood": "Low",
       "severity": "Medium",
-      "riskScore": 3,
+      "riskScore": 2,
       "component": "Jobs API",
       "affectedComponents": "`scripts/test_api_rbac.py`, `scripts/sdlc/scan_api_rbac.py`, `scripts/api_rbac_expectations.yaml`, `scripts/sdlc/jobs_api_probe.py`",
       "status": "Partially Mitigated",
@@ -1065,7 +1065,7 @@
       "impact": "Persistent unauthorized access at the granted scopes for as long as the secret remains valid \u2014 potentially indefinitely, since nothing forces rotation.",
       "likelihood": "Low",
       "severity": "Medium",
-      "riskScore": 3,
+      "riskScore": 2,
       "component": "Jobs API",
       "affectedComponents": "`ApiAppClient`, consuming integrations",
       "status": "Partially Mitigated",
@@ -2310,8 +2310,8 @@
       "component": "Workflows",
       "affectedComponents": "`nested/workflows/template.yaml` (`WorkflowsIamApi`, its resource policy and method), `nested/workflows/src/workflows_api/index.py`, `idp_common/workflows/api.py` (`principal_from_iam`, `build_operations`), `idp_common/workflows/service_roles.py`, `feature-platform/main-stack-extensions/lambdas/register_feature/index.py`",
       "status": "Partially Mitigated",
-      "mitigations": "**Route.** The IAM API is a Regional endpoint under every `ApiGatewayVisibility` setting; its only method is `AWS_IAM`, its resource policy admits only principals of the stack's account, and the function's invoke permission names that API as its source. The function accepts an IAM-route event only when `requestContext.apiId` equals the stack's own IAM API id and refuses every such event when the id is not configured. **Principal.** Only a role or an assumed-role session is accepted, never an IAM user, and it needs a registered service role for the operation; operations marked person-only (activation, retirement, verdict reversal, tasks, registrations) are never open to a service. **Registration.** An extension may register only `AWS::IAM::Role` resources of its own stack in this account, within the service roles its catalog entry declares; one with no catalog declaration stays `pending` until an Admin approves it. Admin registrations are Admin-only and refuse a role in another account. A registration change takes effect within 60 seconds, and a registration that cannot be read admits nothing.",
-      "residualRisk": "The function tells its two routes apart by the event it receives, so a principal allowed to invoke `<StackName>-workflows-api-img` directly holds what every registered service role may call; in the stack that grant belongs only to the host dispatcher's role and the IAM API. Keep `lambda:InvokeFunction` and `lambda:AddPermission` on stack functions to the stack's roles. A registered role is trusted for its service role's operations as a whole: a `case-starter` may start any approved workflow, and a `verdict-confirmer` reads any case other than a test case. Revoking a registration takes up to 60 seconds.",
+      "mitigations": "**Route.** The IAM API is a Regional endpoint under every `ApiGatewayVisibility` setting; its only method is `AWS_IAM`, its resource policy admits only principals of the stack's account, and the function's invoke permission names that API as its source. The function accepts an IAM-route event only when `requestContext.apiId` equals the stack's own IAM API id and refuses every such event when the id is not configured. **Principal.** Only a role or an assumed-role session is accepted, never an IAM user, and it needs a registered service role for the operation; operations marked person-only (activation, retirement, verdict reversal, tasks, registrations) are never open to a service. **Registration.** An extension may register only `AWS::IAM::Role` resources of its own stack in this account (on a host deployed with Terraform, for an extension installed as a Terraform module, which has no stack: roles whose name is the one the extension's own module generates for a role of its top-level template, under the extension's default deployment name; a host deployed with CloudFormation rejects such a registration), within the service roles its catalog entry declares; one with no catalog declaration stays `pending` until an Admin approves it. Admin registrations are Admin-only and refuse a role in another account. A registration change takes effect within 60 seconds, and a registration that cannot be read admits nothing.",
+      "residualRisk": "The function tells its two routes apart by the event it receives, so a principal allowed to invoke `<StackName>-workflows-api-img` directly holds what every registered service role may call; in the stack that grant belongs only to the host dispatcher's role and the IAM API. Keep `lambda:InvokeFunction` and `lambda:AddPermission` on stack functions to the stack's roles. A registered role is trusted for its service role's operations as a whole: a `case-starter` may start any approved workflow, and a `verdict-confirmer` reads any case other than a test case. Revoking a registration takes up to 60 seconds. Neither registration check binds the registration to the principal that invokes the register function: the stack check accepts a role that principal puts into a stack it names, and the Terraform name check a role it creates under the generated name, so keep `lambda:InvokeFunction` on `<host>-fp-register-feature` and `iam:CreateRole` on `<host>-feature-*` names to the identities that install extensions.",
       "source": "feature-threats/workflows.md"
     },
     {

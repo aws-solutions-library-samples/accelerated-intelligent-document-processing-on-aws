@@ -104,6 +104,21 @@
   },
   {
     "source": "security-matrix",
+    "path": "scripts/sdlc/cfn/remote-gate-runner.yml",
+    "resourceType": "AWS::S3::Bucket",
+    "resourceName": "StagingBucket",
+    "issue": "S3 bucket violates access logging or least privilege requirements",
+    "fix": "Add LoggingConfiguration property to enable S3 access logging with a dedicated log bucket.",
+    "priority": "HIGH",
+    "check_id": "S3-001",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-22T22:13:10.679Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: developer-tooling staging bucket for the remote gate runner, deployed by hand in a development account and not part of the product. It holds uploaded copies of this public repository's working tree and the resulting test reports, every object expires after 3 days, public access is blocked and non-TLS access is denied, and only the stack's CodeBuild role and the developers' own account credentials can reach it; an access log bucket would outlive every object it records."
+  },
+  {
+    "source": "security-matrix",
     "path": "scripts/sdlc/cfn/codepipeline-s3.yml",
     "resourceType": "AWS::KMS::Key",
     "resourceName": "PipelineKMSKey",
@@ -687,7 +702,7 @@
     "isCustomResource": false,
     "firstDetectedAt": "2026-07-21T19:49:25.735Z",
     "assessmentCount": 1,
-    "suppressionReason": "Partially accepted: the bedrock-agentcore:* action wildcard was removed — the role now grants only the five runtime APIs the handler calls. Two of them, CreateAgentRuntime and ListAgentRuntimes, declare no resource type in the IAM service authorization reference, so they remain on Resource '*'; Get/Update/DeleteAgentRuntime are scoped to this account/region's runtime/* ARNs (the runtime id is service-generated, so the id segment stays a wildcard). iam:PassRole/CreateServiceLinkedRole and logs are scoped."
+    "suppressionReason": "Partially accepted: the bedrock-agentcore:* action wildcard was removed — the role now grants only the runtime APIs the handler calls and the endpoint and workload-identity actions those calls are authorized against. Two of them, CreateAgentRuntime and ListAgentRuntimes, declare no resource type in the IAM service authorization reference, so they remain on Resource '*'; Get/Update/DeleteAgentRuntime, the endpoint delete and the workload-identity actions are scoped to this host's runtime name (the runtime id adds a service-generated suffix, so the ARN ends in a wildcard), and CreateAgentRuntimeEndpoint, which the service checks against runtime/* with a literal asterisk while creating the runtime, is granted on every runtime in this account and Region. iam:PassRole/CreateServiceLinkedRole and logs are scoped."
   },
   {
     "source": "security-matrix",
@@ -1500,5 +1515,20 @@
     "assessmentCount": 1,
     "suppressionReason": "Accepted: the bucket logs to the host's logging bucket (LoggingConfiguration DestinationBucketName !Ref LoggingBucketName, under HasLoggingBucket); the parent template always passes its LoggingBucket, and the check does not read the condition. TLS-only policy, versioning, KMS with the host key and public access blocks are set.",
     "suppressedAt": "2026-12-22T08:05:00.000000Z"
+  },
+  {
+    "source": "security-matrix",
+    "path": "scripts/test_pool/lease_table.yml",
+    "resourceType": "AWS::DynamoDB::Table",
+    "resourceName": "LeaseTable",
+    "issue": "DynamoDB data plane events are not captured by CloudTrail logging",
+    "fix": "Enable CloudTrail logging for DynamoDB data plane events for this table. Create a CloudTrail Trail if none exists. Add this table's ARN to an EventSelector with DataResources type 'AWS::DynamoDB::Table' — append to existing values array if one exists, otherwise create a new EventSelector. For CDK: use the L1 escape hatch (trail.node.defaultChild as CfnTrail).eventSelectors as DataResourceType.DYNAMODB_TABLE does not exist.\n\nIMPORTANT - S3 Bucket Logging Requirements:\nIf creating a new S3 bucket for CloudTrail logs:\n1. First check if the template already has an S3 bucket configured as a logging destination (look for buckets referenced in other buckets' LoggingConfiguration.DestinationBucketName)\n2. If a logging bucket exists, configure the new CloudTrail bucket's LoggingConfiguration to use it with LoggingPrefix 'cloudtrail-logs/'\n3. If no logging bucket exists, create a dedicated server access logging bucket first, then configure the CloudTrail bucket to log to it with LoggingPrefix 'cloudtrail-logs/'",
+    "priority": "HIGH",
+    "check_id": "DDB-002",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-22T21:03:19.798Z",
+    "assessmentCount": 1,
+    "suppressionReason": "Accepted: developer tooling, not part of the solution. LeaseTable holds only pool-account leases (account id, holder, purpose, expiry) in the developer's own dev account; CloudTrail data-plane logging is an account-level trail that account's owner decides on, and this template must not create an account-wide trail."
   }
 ]

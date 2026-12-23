@@ -685,8 +685,8 @@ probe the template rule `DeployInVPCRequiresParams` must refuse. That evaluates
 what `validate` cannot, because `validate` sees every variable as unknown: `count`
 and `for_each`, parameter-keyed mapping lookups, conversions of concrete values,
 variable validations and the template's rules. A real `terraform plan` is not
-possible offline, because the module's `aws_caller_identity` and
-`aws_secretsmanager_random_password` data sources call AWS even under
+possible offline, because the module's `aws_caller_identity` data source
+calls AWS even under
 `-refresh=false` and every `skip_*` provider setting. A mock plan skips the real
 provider's own plan logic, the mocks report each variant's own partition (the
 `govcloud` variant plans in `aws-us-gov`), and the plan runs with no credentials
@@ -930,6 +930,26 @@ cd lib/idp_cli_pkg && python -m pytest -v
 pytest -m "unit"
 pytest -m "integration"
 ```
+
+#### Running the heavy gates remotely — `make premerge-remote`
+
+When the shared development host is loaded, run `make premerge` (or one heavy
+target) on the **remote gate runner** instead: `make premerge-remote`, or
+`make remote-gate TARGET="test-packages-cicd"`. It uploads the working tree
+(`git ls-files` plus untracked files git does not ignore, never `.venv`,
+`.aws-sam` or `node_modules`) to a CodeBuild project in the development account,
+streams the log here, puts the result files under `test-reports/remote/<run id>/`,
+and exits with the gate's exit code (`make` itself reports any failure as 2; call
+`python3 scripts/remote_gate.py run` directly for the exact code). The gates run in
+the image both CIs use, in a virtualenv built from the uploaded tree for that run,
+so a host-specific result such as a foreign editable install does not reach them,
+and with no AWS credentials in their environment. Runs
+share nothing, so several sessions can use it at once. A full `make premerge` takes
+about an hour on the default `BUILD_GENERAL1_XLARGE` and costs about $5; a single
+target costs cents. It is a developer tool, not a CI gate, and is in neither CI. Configure it once per host with
+`python3 scripts/remote_gate.py configure --account <dev account id> --region us-west-2`;
+the stack is `scripts/sdlc/cfn/remote-gate-runner.yml`, and the design, cost and
+measured differences are in `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
 
 #### A run measures the checkout you started it from — through `make`
 
@@ -1856,6 +1876,7 @@ that domain:
 | `.claude/skills/product-demo/SKILL.md` | Recording a **product demo video** of changelog entries, a PR/MR or a named feature against a live stack, for the team or `docs/demo-videos.md`. Proposes three storyboards, records the one the user picks with `scripts/ux_recorder.py start --kind demo` (narrated, captioned mp4 ending on a Key-takeaways card), drafts the docs entry; confirmed storyboards live in `scripts/demo_storyboards.yaml`. Sibling of `ux-test.md`: that one judges the UI, this one shows it |
 | `.claude/skills/run-stack-tests/SKILL.md` | Running the deploy-variant stack-tests (`make stacktest-*`: ZAP DAST, Jobs API, WAF, APIGateway hosting variants) manually against a live stack — in CI they run only on the weekly variant-probe schedule, while it is active in the GitLab project, never on the nightly. Includes VPC auto-discovery + confirm for the VPC-requiring ones |
 | `.claude/skills/transform-deploy-test/SKILL.md` | Deploy-testing the `--headless` / `--govcloud` template **transforms** (`make transform-deploy-test-*`) — the only tier that deploys a transformed template and processes a real document. Includes the commercial-vs-GovCloud caveat you must report |
+| `.claude/skills/test-account-pool/SKILL.md` | Setting up, leasing from, sweeping or retiring a **personal pool of AWS test accounts** for the live tests (`scripts/test_pool/`, design in `scripts/sdlc/docs/TEST_ACCOUNT_POOL.md`). Accounts come from an account provider (`organizations`, `existing`, or one kept outside this repository and named by `IDP_TEST_POOL_PROVIDER`), each gets a baseline stack whose CI role trusts only its owner, and `bootstrap.py` files the quota, Bedrock model-access and opt-in requests a new account needs. `lease.py acquire` takes an account with a conditional DynamoDB write and a TTL and writes a key-less `idp-pool-<n>` role-chaining profile; drivers honour `IDP_TEST_ACCOUNT_PROFILE`; `release` sweeps the run's prefix and keeps the lease if anything is left. Account creation is the developer's own step, not an assistant's |
 | `.claude/skills/pr-review/SKILL.md` | Reviewing an external GitHub PR or GitLab MR at a URL (e.g. `review <url>`) |
 | `.claude/skills/pr-review-ci/SKILL.md` | The **unattended** contract for the same review, used by `scripts/sdlc/ai_mr_review.py` (`make ai-mr-review` for GitLab, `make ai-pr-review` for GitHub) — inputs arrive as files, SRT is skipped, the review is posted as a comment on the MR or PR, and the diff is treated as untrusted input. It defers to `pr-review.md` for every criterion rather than restating them |
 | `.claude/skills/edge-sweep/SKILL.md` | The **unattended** contract for one review of the nightly cross-feature edge sweep, `scripts/sdlc/edge_sweep.py` (CI job `edge_sweep`, inert until `IDP_EDGE_SWEEP=true`; `make ai-edge-sweep-plan` shows the selection with no model, `make ai-edge-sweep` runs it locally). The sweep picks the edges of `scripts/tests/feature_edges.yaml` that the day's merges to `develop` touched, by their `sides` globs and `grant:` sites, or every edge on the weekly full sweep; each review answers three questions only (breakage, staleness, UX drift), ranks its findings with paths and lines, and says what it did not check. Advisory: the report is a job artifact, and nothing is filed or posted |

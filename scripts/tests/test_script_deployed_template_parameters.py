@@ -117,6 +117,15 @@ _SELLER_TESTS = "lib/idp_feature_sdk/tests/test_seller_service.py"
 
 DEPLOYERS = [
     pytest.param(
+        "scripts/test_pool/create_accounts.py",
+        "scripts/test_pool/baseline.yml",
+        # Parameters come from a comprehension over baseline_parameters().
+        False,
+        "scripts/tests/test_test_pool.py"
+        "::test_the_baseline_stack_is_sent_exactly_its_declared_parameters",
+        id="test_pool.create_accounts→baseline",
+    ),
+    pytest.param(
         "scripts/sdlc/codebuild_deployment.py",
         "iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml",
         True,
@@ -172,6 +181,19 @@ DEPLOYERS = [
         "scripts/sdlc/tests/test_continuum_pentest_run.py"
         "::test_every_parameter_sent_is_declared_by_its_template",
         id="continuum_pentest→proxy-template",
+    ),
+    pytest.param(
+        "scripts/sdlc/cfn_upgrade_test.py",
+        "template.yaml",
+        # The upgrade is a console-style update: every parameter the stack has
+        # that the build's template still declares, with UsePreviousValue, built
+        # by previous_value_parameters from the declared names it reads from the
+        # build's published template. Its test asserts a name the new template
+        # does not declare is never sent.
+        False,
+        "scripts/sdlc/tests/test_cfn_upgrade_test.py"
+        "::test_a_console_update_keeps_every_parameter_the_new_template_still_declares",
+        id="cfn_upgrade_test→root-template",
     ),
 ]
 

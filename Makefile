@@ -825,8 +825,8 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # and a probe a template rule must refuse. That evaluates what validate leaves
 # unknown: count/for_each, parameter-keyed lookups, variable validations and the
 # template's rules (rules.tf). A real `terraform plan` cannot run offline, because
-# the module's aws_caller_identity and aws_secretsmanager_random_password data
-# sources call AWS even with -refresh=false and every skip_* provider setting; a
+# the module's aws_caller_identity data source calls AWS
+# even with -refresh=false and every skip_* provider setting; a
 # mock plan does not run the real provider's own plan logic. OpenTofu is not
 # planned because its mocks fill computed attributes with random strings at plan
 # time, which the provider's validators reject. Nothing it runs reaches AWS, so
@@ -879,7 +879,7 @@ terraform-check: ## Translate template.yaml to Terraform offline, init + validat
 # binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
 	tests/test_offline_templates.py tests/test_upgrade_safety.py tests/test_plugin.py \
-	tests/test_forget_old.py
+	tests/test_forget_old.py tests/test_aws_mappers_storage.py
 TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
     scripts/tests/test_terraform_stale_dependency_cycle.py \
     scripts/tests/test_terraform_plan_check.py
@@ -1819,11 +1819,15 @@ endif
 # DEPLOY_ROLE_ARN (default: the role of your own session, which must trust itself)
 # with a session policy that denies cloudformation:*, after a probe proves the
 # deny bites; then re-plans under the same deny (must be empty), checks no label
-# stack exists, processes samples/lending_package.pdf, and fails if CloudTrail
-# recorded any CloudFormation or Cloud Control call by the deploy session or the
-# deployment's roles. A role-chained session lasts one hour, so the apply must
-# finish inside it. Needs cloudtrail:LookupEvents. Budget about an hour and three
-# quarters. STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
+# stack exists, processes samples/lending_package.pdf, installs, re-plans,
+# updates and uninstalls the sample extension with idp-feature-cli deploy
+# --terraform under the same deny, installs and uninstalls it with the extension
+# Terraform runner through the web UI's API, and fails if CloudTrail recorded any
+# CloudFormation or Cloud Control call by those sessions, the runner's roles or
+# the deployment's roles. A role-chained session lasts one hour, so the apply must
+# finish inside it. Needs cloudtrail:LookupEvents, a deploy role that may create
+# ECS clusters and task definitions, and a default VPC. Budget about two hours.
+# STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
 # Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
 # continues a stopped or failed run from WORK_DIR. See docs/testing.md and
 # docs/terraform.md ("What still uses CloudFormation").
@@ -1841,11 +1845,48 @@ _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
 
-stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
 ifndef MODULE_URL
 	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/terraform_no_cloudformation_test.py $(_TFNOCFN_ARGS)
+
+# The CloudFormation in-place upgrade with an extension installed: deploys the
+# newest published release's version-pinned idp-main_<version>.yaml (or
+# FROM_VERSION's), installs that release's published docs-by-status extension,
+# processes one document, creates an Admin and saves a profile, then checks that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension and rolls back, updates the
+# extension and then the main stack to TO_TEMPLATE_URL (the idp-main.yaml
+# `idp-cli publish` prints; the extension template beside it is used), runs the
+# integration suite's Step 3, and verifies the extension, the seed, the upgrade
+# shim and both neutralisers before deleting both stacks. ROLE_ARN and
+# PERMISSIONS_BOUNDARY_ARN are a CloudFormation service role and the boundary it
+# requires, for every stack. Budget about an hour and a half. Tears down
+# on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1 continues a stopped
+# or failed run from WORK_DIR. See docs/testing.md and
+# .claude/skills/release-validation/SKILL.md (tier N).
+#   make stacktest-cfn-upgrade STACK_NAME=cfnup1 \
+#       TO_TEMPLATE_URL=https://s3.<region>.amazonaws.com/<bucket>/<prefix>/idp-main.yaml
+_CFNUP_ARGS = --stack-name $(STACK_NAME) --to-template-url $(TO_TEMPLATE_URL) \
+	$(if $(FROM_VERSION),--from-version $(FROM_VERSION),) \
+	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	$(if $(REGION),--region $(REGION),) \
+	$(if $(WORK_DIR),--work-dir $(WORK_DIR),) \
+	$(if $(ROLE_ARN),--role-arn $(ROLE_ARN),) \
+	$(if $(PERMISSIONS_BOUNDARY_ARN),--permissions-boundary-arn $(PERMISSIONS_BOUNDARY_ARN),) \
+	$(if $(EXPECTED_ACCOUNT),--expected-account $(EXPECTED_ACCOUNT),) \
+	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
+	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
+
+stacktest-cfn-upgrade: ## Upgrade a live CloudFormation stack of the newest release, with an extension installed, to a build in the documented order, verify nothing was lost, tear it down (STACK_NAME= TO_TEMPLATE_URL= [FROM_VERSION=] [ROLE_ARN=])
+ifndef TO_TEMPLATE_URL
+	$(error TO_TEMPLATE_URL is not set: the idp-main.yaml to upgrade TO, which `idp-cli publish` prints. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-cfn-upgrade STACK_NAME=<stack> TO_TEMPLATE_URL=<url>)
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/cfn_upgrade_test.py $(_CFNUP_ARGS)
 
 ##@ UI Development
 
@@ -2197,6 +2238,25 @@ PREMERGE_ARGS ?=
 .PHONY: premerge
 premerge: ## Run the full CI gate set (SHARED_GATES) locally, before merging
 	@python3 scripts/premerge.py $(PREMERGE_ARGS)
+
+# The same gates, or one target, on the remote gate runner (a CodeBuild project in
+# a development account) instead of this machine: the working tree is uploaded, the
+# log streams here, result files land in test-reports/remote/<run id>/, and the exit
+# code is the gate's. A developer tool, not a CI gate. Configure once with
+# `python3 scripts/remote_gate.py configure --account <id> --region <region>`; see
+# scripts/sdlc/docs/REMOTE_GATE_RUNNER.md. REMOTE_GATE_ARGS passes client options
+# (--compute-type, --timeout-minutes, --env KEY=VALUE).
+REMOTE_GATE_ARGS ?=
+.PHONY: premerge-remote remote-gate
+premerge-remote: ## Run `make premerge` on the remote gate runner instead of this host
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS) --target premerge
+
+# TARGET reaches the client through the environment rather than the command line,
+# so a value holding quotes (COVERAGE_ARGS='--only scripts') arrives intact.
+remote-gate: export REMOTE_GATE_TARGET = $(TARGET)
+remote-gate: ## Run one make target remotely: make remote-gate TARGET="test-packages-cicd"
+	@test -n "$$REMOTE_GATE_TARGET" || { echo 'usage: make remote-gate TARGET="<make target and arguments>"' >&2; exit 2; }
+	@python3 scripts/remote_gate.py run $(REMOTE_GATE_ARGS)
 
 commit: lint test ## Lint, test, auto-generate commit message, commit, and push
 	@echo "Generating commit message via Bedrock..."

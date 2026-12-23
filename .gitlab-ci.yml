@@ -939,6 +939,20 @@ integration_tests:
   #     IDP_TEST_REGION, IDP_IAC=terraform, IDP_RUN_TERRAFORM_MIGRATION or
   #     IDP_RUN_TERRAFORM_UPGRADE. Inactive until the schedule is created, and
   #     holds the same resource_group.
+  #   - the weekly CloudFormation-upgrade schedule → auto, and NOT the primary
+  #     suite: the build runs scripts/sdlc/cfn_upgrade_test.py instead, which
+  #     deploys the newest published release's CloudFormation template and its
+  #     docs-by-status extension, seeds them, checks that updating the main
+  #     stack first is refused, updates the extension and then the main stack
+  #     to the templates the build published, runs Step 3, checks the seed,
+  #     the extension and the upgrade shim, and deletes both stacks. The
+  #     schedule carries IDP_RUN_CFN_UPGRADE=true, honoured on a schedule only
+  #     (cfn_upgrade_requested) and refused beside IDP_RUN_PROBES,
+  #     IDP_TEST_REGION, IDP_IAC=terraform, IDP_RUN_TERRAFORM_MIGRATION,
+  #     IDP_RUN_TERRAFORM_UPGRADE or IDP_RUN_TERRAFORM_NO_CLOUDFORMATION, each of
+  #     which refuses it in turn.
+  #     Inactive until the schedule is created, and holds the same
+  #     resource_group.
   #   - any MR targeting develop                 → MANUAL button on the MR page
   #   - push to develop                          → MANUAL button on the pipeline
   #   - anything else                            → never
@@ -1355,13 +1369,21 @@ integration_tests:
       )
       if no_cloudformation_run:
           status = "🚫 WEEKLY TERRAFORM NO-CLOUDFORMATION RUN · " + status
+      # The weekly CloudFormation-upgrade run, read the same way as the build
+      # reads it (cfn_upgrade_requested).
+      cfn_upgrade_run = (
+          os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
+          and os.environ.get("IDP_RUN_CFN_UPGRADE", "").strip().lower() == "true"
+      )
+      if cfn_upgrade_run:
+          status = "⏫ WEEKLY CLOUDFORMATION UPGRADE RUN · " + status
       # And the CloudFormation nightly: a schedule that is none of the above, so
       # every scheduled post in the channel names the run it is.
       cloudformation_run = (
           os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
           and not (
               probe_run or region_run or terraform_run or migration_run or upgrade_run
-              or no_cloudformation_run
+              or no_cloudformation_run or cfn_upgrade_run
           )
       )
       if cloudformation_run:
@@ -1948,6 +1970,8 @@ dep_audit:
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
       when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"
@@ -2373,6 +2397,8 @@ integration_marked_tests:
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
       when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
+      when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"
       when: on_success
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
@@ -2479,6 +2505,8 @@ edge_sweep:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
       when: on_success
@@ -3339,13 +3367,21 @@ nightly_notification:
           )
           if no_cloudformation_run:
               status = "🚫 WEEKLY TERRAFORM NO-CLOUDFORMATION RUN · " + status
+          # And the weekly CloudFormation-upgrade run, read exactly as the post in
+          # integration_tests reads it.
+          cfn_upgrade_run = (
+              os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
+              and os.environ.get("IDP_RUN_CFN_UPGRADE", "").strip().lower() == "true"
+          )
+          if cfn_upgrade_run:
+              status = "⏫ WEEKLY CLOUDFORMATION UPGRADE RUN · " + status
           # And the CloudFormation nightly, read exactly as the post in
           # integration_tests reads it.
           cloudformation_run = (
               os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
               and not (
                   probe_run or region_run or terraform_run or migration_run or upgrade_run
-                  or no_cloudformation_run
+                  or no_cloudformation_run or cfn_upgrade_run
               )
           )
           if cloudformation_run:
@@ -3467,6 +3503,8 @@ ai_ux_test_stories_nightly:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
       when: never
