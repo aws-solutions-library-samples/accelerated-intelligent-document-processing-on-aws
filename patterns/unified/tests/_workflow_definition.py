@@ -212,12 +212,18 @@ def bare(qualified: str) -> str:
 
 
 def is_hook(state: dict[str, Any]) -> bool:
-    """A Task that invokes the pipeline hooks dispatcher."""
-    function_name = (state.get("Parameters") or {}).get("FunctionName")
+    """A Task that invokes the pipeline hooks dispatcher to run a point's hooks.
+
+    A policy check (``policyCheck: true``) invokes the same function but runs no
+    hook, so it is not a hook state, matching the generator's ``hook_states``.
+    """
+    parameters = state.get("Parameters") or {}
+    function_name = parameters.get("FunctionName")
     return (
         state.get("Type") == "Task"
         and isinstance(function_name, str)
         and GEN.DISPATCHER_SUBSTITUTION in function_name
+        and (parameters.get("Payload") or {}).get("policyCheck") is not True
     )
 
 

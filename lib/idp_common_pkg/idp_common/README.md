@@ -17,7 +17,7 @@ The IDP Common library provides these main modules:
 - **[Rule Validation](rule_validation/README.md)**: Business rule validation and compliance checking
 - **[OCR](ocr/README.md)**: Text extraction using AWS Textract
 - **[Summarization](summarization/README.md)**: Document summarization services
-- **[BDA](bda/README.md)**: Bedrock Data Automation integration
+- **[Blueprints](blueprints/README.md)**: Blueprint mode on Amazon Bedrock Data Automation or Amazon Textract Insights (`idp_common.bda` remains as a compatibility alias)
 - **[Document Service Factory](docs_service_README.md)**: The `create_document_service()` entry point Lambdas use to record document state (always DynamoDB-backed)
 - **Document Failure** (`document_failure.py`): recording *why* a document failed before the handler re-raises — see [Recording a document-level failure](#-recording-a-document-level-failure) below
 - **Document deletion** (`delete_documents.py`): the irreversible cleanup path behind `idp-cli delete-documents`, the SDK's `batch.delete_documents()` and the UI's delete action — see [Selecting documents to delete](#-selecting-documents-to-delete) below
@@ -39,6 +39,7 @@ The IDP Common library provides these main modules:
 - **[Utils](utils/README.md)**: Common utility functions
 - **[Metrics](metrics/README.md)**: Performance and token tracking
 - **[Config](config/README.md)**: Configuration loading, merging, validation, and typed models
+- **[CloudFormation custom resources](cfn/README.md)**: the contract every custom-resource handler follows (`custom_resource.run`): what a Delete does in each stack status, adopt-or-create, the physical id's companion record, and always answering; `cfn.testing` for handler suites
 - **[Hooks](hooks/README.md)**: Helpers for authoring pipeline-hook Lambdas (load / mutate / return a Document)
 - **[Monitoring](monitoring/README.md)**: Shared monitoring foundation (logs, X-Ray, Step Functions, stack discovery)
 - **Test-set drafting runs** (`testset_label_jobs.py`): which test runs drafted a Test Studio set's labels, read from its labeling-job records and `labelJobId` pointer. The test-set resolver (a set's configuration profile and confidence fingerprint) and the test-execution aggregation (whether a scoring run measures a configuration against labels it drafted) both use it, so they agree. A FAILED job labeled nothing and is not a drafting run; the run an older pointer named, when it has no job record, is one
@@ -279,9 +280,14 @@ The Document class includes automatic compression support to handle large docume
 ```python
 # Automatic compression when document exceeds threshold
 compressed_data = document.compress(working_bucket, "processing_step")
-# Returns: {"document_id": "...", "s3_uri": "...", "section_ids": [...], "compressed": True}
+# Returns: {"document_id": "...", "input_key": "...", "s3_uri": "...",
+#           "sections": [...], "compressed": True, ...}
+# The wrapper carries the document's identity (DOCUMENT_IDENTITY_FIELDS
+# plus document_id).
 
-# Restore full document from compressed data
+# Restore full document from compressed data. Raises ValueError when the stored
+# body names another document than the identity fields the wrapper carries; a
+# wrapper written before it carried them is checked on the fields it has.
 restored_document = Document.decompress(working_bucket, compressed_data)
 
 # Handle either compressed or regular document data

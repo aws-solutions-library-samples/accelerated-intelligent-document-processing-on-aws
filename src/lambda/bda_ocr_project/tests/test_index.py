@@ -17,7 +17,13 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+)
+
+from idp_common.cfn import testing
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +41,27 @@ def _reload_handler():
         del sys.modules["index"]
 
 
+@pytest.fixture(autouse=True)
+def _harness(monkeypatch):
+    """Capture the one response each request sends (the contract's ``send``)."""
+    global HARNESS
+    HARNESS = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
+    yield HARNESS
+
+
+HARNESS = None
+
+
+def _sent():
+    """The last response the handler sent."""
+    assert HARNESS.responses, "the handler sent no response"
+    return HARNESS.responses[-1]
+
+
 def _event(request_type="Create", stack_name="mystack"):
+    # These tests predate the contract; a Delete in them is a stack delete.
+    if request_type == "Delete" and HARNESS is not None:
+        HARNESS.status = "DELETE_IN_PROGRESS"
     return {
         "RequestType": request_type,
         "ResourceProperties": {"StackName": stack_name},
@@ -73,9 +99,9 @@ def test_create_returns_success_with_project_arn():
     with patch.object(index.boto3, "client", return_value=client):
         index.handler(_event("Create"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.SUCCESS
-    assert args.args[3] == {"ProjectArn": arn}
+    args = _sent()
+    assert args.status == "SUCCESS"
+    assert args.data == {"ProjectArn": arn}
     kwargs = client.create_data_automation_project.call_args.kwargs
     assert kwargs["projectName"] == "mystack_OCR_StdOutput"
     assert kwargs["projectType"] == "SYNC"
@@ -92,9 +118,9 @@ def test_delete_is_best_effort_success():
         index.handler(_event("Delete"), MagicMock())
 
     client.delete_data_automation_project.assert_called_once_with(projectArn=arn)
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.SUCCESS
-    assert args.args[3] == {"ProjectArn": ""}
+    args = _sent()
+    assert args.status == "SUCCESS"
+    # A Delete carries no data: nothing reads a deleted resource's attributes.
 
 
 def test_delete_swallows_error_and_still_succeeds():
@@ -108,8 +134,8 @@ def test_delete_swallows_error_and_still_succeeds():
     with patch.object(index.boto3, "client", return_value=client):
         index.handler(_event("Delete"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.SUCCESS
+    args = _sent()
+    assert args.status == "SUCCESS"
 
 
 def _endpoint_error():
@@ -129,9 +155,9 @@ def test_bda_unavailable_region_degrades_to_empty_arn_on_create():
     with patch.object(index.boto3, "client", return_value=client):
         index.handler(_event("Create"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.SUCCESS
-    assert args.args[3] == {"ProjectArn": ""}
+    args = _sent()
+    assert args.status == "SUCCESS"
+    assert args.data == {"ProjectArn": ""}
     client.create_data_automation_project.assert_not_called()
 
 
@@ -144,8 +170,8 @@ def test_bda_unavailable_region_delete_still_succeeds():
     with patch.object(index.boto3, "client", return_value=client):
         index.handler(_event("Delete"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.SUCCESS
+    args = _sent()
+    assert args.status == "SUCCESS"
     client.delete_data_automation_project.assert_not_called()
 
 
@@ -180,9 +206,9 @@ def test_govcloud_unsupported_project_shape_degrades_to_empty_arn():
         # Must NOT raise — a raise fails the custom resource and rolls the stack back.
         index.handler(_event("Create"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.SUCCESS
-    assert args.args[3] == {"ProjectArn": ""}
+    args = _sent()
+    assert args.status == "SUCCESS"
+    assert args.data == {"ProjectArn": ""}
 
 
 def test_unsupported_capability_predicate_matches_govcloud_message():
@@ -212,10 +238,14 @@ def test_unsupported_capability_predicate_matches_variants(message):
     [
         # A genuine misconfiguration must still fail the stack loudly: it names
         # no unsupported capability.
-        ("projectName failed to satisfy constraint: ^[a-zA-Z0-9-_]+$",
-         "ValidationException"),
-        ("1 validation error detected: value at 'projectStage' is invalid",
-         "ValidationException"),
+        (
+            "projectName failed to satisfy constraint: ^[a-zA-Z0-9-_]+$",
+            "ValidationException",
+        ),
+        (
+            "1 validation error detected: value at 'projectStage' is invalid",
+            "ValidationException",
+        ),
         # Right message shape, wrong error code — not a capability gap.
         (_GOVCLOUD_SYNC_DOC_MESSAGE, "AccessDeniedException"),
     ],
@@ -251,13 +281,12 @@ def test_capability_gap_on_update_path_does_not_clobber_a_working_arn():
         _GOVCLOUD_SYNC_DOC_MESSAGE
     )
     with patch.object(index.boto3, "client", return_value=client):
-        with pytest.raises(ClientError):
-            index.handler(_event("Create"), MagicMock())
+        index.handler(_event("Create"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.FAILED
+    args = _sent()
+    assert args.status == "FAILED"
     # Crucially: never reported an empty ARN for a project that exists.
-    assert args.args[3] != {"ProjectArn": ""}
+    assert args.data != {"ProjectArn": ""}
 
 
 def test_unsupported_project_shape_is_raised_only_from_the_create_call():
@@ -281,11 +310,10 @@ def test_ordinary_validation_error_still_reports_failed():
         "projectName failed to satisfy constraint: ^[a-zA-Z0-9-_]+$"
     )
     with patch.object(index.boto3, "client", return_value=client):
-        with pytest.raises(ClientError):
-            index.handler(_event("Create"), MagicMock())
+        index.handler(_event("Create"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.FAILED
+    args = _sent()
+    assert args.status == "FAILED"
 
 
 def test_delete_targets_old_project_from_physical_id_on_rename():
@@ -315,11 +343,10 @@ def test_create_failure_reports_failed():
     client.list_data_automation_projects.return_value = {"projects": []}
     client.create_data_automation_project.side_effect = Exception("kaboom")
     with patch.object(index.boto3, "client", return_value=client):
-        with pytest.raises(Exception, match="kaboom"):
-            index.handler(_event("Create"), MagicMock())
+        index.handler(_event("Create"), MagicMock())
 
-    args = index.cfnresponse.send.call_args
-    assert args.args[2] == index.cfnresponse.FAILED
+    args = _sent()
+    assert args.status == "FAILED"
 
 
 def test_inlined_helpers_match_library():
@@ -329,7 +356,7 @@ def test_inlined_helpers_match_library():
     guards against the two drifting.
     """
     import index
-    from idp_common.bda import bda_ocr
+    from idp_common.ocr import bda_ocr
 
     assert (
         index.build_standard_output_config()
@@ -341,3 +368,61 @@ def test_inlined_helpers_match_library():
             stack
         ) == bda_ocr.sanitize_ocr_project_name(stack)
     assert index.OCR_PROJECT_NAME_SUFFIX == bda_ocr.OCR_PROJECT_NAME_SUFFIX
+
+
+# --- An unreachable or denied Bedrock Data Automation (issue #2575) ---------
+
+
+def test_the_client_gives_up_on_a_connection_well_inside_the_function_timeout():
+    """A VPC with no endpoint neither refuses nor answers. Three 5-second connect
+    attempts end long before the 300-second function timeout, so CloudFormation
+    gets an answer instead of waiting an hour."""
+    import index
+
+    with patch.object(index.boto3, "client") as make:
+        make.return_value = _mock_bda_client(new_arn="arn:new")
+        index.handler(_event("Create"), MagicMock())
+    config = make.call_args.kwargs["config"]
+    assert config.connect_timeout == 5
+    assert config.retries == {"mode": "standard", "max_attempts": 3}
+
+
+def test_a_connect_timeout_fails_the_stack_naming_the_endpoint_and_the_switch():
+    import index
+
+    client = _mock_bda_client()
+    client.list_data_automation_projects.side_effect = ConnectTimeoutError(
+        endpoint_url="https://bedrock-data-automation.us-east-1.amazonaws.com"
+    )
+    with patch.object(index.boto3, "client", return_value=client):
+        index.handler(_event("Create"), MagicMock())
+    args = _sent()
+    assert args.status == "FAILED"
+    reason = args.reason
+    assert "bedrock-data-automation interface endpoint" in reason
+    assert "EnableBDAOCRProject" in reason
+
+
+def test_a_denied_call_fails_the_stack_naming_the_switch():
+    import index
+
+    client = _mock_bda_client()
+    client.list_data_automation_projects.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "explicit deny"}},
+        "ListDataAutomationProjects",
+    )
+    with patch.object(index.boto3, "client", return_value=client):
+        index.handler(_event("Create"), MagicMock())
+    reason = _sent().reason
+    assert "An error occurred (AccessDeniedException)" in reason
+    assert "EnableBDAOCRProject" in reason
+
+
+def test_any_other_failure_keeps_its_own_reason():
+    import index
+
+    error = ClientError(
+        {"Error": {"Code": "ValidationException", "Message": "bad name"}},
+        "CreateDataAutomationProject",
+    )
+    assert "EnableBDAOCRProject" not in index.failure_reason(error)

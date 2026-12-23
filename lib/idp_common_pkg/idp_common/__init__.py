@@ -38,6 +38,8 @@ _LAZY_SUBMODULES = frozenset(
         "decision_tables",
         "document_history",
         "workflows",
+        "blueprints",
+        "cfn",
     }
 )
 
@@ -116,4 +118,6 @@ __all__ = [
     "Page",
     "Section",
     "Status",
+    "blueprints",
+    "cfn",
 ]

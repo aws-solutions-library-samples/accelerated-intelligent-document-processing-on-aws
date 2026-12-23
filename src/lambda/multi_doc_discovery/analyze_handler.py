@@ -167,7 +167,36 @@ def _load_cluster_images(s3_client, bucket, valid_keys, cluster_indices):
 
 
 def _get_multi_doc_config(config_version):
-    """Load multi_document discovery config from DynamoDB merged with system defaults."""
+    """Load multi_document discovery config from DynamoDB merged with system defaults.
+
+    Raises ``HookOnlyFeatureRefused`` when the profile it reads is hook-only
+    (``model_routing.require_lambda_hook``): the analysis agent calls Bedrock and
+    has no hook path. ``startMultiDocDiscovery`` refuses such a profile before the
+    job starts; this covers a profile made hook-only while the job runs (#2739).
+
+    The profile's hook-only state also comes from the shared check
+    (``hook_only.refuse_if_job_profile_is_hook_only``, which the embedding step
+    uses too), as on every other route, so a failed
+    read is handled the same way everywhere (see "Hook-only profiles" in
+    ``docs/lambda-hook-inference.md``): the last state read for the profile is
+    used, however old, and with none known this raises ``HookOnlyPolicyUnconfirmed``,
+    which the state machine retries before failing the job. Only when the
+    configuration cannot be read but the profile is known not to be hook-only does
+    the analysis continue on the defaults (``{}``).
+
+    The active profile is checked here too, before any agent is built. The agent
+    factory checks it again, but inside ``DiscoveryAgent.analyze_cluster``, whose
+    ``except Exception`` would turn a refusal into a cluster error result, so the
+    job would neither retry nor fail.
+    """
+    from idp_common.config.hook_only import (
+        HookOnlyFeatureRefused,
+        refuse_if_job_profile_is_hook_only,
+        requires_lambda_hook,
+    )
+
+    refuse_if_job_profile_is_hook_only("multi_document_discovery", config_version)
+
     try:
         config_reader = ConfigurationReader()
         full_config = config_reader.get_merged_configuration(
@@ -175,7 +204,12 @@ def _get_multi_doc_config(config_version):
         )
         multi_doc_config = full_config.get("discovery", {}).get("multi_document", {})
         logger.info(f"Loaded multi_document config: analysis_model_id={multi_doc_config.get('analysis_model_id')}")
-        return multi_doc_config
     except Exception as e:
-        logger.warning(f"Failed to load config, using defaults: {e}")
+        logger.warning(
+            f"Failed to load config, using defaults (the profile is known not to "
+            f"be hook-only): {e}"
+        )
         return {}
+    if requires_lambda_hook(full_config):
+        raise HookOnlyFeatureRefused("multi_document_discovery")
+    return multi_doc_config

@@ -484,14 +484,16 @@ def requested_path(resolved, axes=None):
     values sets ``use_bda: true`` (the ``ocr: bda`` value does), else ``"pipeline"``.
 
     Read from the axis definitions rather than from the cell id, so a renamed cell
-    or a new axis value that selects BDA mode is covered without a list here.
+    or a new axis value that selects Blueprint mode is covered without a list here.
     """
     axes = _matrix_axes() if axes is None else axes
     for axis, value in (resolved or {}).items():
         if not isinstance(value, str):
             continue
         spec = (axes.get(axis) or {}).get(value)
-        if isinstance(spec, dict) and spec.get("use_bda") is True:
+        if isinstance(spec, dict) and (
+            spec.get("use_aws_blueprints", spec.get("use_bda")) is True
+        ):
             return lib.PATH_BDA
     return lib.PATH_PIPELINE
 
@@ -516,7 +518,7 @@ def path_mismatch(row, axes=None):
     """Why this successful row does not measure the branch its cell is named for, or
     ``None``.
 
-    Only a cell asking for BDA mode can be mismatched in a way that matters: the
+    Only a cell asking for Blueprint mode can be mismatched in a way that matters: the
     product runs a ``use_bda: true`` profile with no BDA project linked through the
     pipeline, completes it, and the run scores like any other. So a BDA-requesting
     row that ran the pipeline, or whose branch cannot be read at all, is not a BDA
@@ -532,11 +534,11 @@ def path_mismatch(row, axes=None):
         return None
     if got is None:
         return (
-            "the cell asks for BDA mode and the branch this run took could not be "
+            "the cell asks for Blueprint mode and the branch this run took could not be "
             f"read ({row.get('processing_path_unread') or 'no path recorded'})"
         )
     return (
-        "the cell asks for BDA mode and this run took the pipeline branch, which "
+        "the cell asks for Blueprint mode and this run took the pipeline branch, which "
         "is what a use_bda profile with no BDA project linked does"
     )
 

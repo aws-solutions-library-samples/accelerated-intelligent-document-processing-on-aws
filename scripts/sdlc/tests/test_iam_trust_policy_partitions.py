@@ -57,6 +57,7 @@ TEMPLATE_GLOBS = (
     "iam-roles/**/*.yaml",
     "scripts/sdlc/cfn/*.yml",
     "scripts/security/live_checks/**/template.yaml",
+    "scripts/test_pool/*.yml",
 )
 
 # `sam build` copies each template into <stack>/.aws-sam/build/. Those copies are

@@ -405,6 +405,7 @@ def apply_review_changes(
             section.confidence_threshold_alerts = []
             section.missing_required_fields = []
         section.confidence_alert_total = None
+        section.missing_required_total = None
     recount(document)
 
     result = ApplyReviewResult(

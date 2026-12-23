@@ -363,7 +363,11 @@ def build_report(record: Dict[str, Any]) -> Dict[str, Any]:
         "stack": {
             "name": (record.get("stack") or {}).get("name"),
             "region": (record.get("stack") or {}).get("region"),
-            "mode": "bda" if settings.get("use_bda") else "pipeline",
+            # The report contract's value for Blueprint mode is "bda"
+            # (fit-report.schema.json); the settings key is read under either name.
+            "mode": "bda"
+            if settings.get("use_aws_blueprints", settings.get("use_bda"))
+            else "pipeline",
         },
         "configuration": {
             "profile": configuration.get("profile"),

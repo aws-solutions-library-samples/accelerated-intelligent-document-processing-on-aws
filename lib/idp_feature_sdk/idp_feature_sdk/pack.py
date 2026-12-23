@@ -32,13 +32,14 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import boto3
 from rich.console import Console
 
+from . import stack_parameters as sp
 from .manifest import FeatureManifest, bake_marketplace_identity, load_manifest
-from .publisher import FeaturePublisher
+from .publisher import FeaturePublisher, refuse_unresolved_template_tokens
 from .s3_owner import (
     BucketNotOwnedError,
     bind_expected_bucket_owner,
@@ -218,6 +219,7 @@ class PackPublisher:
         host_template_url: str,
         region: str,
         make_public: bool = False,
+        image_request: Any = None,
     ) -> PackPublishResult:
         manifest = load_manifest(self.project_dir)
         if manifest.pack is None:
@@ -240,28 +242,6 @@ class PackPublisher:
         feature_id = manifest.featureId
         version = manifest.version
 
-        # 1-3. Publish the feature artifacts by DELEGATING to FeaturePublisher.
-        #
-        # A pack's feature artifacts are published exactly like any other
-        # feature: same `extensions/<id>/` version-free layout, the SAME five
-        # publish-time tokens baked into the template (VERSION, ARTIFACT_PREFIX,
-        # BUCKET, PRODUCT_CODE, LISTING_URL), the same SAM build/package (with
-        # captured stderr surfaced on failure), and the same public-ACL pass
-        # when --public is set. Sharing one publisher is what keeps pack and
-        # feature publishing from drifting apart (issue #375). The pack then
-        # reads these artifacts IN PLACE from this bucket at deploy time — there
-        # is no seller bucket and no pre-stage copy.
-        feature_publisher = FeaturePublisher(
-            self.project_dir, console=self.console, s3_client=s3
-        )
-        # validate → build (ui.build steps) → upload, identical to `publish`.
-        feat_result = feature_publisher.publish(
-            feature_bucket=artifacts_bucket,
-            region=region,
-            s3_prefix=artifacts_prefix,
-            make_public=make_public,
-        )
-
         # Version-free artifact base the feature stack reads from (matches
         # FeaturePublisher's `extension_base`): [<prefix>/]extensions/<id>.
         clean_prefix = artifacts_prefix.strip("/")
@@ -270,9 +250,8 @@ class PackPublisher:
             if clean_prefix
             else f"extensions/{feature_id}"
         )
-        feature_template_url = feat_result.template_url
 
-        # 4. Bake artifact-locating defaults into the wrapper template. The
+        # 1. Bake artifact-locating defaults into the wrapper template. The
         # wrapper passes these straight to the feature stack (FeatureBucket +
         # version-free prefix + version); the feature stack reads its artifacts
         # in place via IAM — no seller bucket, no anonymous fetch.
@@ -299,6 +278,39 @@ class PackPublisher:
             artifact_prefix=feat_prefix,
         )
         baked_wrapper = _bake_wrapper_defaults(baked_wrapper, param_defaults=defaults)
+        # The token check every template idp-feature-cli uploads gets (the feature
+        # template's is in FeaturePublisher), on the wrapper's content: a token
+        # left in it would reach the deploy as a literal. Everything the wrapper
+        # is baked with is known before the feature is published, so it is baked
+        # and checked first, and a refusal uploads nothing.
+        refuse_unresolved_template_tokens(
+            baked_wrapper, f"{feature_id} {manifest.pack.wrapperTemplatePath}"
+        )
+
+        # 2-4. Publish the feature artifacts by DELEGATING to FeaturePublisher.
+        #
+        # A pack's feature artifacts are published exactly like any other
+        # feature: same `extensions/<id>/` version-free layout, the SAME five
+        # publish-time tokens baked into the template (VERSION, ARTIFACT_PREFIX,
+        # BUCKET, PRODUCT_CODE, LISTING_URL), the same SAM build/package (with
+        # captured stderr surfaced on failure), and the same public-ACL pass
+        # when --public is set. Sharing one publisher is what keeps pack and
+        # feature publishing from drifting apart (issue #375). The pack then
+        # reads these artifacts IN PLACE from this bucket at deploy time — there
+        # is no seller bucket and no pre-stage copy.
+        feature_publisher = FeaturePublisher(
+            self.project_dir, console=self.console, s3_client=s3
+        )
+        # validate → build (ui.build steps) → upload, identical to `publish`.
+        feat_result = feature_publisher.publish(
+            feature_bucket=artifacts_bucket,
+            region=region,
+            s3_prefix=artifacts_prefix,
+            make_public=make_public,
+            image_request=image_request,
+        )
+
+        feature_template_url = feat_result.template_url
         wrapper_key = f"{feat_prefix}/deploy.yaml"
         # Mirror FeaturePublisher's per-object publicness: with --public, tag
         # the wrapper public-read just like every feature artifact (the bucket
@@ -402,8 +414,17 @@ def deploy_pack(
     """Deploy the published wrapper, **create-or-update**. Returns the stack ARN.
 
     Reads the wrapper template's parameter list and submits values for
-    AdminEmail + a sensible default HostStackName. All other parameters
-    inherit their (publish-time-baked) defaults.
+    AdminEmail + a sensible default HostStackName (each where the wrapper
+    declares it), then ``extra_parameters`` (``--parameters``), which win over
+    those two for the same key, as ``--parameters`` wins over the other options
+    of ``idp-cli deploy``. A ``--parameters`` key the wrapper does not declare is
+    refused before anything is submitted, naming the keys it takes
+    (``stack_parameters.check_requested``). On a create every other parameter
+    takes its (publish-time-baked) default. On an update every other parameter
+    keeps its previous value, except one still at the running wrapper's default
+    where the new wrapper's default differs, which takes the new default: that is
+    how the publish-baked bucket, prefix and ``FeatureVersion`` move to a
+    republished release (``stack_parameters.stack_parameters``).
 
     Create-if-absent, update-if-present — delegating to
     ``create_or_update_stack`` so ``deploy-pack`` matches the rest of the
@@ -431,20 +452,26 @@ def deploy_pack(
             f"Failed to validate wrapper at {wrapper_url}: {exc}"
         ) from exc
 
-    expected_params = {p["ParameterKey"] for p in validation.get("Parameters") or []}
-    submitted: List[Dict[str, str]] = []
-
-    def _maybe_submit(key: str, value: str) -> None:
-        if key in expected_params:
-            submitted.append({"ParameterKey": key, "ParameterValue": value})
-
-    _maybe_submit("AdminEmail", admin_email)
+    declared = sp.validated_parameters(validation)
+    # --parameters keys are checked against the wrapper before anything is
+    # submitted: an unknown one is refused with the keys the wrapper takes
+    # (stack_parameters.check_requested).
+    try:
+        sp.check_requested(extra_parameters or {}, declared, {})
+    except sp.ParameterError as exc:
+        raise RuntimeError(f"{exc} (wrapper {wrapper_url})") from None
     # HostStackName is required (no default) on our wrapper. Default to a
-    # safe ≤25-char prefix derived from the wrapper stack name.
-    derived_host = f"{stack_name}-IDPAccelerator"[:25]
-    _maybe_submit("HostStackName", derived_host)
-    for k, v in (extra_parameters or {}).items():
-        _maybe_submit(k, v)
+    # safe ≤25-char prefix derived from the wrapper stack name, on a create only:
+    # an update keeps the name the stack has, which may be one --parameters gave.
+    own = {
+        "AdminEmail": admin_email,
+        "HostStackName": f"{stack_name}-IDPAccelerator"[:25],
+    }
+    given = {
+        **{k: v for k, v in own.items() if k in declared},
+        **(extra_parameters or {}),
+    }
+    submitted = [{"ParameterKey": k, "ParameterValue": v} for k, v in given.items()]
 
     caps = capabilities or _CAPABILITIES
 
@@ -456,6 +483,13 @@ def deploy_pack(
         capabilities=caps,
         wait=wait,
         console=cons,
+        declared_parameters=declared,
+        keep_on_update=[]
+        if "HostStackName" in (extra_parameters or {})
+        else ["HostStackName"],
+        # The wrapper's publish-baked defaults (bucket, prefix, FeatureVersion)
+        # must move to the release being deployed.
+        follow_changed_defaults=True,
     )
 
 
@@ -486,6 +520,21 @@ def _first_failure_reason(cfn: Any, stack_arn: str) -> Optional[str]:
         if status.endswith("FAILED") or "failed" in reason.lower():
             return f"{logical}: {reason}".strip(": ").strip()
 
+        # A create that CloudFormation refused before any resource ran (a
+        # permission it needs for the template's transform, for one) records no
+        # *_FAILED event: with OnFailure=DELETE the cause is the reason on the
+        # stack's own DELETE_IN_PROGRESS event.
+        # Only the stack's own event: a nested stack's DELETE_IN_PROGRESS during an
+        # update rollback is cleanup, not the cause, and the root stack's event is
+        # the one whose PhysicalResourceId is the stack's id.
+        if (
+            status == "DELETE_IN_PROGRESS"
+            and ev.get("ResourceType") == "AWS::CloudFormation::Stack"
+            and ev.get("PhysicalResourceId") == stack_arn
+            and reason
+        ):
+            return f"{logical}: {reason}".strip(": ").strip()
+
         # Boundary: the current operation begins at the most recent
         # "User Initiated" stack-level event. Stop before walking into a
         # previous operation's history.
@@ -512,6 +561,23 @@ def _describe_one(cfn: Any, stack_name: str) -> Optional[Dict[str, Any]]:
         raise
 
 
+def _running_template_defaults(cfn: Any, stack_id: str) -> Dict[str, Optional[str]]:
+    """The parameter defaults of the template ``stack_id`` runs now, from
+    ``GetTemplateSummary``. Refused when they cannot be read: keeping every value
+    instead would leave a publish-baked default (a pack's ``FeatureVersion``) at
+    the release being replaced, so the update would quietly not upgrade."""
+    try:
+        summary = cfn.get_template_summary(StackName=stack_id)
+    except Exception as exc:  # noqa: BLE001 - botocore ClientError, reported
+        raise RuntimeError(
+            "Could not read the parameter defaults of the template the stack runs "
+            f"({exc}). The update needs cloudformation:GetTemplateSummary on the "
+            "stack to tell a publish-baked default from a value someone set; "
+            "nothing was changed."
+        ) from None
+    return {k: v.default for k, v in sp.validated_parameters(summary).items()}
+
+
 def create_or_update_stack(
     *,
     cfn: Any,
@@ -521,8 +587,31 @@ def create_or_update_stack(
     wait: bool = True,
     console: Optional[Console] = None,
     capabilities: Optional[List[str]] = None,
+    role_arn: Optional[str] = None,
+    declared_parameters: Optional[Mapping[str, sp.ParameterSpec]] = None,
+    keep_on_update: Iterable[str] = (),
+    follow_changed_defaults: bool = False,
 ) -> str:
     """Create the stack if absent, else update it. Returns the stack ARN.
+
+    ``parameters`` are the values to submit. On an update every other parameter
+    the stack has keeps its previous value (``UsePreviousValue``), as
+    ``idp-cli deploy`` does for the main stack, so an update changes only what it
+    is given; a parameter the new template (``declared_parameters``) no longer
+    declares is left out. ``keep_on_update`` names given keys that an update does
+    not submit when the stack already has them, so they keep their value too.
+
+    ``follow_changed_defaults`` (``deploy-pack``) adds one exception: a parameter
+    whose value is still the default of the template the stack runs, where the new
+    template's default differs, takes the new default
+    (``stack_parameters.stack_parameters``). The running template's defaults are
+    read with ``GetTemplateSummary``, and the update is refused if they cannot be.
+    The parameters are logged, a NoEcho value as ``(NoEcho, set)``.
+
+    ``role_arn`` is a CloudFormation service role for the stack operation
+    (``RoleARN``), as ``idp-cli deploy --role-arn`` passes for the host stack.
+    Without it a create acts with the caller's own permissions, and an update of a
+    stack already associated with a service role keeps using that role.
 
     Self-contained (boto3 only — no idp_sdk dependency). Handles the
     "No updates are to be performed" no-op as success, refuses to update a
@@ -542,24 +631,56 @@ def create_or_update_stack(
         )
 
     is_update = existing is not None
+    given = {
+        p["ParameterKey"]: p["ParameterValue"]
+        for p in parameters
+        if "ParameterValue" in p
+    }
+    current = sp.current_parameters(existing)
+    if current is not None:
+        given = {
+            k: v for k, v in given.items() if not (k in keep_on_update and k in current)
+        }
+    previous_defaults = (
+        _running_template_defaults(cfn, existing["StackId"])
+        if follow_changed_defaults
+        and existing is not None
+        and declared_parameters is not None
+        else None
+    )
+    parameters = sp.stack_parameters(
+        given,
+        declared=declared_parameters,
+        current=current,
+        previous_defaults=previous_defaults,
+    )
+    no_echo = sp.no_echo_keys(declared_parameters)
     try:
         if is_update:
             cons.log(f"▸ Updating stack {stack_name}")
+            for line in sp.describe(parameters, no_echo):
+                cons.log(f"    {line}")
+            for line in sp.followed_defaults(parameters, current, declared_parameters):
+                cons.log(f"    {line}")
             resp = cfn.update_stack(
                 StackName=stack_name,
                 TemplateURL=template_url,
                 Parameters=parameters,
                 Capabilities=caps,
+                **({"RoleARN": role_arn} if role_arn else {}),
             )
             stack_arn = resp["StackId"]
         else:
             cons.log(f"▸ Creating stack {stack_name}")
+            for line in sp.describe(parameters, no_echo):
+                cons.log(f"    {line}")
             resp = cfn.create_stack(
                 StackName=stack_name,
                 TemplateURL=template_url,
                 Parameters=parameters,
                 Capabilities=caps,
                 OnFailure="DELETE",
+                **({"RoleARN": role_arn} if role_arn else {}),
             )
             stack_arn = resp["StackId"]
     except Exception as exc:  # botocore ClientError
@@ -584,12 +705,24 @@ def create_or_update_stack(
         desc = _describe_one(cfn, stack_arn)
         if desc is None:
             raise RuntimeError(
-                f"Stack {stack_name} no longer exists (a CREATE_FAILED event "
-                f"with OnFailure=DELETE likely tore it down). Last observed "
-                f"status was {last_status!r}. Check the CloudFormation Console."
+                f"Stack {stack_name} is no longer known to CloudFormation by its "
+                f"id {stack_arn} (its history expired, or the region or account "
+                f"changed). Last observed status was {last_status!r}. Check the "
+                f"CloudFormation Console."
             )
         status = desc["StackStatus"]
         last_status = status
+        # Described by its StackId, a stack that OnFailure=DELETE tore down does
+        # not stop existing: CloudFormation answers DELETE_IN_PROGRESS and then
+        # DELETE_COMPLETE for as long as it keeps the stack's history. A create
+        # never passes through either, so either one means it failed.
+        if not is_update and status.startswith("DELETE_"):
+            reason = _first_failure_reason(cfn, stack_arn)
+            detail = f": {reason}" if reason else ""
+            raise RuntimeError(
+                f"Stack {stack_name} failed to create and was deleted "
+                f"(OnFailure=DELETE; status {status}){detail}"
+            )
         if status == success_status or status in (
             "CREATE_COMPLETE",
             "UPDATE_COMPLETE",

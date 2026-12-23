@@ -4,7 +4,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 
 Description: >-
-  IDP Accelerator Feature Platform — Seller Entitlement Service. Deploy this in YOUR AWS
+  IDP Accelerator Feature Platform - Seller Entitlement Service. Deploy this in YOUR AWS
   Marketplace SELLER account (not a customer account) to issue short-lived,
   account-bound activation tokens to paid extensions running in buyers' accounts.
   Generic: any seller of any Feature Platform extension can deploy it as-is.
@@ -41,12 +41,12 @@ Conditions:
 Mappings:
   # Stamped by `make version` (one sed target). This template is deployed
   # directly by a seller via `sam deploy` / `idp-feature-cli seller-service
-  # deploy`, NOT through `idp-cli publish` — so it cannot use the `<VERSION>`
+  # deploy`, NOT through `idp-cli publish` - so it cannot use the `<VERSION>`
   # placeholder that the published host template relies on, because nothing
   # would ever substitute it. Hence a literal.
   ServiceMeta:
     ServiceVersion:
-      Value: '0.6.19.dev1'
+      Value: '0.7.1.dev1'
 
 Parameters:
   ProductRegistryJson:
@@ -57,7 +57,7 @@ Parameters:
       endpoint activates. Example:
       {"prod-a5ee62vs2xa72":{"productCode":"q0k0s3zuuga46hle6fecx547","allowFreeTier":true}}
       productId is the SaaS product ENTITY id (prod-...), which is what
-      SearchAgreements matches on — not the product code. Set allowFreeTier true
+      SearchAgreements matches on - not the product code. Set allowFreeTier true
       for a listing with a free dimension, so unsubscribed accounts receive a
       reduced-capability token instead of being refused.
 
@@ -67,7 +67,7 @@ Parameters:
     Description: >-
       (Optional) Comma-separated buyer AWS account ids that receive a token
       WITHOUT a subscription check. For your own internal/test deployments only.
-      Leave blank in production — every entry here is an account getting your
+      Leave blank in production - every entry here is an account getting your
       paid product for free.
 
   TokenTtlSeconds:
@@ -106,7 +106,7 @@ Parameters:
     Default: ''
     Description: >-
       Optional IAM permissions boundary ARN applied to created roles. Required by
-      organisations whose SCP mandates a boundary on every role — without it, stack
+      organisations whose SCP mandates a boundary on every role - without it, stack
       creation fails there. Matches the pattern used by the other feature-platform
       templates (this exact omission previously broke FeaturePlatformStack, see
       lib/idp_sdk/tests/unit/test_permissions_boundary_coverage.py).
@@ -129,7 +129,7 @@ Parameters:
     Default: 90
     Description: >-
       Activation logs are the seller's record of which accounts activated which
-      product and when — useful for reconciling against subscriptions. Keep them
+      product and when - useful for reconciling against subscriptions. Keep them
       long enough to be useful.
 
 Globals:
@@ -145,7 +145,7 @@ Resources:
   #
   # ASYMMETRIC on purpose: the extension needs to VERIFY tokens, and with an
   # asymmetric key it can do that with the public key alone. A symmetric key
-  # would mean anything able to verify is also able to mint — i.e. shipping the
+  # would mean anything able to verify is also able to mint - i.e. shipping the
   # minting capability inside the product running in the customer's account.
   ##########################################################################
   TokenSigningKey:
@@ -179,8 +179,8 @@ Resources:
   # Log encryption key
   #
   # The repo standard is CMK-encrypted log groups (115 of 135 across the other
-  # templates). These logs carry buyer AWS account ids and caller role ARNs —
-  # customer-identifying data for a seller — so they get the same treatment.
+  # templates). These logs carry buyer AWS account ids and caller role ARNs -
+  # customer-identifying data for a seller - so they get the same treatment.
   #
   # Separate from TokenSigningKey because that one is SIGN_VERIFY and cannot
   # encrypt. NOT retained on delete: unlike the signing key, losing this only
@@ -208,9 +208,9 @@ Resources:
             Principal:
               Service: !Sub 'logs.${AWS::Region}.${AWS::URLSuffix}'
             # The exact actions CloudWatch Logs needs for a CMK-encrypted log
-            # group — NOT kms:Encrypt* / kms:Decrypt* / kms:Describe*. Those
+            # group - NOT kms:Encrypt* / kms:Decrypt* / kms:Describe*. Those
             # trailing wildcards read as equivalent but are strictly broader
-            # (kms:DescribeCustomKeyStores, future Decrypt* verbs, …), and this
+            # (kms:DescribeCustomKeyStores, future Decrypt* verbs, ...), and this
             # narrow list is the form used by the main stack's
             # CustomerManagedEncryptionKey. Only GenerateDataKey* and ReEncrypt*
             # are genuinely needed as wildcards.
@@ -238,7 +238,7 @@ Resources:
   #
   # The durable answer to "who has connected, and what did they activate?".
   # The Lambda + API access logs hold the forensic detail, but they are
-  # printf/JSON lines that age out with LogRetentionInDays — no good as a
+  # printf/JSON lines that age out with LogRetentionInDays - no good as a
   # commercial record, and awkward to query. This table is one item per
   # (buyer account, product) with first/last seen, counts, and the last
   # outcome, so the roster survives log expiry and reads in one query.
@@ -264,7 +264,7 @@ Resources:
         - AttributeName: productId
           KeyType: RANGE
       GlobalSecondaryIndexes:
-        # "Who activated product X, most recent first" — the question a seller
+        # "Who activated product X, most recent first" - the question a seller
         # actually asks. Without this it would be a full table scan.
         - IndexName: ProductIndex
           KeySchema:
@@ -301,7 +301,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               # Seller-side entitlement reads. These are the operations that only
-              # work when signed by the seller account — which is the whole
+              # work when signed by the seller account - which is the whole
               # reason this service exists. None support resource-level
               # permissions.
               #
@@ -321,7 +321,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # UpdateItem only — the Lambda upserts the roster and never reads
+              # UpdateItem only - the Lambda upserts the roster and never reads
               # or deletes it. The CLI reads with the operator's own credentials.
               - Effect: Allow
                 Action: dynamodb:UpdateItem
@@ -339,6 +339,17 @@ Resources:
               - Effect: Allow
                 Action: kms:Sign
                 Resource: !GetAtt TokenSigningKey.Arn
+        # Lambda recreates a deleted log group on the function's next log delivery,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ActivateFunctionLogGroup}"
+                  - !GetAtt ActivateFunctionLogGroup.Arn
 
   ActivateFunction:
     Type: AWS::Serverless::Function
@@ -388,7 +399,7 @@ Resources:
   # really is without the seller needing to know buyer account ids in advance.
   #
   # "Principal: *" here means "any *authenticated* AWS caller may attempt
-  # activation", NOT "anonymous access" — an unsigned request is rejected by API
+  # activation", NOT "anonymous access" - an unsigned request is rejected by API
   # Gateway with 403 before it reaches the function. Authorization (is this
   # account subscribed?) happens in the Lambda.
   ##########################################################################
@@ -415,7 +426,7 @@ Resources:
         #     aws/serverless-application-model#1708 (open).
         #  2. Even if it deployed, it could never work. Invoking as the caller
         #     would require every BUYER account to hold lambda:InvokeFunction on
-        #     the seller's function — which no buyer has, and which we must never
+        #     the seller's function - which no buyer has, and which we must never
         #     grant. Activation is inherently cross-account.
         #
         # NONE leaves Credentials null, which means "use resource-based
@@ -460,7 +471,7 @@ Resources:
   # harmless because every writer grants the same managed policy. Retain on
   # delete so tearing down this stack does not clear the account setting out from
   # under other APIs in the seller's account (the role is retained for the same
-  # reason) — note this means a teardown leaves the role behind by design.
+  # reason) - note this means a teardown leaves the role behind by design.
   ApiGatewayCloudWatchRole:
     Type: AWS::IAM::Role
     DeletionPolicy: Retain
@@ -497,7 +508,7 @@ Resources:
 
   # Execution logs (MethodSettings LoggingLevel above) go to a log group whose
   # name API Gateway hardcodes: API-Gateway-Execution-Logs_<restApiId>/<stageName>.
-  # Pre-declaring it is the only way to get retention + CMK encryption on it —
+  # Pre-declaring it is the only way to get retention + CMK encryption on it -
   # otherwise API Gateway auto-creates it with no retention and no KMS key, which
   # would leave buyer account ids sitting in a plaintext log group forever, and
   # contradict this service's own CMK-everywhere posture.
@@ -510,7 +521,7 @@ Resources:
       KmsKeyId: !GetAtt LogEncryptionKey.Arn
 
   ##########################################################################
-  # Observability — a seller almost always wants to know about refusals.
+  # Observability - a seller almost always wants to know about refusals.
   ##########################################################################
   NotEntitledAlarmMetricFilter:
     Type: AWS::Logs::MetricFilter
@@ -545,7 +556,7 @@ Outputs:
   TokenPublicKeyCommand:
     Description: >-
       Raw fetch of the PUBLIC key your extension uses to verify activation tokens.
-      Safe to embed in the published (public-read) extension artifacts — it can
+      Safe to embed in the published (public-read) extension artifacts - it can
       verify tokens but not mint them. Prefer
       `idp-feature-cli seller-service export-trust-bundle`, which returns this key
       as PEM alongside the endpoint and the matching `kid`; this output is the

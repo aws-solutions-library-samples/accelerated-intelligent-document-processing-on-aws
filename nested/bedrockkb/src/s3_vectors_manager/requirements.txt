@@ -1,7 +1,8 @@
 # AWS SDK for Python - Use latest version for S3 Vectors support
 boto3>=1.40.25
 
-# cfnresponse is vendored as cfnresponse.py beside handler.py, not installed.
-
-# Optional: For enhanced error handling and logging  
+# Optional: For enhanced error handling and logging
 botocore>=1.40.25
+
+# The custom-resource contract (idp_common.cfn), installed by path from this checkout.
+../../../../lib/idp_common_pkg[cfn]

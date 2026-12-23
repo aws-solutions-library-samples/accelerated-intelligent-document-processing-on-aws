@@ -172,9 +172,10 @@ class Runs:
     mr_stories: int = 2
     mr_flows: int = 3
     mr_runs: int = 4
-    job_usd: float = 10.0
+    job_usd: float = 40.0
     extended_flow_usd: float = 6.0
     deadline_minutes: int = 55
+    full_set_deadline_minutes: int = 115
     setup_minutes: int = 6
     reserve_minutes: int = 12
 
@@ -834,6 +835,31 @@ def mr_personas(story: Story) -> tuple[str, ...]:
     return story.mr_as + tuple(
         name for name in story.personas if name not in story.mr_as
     )
+
+
+def job_budget_usd(catalogue: Catalogue, flows: int) -> float:
+    """The dollar cap of a CI job that plans ``flows`` flows.
+
+    Every flow's own cap (``flow_usd``) plus one re-run at ``extended_flow_usd``,
+    so a job that plans three flows can finish all three and still re-run one,
+    held to the catalogue's ``job_usd``, which is only the ceiling. A flat cap per
+    job stopped a shard's third flow, or its re-run, whenever the first two had
+    spent most of their own caps.
+    """
+    limits, runs = catalogue.limits, catalogue.runs
+    derived = max(0, flows) * limits.flow_usd + runs.extended_flow_usd
+    return float(min(runs.job_usd, derived))
+
+
+def flows_per_shard(catalogue: Catalogue, deadline_minutes: int) -> int:
+    """How many flows one shard's time gate admits before ``deadline_minutes``.
+
+    A shard starts a flow only while one more can finish with the reserve left, so
+    it holds ``floor((deadline - setup - reserve) / flow_minutes)`` flows.
+    """
+    runs = catalogue.runs
+    usable = deadline_minutes - runs.setup_minutes - runs.reserve_minutes
+    return max(0, usable // catalogue.limits.flow_minutes)
 
 
 def shard(keys: Sequence[FlowKey], index: int, total: int) -> list[FlowKey]:

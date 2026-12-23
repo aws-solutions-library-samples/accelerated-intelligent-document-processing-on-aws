@@ -83,11 +83,10 @@ Only the two resource families that do not exist in GovCloud:
 - **The `AWS::Lambda::Url` resource and its handler** — the chat *streaming*
   endpoint (`ChatStreamProcessorUrl`) plus `ChatStreamProcessorFunction`, its
   log group, its Lambda permission, and the `ChatStreamInvoke` IAM statement.
-  The handler goes too because it layers in the AWS Lambda Web Adapter, which
-  is published only in the commercial partition (account `753240598075`); since
-  account IDs do not exist across partitions, no `${AWS::Partition}`
-  substitution can make that layer ARN resolvable and the stack rolls back on a
-  403 `lambda:GetLayerVersion`. The UI auto-detects the absent stream URL and
+  The handler goes too because it is the image built by the `python-lwa`
+  recipe: the AWS Lambda Web Adapter inside it exists only to serve that
+  Function URL. The transform removes every function built by that recipe,
+  with everything that references it. The UI auto-detects the absent stream URL and
   polls for chat answers instead; the final answer is identical. The polling
   path is served by the **retained** `AgentChatProcessorFunction` /
   `ChatWithDocumentProcessorFunction` behind the UI REST API, so removing the
@@ -112,7 +111,7 @@ in `us-gov-west-1`, but that project shape is not: the API rejects it with
 `ValidationException: Sync project does not support video/audio/document
 modality in Standard Output Configuration`.
 
-`BDAOCRProject` (in the nested unified pattern stack) is therefore gated on
+`BDAOCRProjectG2` (in the nested unified pattern stack) is therefore gated on
 `ShouldCreateBDAOCRProject` — the `aws` partition only. Outside it the project
 is not created, `BDA_OCR_PROJECT_ARN` is empty, and the OCR service raises a
 clear error *only if* `ocr.backend` is actually set to `bda`. Use
@@ -129,7 +128,7 @@ The headless transform strips the following resource groups (matching the
 ### Web UI Hosting
 
 - CloudFront distribution, origin access control, and security headers policy
-- Web UI S3 bucket and its CodeBuild build/deploy pipeline
+- Web UI S3 bucket and the `WebUIDeployment` custom resource (`WebUIDeployerFunction`) that copies the prebuilt UI into it
 
 ### UI API Layer
 
@@ -266,7 +265,7 @@ All core document-processing functionality is retained in both variants:
   - **Pipeline mode** (Textract OCR + Bedrock classification/extraction) —
     the GovCloud default, via the `lending-package-sample-govcloud`
     configuration preset (pins GovCloud-available Bedrock models)
-  - **BDA mode** (`use_bda: true`) — Amazon Bedrock Data Automation is
+  - **Blueprint mode** (`use_aws_blueprints: true`) — Amazon Bedrock Data Automation is
     available in `us-gov-west-1` (planned for `us-gov-east-1`)
 - ✅ Complete pipeline (OCR, Classification, Extraction, Assessment,
   Summarization, Evaluation)

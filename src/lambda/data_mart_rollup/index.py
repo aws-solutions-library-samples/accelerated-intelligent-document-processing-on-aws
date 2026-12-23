@@ -69,6 +69,13 @@ _STACK_NAME_TAG = (
 # unreported on the deployment type a large share of customers run.
 _CFN_STACK_NAME_TAG = "aws:cloudformation:stack-name"
 
+# An extension installed with ``idp-feature-cli deploy --terraform`` is a Terraform
+# module beside the host (a Terraform or a CloudFormation one), and its functions
+# carry this key instead, with the same ``<host>-feature-<id>`` value. Discovery
+# scans both keys and queries each feature by the key it was found under.
+_TF_STACK_NAME_TAG = "idp:stack-name"
+_FEATURE_STACK_NAME_TAGS = (_CFN_STACK_NAME_TAG, _TF_STACK_NAME_TAG)
+
 # The tag a Feature Platform resource carries to declare which feature it
 # belongs to (``'idp:feature-id': !Ref FeatureId``). An existing convention
 # rather than a new one: it is already trusted for authorization in
@@ -178,9 +185,17 @@ _BYTES_PER_TB = 10**12  # decimal TB — matches AWS billing.
 # these constants are declared under, and it errs high.
 _ATHENA_MIN_BYTES_PER_QUERY = 10 * 1024**2
 # Lambda Duration is billed in GB-seconds; the rate depends on the function's
-# architecture. Missing invocation request pricing before → ~20% under-count
-# on any control-plane Lambda that isn't ARM64 (most of the root-stack
-# Lambdas don't set Architectures and default to x86_64).
+# architecture, which is read per function from GetFunctionConfiguration.
+# Every function this solution deploys is arm64 since 0.7.0, so the arm64 rate
+# is the one that applies to its own functions; the x86_64 rate stays for any
+# function the lookup reports as x86_64 (and is what an unreadable architecture
+# falls back to, since x86_64 is the Lambda default). Both are us-east-1 list
+# prices from the AWS Lambda price list offer file. Unlike the Bedrock prices
+# below, these are NOT read from the ConfigurationTable: a Pricing-page override
+# of `lambda/duration` changes a document's estimated cost but not the control-
+# plane Lambda cost this rollup writes. The arm64 constant is a copy of the
+# shipped `lambda/duration` price in config_library/pricing.yaml, and
+# test_data_mart_rollup.py checks that the two agree.
 LAMBDA_ARM64_GB_SECOND_PRICE = 0.0000133334  # per GB-second on arm64
 LAMBDA_X86_64_GB_SECOND_PRICE = 0.0000166667  # per GB-second on x86_64
 LAMBDA_REQUEST_PRICE = 0.20 / 1_000_000  # $0.20 per 1M requests, both archs
@@ -263,6 +278,9 @@ _feature_stack_cache: Optional[List[str]] = None
 # next arm of the same invocation would re-enter and scan the account again
 # before the hour finally fails. Holding the exception makes that one scan.
 _feature_names_memo: Optional[Tuple[str, Any]] = None
+# Feature stack name -> the stack-name tag key its functions carry; filled by
+# _feature_stack_names with the names.
+_feature_name_keys: Dict[str, str] = {}
 _data_plane_arn_cache: Optional[List[str]] = None
 
 # Per-invocation cache of the ``document_sections_*`` table list. Both
@@ -301,7 +319,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     # after the container recycles.
     global _bedrock_pricing_map, _bedrock_pricing_unavailable
     global _stack_tree_cache, _data_plane_arn_cache, _feature_stack_cache
-    global _feature_names_memo
+    global _feature_names_memo, _feature_name_keys
     global _document_sections_tables_cache
     global _MIGRATION_NONCE
     _lambda_memory_cache.clear()
@@ -341,6 +359,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     _document_sections_tables_cache = None
     _feature_stack_cache = None
     _feature_names_memo = None
+    _feature_name_keys = {}
     _resource_tags_cache.clear()
 
     mode = event.get("mode", "hourly")
@@ -3280,15 +3299,13 @@ def _stack_tag_queries() -> List[Tuple[str, List[str]]]:
     feature_set = set(features)
     host = [s for s in tree if s not in feature_set]
 
-    if _STACK_NAME_TAG == _CFN_STACK_NAME_TAG:
-        return [(_STACK_NAME_TAG, host + features)] if (host or features) else []
-
-    queries: List[Tuple[str, List[str]]] = []
-    if host:
-        queries.append((_STACK_NAME_TAG, host))
-    if features:
-        queries.append((_CFN_STACK_NAME_TAG, features))
-    return queries
+    # One query per key, the host's first: a CloudFormation host whose
+    # extensions are all CloudFormation stacks keeps making a single query.
+    by_key: Dict[str, List[str]] = {_STACK_NAME_TAG: list(host)}
+    for name in features:
+        key = _feature_name_keys.get(name, _CFN_STACK_NAME_TAG)
+        by_key.setdefault(key, []).append(name)
+    return [(key, names) for key, names in by_key.items() if names]
 
 
 def _cached_data_plane_arns() -> List[str]:
@@ -3531,36 +3548,38 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
         return list(payload)
 
     prefix = f"{root_stack_name}-feature-"
-    found: set = set()
-    next_page: Optional[str] = None
+    found: Dict[str, str] = {}
     try:
-        while True:
-            kwargs: Dict[str, Any] = {
-                # Key only — the API has no value-prefix filter, so the match
-                # is done below.
-                "TagFilters": [{"Key": _CFN_STACK_NAME_TAG}],
-                "ResourceTypeFilters": ["lambda:function"],
-                # The key-only filter means this pages every
-                # CloudFormation-created Lambda in the account, so ask for the
-                # largest page rather than the 50-item default.
-                "ResourcesPerPage": 100,
-            }
-            if next_page:
-                kwargs["PaginationToken"] = next_page
-            response = tagging_client.get_resources(**kwargs)
-            for mapping in response.get("ResourceTagMappingList", []):
-                for tag in mapping.get("Tags", []):
-                    # Same key the query asked for — a feature stack is always
-                    # CloudFormation-tagged, so this must not follow the host's
-                    # key, which differs on a Terraform deployment.
-                    if tag.get("Key") != _CFN_STACK_NAME_TAG:
-                        continue
-                    value = tag.get("Value") or ""
-                    if value.startswith(prefix):
-                        found.add(value)
-            next_page = response.get("PaginationToken") or None
-            if not next_page:
-                break
+        # A CloudFormation-installed extension carries the CloudFormation key
+        # whatever the host is; one installed with Terraform carries
+        # idp:stack-name. Neither follows the host's key.
+        for key in _FEATURE_STACK_NAME_TAGS:
+            next_page: Optional[str] = None
+            while True:
+                kwargs: Dict[str, Any] = {
+                    # Key only — the API has no value-prefix filter, so the match
+                    # is done below.
+                    "TagFilters": [{"Key": key}],
+                    "ResourceTypeFilters": ["lambda:function"],
+                    # The key-only filter means this pages every
+                    # CloudFormation-created Lambda in the account, so ask for the
+                    # largest page rather than the 50-item default.
+                    "ResourcesPerPage": 100,
+                }
+                if next_page:
+                    kwargs["PaginationToken"] = next_page
+                response = tagging_client.get_resources(**kwargs)
+                for mapping in response.get("ResourceTagMappingList", []):
+                    for tag in mapping.get("Tags", []):
+                        # Same key the query asked for.
+                        if tag.get("Key") != key:
+                            continue
+                        value = tag.get("Value") or ""
+                        if value.startswith(prefix):
+                            found.setdefault(value, key)
+                next_page = response.get("PaginationToken") or None
+                if not next_page:
+                    break
     except ClientError as exc:
         # ⚠️ A throttle must NOT be swallowed. The sibling walker above
         # distinguishes the same set and re-raises, because an earlier
@@ -3598,6 +3617,7 @@ def _feature_stack_names(root_stack_name: str) -> List[str]:
         _feature_names_memo = ("ok", [])
         return []
     result = sorted(found)
+    _feature_name_keys.update(found)
     _feature_names_memo = ("ok", result)
     return result
 
@@ -4664,7 +4684,7 @@ _COMPONENT_RULES: List[Tuple[re.Pattern, str]] = [
     #
     # An explicit list fixes both without a boundary guard, and can't
     # false-positive on a CFN random suffix that happens to contain ``bda``.
-    # The first three are data plane; BDAOCRProject is a control-plane CFN
+    # The first three are data plane; BDAOCRProjectG2 is a control-plane CFN
     # custom resource that still belongs in the ``bda`` bucket. (One more
     # BDA-ish Lambda exists — ``SyncBdaIdpResolverFunction`` in
     # nested/api-resolvers — but it is a UI resolver for BDA *blueprint sync*,

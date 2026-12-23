@@ -51,6 +51,7 @@ query GetDocumentVersion($objectKey: ID!, $runId: String!) {
         Probability
       }
       ImageUri
+      ReviewImageUri
       TextUri
       OcrPageDataUri
     }

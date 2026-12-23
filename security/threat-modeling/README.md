@@ -4,14 +4,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.26 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.18 |
-| **Last reviewed against version** | 0.6.18 |
+| **Version** | 3.31 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
+| **Last reviewed against version** | 0.7.0 |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
-| **Architecture** | Unified (Pipeline + BDA modes), API Gateway REST transport |
+| **Architecture** | Unified (Pipeline + Blueprint modes), API Gateway REST transport |
 | **Methodology** | STRIDE |
-| **Total Threats** | 132 |
+| **Total Threats** | 141 |
 | **Classification** | Internal |
 
 > **`Last reviewed against version` is a gated field.** It records the release
@@ -30,14 +30,14 @@ This directory contains the comprehensive threat model for the GenAI IDP Acceler
 
 | Metric | Value |
 |--------|-------|
-| Threats identified | **132** |
+| Threats identified | **141** |
 | Critical risk (8–9) | 8 |
-| High risk (6–7) | 34 |
-| Medium risk (3–5) | 69 |
-| Low risk (1–2) | 21 |
-| Mitigated | 64 (48%) |
-| Partially mitigated | 63 (48%) |
-| Open (real gap, needs work) | **1 (1%)** |
+| High risk (6–7) | 35 |
+| Medium risk (3–5) | 73 |
+| Low risk (1–2) | 25 |
+| Mitigated | 63 (45%) |
+| Partially mitigated | 74 (52%) |
+| Open (real gap, needs work) | **0 (0%)** |
 | Accepted risk | 4 (3%) |
 
 > **Counts are generated, not hand-maintained.** `deliverables/threat-model.tc.json`
@@ -67,14 +67,18 @@ This directory contains the comprehensive threat model for the GenAI IDP Acceler
 
 ### Open items requiring action
 
-Read the last column before the row count: these six entries are not six open
-gaps. **One is the model's `Open` threat** — no effective control today
-(JOB.T02). **Two are `Mitigated` by the chat streaming endpoint verifying the
+Read the last column before the row count: none of these entries is an open gap,
+and the model has no `Open` threat at this release. **One is `Partially Mitigated`
+with its gap named** (JOB.T02: the Jobs API stack test calls the API and asserts that
+a request with no token is refused, but no test presents a single-scope or
+second-client token). **Two are `Mitigated` by the chat streaming endpoint verifying the
 caller's ID token** (CHAT.T03, CHAT.T06), kept here as the record of what that
 change covered. **Two are `Partially Mitigated` with a named
 residual** (SDK.T05, whose IAM writes are confined to the stack-name prefix with a
 required permissions boundary while its service-wide wildcards stay broad, and
-UI.T06, which has no document-ownership axis). **One is
+UI.T06, which has no document-ownership axis). **Three are new in v0.7.0 and
+`Partially Mitigated`**, listed because each names who holds an authority the
+deployment depends on (SDK.T11, FEAT.T07, FEAT.T08). **One is
 `Mitigated`** (HOOK.T07) and is kept here as the record of what the fix covered,
 not as an outstanding item. A fix still in flight is **not** a control until its
 change merges, so a threat whose fix is pending keeps its *Open* status and the
@@ -90,7 +94,10 @@ same mistake as one that reports an intention as a control.
 | HOOK.T07 | `onError: fail` does not halt the workflow at six of the seven hook points | **issue #919** — **closed**: terminal at all seven | [lambda-hooks.md](feature-threats/lambda-hooks.md) |
 | SDK.T05 | The shipped CloudFormation deployment service role is broad by design | **issue #927** — **closed on IAM**: role and policy writes and `iam:PassRole` are confined to the stack-name prefix with a required permissions boundary; `cloudformation:*` and the service-wide wildcards remain | [sdk-cli.md](feature-threats/sdk-cli.md) |
 | UI.T06 | Object reads are scoped per **configuration profile**, which is the only per-document axis the product records; document ownership is not modelled, so a caller whose `allowedConfigVersions` is unset reads any document's bytes through the resolver | **issue #1033** — **partial, and the status moves to Partially Mitigated**: the browser's Identity Pool role grants no S3, so every document read is an API call behind the group floor, the bucket allow-list and the per-document profile check. The residual is the missing ownership axis, which needs a data-model change rather than a read-path one | [web-ui.md](feature-threats/web-ui.md) |
-| JOB.T02 | Jobs API is outside the automated authorization test harness | — | [jobs-api.md](feature-threats/jobs-api.md) |
+| JOB.T02 | Jobs API is outside the automated authorization test harness | **Partially Mitigated**: the Jobs API stack test asserts the unauthenticated refusal; the per-scope and cross-client cases are untested | [jobs-api.md](feature-threats/jobs-api.md) |
+| SDK.T11 | A writer of the artifacts bucket or an image repository changes the code a stack runs | **Partially Mitigated**: images are pinned by digest, but the bucket that holds them holds the templates too, the web UI zip has no template-pinned digest, and an external repository is checked for presence only. Restrict who can write them | [sdk-cli.md](feature-threats/sdk-cli.md) |
+| FEAT.T07 | The extension Terraform runner is a standing high-privilege principal | **Partially Mitigated** (opt-in, off by default): its S3 and HTTP API name patterns reach beyond the host, a CloudFormation-installed extension's IAM roles are protected only by their missing runner tag, and the fallback boundary's data access is the reach of the code a run installs. Set a host permissions boundary when it is on | [feature-platform.md](feature-threats/feature-platform.md) |
+| FEAT.T08 | Host values in Parameter Store can change under an installed extension | **Partially Mitigated**: drift is reported and re-applied by `idp-cli`, but nothing compares a value with the host's template, so integrity rests on who can write `parameter/idp/<StackName>/*` | [feature-platform.md](feature-threats/feature-platform.md) |
 
 Three further threats are **Partially Mitigated** with the remainder of their
 mitigation outstanding, and are called out here because the partial state is easy
@@ -153,18 +160,35 @@ as v3.24 apply: nothing was measured against a deployed stack, `Evidence` citati
 were checked to resolve rather than matched to each mitigation, and the Workflows
 paths not yet run on a deployed stack were read from code and tests only.
 
+In the v3.30 currency pass (against 0.7.0) the review read the change set since the
+`v0.6.18` tag (every first-party merge, and the diff of each change that reaches a
+control), the `[Unreleased]` `CHANGELOG.md` section that becomes 0.7.0 and the
+[v0.6.18 → v0.7.0 migration page](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/docs/migration-v0618-to-v070.md),
+and checked every document that carries the row as a whole against the templates and
+source on `develop`: each threat entry, its mitigations and residuals, and each stated
+count, parameter, operation and file path, with the operation counts re-derived from
+`scripts/api_rbac_expectations.yaml`. Every document's **Applies to release** row
+reads v0.7.0, including the seven that carried forward at v0.6.17 through the
+v3.26 pass (the companion chat, feature platform and Lambda hooks documents, the
+executive summary, the risk matrix, the STRIDE analysis and the glossary). The same
+three limits apply: nothing was measured against a deployed stack, including the
+extension Terraform runner, the image bootstrap and the upgrade neutraliser, whose
+deployed behaviour rests on the live checks recorded in their pull requests;
+`Evidence` citations were checked to resolve rather than matched to each mitigation;
+and IAM conditions were read from the templates, not evaluated.
+
 ## Directory Structure
 
 ```
 security/threat-modeling/
 ├── README.md                                    ← You are here
-├── threat-id-glossary.md                        ← All 132 threat IDs with cross-references
+├── threat-id-glossary.md                        ← All 141 threat IDs with cross-references
 │
 ├── architecture/                                ← System architecture & data flows
 │   ├── system-overview.md                       ← Unified architecture, components, trust boundaries
 │   ├── data-flows.md                            ← All data flow diagrams with security analysis
 │   ├── pipeline-mode.md                         ← Pipeline mode (Textract/BDA-OCR + models) threats
-│   └── bda-mode.md                              ← BDA mode threats
+│   └── bda-mode.md                              ← Blueprint mode threats
 │
 ├── feature-threats/                             ← Per-feature threat analysis
 │                                                  (incl. seller-entitlement-service.md,
@@ -215,7 +239,7 @@ security/threat-modeling/
 ### Architecture & Data Flows
 - **[Data Flows](architecture/data-flows.md)** — All data flow diagrams with security analysis
 - **[Pipeline Mode](architecture/pipeline-mode.md)** — Textract/BDA-OCR + model processing threats
-- **[BDA Mode](architecture/bda-mode.md)** — Bedrock Data Automation threats
+- **[BDA Mode](architecture/bda-mode.md)** — Blueprint mode threats (Bedrock Data Automation and Amazon Textract Insights)
 
 ### Feature-Specific Threats
 - **[Agent Analysis](feature-threats/agent-analysis.md)** — SQL injection, code execution, routing manipulation
@@ -238,7 +262,7 @@ security/threat-modeling/
 ### Cross-Cutting Analysis
 - **[STRIDE Analysis](threat-analysis/stride-analysis.md)** — Full STRIDE across all components
 - **[Risk Matrix](risk-assessment/risk-matrix.md)** — Complete risk register with scoring and recommendations
-- **[Threat ID Glossary](threat-id-glossary.md)** — All 132 threat IDs with quick reference
+- **[Threat ID Glossary](threat-id-glossary.md)** — All 141 threat IDs with quick reference
 
 ### Implementation & Testing
 - **[Implementation Guide](deliverables/implementation-guide.md)** — Security controls, configuration, and checklists
@@ -250,20 +274,20 @@ security/threat-modeling/
 
 | Prefix | Category | Count | Highest Risk | Document |
 |--------|----------|-------|-------------|----------|
-| PM | Pipeline Mode | 10 | Very High (9) | [pipeline-mode.md](architecture/pipeline-mode.md) |
+| PM | Pipeline Mode | 11 | Very High (9) | [pipeline-mode.md](architecture/pipeline-mode.md) |
 | BDA | BDA Mode | 5 | Medium (4) | [bda-mode.md](architecture/bda-mode.md) |
 | AGT | Agent Analysis | 6 | High (6) | [agent-analysis.md](feature-threats/agent-analysis.md) |
 | CHAT | Companion Chat | 6 | Very High (9) | [companion-chat.md](feature-threats/companion-chat.md) |
 | MCP | MCP Integration | 7 | Critical (8) | [mcp-integration.md](feature-threats/mcp-integration.md) |
 | KB | Knowledge Base | 4 | High (6) | [knowledge-base.md](feature-threats/knowledge-base.md) |
 | AUTH | Authentication/RBAC | 16 | High (6) | [rbac-authentication.md](feature-threats/rbac-authentication.md) |
-| SDK | SDK/CLI | 10 | High (6) | [sdk-cli.md](feature-threats/sdk-cli.md) |
-| HOOK | Lambda Hooks | 10 | Critical (8) | [lambda-hooks.md](feature-threats/lambda-hooks.md) |
+| SDK | SDK/CLI | 12 | High (6) | [sdk-cli.md](feature-threats/sdk-cli.md) |
+| HOOK | Lambda Hooks | 11 | Critical (8) | [lambda-hooks.md](feature-threats/lambda-hooks.md) |
 | UI | Web UI | 7 | High (6) | [web-ui.md](feature-threats/web-ui.md) |
-| RPT | Reporting/Analytics | 8 | High (6) | [reporting-analytics.md](feature-threats/reporting-analytics.md) |
-| FEAT | Feature Platform | 6 | Critical (8) | [feature-platform.md](feature-threats/feature-platform.md) |
+| RPT | Reporting/Analytics | 9 | High (6) | [reporting-analytics.md](feature-threats/reporting-analytics.md) |
+| FEAT | Feature Platform | 8 | Critical (8) | [feature-platform.md](feature-threats/feature-platform.md) |
 | JOB | Jobs API | 3 | High (6) | [jobs-api.md](feature-threats/jobs-api.md) |
-| PII | PII Anonymization | 5 | High (6) | [pii-anonymization.md](feature-threats/pii-anonymization.md) |
+| PII | PII Anonymization | 7 | High (6) | [pii-anonymization.md](feature-threats/pii-anonymization.md) |
 | SELL | Seller Entitlement Service | 10 | Very High (9) | [seller-entitlement-service.md](feature-threats/seller-entitlement-service.md) |
 | HITL | Review Queues | 7 | Medium (3) | [review-queues.md](feature-threats/review-queues.md) |
 | TEN | Tenant Isolation | 5 | High (6) | [tenant-isolation.md](feature-threats/tenant-isolation.md) |
@@ -360,6 +384,11 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.31 | 2026-12-22 | **A scoring correction, not a re-review — `Last reviewed against version` stays at 0.7.0.** **JOB.T02** and **JOB.T03** (`feature-threats/jobs-api.md`) are rated Likelihood Low and Severity Medium, so their risk is 1 × 2 = **2 (Low)**; both were scored 3. The risk register, the risk distribution and the by-component table move them from Medium to Low (Medium 73, Low 25), and the glossary and the export follow. Neither threat's status, mitigations or recommendation changes. |
+| 3.30 | 2026-12-22 | **Re-reviewed against 0.7.0.** `Last reviewed against version` moves 0.6.18 → 0.7.0; "What reviewed covers" above says what the pass read, and every document's **Applies to release** row now reads v0.7.0, including the seven that carried forward at v0.6.17. **Images built at publish.** No deployed stack builds anything: every function is an arm64 image built by `idp-cli publish`, copied by the stack's `ImageBootstrap` into its own ECR repository (or checked in one named by `ExternalImageRepositoryUri`) and pulled by digest, and the prebuilt web UI is written by `WebUIDeployment` with `runtime-config.json`. **SDK.T11** (a writer of the artifacts bucket or an image repository changes the code a stack runs; Low × High = 3) is added, and SDK.T03, SDK.T05 (the example service role keeps no CodeBuild build action), SDK.T07, SDK.T10, FEAT.T06, UI.T04 and UI.T05 are restated; the system overview gains §7.3, and the implementation guide a build, image delivery and upgrade section. **Upgrade path.** **SDK.T12** (the upgrade neutraliser rewrites the previous release's functions during an upgrade; Low × High = 3) is added; the `G2` custom-resource renames, the Delete contract that acts only on a real stack delete, Terraform `removed` blocks and forgotten addresses (SDK.T08) and the MCP credential cleanup's rename semantics (MCP.T07) are recorded. **Feature Platform.** **FEAT.T07** (the opt-in extension Terraform runner as a standing high-privilege principal: tag- and name-scoped writes, a boundary on every role it creates, and residuals for its wider name patterns, untagged CloudFormation-created extension roles, the boundary's data access and integrity-not-authenticity of the sha256 check; Low × High = 3) and **FEAT.T08** (host values in Parameter Store can change under an installed extension; Low × High = 3) are added; FEAT.T01–T03 record the Terraform install routes, the host-value contract, `--role-arn`, fixed install-function names and the per-extension neutraliser, and the data flows gain §5.5 and §5.6. **Hooks and models.** **HOOK.T11** (a hook-only profile's content reaching a model outside the hook; Low × Medium = 2), **PM.T11** (the selected model id decides where inference runs and under which account data terms, including `global.` profiles and the Claude 5.6 models; Medium × Medium = 4) and **RPT.T09** (pre-deployed test sets downloaded from public dataset repositories; Low × Medium = 2) are added; HOOK.T01 records the dispatcher's document-identity check, and the PM, chat, agent, Knowledge Base and Workflows documents record LambdaHook routing, hook-only profiles, Textract Insights and the DMN engine as an image. **Authorization.** The shared fail-closed group-claim parser (#2816) and the 1–5 group precedence are recorded in `rbac-authentication.md`, and the operation counts are re-derived (249). **Status changes:** **JOB.T02** moves Open → Partially Mitigated (its stack test now calls the API and asserts the unauthenticated refusal; the per-scope and cross-client cases remain), so the model has no Open threat; **BDA.T03** moves Mitigated → Partially Mitigated (a supplied project ARN is limited to the account and Region, not to the stack's own projects). No score changed. Counts move 134 → 141; Medium 70 → 75, Low 21 → 23; Mitigated 64 → 63, Partially Mitigated 65 → 74, Open 1 → 0; Tampering 56 → 61, Information Disclosure 56 → 59, Denial of Service 23 → 26, Elevation of Privilege 46 → 50. |
+| 3.29 | 2026-12-15 | **A feature change, not a re-review — `Last reviewed against version` stays at 0.6.18.** Real values can now be revealed in review on documents processed in the PII Anonymization extension's tokenize-and-restore mode, through `revealProtectedValues` and `protectReviewEdits`. **PII.T06** (`feature-threats/pii-anonymization.md`) now names those operations and their controls (a review role plus the `PiiRevealer` capability group, which is kept out of `ANY_GROUP`; the document's profile scope; a profile naming the provider; an audit record per call without values) and the 300-second original-page URLs as an accepted residual. **AUTH.T** entries in `feature-threats/rbac-authentication.md` restate the operation counts (243 → 245) and the per-route split. No status or score changed. |
+| 3.28 | 2026-12-15 | **A feature change, not a re-review — `Last reviewed against version` stays at 0.6.18.** The PII Anonymization extension's tokenize-and-restore mode adds **PII.T06** (the token vault and restricted bucket as a re-identification oracle; Low × High = 3) and **PII.T07** (original content survives tokenization: a missed detection, a surviving artifact or image, an Output-bucket noncurrent version, a pre-OCR model call, or a tokenizer fault the pipeline continues past; Medium × High = 6), both *Partially Mitigated*, in [`pii-anonymization.md`](feature-threats/pii-anonymization.md). PII.T03 now also rests on the post-step policy check, which fails a document when a dispatch at a point with an `onError: fail` hook does not complete. Counts move 132 → 134; High 34 → 35, Medium 69 → 70; Partially Mitigated 63 → 65; Information Disclosure 54 → 56. No status or score of an existing entry changed. |
+| 3.27 | 2026-12-15 | **A control change, not a re-review — `Last reviewed against version` stays at 0.6.18.** **HOOK.T07** (`feature-threats/lambda-hooks.md`): a dispatcher timeout, crash or unreadable configuration at a post-step hook point now reaches a policy step that fails the document when a hook there declares `onError: fail`, or when the policy check itself cannot complete, and otherwise continues unmodified; the dispatcher reads configuration strictly, so an unreadable row is not read as "no hooks". The Mitigations cell and the hook-point table in that document and the hook paragraphs in `architecture/data-flows.md` describe the new route. No status, score or count changed. |
 | 3.26 | 2026-12-13 | **Re-reviewed against 0.6.18.** `Last reviewed against version` moves 0.6.17 → 0.6.18; "What reviewed covers" above says what the pass read and which eighteen documents' **Applies to release** rows moved, and the rest carry forward at v0.6.17. The pass read the `v0.6.17..v0.6.18` change set, so it covers what v3.25 recorded and the changes that merged after it. **Custom resources keep their physical id across updates** (0.6.18): before it, a function that chose no id reported its log stream name, an update that ran it again read as a replacement, and CloudFormation or the Terraform bridge then ran its Delete step, which empties the Test Set bucket, clears its notification or removes the web UI's sign-in URLs; recorded in the system overview §7 and §7.2, the Terraform data flow and **SDK.T08**. **Error responses carry no service detail:** errors API Gateway returns itself carry a fixed body, and the Jobs API answers a server error with a fixed message and a request id (implementation guide, Jobs API controls). **From the agent capability manifest's re-verification:** the Error Analyzer's system-performance tool applies no caller check and matches this stack's service-map nodes by name prefix, the other tools answer within the caller's authority, and the `submitAgentQuery` processor holds `config_revisions/` write and delete grants no code path uses (agent analysis); text one opt-in agent returns does not close the other opt-in kind (**AGT.T06**); `lookup_documents`' `more_available` is counted before the scope filters (**MCP.T01**); and section auto-detection returns only a bounded page map (**RPT.T05**). Also recorded: profile deletion removes only a BDA project the deployment created for that profile (**BDA.T03**); handwriting-marker removal in linear time (**PM.T02**); the section save writing the stored review record and recording changes outside the extracted values, and page-edit locations confined to the page's own (**HITL.T07**). Reviewed with no change to the model: the Terraform upgrade cycle fix, the grounding fix for repeated list values, profile and test set name characters, annotation-session labels, the publisher's pinned linters, and the DOMPurify and jackson-databind updates. No threat is added or removed, and no rating or status changes. |
 | 3.25 | 2026-12-13 | **Changes on `develop` for the 0.6.18 release, recorded against 0.6.17** — `Last reviewed against version` stays at 0.6.17. **WF.T01** cites the template tests for the IAM route (`AWS_IAM`, an account-only resource policy, a Regional endpoint under every `ApiGatewayVisibility`); **WF.T02** records that a `run_profile` step reads the Test Set bucket only for a calibration case; **WF.T03** that no service role sees test cases, and with **TEN.T01** that Multi-Tenant Isolation states `Strict` does not partition workflows. **PII.T02** and **PII.T03**: in *redact copy and stop* mode a document the hook cannot redact stops the run, and a file name no longer exempts a document from redaction (extension 0.2.16); the re-entrancy open item is restated. **SELL.T04** and **SELL.T10**: `ActivationAttempt` is emitted, and allow-listed activations logged, at the default `LogLevel`. **KB.T04**: an answer citing a Test Studio run document is withheld from a caller without Test Studio, failing closed, with the uncited-passage residual stated. Mitigation text is updated where these documents already discuss the surface: uploads (UI.T02), revision labels (AUTH.T07), test-set zip labels and section edit history (RPT.T07), discovery uploads and job lists (RPT.T05), draft-label and re-extract runs (RPT.T06), reprocess clearing (TEN.T01) and the Error Analyzer's tools (`agent-analysis.md`). No threat is added or removed, and no rating or status changes. |
 | 3.24 | 2026-12-13 | **Re-reviewed against 0.6.17.** `Last reviewed against version` moves 0.6.16 → 0.6.17, and every document's **Applies to release** row reads v0.6.17; "What reviewed covers" above says what the pass checked and what it did not. **Workflows get their own prefix and document.** The 0.6.17 Workflows preview (`EnableWorkflows=true`) adds a SigV4-only API with principals of its own, state machines built from customer-authored definitions, DMN evaluation, S3 and SQS triggers and case data, so [`workflows.md`](feature-threats/workflows.md) adds **WF.T01** (a service principal admitted to the Workflow IAM API; Low × High = 3), **WF.T02** (a definition directs model calls, queue messages and document processing; 3), **WF.T03** (workflows and cases are not narrowed by configuration-profile or tenant scope; Medium × Medium = 4), **WF.T04** (a DMN model carries code or exhausts the engine; 3), **WF.T05** (untrusted document content and model output decide a verdict; Medium × High = 6), **WF.T06** (intake objects, source queues and records start cases and feed them data; 3) and **WF.T07** (case data and workflow resources outlive their use; 2), all *Partially Mitigated*. The system overview gains trust boundary TB9 and the Workflows IAM route in §5.2, and the data flows gain §5.4. **SDK.T10** (the default artifacts bucket name held by another account; 3, *Mitigated*) records the 0.6.17 owner check. **Mitigations that the code and templates do not implement as described are restated as what they do implement**, in the system overview, the data flows, the executive summary, the implementation guide, the STRIDE analysis and the Pipeline, BDA, hooks, Jobs API, companion chat and Reporting/Analytics documents; the corrections are to the documents' wording, not to the threats' ratings. STRIDE rows for CHAT.T06 and HOOK.T07 now match their *Mitigated* status. **0.6.17 changes recorded on existing entries:** document attributes in prompts, attribute mappings and the attribute index (PM.T10, AUTH.T07, TEN.T01); `identity.idToken` in every resolver event (AUTH.T15, data flows); passive-type content serving (UI.T01, UI.T06); Test Studio run documents hidden from Viewers and Reviewers; review results, reroute, questionnaires and workflow case items (HITL.T01–HITL.T04, HOOK.T02); the run plan of the second review execution (HOOK.T04 and the hook-point table); Knowledge Base conversations bound to their owner (AUTH.T09); the new MCP tools `lookup_documents` and `review_results` and deferred credential tasks (MCP.T01, MCP.T03, MCP.T05, MCP.T06); SDK chat opt-in sessions and operator scope (AGT.T05, AGT.T06); Chat with Document's model check (CHAT.T05); extension help panel, navigation and landing page (FEAT.T01, FEAT.T02); per-principal Jobs API reads (JOB.T01) and what the Jobs API stack test covers (JOB.T02); the PII Config Pairing wizard and which documents are redacted (PII.T01–PII.T03, PII.T05); and Terraform provider upgrades and inline-policy naming (SDK.T07, SDK.T08). HITL.T07 is added to the risk register and glossary, where its row was missing. Measured counts are re-derived: routable operations, tables, buckets, queues, log groups and alarms. Counts move 124 → 132; High 33 → 34, Medium 63 → 69, Low 20 → 21; Mitigated 63 → 64, Partially Mitigated 56 → 63; Spoofing 17 → 19, Tampering 52 → 56, Repudiation 8 → 9, Information Disclosure 50 → 54, Denial of Service 22 → 23, Elevation of Privilege 43 → 46. No status or score of an existing entry changed. |

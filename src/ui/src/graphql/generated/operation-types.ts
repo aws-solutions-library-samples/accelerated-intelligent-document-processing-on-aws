@@ -269,6 +269,7 @@ export type CatalogFeature = {
   docsUrl?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   iconUrl?: Maybe<Scalars['String']['output']>;
+  installTool?: Maybe<Scalars['String']['output']>;
   latestVersion: Scalars['String']['output'];
   marketplaceListingUrl?: Maybe<Scalars['String']['output']>;
   productCode?: Maybe<Scalars['String']['output']>;
@@ -512,6 +513,7 @@ export type ConfigurationVersion = {
   latestRevision?: Maybe<Scalars['Int']['output']>;
   managed?: Maybe<Scalars['Boolean']['output']>;
   publishedRevision?: Maybe<Scalars['Int']['output']>;
+  requireLambdaHook?: Maybe<Scalars['Boolean']['output']>;
   updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
   versionName: Scalars['String']['output'];
 };
@@ -780,6 +782,47 @@ export type DynamoDbBase = {
   SK: Scalars['ID']['output'];
 };
 
+/**
+ * The Terraform root configuration and commands for one extension action on a
+ * Terraform host (getExtensionTerraformConfiguration).
+ */
+export type ExtensionTerraformConfiguration = {
+  action: Scalars['String']['output'];
+  activeRun?: Maybe<ExtensionTerraformRun>;
+  backendNote: Scalars['String']['output'];
+  cliCommand: Scalars['String']['output'];
+  commands: Scalars['String']['output'];
+  deploymentTool: Scalars['String']['output'];
+  featureId: Scalars['String']['output'];
+  files: Array<ExtensionTerraformFile>;
+  moduleSha256?: Maybe<Scalars['String']['output']>;
+  moduleUrl?: Maybe<Scalars['String']['output']>;
+  runnerEnabled: Scalars['Boolean']['output'];
+  stackName: Scalars['String']['output'];
+  version?: Maybe<Scalars['String']['output']>;
+};
+
+/** One file of an extension's Terraform root configuration. */
+export type ExtensionTerraformFile = {
+  content: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+/** One run of the extension Terraform runner (an ECS task). */
+export type ExtensionTerraformRun = {
+  action: Scalars['String']['output'];
+  featureId: Scalars['String']['output'];
+  finishedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  logLines?: Maybe<Array<Scalars['String']['output']>>;
+  message?: Maybe<Scalars['String']['output']>;
+  nextLogToken?: Maybe<Scalars['String']['output']>;
+  runId: Scalars['String']['output'];
+  startedAt?: Maybe<Scalars['AWSDateTime']['output']>;
+  startedBy?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  version?: Maybe<Scalars['String']['output']>;
+};
+
 /** Receipt returned by applyFeatureConfigPreset. */
 export type FeatureConfigPresetResult = {
   appliedAt: Scalars['AWSDateTime']['output'];
@@ -816,11 +859,13 @@ export type FeatureHooksRegistration = {
 
 /** CloudFormation Console quick-create URL + metadata for installing/updating a feature. */
 export type FeatureLaunchUrl = {
+  deploymentTool?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   launchUrl: Scalars['String']['output'];
   parameters: Scalars['AWSJSON']['output'];
   stackName: Scalars['String']['output'];
   templateUrl: Scalars['String']['output'];
+  terraformRunnerEnabled?: Maybe<Scalars['Boolean']['output']>;
   version: Scalars['String']['output'];
 };
 
@@ -975,10 +1020,13 @@ export type IndexedAttributeKeys = {
  * IAM-signed caller even though the mutation itself is tagged `@aws_iam`.
  */
 export type InstalledFeature = {
+  deployer?: Maybe<Scalars['String']['output']>;
   displayName: Scalars['String']['output'];
   featureApiEndpoint?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   generationQueueArn?: Maybe<Scalars['String']['output']>;
+  hostValueSource?: Maybe<Scalars['String']['output']>;
+  hostValues?: Maybe<Array<Scalars['String']['output']>>;
   iconUrl?: Maybe<Scalars['String']['output']>;
   installedAt: Scalars['AWSDateTime']['output'];
   installedBy?: Maybe<Scalars['String']['output']>;
@@ -1169,6 +1217,7 @@ export type Mutation = {
   pauseCircuitBreaker?: Maybe<CircuitBreakerStatus>;
   probeCircuitBreaker?: Maybe<CircuitBreakerStatus>;
   processChanges: ProcessChangesResponse;
+  protectReviewEdits?: Maybe<Scalars['AWSJSON']['output']>;
   publishCircuitBreakerStatus?: Maybe<CircuitBreakerStatus>;
   publishTestSetVersion?: Maybe<TestSetVersion>;
   putCalibrationCase?: Maybe<Scalars['AWSJSON']['output']>;
@@ -1238,6 +1287,16 @@ export type Mutation = {
   skipReviewItem?: Maybe<ReviewItem>;
   startCalibrationRun?: Maybe<Scalars['AWSJSON']['output']>;
   startCase?: Maybe<Scalars['AWSJSON']['output']>;
+  /**
+   * Admin-only, Terraform host with the extension Terraform runner on: start an
+   * ECS task that installs, updates or uninstalls an extension's published
+   * Terraform module in this account (`action` is `install`, `update` or
+   * `uninstall`). The module comes from this host's catalog and is checked against
+   * its sha256; the caller names only the extension and the action. Refused with
+   * 409 Conflict while another run for the extension is in progress. Returns null
+   * when EnableFeaturePlatform=false (no resolver attached).
+   */
+  startExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
   startMultiDocDiscovery?: Maybe<MultiDocDiscoveryJob>;
   startTestRun?: Maybe<TestRun>;
   /**
@@ -1253,6 +1312,7 @@ export type Mutation = {
    */
   subscribeFeature?: Maybe<FeatureEntitlement>;
   syncBdaIdp?: Maybe<SyncBdaIdpResponse>;
+  syncBlueprints?: Maybe<SyncBdaIdpResponse>;
   takeOverReviewItem?: Maybe<ReviewItem>;
   unassignTestSetDocuments?: Maybe<Array<TestSetDocumentAssignment>>;
   /** Called by a feature stack's RegisterFeature custom resource on stack delete. */
@@ -1658,6 +1718,12 @@ export type MutationProcessChangesArgs = {
 };
 
 
+export type MutationProtectReviewEditsArgs = {
+  edits: Scalars['AWSJSON']['input'];
+  objectKey: Scalars['String']['input'];
+};
+
+
 export type MutationPublishCircuitBreakerStatusArgs = {
   status: Scalars['AWSJSON']['input'];
 };
@@ -1986,6 +2052,12 @@ export type MutationStartCaseArgs = {
 };
 
 
+export type MutationStartExtensionTerraformRunArgs = {
+  action: Scalars['String']['input'];
+  featureId: Scalars['String']['input'];
+};
+
+
 export type MutationStartMultiDocDiscoveryArgs = {
   configVersion: Scalars['String']['input'];
   s3Bucket?: InputMaybe<Scalars['String']['input']>;
@@ -2008,6 +2080,15 @@ export type MutationSubscribeFeatureArgs = {
 
 
 export type MutationSyncBdaIdpArgs = {
+  bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
+  direction?: InputMaybe<Scalars['String']['input']>;
+  saveArn?: InputMaybe<Scalars['Boolean']['input']>;
+  syncMode?: InputMaybe<Scalars['String']['input']>;
+  versionName?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationSyncBlueprintsArgs = {
   bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
   direction?: InputMaybe<Scalars['String']['input']>;
   saveArn?: InputMaybe<Scalars['Boolean']['input']>;
@@ -2247,6 +2328,7 @@ export type Page = {
   Id?: Maybe<Scalars['Int']['output']>;
   ImageUri?: Maybe<Scalars['String']['output']>;
   OcrPageDataUri?: Maybe<Scalars['String']['output']>;
+  ReviewImageUri?: Maybe<Scalars['String']['output']>;
   TextConfidenceUri?: Maybe<Scalars['String']['output']>;
   TextUri?: Maybe<Scalars['String']['output']>;
 };
@@ -2373,6 +2455,19 @@ export type Query = {
   getDocumentVersion?: Maybe<DocumentVersion>;
   getDraftLabelJob?: Maybe<DraftLabelJob>;
   /**
+   * Admin-only, Terraform host: the Terraform root configuration and commands
+   * that install, update or uninstall an extension from the customer's own
+   * pipeline (`action` is `install`, `update` or `uninstall`). Nothing is applied.
+   * Returns null when EnableFeaturePlatform=false (no resolver attached).
+   */
+  getExtensionTerraformConfiguration?: Maybe<ExtensionTerraformConfiguration>;
+  /**
+   * Admin-only, Terraform host: one run of the extension Terraform runner (the
+   * latest for the extension when `runId` is omitted), with the next page of its
+   * log from `logToken`. Returns null when there is no such run.
+   */
+  getExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
+  /**
    * Admin-only: get a CloudFormation Console quick-create URL for installing or updating a feature.
    * Returns null when EnableFeaturePlatform=false (no resolver attached).
    */
@@ -2467,6 +2562,7 @@ export type Query = {
   lookupDocumentsByAttribute?: Maybe<AttributeLookupConnection>;
   queryKnowledgeBase?: Maybe<Scalars['String']['output']>;
   resolveConfigPrefixMapping?: Maybe<ConfigAssignmentPreviewResponse>;
+  revealProtectedValues?: Maybe<Scalars['AWSJSON']['output']>;
   searchCases?: Maybe<Scalars['AWSJSON']['output']>;
   submitAgentQuery?: Maybe<AgentJob>;
   testRoutingTable: RoutingTestResult;
@@ -2617,6 +2713,19 @@ export type QueryGetDraftLabelJobArgs = {
 };
 
 
+export type QueryGetExtensionTerraformConfigurationArgs = {
+  action: Scalars['String']['input'];
+  featureId: Scalars['String']['input'];
+};
+
+
+export type QueryGetExtensionTerraformRunArgs = {
+  featureId: Scalars['String']['input'];
+  logToken?: InputMaybe<Scalars['String']['input']>;
+  runId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type QueryGetFeatureLaunchUrlArgs = {
   featureId: Scalars['String']['input'];
   version?: InputMaybe<Scalars['String']['input']>;
@@ -2718,6 +2827,7 @@ export type QueryGetTaskArgs = {
 
 
 export type QueryGetTestRunArgs = {
+  includeConfig?: InputMaybe<Scalars['Boolean']['input']>;
   testRunId: Scalars['String']['input'];
 };
 
@@ -2949,6 +3059,13 @@ export type QueryResolveConfigPrefixMappingArgs = {
   metadataProfile?: InputMaybe<Scalars['String']['input']>;
   metadataRevision?: InputMaybe<Scalars['Int']['input']>;
   objectKey: Scalars['String']['input'];
+};
+
+
+export type QueryRevealProtectedValuesArgs = {
+  content: Scalars['AWSJSON']['input'];
+  objectKey: Scalars['String']['input'];
+  pageIds?: InputMaybe<Array<InputMaybe<Scalars['String']['input']>>>;
 };
 
 
@@ -3613,6 +3730,7 @@ export type TestRun = {
   gradedPacketMetrics?: Maybe<Scalars['AWSJSON']['output']>;
   isDraftLabeling?: Maybe<Scalars['Boolean']['output']>;
   listIncomplete?: Maybe<Scalars['Boolean']['output']>;
+  omittedDetail?: Maybe<Array<Scalars['String']['output']>>;
   overallAccuracy?: Maybe<Scalars['Float']['output']>;
   splitClassificationMetrics?: Maybe<Scalars['AWSJSON']['output']>;
   status: Scalars['String']['output'];
@@ -4421,6 +4539,14 @@ export type ProcessChangesMutationVariables = Exact<{
 
 export type ProcessChangesMutation = { processChanges: { success: boolean, message?: string | null, processingJobId?: string | null, startStep?: string | null, steps?: Array<{ id: string, label: string, state: string }> | null } };
 
+export type ProtectReviewEditsMutationVariables = Exact<{
+  objectKey: Scalars['String']['input'];
+  edits: Scalars['AWSJSON']['input'];
+}>;
+
+
+export type ProtectReviewEditsMutation = { protectReviewEdits?: string | null };
+
 export type PublishTestSetVersionMutationVariables = Exact<{
   input: PublishTestSetVersionInput;
 }>;
@@ -4755,7 +4881,7 @@ export type StartTestRunMutationVariables = Exact<{
 
 export type StartTestRunMutation = { startTestRun?: { testRunId: string, testSetName?: string | null, status: string, filesCount: number, createdAt?: string | null, configVersion?: string | null, configRevision?: number | null, testSetVersion?: number | null, testSetDraftVersion?: number | null } | null };
 
-export type SyncBdaIdpMutationVariables = Exact<{
+export type SyncBlueprintsMutationVariables = Exact<{
   direction?: InputMaybe<Scalars['String']['input']>;
   versionName?: InputMaybe<Scalars['String']['input']>;
   bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
@@ -4764,7 +4890,7 @@ export type SyncBdaIdpMutationVariables = Exact<{
 }>;
 
 
-export type SyncBdaIdpMutation = { syncBdaIdp?: { success: boolean, message?: string | null, processedClasses?: Array<string | null> | null, direction?: string | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, error?: { type?: string | null, message?: string | null } | null } | null };
+export type SyncBlueprintsMutation = { syncBlueprints?: { success: boolean, message?: string | null, processedClasses?: Array<string | null> | null, direction?: string | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, error?: { type?: string | null, message?: string | null } | null } | null };
 
 export type TakeOverReviewItemMutationVariables = Exact<{
   objectKey: Scalars['String']['input'];
@@ -5033,7 +5159,7 @@ export type GetConfigVersionQuery = { getConfigVersion?: { success: boolean, Sch
 export type GetConfigVersionsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type GetConfigVersionsQuery = { getConfigVersions?: { success: boolean, versions?: Array<{ versionName: string, isActive?: boolean | null, createdAt?: string | null, updatedAt?: string | null, description?: string | null, managed?: boolean | null, adminOnlyWrite?: boolean | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, bdaLastSyncedAt?: string | null, latestRevision?: number | null, publishedRevision?: number | null } | null> | null, error?: { type?: string | null, message?: string | null } | null } | null };
+export type GetConfigVersionsQuery = { getConfigVersions?: { success: boolean, versions?: Array<{ versionName: string, isActive?: boolean | null, createdAt?: string | null, updatedAt?: string | null, description?: string | null, managed?: boolean | null, adminOnlyWrite?: boolean | null, requireLambdaHook?: boolean | null, bdaProjectArn?: string | null, bdaSyncStatus?: string | null, bdaLastSyncedAt?: string | null, latestRevision?: number | null, publishedRevision?: number | null } | null> | null, error?: { type?: string | null, message?: string | null } | null } | null };
 
 export type GetConfigurationLibraryFileQueryVariables = Exact<{
   pattern: Scalars['String']['input'];
@@ -5049,7 +5175,7 @@ export type GetDocumentQueryVariables = Exact<{
 }>;
 
 
-export type GetDocumentQuery = { getDocument?: { ObjectKey?: string | null, ObjectStatus?: string | null, InitialEventTime?: string | null, QueuedTime?: string | null, WorkflowStartTime?: string | null, CompletionTime?: string | null, WorkflowExecutionArn?: string | null, WorkflowStatus?: string | null, PageCount?: number | null, Metering?: string | null, EvaluationReportUri?: string | null, EvaluationStatus?: string | null, SummaryReportUri?: string | null, RuleValidationResultUri?: string | null, ExpiresAfter?: number | null, HITLStatus?: string | null, HITLTriggered?: boolean | null, HITLReviewURL?: string | null, HITLSectionsPending?: Array<string | null> | null, HITLSectionsCompleted?: Array<string | null> | null, HITLSectionsSkipped?: Array<string | null> | null, HITLReviewOwner?: string | null, HITLReviewOwnerEmail?: string | null, HITLReviewedBy?: string | null, HITLReviewedByEmail?: string | null, HITLReviewHistory?: string | null, ReviewQueue?: string | null, ReviewQueueName?: string | null, ReviewRoutedBy?: string | null, ReviewResult?: string | null, ReviewReason?: string | null, ReviewReasonLabel?: string | null, ReviewTarget?: string | null, ConfigVersion?: string | null, ConfigRevision?: number | null, HITLCompleted?: boolean | null, ProcessingIssueCount?: number | null, MissingRequiredFieldCount?: number | null, TraceId?: string | null, IsTestRunDocument?: boolean | null, Sections?: Array<{ Id?: string | null, PageIds?: Array<number | null> | null, Class?: string | null, Confidence?: number | null, OutputJSONUri?: string | null, InstanceCount?: number | null, Excluded?: boolean | null, ExclusionReason?: string | null, ConfidenceThresholdAlerts?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, MissingRequiredFields?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, ProcessingIssues?: Array<{ stage?: string | null, severity?: string | null, code?: string | null, message?: string | null, rootCause?: string | null } | null> | null } | null> | null, Pages?: Array<{ Id?: number | null, Class?: string | null, ClassConfidence?: number | null, ClassReason?: string | null, ImageUri?: string | null, TextUri?: string | null, TextConfidenceUri?: string | null, OcrPageDataUri?: string | null, ClassCandidates?: Array<{ Class?: string | null, Probability?: number | null } | null> | null } | null> | null } | null };
+export type GetDocumentQuery = { getDocument?: { ObjectKey?: string | null, ObjectStatus?: string | null, InitialEventTime?: string | null, QueuedTime?: string | null, WorkflowStartTime?: string | null, CompletionTime?: string | null, WorkflowExecutionArn?: string | null, WorkflowStatus?: string | null, PageCount?: number | null, Metering?: string | null, EvaluationReportUri?: string | null, EvaluationStatus?: string | null, SummaryReportUri?: string | null, RuleValidationResultUri?: string | null, ExpiresAfter?: number | null, HITLStatus?: string | null, HITLTriggered?: boolean | null, HITLReviewURL?: string | null, HITLSectionsPending?: Array<string | null> | null, HITLSectionsCompleted?: Array<string | null> | null, HITLSectionsSkipped?: Array<string | null> | null, HITLReviewOwner?: string | null, HITLReviewOwnerEmail?: string | null, HITLReviewedBy?: string | null, HITLReviewedByEmail?: string | null, HITLReviewHistory?: string | null, ReviewQueue?: string | null, ReviewQueueName?: string | null, ReviewRoutedBy?: string | null, ReviewResult?: string | null, ReviewReason?: string | null, ReviewReasonLabel?: string | null, ReviewTarget?: string | null, ConfigVersion?: string | null, ConfigRevision?: number | null, HITLCompleted?: boolean | null, ProcessingIssueCount?: number | null, MissingRequiredFieldCount?: number | null, TraceId?: string | null, IsTestRunDocument?: boolean | null, Sections?: Array<{ Id?: string | null, PageIds?: Array<number | null> | null, Class?: string | null, Confidence?: number | null, OutputJSONUri?: string | null, InstanceCount?: number | null, Excluded?: boolean | null, ExclusionReason?: string | null, ConfidenceThresholdAlerts?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, MissingRequiredFields?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, ProcessingIssues?: Array<{ stage?: string | null, severity?: string | null, code?: string | null, message?: string | null, rootCause?: string | null } | null> | null } | null> | null, Pages?: Array<{ Id?: number | null, Class?: string | null, ClassConfidence?: number | null, ClassReason?: string | null, ImageUri?: string | null, ReviewImageUri?: string | null, TextUri?: string | null, TextConfidenceUri?: string | null, OcrPageDataUri?: string | null, ClassCandidates?: Array<{ Class?: string | null, Probability?: number | null } | null> | null } | null> | null } | null };
 
 export type GetDocumentCountQueryVariables = Exact<{
   startDateTime?: InputMaybe<Scalars['AWSDateTime']['input']>;
@@ -5066,7 +5192,7 @@ export type GetDocumentVersionQueryVariables = Exact<{
 }>;
 
 
-export type GetDocumentVersionQuery = { getDocumentVersion?: { RunId: string, ObjectKey?: string | null, CompletionTime?: string | null, QueuedTime?: string | null, WorkflowStartTime?: string | null, WorkflowExecutionArn?: string | null, ConfigVersion?: string | null, ConfigRevision?: number | null, PageCount?: number | null, FileCount?: number | null, ManifestUri?: string | null, SummaryReportUri?: string | null, EvaluationReportUri?: string | null, Metering?: string | null, Sections?: Array<{ Id?: string | null, PageIds?: Array<number | null> | null, Class?: string | null, Confidence?: number | null, OutputJSONUri?: string | null, InstanceCount?: number | null, Excluded?: boolean | null, ExclusionReason?: string | null, ConfidenceThresholdAlerts?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, MissingRequiredFields?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, ProcessingIssues?: Array<{ stage?: string | null, severity?: string | null, code?: string | null, message?: string | null, rootCause?: string | null } | null> | null } | null> | null, Pages?: Array<{ Id?: number | null, Class?: string | null, ClassConfidence?: number | null, ClassReason?: string | null, ImageUri?: string | null, TextUri?: string | null, OcrPageDataUri?: string | null, ClassCandidates?: Array<{ Class?: string | null, Probability?: number | null } | null> | null } | null> | null, Files?: Array<{ Key?: string | null, VersionId?: string | null, Size?: number | null } | null> | null } | null };
+export type GetDocumentVersionQuery = { getDocumentVersion?: { RunId: string, ObjectKey?: string | null, CompletionTime?: string | null, QueuedTime?: string | null, WorkflowStartTime?: string | null, WorkflowExecutionArn?: string | null, ConfigVersion?: string | null, ConfigRevision?: number | null, PageCount?: number | null, FileCount?: number | null, ManifestUri?: string | null, SummaryReportUri?: string | null, EvaluationReportUri?: string | null, Metering?: string | null, Sections?: Array<{ Id?: string | null, PageIds?: Array<number | null> | null, Class?: string | null, Confidence?: number | null, OutputJSONUri?: string | null, InstanceCount?: number | null, Excluded?: boolean | null, ExclusionReason?: string | null, ConfidenceThresholdAlerts?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, MissingRequiredFields?: Array<{ attributeName?: string | null, confidence?: number | null, confidenceThreshold?: number | null } | null> | null, ProcessingIssues?: Array<{ stage?: string | null, severity?: string | null, code?: string | null, message?: string | null, rootCause?: string | null } | null> | null } | null> | null, Pages?: Array<{ Id?: number | null, Class?: string | null, ClassConfidence?: number | null, ClassReason?: string | null, ImageUri?: string | null, ReviewImageUri?: string | null, TextUri?: string | null, OcrPageDataUri?: string | null, ClassCandidates?: Array<{ Class?: string | null, Probability?: number | null } | null> | null } | null> | null, Files?: Array<{ Key?: string | null, VersionId?: string | null, Size?: number | null } | null> | null } | null };
 
 export type GetDraftLabelJobQueryVariables = Exact<{
   testSetId: Scalars['String']['input'];
@@ -5209,7 +5335,15 @@ export type GetTestRunQueryVariables = Exact<{
 }>;
 
 
-export type GetTestRunQuery = { getTestRun?: { testRunId: string, testSetId?: string | null, testSetName?: string | null, status: string, filesCount: number, completedFiles?: number | null, failedFiles?: number | null, overallAccuracy?: number | null, weightedOverallScores?: string | null, excludedDocumentCount?: number | null, averageConfidence?: number | null, confidenceMetrics?: string | null, accuracyBreakdown?: string | null, confusionMatrix?: string | null, fieldMetrics?: string | null, splitClassificationMetrics?: string | null, gradedPacketMetrics?: string | null, classificationErrors?: string | null, totalCost?: number | null, costBreakdown?: string | null, createdAt?: string | null, completedAt?: string | null, context?: string | null, isDraftLabeling?: boolean | null, evaluationDisabled?: boolean | null, configVersion?: string | null, configRevision?: number | null, testSetVersion?: number | null, testSetDraftVersion?: number | null, config?: string | null } | null };
+export type GetTestRunQuery = { getTestRun?: { testRunId: string, testSetId?: string | null, testSetName?: string | null, status: string, filesCount: number, completedFiles?: number | null, failedFiles?: number | null, overallAccuracy?: number | null, weightedOverallScores?: string | null, avgWeightedOverallScore?: number | null, excludedDocumentCount?: number | null, omittedDetail?: Array<string> | null, averageConfidence?: number | null, confidenceMetrics?: string | null, accuracyBreakdown?: string | null, confusionMatrix?: string | null, fieldMetrics?: string | null, splitClassificationMetrics?: string | null, gradedPacketMetrics?: string | null, classificationErrors?: string | null, totalCost?: number | null, costBreakdown?: string | null, createdAt?: string | null, completedAt?: string | null, context?: string | null, isDraftLabeling?: boolean | null, evaluationDisabled?: boolean | null, configVersion?: string | null, configRevision?: number | null, testSetVersion?: number | null, testSetDraftVersion?: number | null } | null };
+
+export type GetTestRunConfigQueryVariables = Exact<{
+  testRunId: Scalars['String']['input'];
+  includeConfig?: InputMaybe<Scalars['Boolean']['input']>;
+}>;
+
+
+export type GetTestRunConfigQuery = { getTestRun?: { testRunId: string, config?: string | null } | null };
 
 export type GetTestRunStatusQueryVariables = Exact<{
   testRunId: Scalars['String']['input'];
@@ -5495,6 +5629,15 @@ export type ResolveConfigPrefixMappingQueryVariables = Exact<{
 
 
 export type ResolveConfigPrefixMappingQuery = { resolveConfigPrefixMapping?: { success: boolean, assignment?: { objectKey: string, outOfScope?: boolean | null, configProfile?: string | null, configRevision?: number | null, source?: string | null, mappingPrefix?: string | null, conflict?: boolean | null, rejected?: boolean | null, reason?: string | null } | null, error?: { type?: string | null, message?: string | null } | null } | null };
+
+export type RevealProtectedValuesQueryVariables = Exact<{
+  objectKey: Scalars['String']['input'];
+  content: Scalars['AWSJSON']['input'];
+  pageIds?: InputMaybe<Array<InputMaybe<Scalars['String']['input']>> | InputMaybe<Scalars['String']['input']>>;
+}>;
+
+
+export type RevealProtectedValuesQuery = { revealProtectedValues?: string | null };
 
 export type SubmitAgentQueryQueryVariables = Exact<{
   query: Scalars['String']['input'];

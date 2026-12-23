@@ -2748,7 +2748,7 @@ def test_the_review_queues_log_group_is_the_one_the_api_template_declares():
     # The function that logs to it is the one that serves the review queues.
     function = resources["ReviewQueuesResolverFunction"]
     assert f"LogGroup: !Ref {live.PLAN_RESOLVER_LOG_GROUP}" in function
-    assert "CodeUri: ./src/lambda/review_queues_resolver" in function
+    assert "source: nested/api-resolvers/src/lambda/review_queues_resolver" in function
     root = (REPO / "template.yaml").read_text()
     assert re.search(
         rf"^  {live.API_STACK}:\n(?:    .*\n)*?    Type: AWS::CloudFormation::Stack",

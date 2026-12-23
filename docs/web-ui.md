@@ -149,14 +149,34 @@ The **Upload Documents** panel accepts documents from two sources, selected with
 
 In both modes you can set an optional **folder prefix** and pick the **Configuration Profile** and **Configuration revision** used to process the document(s).
 
+Uploading is open to the **Admin** and **Author** groups, so the **Upload Documents** link is in their side navigation only. A Viewer, Reviewer or Annotator has no such link and cannot open the page; ask an Admin or Author to upload a document for you, or an Admin to give you the Author group. See the **Upload documents** row of the [Permission Matrix](rbac.md#permission-matrix).
+
 ![Upload Documents panel with a folder prefix, configuration profile and revision selected, and three files queued](../images/webui-upload.png)
+
+### Accepted file types
+
+**From my computer** accepts these file types:
+
+| Format | Extensions |
+|---|---|
+| PDF | `.pdf` |
+| PNG | `.png` |
+| JPEG | `.jpg`, `.jpeg` |
+| TIFF | `.tiff`, `.tif` |
+| Excel | `.xlsx`, `.xls` |
+| CSV | `.csv` |
+| Word | `.docx` |
+| Plain text | `.txt` |
+
+Legacy Word (`.doc`) is not accepted: re-save such a file as `.docx` first. PDF and image files are read by OCR; Word, Excel, CSV and plain-text files already hold their text, which is read directly (see [Page images](idp-fundamentals/digitization.md#step-1-page-images)). The **Upload Documents** page's help panel lists the same types.
 
 ### One-click config for samples
 
-Many bundled samples are tuned for a specific configuration preset in the [Configuration Library](configuration-profiles.md) (for example, the bank-statement sample pairs with the `bank-statement-sample` config). When you select such a sample:
+Many bundled samples are tuned for a specific configuration profile: either a preset in the [Configuration Library](configuration-profiles.md) (for example, the bank-statement sample pairs with the `bank-statement-sample` config) or a stack-managed profile every stack deploys (the lending package sample pairs with `lending-package-pipeline`). When you select such a sample:
 
-- If the associated configuration is **not yet imported**, a pre-checked **"Also import and use its configuration"** checkbox appears. Leaving it checked imports the preset from the library as a new (non-active) configuration profile and processes the sample with it. Uncheck it to process the sample under the currently selected profile instead.
-- If the associated configuration is **already imported**, that profile is preselected automatically.
+- If the associated profile **exists**, because the stack deployed it or you imported it earlier, it is preselected automatically.
+- If it is a library preset **not yet imported**, a pre-checked **"Also import and use its configuration"** checkbox appears. Leaving it checked imports the preset from the library as a new (non-active) configuration profile and processes the sample with it. Uncheck it to process the sample under the currently selected profile instead.
+- If it is a stack-managed profile your access does not include, it has no library copy to import, so the upload asks you to clear the checkbox and choose a profile you can use.
 - Samples with no associated configuration are simply uploaded under the selected profile.
 
 The bundled sample documents and their config associations are published to the deployment's ConfigurationBucket at deploy time (under `samples/`, described by `config_library/samples-manifest.json`).
@@ -219,7 +239,7 @@ result**, **Review reason** and, for a reroute, **Review target**: the latest
 An action your role can never perform is not shown. One your role may perform but that
 doesn't apply now is shown disabled, and hovering it says why: you are viewing a past
 version, the document is in a review queue or still processing, its configuration is
-still loading, it ran in BDA mode, or there is no report to show. Who may do what:
+still loading, it ran in Blueprint mode, or there is no report to show. Who may do what:
 
 | Action | Roles |
 |---|---|
@@ -383,7 +403,7 @@ match. **Save and Re-extract** first lists the sections it will extract again an
 you to confirm, then saves the grouping and re-extracts those sections; their classes are
 recorded as confirmed. If the grouping is saved but the re-extract fails, a dialog says
 so, with **Re-extract again**. It is unavailable when only the page order changed (there
-is nothing to re-extract), while a changed section has no class, and in BDA mode, where
+is nothing to re-extract), while a changed section has no class, and in Blueprint mode, where
 the pipeline's extraction does not run. The edit page's own **Process Changes** starts
 at policy rule validation when every section has its values, so it keeps the values too
 (see [What Process Changes runs](#what-process-changes-runs)).
@@ -394,7 +414,7 @@ progress; on the document page Edit Page Grouping is disabled with the reason, a
 server refuses a save anyway, the arrangement you made stays on the board with the
 message.
 
-In BDA mode Edit Page Grouping is disabled with the reason; see [BDA-mode documents](#bda-mode-documents-offer-data-only-editing).
+In Blueprint mode Edit Page Grouping is disabled with the reason; see [Blueprint-mode documents](#blueprint-mode-documents-offer-data-only-editing).
 
 Every page must end up in exactly one section, and a section with no pages blocks the
 save rather than vanishing — deleting a section discards its extracted values, so it
@@ -417,7 +437,7 @@ sections keep their values, and OCR and classification are not repeated.
 ![Document Details page for a six-page lending package, showing the Document Sections panel with each section's class, pages, low-confidence field count and status](../images/webui-document-sections.png)
 
 Admins and Reviewers can re-extract. It is disabled with the reason for a past version,
-for a document in a review queue or still processing, and in BDA mode: there, Bedrock
+for a document in a review queue or still processing, and in Blueprint mode: there, Bedrock
 Data Automation produced the values, and the workflow skips it for any document that
 still has sections, so a re-extracted section would come back with no values. To correct
 a value in any mode, use **Edit Data** in the section row's ⋮ menu: it opens the edit
@@ -431,7 +451,7 @@ selected in the Document List, open the **Reprocess** dialog.
 - **Start at** chooses the step the run begins with: **OCR (beginning)**,
   **Classification**, **Extraction**, **Assessment**, **Policy Rule Validation**,
   **Summarization** or **Evaluation** in Pipeline mode; the beginning, Policy Rule
-  Validation, Summarization or Evaluation in BDA mode. The run does that step and every
+  Validation, Summarization or Evaluation in Blueprint mode. The run does that step and every
   later step again, and keeps what the earlier steps produced. A step that is not
   available is greyed out with the reason: the document does not have the output of the
   earlier steps, it is being processed, or the configuration you chose allows the
@@ -450,18 +470,18 @@ selected in the Document List, open the **Reprocess** dialog.
 Reprocessing a document that waits in a review queue withdraws its review. See
 [Document Versions](document-versions.md#reprocessing) for what each start step clears.
 
-## BDA-mode documents offer data-only editing
+## Blueprint-mode documents offer data-only editing
 
-A document is in **BDA mode** when its configuration profile routes it to Bedrock Data
-Automation: the profile sets `use_bda` and a BDA project is linked to it. A profile that
-sets `use_bda` with no linked project processes in pipeline mode. The Web UI reads the
-profile's `use_bda` alone, so for such a profile it offers data-only editing although the
+A document is in **Blueprint mode** when its configuration profile routes it to its blueprint service (Bedrock Data
+Automation or Amazon Textract Insights): the profile sets `use_aws_blueprints` and a project of that service is linked to it. A profile that
+sets `use_aws_blueprints` with no linked project processes in pipeline mode. The Web UI reads the
+profile's `use_aws_blueprints` alone, so for such a profile it offers data-only editing although the
 server would accept the change. The Web UI reads the profile as it is now. The server
-reads `use_bda` from the configuration revision the document is pinned to, which is the
+reads `use_aws_blueprints` from the configuration revision the document is pinned to, which is the
 revision the requeued run is routed by, and reads the profile as it is now only for a
-document with no pinned revision. So after a profile's `use_bda` changes, the Web UI can
+document with no pinned revision. So after a profile's `use_aws_blueprints` changes, the Web UI can
 offer or withhold an edit that the server decides the other way for a document pinned to
-an earlier revision. For a BDA-mode document the Web UI disables, with the reason, the
+an earlier revision. For a Blueprint-mode document the Web UI disables, with the reason, the
 edits that change its structure or text:
 
 - **Edit Page Grouping**, on the document page's **More Actions** and on the edit page.
@@ -476,12 +496,12 @@ a document whose profile routes it to BDA, for every role including Admin, with 
 beginning `BDA_MODE:`, and nothing about the document is changed. A request with no
 section or page changes — field values already saved, and a run from policy rule
 validation on — is accepted. The same holds in a review queue: the page grouping of a
-BDA-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
-document whose profile sets `use_bda` with no BDA project linked takes section and page
+Blueprint-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
+document whose profile sets `use_aws_blueprints` with no BDA project linked takes section and page
 changes. If the profile or the document's pinned revision cannot be read, a section or
 page change is refused rather than assumed to be safe.
 
-The reason is how a BDA-mode document is reprocessed. Bedrock Data Automation decided the
+The reason is how a Blueprint-mode document is reprocessed. Bedrock Data Automation decided the
 section boundaries and the extracted values in the first place, and a structural or text
 edit clears the values of the sections it touches before the document is requeued. The
 workflow then skips Bedrock Data Automation for any document that still has at least one
@@ -489,12 +509,12 @@ section, whatever state that section's extraction data is in, and nothing else i
 BDA branch extracts values. So an edited section would come back with its values gone and
 nothing to replace them.
 
-⚠️ **The Web UI can only tell that a document is in BDA mode when it can read the
+⚠️ **The Web UI can only tell that a document is in Blueprint mode when it can read the
 document's configuration profile.** Users in none of the **Admin**, **Author** and
 **Viewer** groups — a **Reviewer**, for example, or a **Reviewer** who is also an
 **Annotator** — receive only a profile's class list, so for them these actions stay
 enabled, and the server then refuses the reprocess with the `BDA_MODE:` error, which the
-page shows; nothing is lost. A reviewer correcting a BDA-mode document should use **Edit
+page shows; nothing is lost. A reviewer correcting a Blueprint-mode document should use **Edit
 Data** on the section row, which writes the value without touching the structure. The
 page-grouping save keeps the extracted values and does not reprocess, and the server does
 not refuse it.
@@ -553,7 +573,7 @@ hold it.
 ### When they are unavailable
 
 Edit Page Text and Reset Page Class are disabled with the reason for a past version, for
-a document in a review queue or still processing, and in BDA mode: Bedrock Data
+a document in a review queue or still processing, and in Blueprint mode: Bedrock Data
 Automation produced the values, and the workflow skips it for any document that still
 has sections, so the affected sections would come back empty. **View Page Text** is
 always available and changes nothing.
@@ -846,6 +866,25 @@ Chat has its own dedicated configuration section (**Processing Settings tab → 
 
 The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema. The server accepts only those models and the profile's own chat model, and refuses any other model a request names (see [Document chat runs on an offered model](rbac.md#document-chat-runs-on-an-offered-model)).
 
+When the profile's `chat.model` is `LambdaHook`, every turn goes to the Lambda
+function named in `chat.model_lambda_hook_arn` (see
+[Lambda Hook Inference](lambda-hook-inference.md)). The panel then shows no model
+selector, the server ignores any model a request names, and the answer appears in
+one piece when the function returns rather than streaming in. `LambdaHook` is not
+offered in the selector for a profile on a Bedrock model, and a request naming it
+there is refused.
+
+### Turning chat off
+
+Set `chat.enabled` to `false` in a configuration profile to turn Chat with Document
+off for the documents that profile processed. The Document Detail screen then shows
+no chat panel, and a chat request that reaches the server anyway is refused with
+the message "Chat with Document is turned off in this document's configuration
+profile." Both read the profile's current configuration, as the model selector
+does. If the profile cannot be read, a chat turn is refused rather than answered
+with the default settings; when the profile has been deleted since the document
+was processed, the refusal names it.
+
 > **OpenAI GPT-5.x in chat:** `openai.gpt-5.4`, `openai.gpt-5.5`, and GPT-5.6 (`openai.gpt-5.6-sol` / `-terra` / `-luna`) are supported for Chat-with-Document and **stream** token-by-token like other models. They run on the `bedrock-mantle` Responses API (US regions only) and are tuned via `chat.reasoning_effort` rather than temperature/top_p. They are hidden from the model selector in EU-region deployments. Note: chat sends the document as **text** (extracted full text), so the PDF-document-block limitation that excludes GPT-5.x from Discovery does not apply here. See [OpenAI GPT-5.x Models](./openai-models.md).
 
 > **xAI Grok in chat:** `us.xai.grok-4.6` and `global.xai.grok-4.6` are supported for Chat-with-Document. They run on the standard Converse API and are tuned via `chat.reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`) rather than temperature/top_p, which Grok rejects. In EU-region deployments only the `global.` ID appears in the selector — there is no `eu.` Grok profile. A large-context model is recommended for chat; Grok's 500K window is ample, though not the largest offered (the `:1m` Claude variants and GPT-6 Astra's 1.05M window are bigger). See [xAI Grok Models](./grok-models.md).
@@ -1052,7 +1091,7 @@ be read, the dialog says so with **Retry**, and the review can still be finished
   the sections that were added or whose pages were changed, with Apply Review
   Changes after it. Policy rule validation, Review Routing, summarization and
   evaluation follow.
-- **Send back** starts at **Classification** (the beginning in BDA mode). The
+- **Send back** starts at **Classification** (the beginning in Blueprint mode). The
   dialog warns that the corrections and any page regrouping are discarded.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
@@ -1348,6 +1387,11 @@ settings, bucket names, feature flags) beyond the ones shown above.
 4. Start the development server: `npm run start`
 5. Open [http://localhost:3000](http://localhost:3000) in your browser
 
+A deployed UI reads these values from `runtime-config.json` (see below) rather than
+from `.env`. The development server has no such file, so the UI falls back to
+`.env`; that fallback exists only in development, and a production build contains
+no value from `.env` or from its build environment (`make ui-build-only` checks this).
+
 ## Configuration Options
 
 The following parameters are configured during stack deployment:
@@ -1355,12 +1399,19 @@ The following parameters are configured during stack deployment:
 - `AdminEmail`: Email address for the admin user
 - `AllowedSignUpEmailDomain`: Optional comma-separated list of allowed email domains for self-service signup
 
-### Parameters baked into the UI at build time
+### Runtime configuration (`runtime-config.json`)
 
-Some CloudFormation parameters are read by the UI as build-time constants
-(`import.meta.env.VITE_*`), which Vite substitutes into the JavaScript bundle
-when CodeBuild runs `npm run build`. Changing one of these therefore requires the
-UI to be rebuilt before it takes effect in the browser:
+The UI bundle contains no value from your stack. When the page loads, the UI
+first fetches `runtime-config.json` from beside `index.html` (`/runtime-config.json`
+with CloudFront hosting, `/api/runtime-config.json` with API Gateway hosting) and
+reads the user pool, identity pool, API and streaming URLs, Region, settings
+parameter and sign-in options from it. The bundle itself is built once, when the
+release is published, and is the same for every stack; the stack's
+`WebUIDeployment` custom resource copies it into the Web UI bucket and writes the
+file from the stack's values. If the file is missing or invalid, the UI shows an
+error page naming the problem instead of a blank screen.
+
+Some CloudFormation parameters change the contents of that file:
 
 | Parameter | Affects |
 |-----------|---------|
@@ -1368,37 +1419,19 @@ UI to be rebuilt before it takes effect in the browser:
 | `ExternalIdPType` / `ExternalIdPName` | The federated "Sign in with …" button and Amplify's OAuth configuration |
 | `ExternalIdPAutoLogin` | Automatic redirect to the external IdP |
 | `EnableQuickStartWidget` | The Quick Start entry points in the UI. The chat routes read it at run time as well, and refuse Quick Start without a rebuild |
-| `WebUIHosting` | The SPA's asset base path (`/` vs `/api/`) and the OAuth redirect origin |
+| `WebUIHosting` | The OAuth redirect origin, and whether the deployment invalidates the CloudFront cache |
 | `CustomDomainUrl` | The OAuth redirect origin |
 
-Changing any of these on an existing stack triggers the UI rebuild
-automatically, so no manual step is needed. (Before v0.6.3 it did not — see the
-note below.) Everything else the UI shows is resolved at runtime and takes
-effect on the next page load without a rebuild.
+Each of these is a value in the stack's `WebUIDeployment` resource, so
+changing one on an existing stack rewrites `runtime-config.json` (and, under
+CloudFront hosting, invalidates it) during that update; no manual step is
+needed, and nothing is rebuilt: the UI is built once when the release is
+published, and the deployment only copies it and writes that file. Everything
+else the UI shows is resolved at runtime and takes effect on the next page load.
 
-If a UI-affecting parameter change ever appears not to have taken effect, you
-can rebuild manually:
-
-```bash
-STACK=<your-stack-name>
-aws codebuild start-build --project-name ${STACK}-webui-build
-# After the build succeeds, invalidate the CDN cache (CloudFront hosting only):
-DIST=$(aws cloudformation describe-stack-resources --stack-name "$STACK" \
-  --logical-resource-id CloudFrontDistribution \
-  --query 'StackResources[0].PhysicalResourceId' --output text)
-aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
-```
-
-Then hard-reload the page.
-
-> **Note for stacks updated before v0.6.3:** changing one of these parameters on
-> an existing stack used to leave the previously-built bundle in place, so the
-> change silently had no effect in the UI. Most visibly, adding
-> `AllowedSignUpEmailDomain` correctly enabled self-service signup in Cognito
-> while the login page went on hiding the **Sign Up** tab. No manual step is
-> needed to recover: upgrading to a new release changes the UI source location,
-> which rebuilds the bundle with your current parameter values. The manual
-> rebuild above is only needed if you want to fix it without upgrading.
+To see the values a stack's UI is using, open the `WebUIRuntimeConfigUrl` stack
+output in a browser. If a parameter change ever appears not to have taken
+effect, compare that file with the parameter, then hard-reload the page.
 
 ## Security Considerations
 

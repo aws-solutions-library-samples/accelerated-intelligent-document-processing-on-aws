@@ -67,10 +67,11 @@ MARKERS_BEFORE_ENFORCED_FROM = 17
 
 #: The fallback range used when :data:`ENFORCED_FROM` is not in the clone, which is the
 #: normal state of a shallow CI checkout once ``develop`` has moved on. This suite runs
-#: in the ``unit_tests`` job on both platforms (it is under ``scripts/tests``, which
-#: ``make coverage-all-cicd`` runs as the ``scripts`` tree): GitHub's clones with
-#: ``fetch-depth: 0`` and never
-#: needs this, while GitLab's runs at the project's shallow depth and eventually will.
+#: as part of the ``scripts`` tree that ``make coverage-all-cicd`` measures, in GitHub's
+#: ``scripts_coverage`` job and GitLab's ``unit_tests``. Both clone the full history
+#: (``fetch-depth: 0``; ``GIT_DEPTH: 0``, for the release tags the FunctionName
+#: contract check reads, #2820), so neither needs this; a shallow clone elsewhere, a
+#: developer's or another job's, still can.
 #:
 #: Scanning what the clone has is the only honest option there — failing would red-line
 #: a branch for a condition nobody can fix from this tree, and skipping would make the

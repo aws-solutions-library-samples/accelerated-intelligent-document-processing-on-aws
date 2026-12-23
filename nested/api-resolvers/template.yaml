@@ -235,23 +235,27 @@ Parameters:
     Type: String
     AllowedValues: ["true", "false"]
   
-  # Lambda Layers from main template
-  IDPCommonBaseLayerArn:
+  # Every function here is a container image the main stack's ImageBootstrap
+  # has copied into this repository before this stack starts.
+  ImageRepositoryUri:
     Type: String
-    Description: ARN of IDP Common Base Layer
+    Description: >-
+      The main stack's image repository (its ImageRepository, or
+      ExternalImageRepositoryUri), as <account>.dkr.ecr.<region>.<URLSuffix>/<name>.
+      Each function pulls its image from it by digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
 
-  IDPCommonAgentsLayerArn:
-    Type: String
-    Description: ARN of IDP Common Agents Layer
-
-  # Private-network config — passed from main template. When true, the REST API
+  # Private-network config - passed from main template. When true, the REST API
   # is PRIVATE (VPC-only via ApiGatewayVpcEndpointId) and resolver Lambdas run in
   # the VPC.
   UsePrivateApi:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Set to "true" when ApiGatewayVisibility=PRIVATE — private REST API + VPC-resident Lambdas
+    Description: Set to "true" when ApiGatewayVisibility=PRIVATE - private REST API + VPC-resident Lambdas
 
   ApiGatewayVpcEndpointId:
     Type: String
@@ -269,18 +273,25 @@ Parameters:
   LambdaSubnetIds:
     Type: CommaDelimitedList
     Default: ""
-    Description: Subnet IDs for Lambda VpcConfig (required when UsePrivateApi=true)
+    Description: >-
+      Subnet IDs for every function's VpcConfig. The parent passes them whenever
+      DeployInVPC=true: LambdaSubnetIds with a private REST API, PrivateSubnetIds
+      otherwise.
 
   LambdaSecurityGroupId:
     Type: String
     Default: ""
-    Description: Security group ID for Lambda VpcConfig (required when UsePrivateApi=true)
+    Description: >-
+      Security group for every function's VpcConfig, passed whenever
+      DeployInVPC=true (the stack's own Lambda group with a private REST API,
+      LambdaSecurityGroupId otherwise). It also decides this stack's DeployInVPC
+      condition.
 
-  # Circuit Breaker (feature-flagged — may be empty when disabled)
+  # Circuit Breaker (feature-flagged - may be empty when disabled)
   ConcurrencyTableName:
     Type: String
     Default: ""
-    Description: DynamoDB ConcurrencyTable — circuit breaker state lives here under counter_id=circuit_breaker
+    Description: DynamoDB ConcurrencyTable - circuit breaker state lives here under counter_id=circuit_breaker
   CircuitBreakerManagerFunctionArn:
     Type: String
     Default: ""
@@ -308,7 +319,7 @@ Parameters:
   UserPoolId:
     Type: String
     Default: ""
-    Description: Cognito User Pool id — JWT authorizer issuer for the HTTP API.
+    Description: Cognito User Pool id - JWT authorizer issuer for the HTTP API.
   # ------------------------------------------------------------------ #
   # Web UI hosting via API Gateway S3 proxy (WebUIHosting=APIGateway). When
   # ServeWebUI=true the REST API also serves the React SPA directly from the
@@ -322,7 +333,7 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: >-
-      Set to "true" when WebUIHosting=APIGateway — adds S3-proxy routes that
+      Set to "true" when WebUIHosting=APIGateway - adds S3-proxy routes that
       serve the React SPA from the Web UI bucket on this REST API's stage.
   WebUIBucketName:
     Type: String
@@ -362,7 +373,7 @@ Parameters:
     Default: ""
     Description: ARN of VersionCheckResolverFunction from main template.
   # Feature-platform UI-field resolver ARNs (from FeaturePlatformStack via the
-  # main template). Empty when EnableFeaturePlatform=false — those 6 fields are
+  # main template). Empty when EnableFeaturePlatform=false - those 6 fields are
   # then absent from the map (dispatcher returns 404 if invoked).
   ListCatalogFeaturesFunctionArn:
     Type: String
@@ -388,6 +399,13 @@ Parameters:
     Type: String
     Default: ""
     Description: ARN of the unsubscribeFeature resolver (feature platform).
+  ExtensionTerraformFunctionArn:
+    Type: String
+    Default: ""
+    Description: >-
+      ARN of the extension Terraform resolver (feature platform, Terraform host
+      only): getExtensionTerraformConfiguration, startExtensionTerraformRun and
+      getExtensionTerraformRun.
   # The Workflow API Lambda (WorkflowsApiFunction in nested/workflows), passed
   # from the main template. Empty when EnableWorkflows=false: the workflow
   # operations are then mapped to an empty ARN, which the dispatcher treats as
@@ -396,6 +414,21 @@ Parameters:
     Type: String
     Default: ""
     Description: ARN of the Workflow API Lambda (empty when workflows are disabled).
+
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
 
 Metadata:
   cfn-lint:
@@ -406,13 +439,13 @@ Metadata:
 
 Mappings:
   # Content-Security-Policy for the SPA when THIS REST API serves it
-  # (ServeWebUI=true / WebUIHosting=APIGateway — GovCloud and private-network
+  # (ServeWebUI=true / WebUIHosting=APIGateway - GovCloud and private-network
   # deployments, which have no CloudFront distribution and therefore never get
   # the root template's SecurityHeadersPolicy). Before this existed those
   # deployments ran with no CSP at all (threat UI.T07).
   #
   # KEEP IN SYNC with SecurityHeadersPolicy.ContentSecurityPolicy in the root
-  # template.yaml, which is the same policy for CloudFront hosting —
+  # template.yaml, which is the same policy for CloudFront hosting -
   # scripts/tests/test_csp_policies_in_sync.py fails the build if they drift. Read the
   # rationale for every directive there; the one intended difference is
   # `frame-ancestors`, 'none' here to match the X-Frame-Options: DENY the Web UI
@@ -430,12 +463,31 @@ Mappings:
   # value (anything else is read as an `integration.response.*` expression and
   # rejected). CSP keywords carry their own single quotes inside it; API Gateway
   # strips only the outer pair and passes the rest through verbatim, so the inner
-  # quotes are correct as written — do NOT "fix" or escape them.
+  # quotes are correct as written - do NOT "fix" or escape them.
   WebUiSecurity:
     ContentSecurityPolicy:
       Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
+    # The response template of WebUIRootMethod's 302 (see there). It sets the
+    # Location header to /<stage>/index.html plus the request's query string,
+    # each key and value re-encoded. Velocity only: a Java string method
+    # (endsWith, substring) here makes API Gateway answer 500.
+    RootRedirectTemplate:
+      Value: |-
+        #set($qs = "")
+        #foreach($k in $input.params().querystring.keySet())
+        #if($qs == "")#set($sep = "?")#else#set($sep = "&")#end
+        #set($qs = "$qs$sep$util.urlEncode($k)=$util.urlEncode($input.params().querystring.get($k))")
+        #end
+        #set($context.responseOverride.header.Location = "/$context.stage/index.html$qs")
 
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
   HasS3EndpointUrl: !Not [!Equals [!Ref S3EndpointUrl, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
@@ -460,10 +512,11 @@ Conditions:
   HasGetFeatureLaunchUrlFunction: !Not [!Equals [!Ref GetFeatureLaunchUrlFunctionArn, ""]]
   HasSubscribeFeatureFunction: !Not [!Equals [!Ref SubscribeFeatureFunctionArn, ""]]
   HasUnsubscribeFeatureFunction: !Not [!Equals [!Ref UnsubscribeFeatureFunctionArn, ""]]
+  HasExtensionTerraformFunction: !Not [!Equals [!Ref ExtensionTerraformFunctionArn, ""]]
   # True when this REST API should also serve the Web UI SPA via S3 proxy
   # (WebUIHosting=APIGateway).
   ServeWebUICondition: !Equals [!Ref ServeWebUI, "true"]
-  # Inverse of ServeWebUICondition — used to gate the no-Web-UI API deployment
+  # Inverse of ServeWebUICondition - used to gate the no-Web-UI API deployment
   # so the stage always references a deployment that actually exists.
   DoNotServeWebUICondition: !Not [!Equals [!Ref ServeWebUI, "true"]]
   # API Gateway access logs are enabled at INFO and DEBUG. Access logs (unlike
@@ -494,19 +547,22 @@ Resources:
   AbortWorkflowResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/abort_workflow_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:abort-workflow-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -515,21 +571,16 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/abort_workflow_resolver
       Description: Lambda function to abort document workflows via GraphQL API
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -607,6 +658,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AbortWorkflowResolverFunctionLogGroup}"
+                - !GetAtt AbortWorkflowResolverFunctionLogGroup.Arn
   AgentChatResolverLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -621,10 +680,11 @@ Resources:
   AgentChatResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/agent_chat_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
@@ -632,10 +692,18 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for Marketplace, CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics processor as it's invoked asynchronously by request handler with error handling and job status tracking in DynamoDB"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:agent-chat-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -644,9 +712,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/agent_chat_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Environment:
         Variables:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -682,6 +747,14 @@ Resources:
               - kms:GenerateDataKey*
               - kms:DescribeKey
             Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AgentChatResolverLogGroup}"
+                - !GetAtt AgentChatResolverLogGroup.Arn
   AgentRequestHandlerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -696,17 +769,26 @@ Resources:
   AgentRequestHandlerFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/agent_request_handler
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics request handler as it's invoked synchronously via AppSync and errors are handled by the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:agent-request-handler>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -715,9 +797,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/agent_request_handler/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       Environment:
         Variables:
@@ -745,6 +824,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AgentRequestHandlerLogGroup}"
+                - !GetAtt AgentRequestHandlerLogGroup.Arn
   SendChatDocumentMessageResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -754,33 +841,35 @@ Resources:
   SendChatDocumentMessageResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/send_chat_document_message_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:send-chat-document-message-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/send_chat_document_message_resolver
       Description: Lightweight AppSync resolver for Chat-with-Document mutation
       MemorySize: 256
       Timeout: 30
-      # idp_common.chat_models: the modelId of a turn is checked against the
-      # chat models the configuration offers before the processor is invoked.
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -823,6 +912,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SendChatDocumentMessageResolverFunctionLogGroup}"
+                - !GetAtt SendChatDocumentMessageResolverFunctionLogGroup.Arn
 
   ##########################################################################
   # ChatDocumentSessionsTable
@@ -832,12 +929,12 @@ Resources:
   ##########################################################################
   ChatDocumentSessionsTable:
     Type: AWS::DynamoDB::Table
-    # cdk-nag AwsSolutions-DDB3: PITR not required — this table only stores
+    # cdk-nag AwsSolutions-DDB3: PITR not required - this table only stores
     # ephemeral session-ownership records (keyed by sessionId, short TTL);
     # losing the table has no business impact beyond forcing users to start
     # a new chat session.
     # checkov:skip=CKV_AWS_119: "CMK encryption enabled via SSESpecification (KMSMasterKeyId) below"
-    # checkov:skip=CKV_AWS_28: "PITR intentionally disabled — ephemeral per-session ownership metadata with short TTL (see justification comment above)"
+    # checkov:skip=CKV_AWS_28: "PITR intentionally disabled - ephemeral per-session ownership metadata with short TTL (see justification comment above)"
     Properties:
       AttributeDefinitions:
         - AttributeName: sessionId
@@ -866,19 +963,28 @@ Resources:
   ConfigurationResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/configuration_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:configuration-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -887,15 +993,10 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/configuration_resolver
       Description: Lambda function to manage configuration through GraphQL API
       MemorySize: 512
       Timeout: 120
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -963,6 +1064,16 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*"
+            # The same lifecycle for a linked Amazon Textract Insights project
+            # (blueprint_service: textract-insights).
+            - Effect: Allow
+              Action:
+                - textract:DeleteProject
+                - textract:GetProject
+                - textract:DeleteBlueprint
+              Resource:
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
             # Bedrock InvokeModel for Z3 RuleJSON generation (translate natural language rules to SMT-LIB)
             - Effect: Allow
               Action:
@@ -971,6 +1082,23 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*"
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
         # Read-only access on UsersTable + EmailIndex so the resolver can look up
         # the caller's allowedConfigVersions and enforce config-version scope.
         # Without this, the scope query fails with AccessDenied, is caught, and
@@ -989,6 +1117,14 @@ Resources:
             - Effect: Allow
               Action: dynamodb:Scan
               Resource: !Ref UsersTableArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ConfigurationResolverFunctionLogGroup}"
+                - !GetAtt ConfigurationResolverFunctionLogGroup.Arn
   NotificationsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1001,19 +1137,28 @@ Resources:
   NotificationsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/notifications_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB via AWS APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales with UI polling demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with DynamoDB via AWS APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with UI polling demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only a table name, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:notifications-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1022,14 +1167,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/notifications_resolver
       Description: Serves the caller's own Inbox (list, unread count, read state, delete, preferences)
       MemorySize: 512
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1061,6 +1201,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${NotificationsResolverFunctionLogGroup}"
+                - !GetAtt NotificationsResolverFunctionLogGroup.Arn
   ReviewQueuesResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1074,19 +1222,28 @@ Resources:
   ReviewQueuesResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/review_queues_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales with reviewer UI demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:review-queues-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1095,14 +1252,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/review_queues_resolver
       Description: Serves review queues - queue lists, claims, drafts, dispositions and the Admin supervisor view
       MemorySize: 512
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           # Seals and opens this function's page tokens (idp_common.page_tokens).
@@ -1255,6 +1407,14 @@ Resources:
                 StringEquals:
                   # Root-stack name via parameter (nested template).
                   cloudwatch:namespace: !Ref StackName
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReviewQueuesResolverFunctionLogGroup}"
+                - !GetAtt ReviewQueuesResolverFunctionLogGroup.Arn
 
   ##########################################################################
   # Bulk review (bulk Skip All Reviews, its jobs, and Send to review)
@@ -1321,19 +1481,28 @@ Resources:
   BulkReviewResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/bulk_review_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales with reviewer UI demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bulk-review-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1342,14 +1511,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/bulk_review_resolver
       Description: Serves bulk Skip All Reviews (dry run, inline runs, job creation and status) and Send to review
       MemorySize: 1024
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           # Seals and opens this function's page tokens (idp_common.page_tokens).
@@ -1483,6 +1647,14 @@ Resources:
               Action:
                 - sqs:SendMessage
               Resource: !GetAtt BulkReviewJobQueue.Arn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BulkReviewResolverFunctionLogGroup}"
+                - !GetAtt BulkReviewResolverFunctionLogGroup.Arn
 
   BulkReviewWorkerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -1493,33 +1665,37 @@ Resources:
   BulkReviewWorkerFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/bulk_review_worker
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
           - id: W92
             reason: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock, not reserved concurrency"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "SQS-triggered: failed messages are redriven to BulkReviewJobDLQ, which this function also consumes to fail the job"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bulk-review-worker>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/bulk_review_worker
       Description: Advances bulk Skip All Reviews jobs, paced against the document queue
       MemorySize: 1024
       Timeout: 900
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1679,6 +1855,14 @@ Resources:
               Resource:
                 - !GetAtt BulkReviewJobQueue.Arn
                 - !GetAtt BulkReviewJobDLQ.Arn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BulkReviewWorkerFunctionLogGroup}"
+                - !GetAtt BulkReviewWorkerFunctionLogGroup.Arn
   CopyToBaselineResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1692,19 +1876,22 @@ Resources:
   CopyToBaselineResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/copy_to_baseline_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:copy-to-baseline-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1713,21 +1900,16 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/copy_to_baseline_resolver
       Description: Lambda function to copy files to baseline bucket via GraphQL API
       MemorySize: 512
       Timeout: 300
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -1792,6 +1974,14 @@ Resources:
               Action:
                 - lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*-CopyToBaseline*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CopyToBaselineResolverFunctionLogGroup}"
+                - !GetAtt CopyToBaselineResolverFunctionLogGroup.Arn
   CreateDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1806,28 +1996,34 @@ Resources:
   CreateDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/create_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:create-document-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/create_document_resolver
       Description: Lambda function to create document tracking via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -1849,6 +2045,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CreateDocumentResolverFunctionLogGroup}"
+                - !GetAtt CreateDocumentResolverFunctionLogGroup.Arn
   DeleteAgentChatSessionFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1866,17 +2070,26 @@ Resources:
   DeleteAgentChatSessionFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/delete_agent_chat_session_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:delete-agent-chat-session-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1885,9 +2098,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/delete_agent_chat_session_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       Environment:
         Variables:
@@ -1915,6 +2125,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DeleteAgentChatSessionFunctionLogGroup}"
+                - !GetAtt DeleteAgentChatSessionFunctionLogGroup.Arn
   DeleteDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -1928,19 +2146,28 @@ Resources:
   DeleteDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/delete_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:delete-document-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1949,14 +2176,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/delete_document_resolver
       Description: Lambda function to delete documents via GraphQL API
       MemorySize: 512
       Timeout: 60
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -2012,7 +2234,7 @@ Resources:
         # DataRetentionInDays (#2166). delete_single_document enumerates them with a
         # list_object_versions paginator and deletes them by VersionId. Neither
         # action is in SAM's S3CrudPolicy above, which grants s3:ListBucket and
-        # s3:DeleteObject — the unversioned forms. Mirrors the grant on
+        # s3:DeleteObject - the unversioned forms. Mirrors the grant on
         # DocumentVersionsResolverFunction, which walks the output bucket for the
         # same reason.
         - Statement:
@@ -2044,6 +2266,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DeleteDocumentResolverFunctionLogGroup}"
+                - !GetAtt DeleteDocumentResolverFunctionLogGroup.Arn
   DeleteTestsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2057,25 +2287,33 @@ Resources:
   DeleteTestsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/delete_tests
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:delete-tests>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/delete_tests
       Description: Lambda function to delete test runs via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -2091,10 +2329,6 @@ Resources:
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
-      # The idp_common base layer, for the shared test-run scope check
-      # (idp_common.document_scope.assert_test_runs_in_scope).
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
@@ -2130,6 +2364,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DeleteTestsResolverFunctionLogGroup}"
+                - !GetAtt DeleteTestsResolverFunctionLogGroup.Arn
   AbortTestRunsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2143,25 +2385,33 @@ Resources:
   AbortTestRunsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/abort_test_runs
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:abort-test-runs>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/abort_test_runs
       Description: Lambda function to abort test runs via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -2174,10 +2424,6 @@ Resources:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueueUrl
-      # The idp_common base layer, for the shared test-run scope check
-      # (idp_common.document_scope.assert_test_runs_in_scope).
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref AbortTestRunsResolverFunctionLogGroup
       Policies:
@@ -2210,6 +2456,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${AbortTestRunsResolverFunctionLogGroup}"
+                - !GetAtt AbortTestRunsResolverFunctionLogGroup.Arn
   DiscoveryUploadResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2223,19 +2477,28 @@ Resources:
   DiscoveryUploadResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/discovery_upload_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:discovery-upload-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2244,14 +2507,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/discovery_upload_resolver
       Description: Lambda function to handle discovery document uploads and auto-detect sections via GraphQL API
       MemorySize: 512
       Timeout: 120
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -2342,6 +2600,23 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             # Step Functions permission for multi-document discovery
             - Effect: Allow
               Action:
@@ -2354,6 +2629,14 @@ Resources:
                 Action: bedrock:ApplyGuardrail
                 Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
               - !Ref AWS::NoValue
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DiscoveryUploadResolverFunctionLogGroup}"
+                - !GetAtt DiscoveryUploadResolverFunctionLogGroup.Arn
   GetAgentChatMessagesFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2368,17 +2651,26 @@ Resources:
   GetAgentChatMessagesFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_agent_chat_messages_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-agent-chat-messages-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2387,9 +2679,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/get_agent_chat_messages_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       Environment:
         Variables:
@@ -2434,6 +2723,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetAgentChatMessagesFunctionLogGroup}"
+                - !GetAtt GetAgentChatMessagesFunctionLogGroup.Arn
   GetFileContentsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2447,18 +2744,27 @@ Resources:
   GetFileContentsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_file_contents_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-file-contents-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2467,16 +2773,13 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/get_file_contents_resolver
       Description: Lambda function to return file contents via GraphQL API
       MemorySize: 512
       Timeout: 60
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          # Bucket allow-list — the resolver will reject any s3Uri whose
+          # Bucket allow-list - the resolver will reject any s3Uri whose
           # bucket is not one of these. Prevents use of this resolver as
           # a generic S3-read gadget (Talos finding #4 hardening).
           INPUT_BUCKET: !Ref InputBucketName
@@ -2488,12 +2791,12 @@ Resources:
           # (baseline result.json) from the TestSetBucket via this resolver.
           TEST_SET_BUCKET: !Ref TestSetBucketName
           # RBAC: key-level scope. CONFIGURATION_BUCKET and TEST_SET_BUCKET above
-          # are not only allow-list entries — they name the two buckets whose
+          # are not only allow-list entries - they name the two buckets whose
           # contents are partitioned per user, so `key_scope` needs them to decide
           # which requests carry a scope question. This table is where the answer
           # comes from: `allowedConfigVersions` for a `config_revisions/<profile>/`
           # key, `allowedTestSets` for a `<test_set_id>/` one. An unset value denies
-          # every scoped read rather than serving it — the parent wires it
+          # every scoped read rather than serving it - the parent wires it
           # unconditionally, so empty means a wiring regression, not a deployment
           # without RBAC.
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -2501,7 +2804,7 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           # RBAC: per-DOCUMENT scope on the Input, Output and Evaluation Baseline
           # buckets. INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET above
-          # are likewise not only allow-list entries — they name the three buckets
+          # are likewise not only allow-list entries - they name the three buckets
           # whose objects belong to a document, and `document_scope` needs them to
           # decide which requests carry a document question (`READ_SCOPE_RULES` in
           # the resolver declares each allow-listed bucket's read rule). This table is where the answer comes from: the row for
@@ -2509,7 +2812,7 @@ Resources:
           # matched against the caller's `allowedConfigVersions`. It is the ONLY
           # per-document axis this product records, so it is the whole of that
           # check. An unset value denies every document read by a scoped caller
-          # rather than serving it — the parent wires it unconditionally, so empty
+          # rather than serving it - the parent wires it unconditionally, so empty
           # is a wiring regression.
           #
           # This became load-bearing when the Identity Pool's authenticated role
@@ -2542,7 +2845,7 @@ Resources:
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
         # Read-only access on UsersTable + EmailIndex so the resolver can look up
         # the caller's allowedConfigVersions / allowedTestSets and enforce key-level
-        # scope. Without this the lookup fails with AccessDenied — which this path
+        # scope. Without this the lookup fails with AccessDenied - which this path
         # turns into a DENIAL, not into an unrestricted caller, so the failure mode
         # is every scoped read refused rather than a silent scope bypass.
         - Statement:
@@ -2555,12 +2858,12 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         # Read the document rows an Input- or Output-bucket key could belong to, so
         # `document_scope` can match the owning document's ConfigVersion against the
-        # caller's allowedConfigVersions. Item reads only — this path never lists,
+        # caller's allowedConfigVersions. Item reads only - this path never lists,
         # never queries and never writes. `BatchGetItem` is what the resolver
         # actually uses: the owner is the longest prefix of the key that exists, so a
         # document view asks about every ancestor of every key, and resolving 100 of
         # them per round trip is what makes a strictly-ordered walk affordable.
-        # ⚠️ `BatchGetItem` only, and `GetItem` deliberately NOT granted alongside
+        # Warning: `BatchGetItem` only, and `GetItem` deliberately NOT granted alongside
         # it. The resolver calls `batch_get_item` and nothing else, and "a future
         # caller might resolve one key on its own" is the reasoning this template's
         # own note on the browser role argues against: the reach of a grant is not
@@ -2577,7 +2880,7 @@ Resources:
               # this account and region, so the rendering is exact, and it keeps
               # the grant to one action on the table itself. `DynamoDBReadPolicy`
               # would have been one line but also grants `Query` and `Scan`, and on
-              # every index — a Scan of the tracking table is the whole document
+              # every index - a Scan of the tracking table is the whole document
               # corpus, which is more than this path needs to read a handful of
               # rows by key.
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
@@ -2590,6 +2893,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetFileContentsResolverFunctionLogGroup}"
+                - !GetAtt GetFileContentsResolverFunctionLogGroup.Arn
   GetSampleDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2601,18 +2912,27 @@ Resources:
   GetSampleDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_sample_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for API resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-sample-document-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2621,9 +2941,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/get_sample_document_resolver
       Description: Presign bundled sample documents for the Quick Start agent
       MemorySize: 256
       Timeout: 30
@@ -2647,6 +2964,128 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetSampleDocumentResolverFunctionLogGroup}"
+                - !GetAtt GetSampleDocumentResolverFunctionLogGroup.Arn
+
+  ValueProtectionResolverFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  ##########################################################################
+  # ValueProtectionResolverFunction: revealProtectedValues and
+  # protectReviewEdits. The route from the review screen to a profile's
+  # value-protection provider (the PII Anonymization extension's tokenizer).
+  # It checks a review role, the PiiRevealer group, document scope and the
+  # profile's value_protection section before invoking the provider, and can
+  # invoke only functions tagged idp:feature-id.
+  ##########################################################################
+  ValueProtectionResolverFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/value_protection_resolver
+        recipe: python
+      cfn_nag:
+        rules_to_suppress:
+          - id: W92
+            reason: "Function does not require reserved concurrency as it scales based on demand"
+          - id: W58
+            reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
+    # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold resource names only"
+    Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:value-protection-resolver>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
+      Tags:
+        idp:api-resolver: "true"
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      MemorySize: 512
+      Timeout: 60
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          STACK_NAME: !Ref StackName
+          AWS_ACCOUNT_ID: !Ref AWS::AccountId
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          TRACKING_TABLE: !Ref TrackingTableName
+          USERS_TABLE_NAME: !Ref UsersTableName
+          TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
+          TENANT_GRANT_SOURCE: !Ref TenantGrantSource
+      LoggingConfig:
+        LogGroup: !Ref ValueProtectionResolverFunctionLogGroup
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
+        - S3ReadPolicy:
+            BucketName: !Ref ConfigurationBucketName
+        - Statement:
+            # The document's profile, read by key.
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
+            # The caller's configuration scope.
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Ref UsersTableArn
+                - !Sub "${UsersTableArn}/index/*"
+            # The provider a profile names, which must be a feature function:
+            # the same tag the pipeline hooks dispatcher requires.
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringLike:
+                  "aws:ResourceTag/idp:feature-id": "*"
+            # API resolvers take their caller from the invocation event, so only
+            # the REST dispatcher may invoke them.
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:DescribeKey
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ValueProtectionResolverFunctionLogGroup}"
+                - !GetAtt ValueProtectionResolverFunctionLogGroup.Arn
 
   GetStepFunctionExecutionResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -2661,19 +3100,30 @@ Resources:
   GetStepFunctionExecutionResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function as GraphQL handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-stepfunction-execution-resolver>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2682,18 +3132,12 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/get_stepfunction_execution_resolver/
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      Architectures:
-        - x86_64
       MemorySize: 512
       Timeout: 60
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           SETTINGS_PARAMETER: !Ref SettingsParameterName
           # The resolver rejects any executionArn that does not name this state
           # machine, so a caller cannot read a sibling deployment's executions
@@ -2769,6 +3213,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetStepFunctionExecutionResolverFunctionLogGroup}"
+                - !GetAtt GetStepFunctionExecutionResolverFunctionLogGroup.Arn
   ListAgentChatSessionsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2783,17 +3235,26 @@ Resources:
   ListAgentChatSessionsFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-agent-chat-sessions-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2802,9 +3263,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/list_agent_chat_sessions_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       Environment:
         Variables:
@@ -2828,6 +3286,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListAgentChatSessionsFunctionLogGroup}"
+                - !GetAtt ListAgentChatSessionsFunctionLogGroup.Arn
   ListAvailableAgentsLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -2842,17 +3308,26 @@ Resources:
   ListAvailableAgentsFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_available_agents
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with local agent factory"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with local agent factory"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-available-agents>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2861,13 +3336,8 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/list_available_agents/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
 
-      Layers:
-        - !Ref IDPCommonAgentsLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -2885,6 +3355,14 @@ Resources:
                 - kms:Decrypt
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListAvailableAgentsLogGroup}"
+                - !GetAtt ListAvailableAgentsLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref ListAvailableAgentsLogGroup
   ProcessChangesResolverFunctionLogGroup:
@@ -2900,19 +3378,22 @@ Resources:
   ProcessChangesResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/process_changes_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:process-changes-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2921,21 +3402,16 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/process_changes_resolver
       Description: Lambda function to process section changes via GraphQL API
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3008,7 +3484,7 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref EvaluationBaselineBucketName
         # Read-only, on the configuration table alone: processChanges reads the
-        # document's profile (`use_bda`) and its linked BDA project to decide whether
+        # document's profile (`use_aws_blueprints`) and its linked BDA project to decide whether
         # a requeued run goes down the BDA branch. GetItem covers those reads and the
         # active-profile pointer an unpinned document is resolved through; Scan is
         # the fallback that resolution takes on a stack written before the pointer
@@ -3022,7 +3498,7 @@ Resources:
                 - dynamodb:Scan
               Resource:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
-        # Pinned revision bodies, so `use_bda` is read from the revision the
+        # Pinned revision bodies, so `use_aws_blueprints` is read from the revision the
         # document is pinned to, as the queue processor routes it. Same grant the
         # queue processor carries.
         - Statement:
@@ -3040,7 +3516,7 @@ Resources:
                   s3:prefix: config_revisions/*
         # Read-only access on UsersTable + EmailIndex so the resolver can look up
         # the caller's allowedTestSets and enforce per-test-set annotation scope on
-        # updateDocumentSections. Without this the lookup fails with AccessDenied —
+        # updateDocumentSections. Without this the lookup fails with AccessDenied -
         # which this path turns into a DENIAL, not into an unrestricted caller, so
         # the failure mode is every scoped read refused rather than a silent scope
         # bypass.
@@ -3061,6 +3537,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ProcessChangesResolverFunctionLogGroup}"
+                - !GetAtt ProcessChangesResolverFunctionLogGroup.Arn
   QueryKnowledgeBaseResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3074,10 +3558,11 @@ Resources:
   QueryKnowledgeBaseResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/query_knowledgebase_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
@@ -3085,10 +3570,18 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for Marketplace and CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:query-knowledgebase-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3097,15 +3590,10 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/query_knowledgebase_resolver
       Description: Lambda function to query Bedrock Knowledge Base via GraphQL API
       MemorySize: 512
       Timeout: 60
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -3116,7 +3604,7 @@ Resources:
           # The resolver builds the Bedrock inference-profile MODEL_ARN itself.
           # Pass the partition so that ARN resolves outside the commercial
           # partition (it previously hardcoded arn:aws:, which can never resolve
-          # in GovCloud/China — AWS account ids do not span partitions).
+          # in GovCloud/China - AWS account ids do not span partitions).
           AWS_PARTITION: !Ref AWS::Partition
           MODEL_ID: !Ref KnowledgeBaseModelId
           SETTINGS_PARAMETER: !Ref SettingsParameterName
@@ -3125,6 +3613,9 @@ Resources:
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
           # Read to tell whether a cited document was submitted by a Test Studio run.
           TRACKING_TABLE: !Ref TrackingTableName
+          # Read to tell whether the active profile is hook-only, which turns the
+          # query off (model_routing.require_lambda_hook).
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           GUARDRAIL_ID_AND_VERSION:
             !If [
               HasGuardrail,
@@ -3134,6 +3625,9 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref QueryKnowledgeBaseResolverFunctionLogGroup
       Policies:
+        # Read only: the active profile, for model_routing.require_lambda_hook.
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
         - Statement:
             - Effect: Allow
               Action:
@@ -3193,6 +3687,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${QueryKnowledgeBaseResolverFunctionLogGroup}"
+                - !GetAtt QueryKnowledgeBaseResolverFunctionLogGroup.Arn
   ReprocessDocumentResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3206,19 +3708,22 @@ Resources:
   ReprocessDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/reprocess_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:reprocess-document-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3227,21 +3732,16 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/reprocess_document_resolver
       Description: Lambda function to reprocess documents via GraphQL API
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3284,10 +3784,10 @@ Resources:
           # and stores nothing.
           WORKING_BUCKET: !Ref WorkingBucketName
           # Namespace for the ``StaleOutputPurgeFailed`` metric emitted
-          # on partial-purge failure — parity with queue_sender's #719
+          # on partial-purge failure - parity with queue_sender's #719
           # telemetry so operators can alarm on both ingest and
           # reprocess paths from a single metric. Uses the ROOT stack's
-          # name (``!Ref StackName`` — the parameter, passed in by the
+          # name (``!Ref StackName`` - the parameter, passed in by the
           # root template) NOT ``!Ref AWS::StackName``: this is a
           # nested template, so the pseudo-parameter would resolve to
           # the auto-generated nested stack name and the metric would
@@ -3387,7 +3887,7 @@ Resources:
               Condition:
                 StringEquals:
                   # Root-stack name via parameter, NOT ``!Ref AWS::StackName``
-                  # (nested template) — see METRIC_NAMESPACE comment above.
+                  # (nested template) - see METRIC_NAMESPACE comment above.
                   cloudwatch:namespace: !Ref StackName
         - Statement:
             - Effect: Allow
@@ -3407,6 +3907,14 @@ Resources:
               Resource:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReprocessDocumentResolverFunctionLogGroup}"
+                - !GetAtt ReprocessDocumentResolverFunctionLogGroup.Arn
 
   DocumentVersionsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -3426,19 +3934,22 @@ Resources:
   DocumentVersionsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/document_versions_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:document-versions-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3447,20 +3958,15 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/document_versions_resolver
       Description: Lambda function serving document version-history and attribute-lookup API fields
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -3553,6 +4059,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DocumentVersionsResolverFunctionLogGroup}"
+                - !GetAtt DocumentVersionsResolverFunctionLogGroup.Arn
 
   SyncBdaIdpResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -3567,21 +4081,30 @@ Resources:
   SyncBdaIdpResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/sync_bda_idp_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W58
             reason: Lambda function has permission to write CloudWatch Logs via the attached IAM role
-          - id: W89
-            reason: Lambda function does not need to be deployed inside a VPC
           - id: W92
             reason: Lambda function does not need reserved concurrency
           - id: W11
             reason: CloudWatch does not support resource-level permissions
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:sync-bda-idp-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3590,13 +4113,8 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/sync_bda_idp_resolver
       Timeout: 300  # 5 minutes for sync operation
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Description: Lambda function to synchronously sync BDA blueprints with IDP classes
       MemorySize: 512
       Environment:
@@ -3683,6 +4201,33 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:aws:blueprint/*"
+            # Amazon Textract Insights projects and blueprints, for a profile with
+            # blueprint_service: textract-insights (same lifecycle as the BDA grant above).
+            - Effect: Allow
+              Action:
+                - textract:CreateProject
+                - textract:GetProject
+                - textract:UpdateProject
+                - textract:DeleteProject
+                - textract:CreateBlueprint
+                - textract:CreateBlueprintVersion
+                - textract:GetBlueprint
+                - textract:UpdateBlueprint
+                - textract:DeleteBlueprint
+                - textract:ListBlueprints
+                - textract:TagResource
+              Resource:
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SyncBdaIdpResolverFunctionLogGroup}"
+                - !GetAtt SyncBdaIdpResolverFunctionLogGroup.Arn
   TestResultsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3696,25 +4241,31 @@ Resources:
   TestResultsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/test_results_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-results-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_results_resolver
       Description: GraphQL resolver for test results queries
       MemorySize: 512
       Timeout: 900
@@ -3737,14 +4288,6 @@ Resources:
                 - !Ref ReportingBucketName
           TEST_EXECUTION_AGGREGATION_FUNCTION_ARN: !Ref TestExecutionAggregationFunctionArn
           MLFLOW_LOGGER_FUNCTION_ARN: !If [HasMLflowLoggerFunction, !Ref MLflowLoggerFunctionArn, ""]
-      # Round-21 review fix: attach the IDP common base layer so this
-      # resolver can ``from idp_common.metrics import
-      # emit_control_plane_cost_metric`` — required by the new Athena
-      # cost emission wired in _execute_athena_query. Base layer is
-      # the minimum needed here; other resolvers in this file use the
-      # same layer for identical reasons.
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Events:
         SQSEvent:
           Type: SQS
@@ -3848,6 +4391,14 @@ Resources:
                   - lambda:InvokeFunction
                 Resource: !Ref MLflowLoggerFunctionArn
           - !Ref AWS::NoValue
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestResultsResolverFunctionLogGroup}"
+                - !GetAtt TestResultsResolverFunctionLogGroup.Arn
   TestRunnerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3865,33 +4416,34 @@ Resources:
   TestRunnerFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/test_runner
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-runner>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_runner
       Description: Lambda function to run test sets via GraphQL API
       MemorySize: 256
       Timeout: 300
-      # Needed by _capture_config: a run pinned to a revision records THAT
-      # revision's configuration and marks it exempt from retention pruning, so a
-      # later comparison still has both runs' configurations to show.
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
 
       Environment:
         Variables:
@@ -3963,6 +4515,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestRunnerFunctionLogGroup}"
+                - !GetAtt TestRunnerFunctionLogGroup.Arn
   TestSetResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -3976,25 +4536,31 @@ Resources:
   TestSetResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/test_set_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-set-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_set_resolver
       Description: GraphQL resolver for test set mutations
       # Sized for CPU. Its heavy reads fan out sixteen-wide over small S3 objects, so
       # the cost is SigV4 signing and JSON parsing; at 256 MB that measured ~30 ms per
@@ -4003,8 +4569,6 @@ Resources:
       MemorySize: 1024
       Timeout: 60
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           # Seals and opens getTestSetDocuments page tokens
@@ -4129,6 +4693,14 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}/index/UnreadIndex"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestSetResolverFunctionLogGroup}"
+                - !GetAtt TestSetResolverFunctionLogGroup.Arn
   UploadResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4143,19 +4715,28 @@ Resources:
   UploadResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/upload_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:upload-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4164,24 +4745,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/upload_resolver
       Description: Lambda function to return signed upload URL via GraphQL API
       MemorySize: 512
       Timeout: 60
-      Layers:
-        # Needed for idp_common.config.prefix_mappings and idp_common.config_scope:
-        # this resolver decides which Configuration Profile a destination implies and
-        # whether the caller may write into it, and that rule is enforced in four
-        # deploy artifacts. The alternative for a layerless function is to vendor a
-        # committed copy, which several resolvers here still do; that would put a
-        # security-critical matcher behind a drift guard instead of behind one
-        # implementation, and a scope matcher that drifts between call sites is
-        # itself the privilege-escalation bug idp_common.config_scope exists to
-        # prevent. So this function takes the layer and imports s3_targets and
-        # log_sanitizer from it rather than keeping copies.
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -4197,7 +4763,7 @@ Resources:
           # The config prefix mappings live in the ConfigurationTable, keyed
           # ConfigPrefixMap#__index. Read here so the resolver can tell which
           # Configuration Profile a destination prefix implies BEFORE it mints a
-          # presigned POST — which is what lets it refuse a destination outside the
+          # presigned POST - which is what lets it refuse a destination outside the
           # caller's scope, and refuse one a `reject` mapping would fail at ingest.
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           # RBAC: resolve the caller's allowedConfigVersions so the RESOLVED profile
@@ -4257,8 +4823,8 @@ Resources:
         # of any operation this function serves. Test-set ground truth is saved by
         # the test-set operations, which write it server-side.
         # Read-only on both tables. This resolver only ever READS the prefix
-        # mappings and the caller's scope — mapping CRUD is Admin-only and lives in
-        # the configuration resolver — so a write grant here would be a way to edit
+        # mappings and the caller's scope - mapping CRUD is Admin-only and lives in
+        # the configuration resolver - so a write grant here would be a way to edit
         # the deployment's routing policy from the upload path.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
@@ -4302,6 +4868,14 @@ Resources:
               Resource:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UploadResolverFunctionLogGroup}"
+                - !GetAtt UploadResolverFunctionLogGroup.Arn
   ListDocumentsByDateRangeResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4315,19 +4889,28 @@ Resources:
   ListDocumentsByDateRangeResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_documents_range_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-documents-range-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4336,9 +4919,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/list_documents_range_resolver
       Description: Lambda function to list documents by date range via GraphQL API
       MemorySize: 512
       # 30s, matching ListDocumentsGSIResolverFunction. The dispatcher stops
@@ -4380,6 +4960,14 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListDocumentsByDateRangeResolverFunctionLogGroup}"
+                - !GetAtt ListDocumentsByDateRangeResolverFunctionLogGroup.Arn
   ListDocumentsGSIResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -4389,24 +4977,30 @@ Resources:
   ListDocumentsGSIResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_documents_gsi_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: Environment variables contain only non-sensitive configuration values (log levels, table names) - no secrets or PII
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-documents-gsi-resolver>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/list_documents_gsi_resolver/
       Timeout: 30
       MemorySize: 256
       LoggingConfig:
@@ -4459,6 +5053,14 @@ Resources:
               Condition:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListDocumentsGSIResolverFunctionLogGroup}"
+                - !GetAtt ListDocumentsGSIResolverFunctionLogGroup.Arn
   CircuitBreakerResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: CircuitBreakerEnabledCondition
@@ -4470,24 +5072,24 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: CircuitBreakerEnabledCondition
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/circuit_breaker_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "VPC attachment is conditional on ApiGatewayVisibility=PRIVATE (see VpcConfig below). The resolver must live in the same VPC as the private REST API so its DynamoDB reads can traverse a gateway endpoint. On the default/public path the resolver only talks to DynamoDB and Lambda over AWS-managed networking and VPC access is not required."
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for UI API resolver function"
-    # checkov:skip=CKV_AWS_117: "VPC attachment is conditional on ApiGatewayVisibility=PRIVATE (see VpcConfig below); default path does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:circuit-breaker-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/circuit_breaker_resolver
       Description: AppSync resolver for circuit breaker status + admin controls
       MemorySize: 256
       Timeout: 30
@@ -4495,7 +5097,7 @@ Resources:
       # VPC so AppSync can invoke it and its DynamoDB reads traverse a
       # gateway endpoint rather than the public endpoint.
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -4523,13 +5125,21 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CircuitBreakerResolverFunctionLogGroup}"
+                - !GetAtt CircuitBreakerResolverFunctionLogGroup.Arn
   HttpApiFieldFunctionMapParam:
     Type: AWS::SSM::Parameter
     Properties:
       Name: !Sub "/${StackName}/http-api/field-function-map"
       Type: String
       Tier: Advanced
-      # One canonical entry per unique resolver function only — NOT one per
+      # One canonical entry per unique resolver function only - NOT one per
       # GraphQL field. Advanced-tier SSM value limit is 8,192 bytes; the
       # resolved worst case is checked by
       # scripts/tests/test_http_api_field_map_size.py. Route additional fields
@@ -4569,6 +5179,7 @@ Resources:
             "submitAgentQuery": "${AgentRequestHandlerFunction}",
             "syncBdaIdp": "${SyncBdaIdpResolverFunction}",
             "uploadDocument": "${UploadResolverFunction}",
+            "revealProtectedValues": "${ValueProtectionResolverFunction}",
             "claimReview": "${CompleteSectionReviewFunctionArn}",
             "createUser": "${UserManagementFunctionArn}",
             "listMcpCredentials": "${McpCredentialManagerFunctionArn}",
@@ -4581,13 +5192,14 @@ Resources:
             "getFeatureLaunchUrl": "${GetFeatureLaunchUrlFunctionArn}",
             "subscribeFeature": "${SubscribeFeatureFunctionArn}",
             "unsubscribeFeature": "${UnsubscribeFeatureFunctionArn}",
+            "getExtensionTerraformConfiguration": "${ExtensionTerraformFunctionArn}",
             "listWorkflows": "${WorkflowsApiFunctionArn}"
           }
         # CircuitBreakerResolverFunction is conditional (only created when the
         # circuit breaker is enabled). Resolve its ARN via a substitution
         # variable so the !Sub above never references the resource directly
         # (a direct ${CircuitBreakerResolverFunction.Arn} fails to resolve
-        # when the function is absent). Empty string when disabled — those
+        # when the function is absent). Empty string when disabled - those
         # circuit-breaker operations simply aren't routable then.
         - CircuitBreakerResolverFunctionArn: !If
             - CircuitBreakerEnabledCondition
@@ -4606,22 +5218,28 @@ Resources:
   HttpApiDispatcherFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/http_api_dispatcher
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function interacts only with AWS APIs; no VPC access required"
           - id: W92
             reason: "Reserved concurrency not required; scales on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous API dispatcher"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required"
     # checkov:skip=CKV_AWS_173: "Env vars are non-sensitive (table names, ARNs)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:http-api-dispatcher>"
+      Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/http_api_dispatcher
-      Description: HTTP API dispatcher — replaces AppSync for UI queries/mutations
+      Description: HTTP API dispatcher - replaces AppSync for UI queries/mutations
       MemorySize: 512
       # 29s, matching the REST API integration ceiling below rather than
       # exceeding it. A 60s timeout here bought nothing: API Gateway had already
@@ -4629,12 +5247,10 @@ Resources:
       # remaining 31s was billed compute producing a response nobody could
       # receive. The resolver invoke is bounded at 20s (see
       # _RESOLVER_READ_TIMEOUT_SECONDS in index.py) so the dispatcher returns a
-      # 504 *with a body* naming the slow field before either ceiling is hit —
+      # 504 *with a body* naming the slow field before either ceiling is hit -
       # with headroom for cold-start init, which happens on API Gateway's clock
       # but not on this function's.
       Timeout: 29
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -4694,6 +5310,7 @@ Resources:
                 - !GetAtt ReviewQueuesResolverFunction.Arn
                 - !GetAtt GetSampleDocumentResolverFunction.Arn
                 - !GetAtt GetStepFunctionExecutionResolverFunction.Arn
+                - !GetAtt ValueProtectionResolverFunction.Arn
                 - !GetAtt ListAvailableAgentsFunction.Arn
                 - !GetAtt ListAgentChatSessionsFunction.Arn
                 - !GetAtt ListDocumentsByDateRangeResolverFunction.Arn
@@ -4719,6 +5336,7 @@ Resources:
                 - !If [HasGetFeatureLaunchUrlFunction, !Ref GetFeatureLaunchUrlFunctionArn, !Ref AWS::NoValue]
                 - !If [HasSubscribeFeatureFunction, !Ref SubscribeFeatureFunctionArn, !Ref AWS::NoValue]
                 - !If [HasUnsubscribeFeatureFunction, !Ref UnsubscribeFeatureFunctionArn, !Ref AWS::NoValue]
+                - !If [HasExtensionTerraformFunction, !Ref ExtensionTerraformFunctionArn, !Ref AWS::NoValue]
                 - !If [HasWorkflowsApiFunction, !Ref WorkflowsApiFunctionArn, !Ref AWS::NoValue]
         # Read the field->ARN map from SSM at cold start.
         - Statement:
@@ -4756,10 +5374,18 @@ Resources:
               Condition:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${HttpApiDispatcherLogGroup}"
+                - !GetAtt HttpApiDispatcherLogGroup.Arn
 
   # API Gateway REST API fronting the dispatcher. REST (not HTTP API) so it can
   # be made PRIVATE (VPC-only via an interface endpoint + resource policy) and
-  # fronted by WAFv2 — neither of which HTTP APIs support. A Cognito User Pools
+  # fronted by WAFv2 - neither of which HTTP APIs support. A Cognito User Pools
   # authorizer validates the same JWT the UI sends.
   HttpApi:
     Type: AWS::ApiGateway::RestApi
@@ -4771,7 +5397,7 @@ Resources:
       # bodies (idp_common.api_adapter._parse_body) and returns a JSON string
       # response, which API Gateway passes through unchanged. The CORS OPTIONS
       # preflight, however, DOES need CONVERT_TO_TEXT on its MOCK integration
-      # (see HttpApiOptionsMethod) — otherwise */* makes API Gateway try to
+      # (see HttpApiOptionsMethod) - otherwise */* makes API Gateway try to
       # base64-encode the empty preflight body and it 500s.
       BinaryMediaTypes:
         - "*/*"
@@ -4837,7 +5463,7 @@ Resources:
         # without an account quota increase, the maximum): every operation the
         # UI reaches through POST /op/{field} must answer inside it or the
         # browser gets a bodiless 504. Stated here so the constraint is visible
-        # to anyone adding a slow field — long-running work belongs behind a
+        # to anyone adding a slow field - long-running work belongs behind a
         # start/poll pair (see startTestRun), not behind a longer timeout.
         TimeoutInMillis: 29000
         Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${HttpApiDispatcherFunction.Arn}/invocations"
@@ -4896,7 +5522,7 @@ Resources:
             method.response.header.Referrer-Policy: true
 
   # CORS on error responses generated by API Gateway itself (before/around the
-  # integration) — most importantly the Cognito authorizer's 401 UNAUTHORIZED
+  # integration) - most importantly the Cognito authorizer's 401 UNAUTHORIZED
   # and 403 ACCESS_DENIED. Without these, a browser sees a header-less error and
   # reports a CORS failure instead of the real status. DEFAULT_4XX/5XX cover all
   # such gateway-level responses.
@@ -4956,18 +5582,22 @@ Resources:
   #   GET /{proxy+}    -> s3://<bucket>/{proxy}      (assets, favicon, etc.)
   # The explicit /op resource takes precedence over the greedy {proxy+} (API
   # Gateway matches specific path parts before catch-all), so the transport
-  # route is unaffected. Both GETs are AuthorizationType NONE — the browser
+  # route is unaffected. Both GETs are AuthorizationType NONE - the browser
   # fetches the SPA shell/assets with no JWT (auth happens later inside the app
   # against /op). Stage-level WAF (IsWafEnabled) and the PRIVATE endpoint policy
   # still apply to these routes. The app uses HashRouter, so client-side deep
   # links live in the URL fragment and need no server-side rewrite; only the
   # real files (index.html + hashed assets) must resolve.
   #
-  # NOTE on base path: assets are referenced at absolute /assets/... but the API
-  # serves under the stage prefix /api. The UI is therefore built with Vite
-  # base=/api/ in this mode (see WEB_UI_HOSTING/VITE_UI_BASE_PATH in the root
-  # CodeBuild project) so asset URLs become /api/assets/... and map through the
-  # {proxy+} route to the correct S3 keys.
+  # NOTE on base path: the UI is built with relative asset URLs (Vite base
+  # './'), so index.html must be loaded from a URL ending in a slash or a file
+  # name for ./assets/... to resolve under /api/. API Gateway routes /api and
+  # /api/ to the same stage-root method and cannot tell them apart, so GET / does
+  # not serve index.html itself: it answers 302 to /api/index.html, keeping the
+  # query string (the OAuth return carries ?code=...&state=...). From there every
+  # relative URL, runtime-config.json and the feature bundles included,
+  # resolves through {proxy+}. The SPA's URL in this mode is therefore
+  # /api/index.html#/... .
   WebUIRootMethod:
     Type: AWS::ApiGateway::Method
     Condition: ServeWebUICondition
@@ -4976,71 +5606,31 @@ Resources:
       ResourceId: !GetAtt HttpApi.RootResourceId
       HttpMethod: GET
       AuthorizationType: NONE
+      # A MOCK integration that only redirects (see the base-path note above);
+      # nothing is read from S3, so this method has no error responses of its
+      # own and no S3 error document can reach the browser through it.
+      #   * ContentHandling: CONVERT_TO_TEXT on the integration and on its
+      #     response. The API declares BinaryMediaTypes */*, so without it a
+      #     browser's Accept: */* gets "Unable to transform response" (500).
+      #   * The response template is the same under every content type a
+      #     browser's Accept header names, as on the error responses below.
+      #   * The 302 carries the same security headers as every other response
+      #     from the UI's origin.
       Integration:
-        Type: AWS
-        IntegrationHttpMethod: GET
-        Credentials: !Ref WebUIProxyRoleArn
-        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:s3:path/${WebUIBucketName}/index.html"
+        Type: MOCK
         PassthroughBehavior: WHEN_NO_MATCH
+        ContentHandling: CONVERT_TO_TEXT
+        RequestTemplates:
+          application/json: '{"statusCode": 302}'
         IntegrationResponses:
-          - StatusCode: "200"
-            ContentHandling: CONVERT_TO_BINARY
-            ResponseParameters:
-              method.response.header.Content-Type: "integration.response.header.Content-Type"
-              # Security headers on the SPA document itself (ServeWebUI mode has
-              # no CloudFront ResponseHeadersPolicy in front, so set them here —
-              # CSP/X-Frame-Options/nosniff matter MOST on the HTML document).
-              method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
-              method.response.header.X-Content-Type-Options: "'nosniff'"
-              method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
-              method.response.header.X-Frame-Options: "'DENY'"
-              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
-          # The SPA's own origin also answers these, so they carry the same headers
-          # as the 200. The CSP is cheap here for the same reason it is on the
-          # assets.
-          #
-          # The BODY of every error response is a fixed string, never S3's. An S3
-          # error document describes the signed request that failed: the
-          # AccessDenied/NoSuchKey body names the bucket, the account and the
-          # assumed-role ARN, and a SignatureDoesNotMatch body also carries the
-          # signing access key id, the session token and the canonical request.
-          # None of that belongs in a response to an unauthenticated GET. Three
-          # parts make the replacement hold, and test_web_ui_proxy_error_bodies.py
-          # (scripts/tests) asserts all three on every error response of every S3
-          # integration in the repository:
-          #   * ContentHandling: CONVERT_TO_TEXT. The API declares
-          #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
-          #     with no ContentHandling API Gateway passes a binary payload through
-          #     unmodified — a mapping template would never run.
-          #   * ResponseTemplates whose values read nothing from $input, under
-          #     every content type an S3 error or a browser Accept header names;
-          #     application/json is API Gateway's default key.
-          #   * A static Content-Type, so the reply is not labelled as S3's XML.
-          - StatusCode: "404"
-            SelectionPattern: "4\\d{2}"
+          - StatusCode: "302"
             ContentHandling: CONVERT_TO_TEXT
             ResponseTemplates:
-              application/json: "Not Found"
-              application/xml: "Not Found"
-              text/xml: "Not Found"
-              text/html: "Not Found"
-              text/plain: "Not Found"
-            ResponseParameters:
-              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
-              method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
-              method.response.header.X-Content-Type-Options: "'nosniff'"
-              method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
-              method.response.header.X-Frame-Options: "'DENY'"
-              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
-          - StatusCode: "500"
-            SelectionPattern: "5\\d{2}"
-            ContentHandling: CONVERT_TO_TEXT
-            ResponseTemplates:
-              application/json: "Internal Server Error"
-              application/xml: "Internal Server Error"
-              text/xml: "Internal Server Error"
-              text/html: "Internal Server Error"
-              text/plain: "Internal Server Error"
+              application/json: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              application/xml: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              text/xml: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              text/html: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              text/plain: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
             ResponseParameters:
               method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
@@ -5049,24 +5639,9 @@ Resources:
               method.response.header.X-Frame-Options: "'DENY'"
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
       MethodResponses:
-        - StatusCode: "200"
+        - StatusCode: "302"
           ResponseParameters:
-            method.response.header.Content-Type: true
-            method.response.header.Content-Security-Policy: true
-            method.response.header.X-Content-Type-Options: true
-            method.response.header.Strict-Transport-Security: true
-            method.response.header.X-Frame-Options: true
-            method.response.header.Referrer-Policy: true
-        - StatusCode: "404"
-          ResponseParameters:
-            method.response.header.Content-Type: true
-            method.response.header.Content-Security-Policy: true
-            method.response.header.X-Content-Type-Options: true
-            method.response.header.Strict-Transport-Security: true
-            method.response.header.X-Frame-Options: true
-            method.response.header.Referrer-Policy: true
-        - StatusCode: "500"
-          ResponseParameters:
+            method.response.header.Location: true
             method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
@@ -5108,10 +5683,15 @@ Resources:
             ContentHandling: CONVERT_TO_BINARY
             ResponseParameters:
               method.response.header.Content-Type: "integration.response.header.Content-Type"
+              # The object's Cache-Control, which WebUIDeployment sets per file:
+              # immutable for the hashed assets, no-cache for index.html and
+              # runtime-config.json. Without this mapping API Gateway drops the
+              # header, and those classes take effect only under CloudFront.
+              method.response.header.Cache-Control: "integration.response.header.Cache-Control"
               # Security headers on served SPA assets too (ServeWebUI mode, no
-              # CloudFront in front). Same static values as WebUIRootMethod. The
+              # CloudFront in front). Same static values as WebUIRootMethod's 302. The
               # OPTIONS preflight and the gateway responses carry the other four
-              # but not the CSP — they answer with JSON/no body, never a document.
+              # but not the CSP - they answer with JSON/no body, never a document.
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -5120,15 +5700,26 @@ Resources:
           # A missing S3 key surfaces as an S3 4xx (403 AccessDenied / 404
           # NoSuchKey) -> mapped to a 404 response. This is fine for the SPA:
           # the app uses HashRouter, so client-side routes live in the URL
-          # fragment (/api/#/...) and are served by index.html at "/" — deep
+          # fragment (/api/index.html#/...) and are served by index.html - deep
           # links never hit the server as a distinct path, so no rewrite-to-
           # index.html fallback is needed. Only genuinely nonexistent asset
           # paths return 404, which is the correct behavior.
-          # Same headers as the 200, and the same fixed bodies, for the reasons
-          # given on WebUIRootMethod: an error served from the UI's own origin is
-          # still a response from that origin, and S3's error document describes
-          # the signed request (bucket, account, role, and for a signature
-          # mismatch the access key id and session token).
+          # Same headers as the 200, and fixed bodies: an error served from the
+          # UI's own origin is still a response from that origin, and S3's error
+          # document describes the signed request (bucket, account, role, and for
+          # a signature mismatch the access key id and session token), which does
+          # not belong in a response to an unauthenticated GET. Three parts make
+          # the replacement hold, and test_web_ui_proxy_error_bodies.py
+          # (scripts/tests) asserts all three on every error response of every S3
+          # integration in the repository:
+          #   * ContentHandling: CONVERT_TO_TEXT. The API declares
+          #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
+          #     with no ContentHandling API Gateway passes a binary payload through
+          #     unmodified - a mapping template would never run.
+          #   * ResponseTemplates whose values read nothing from $input, under
+          #     every content type an S3 error or a browser Accept header names;
+          #     application/json is API Gateway's default key.
+          #   * A static Content-Type, so the reply is not labelled as S3's XML.
           - StatusCode: "404"
             SelectionPattern: "4\\d{2}"
             ContentHandling: CONVERT_TO_TEXT
@@ -5165,6 +5756,7 @@ Resources:
         - StatusCode: "200"
           ResponseParameters:
             method.response.header.Content-Type: true
+            method.response.header.Cache-Control: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -5188,27 +5780,27 @@ Resources:
             method.response.header.Referrer-Policy: true
 
   # NB: an AWS::ApiGateway::Deployment only snapshots the API when the resource
-  # itself is REPLACED (new logical id) — mutating a property like Description on
+  # itself is REPLACED (new logical id) - mutating a property like Description on
   # the existing resource does NOT create a new deployment, so method/CORS
   # changes would silently not reach the stage. Therefore, whenever the API's
   # methods/resources/gateway-responses change, BUMP THE LOGICAL ID SUFFIX below
-  # (…CorsV2 -> …CorsV3 -> …) so CloudFormation creates a fresh snapshot and
+  # (...CorsV2 -> ...CorsV3 -> ...) so CloudFormation creates a fresh snapshot and
   # repoints the stage. Update HttpApiStage.DeploymentId to match.
   #
   # Bumped CorsV2 -> WebUIV3 when the ServeWebUI S3-proxy routes were added.
   #
   # A Deployment's DependsOn CANNOT reference a resource dropped by a false
-  # Condition — CloudFormation fails with "Unresolved resource dependencies
+  # Condition - CloudFormation fails with "Unresolved resource dependencies
   # [WebUIRootMethod, WebUIProxyMethod]" (it does NOT silently ignore them).
   # So there are TWO condition-gated deployment resources with the same suffix:
-  #   * WithWebUI  — includes the S3-proxy methods in DependsOn (ServeWebUI=true)
-  #   * NoWebUI    — omits them (ServeWebUI=false / CloudFront default)
+  #   * WithWebUI  - includes the S3-proxy methods in DependsOn (ServeWebUI=true)
+  #   * NoWebUI    - omits them (ServeWebUI=false / CloudFront default)
   # The stage selects whichever exists via Fn::If. Bump BOTH logical-id suffixes
-  # (…WebUIV3 -> …WebUIV4) whenever methods/CORS/gateway-responses change, so a
+  # (...WebUIV3 -> ...WebUIV4) whenever methods/CORS/gateway-responses change, so a
   # fresh snapshot reaches the stage.
   # V3 -> V4: the OPTIONS MOCK integration gained ContentHandling: CONVERT_TO_TEXT
   # (CORS preflight fix). That is a method/integration change, so the deployment
-  # logical id MUST be bumped to force a fresh snapshot onto the stage — mutating
+  # logical id MUST be bumped to force a fresh snapshot onto the stage - mutating
   # an existing Deployment does not re-snapshot. Without the bump the stack update
   # succeeds but the stage keeps serving the pre-fix snapshot (preflight 500s).
   # V4 -> V5: security response headers (X-Content-Type-Options,
@@ -5218,7 +5810,7 @@ Resources:
   # must be re-cut or upgraded stacks keep serving the pre-fix responses (the
   # authorizer 401/403 + preflight would lack the new headers).
   # V5 -> V6: Content-Security-Policy was added to the Web UI S3-proxy methods
-  # (root document + {proxy+} assets). Same reason — a method/integration-response
+  # (root document + {proxy+} assets). Same reason - a method/integration-response
   # change needs a fresh snapshot, or an upgraded stack keeps serving the
   # CSP-less responses this change exists to fix.
   # V6 -> V7: the Web UI S3-proxy error responses gained fixed bodies
@@ -5226,7 +5818,13 @@ Resources:
   # S3 error document, and the CSP mapping both methods send dropped
   # 'unsafe-inline'/'unsafe-eval' from script-src. Both are integration-response
   # changes, so the snapshot must be re-cut for an upgraded stack to serve them.
-  HttpApiDeploymentWithWebUIV7:
+  # V7 -> V8: WebUIRootMethod became a MOCK 302 to /<stage>/index.html (the UI
+  # is built with relative asset URLs, which do not resolve from /api without
+  # a trailing slash). A method/integration change, so the snapshot is re-cut.
+  # V8 -> V9: WebUIProxyMethod forwards the object's Cache-Control, so the cache
+  # classes WebUIDeployment writes reach the browser under API Gateway hosting.
+  # An integration-response change, so the snapshot is re-cut.
+  HttpApiDeploymentWithWebUIV9:
     Type: AWS::ApiGateway::Deployment
     Condition: ServeWebUICondition
     DependsOn:
@@ -5238,7 +5836,7 @@ Resources:
       RestApiId: !Ref HttpApi
       Description: !Sub "Dispatcher API deployment for ${StackName} (CORS + Web UI proxy)"
 
-  HttpApiDeploymentNoWebUIV7:
+  HttpApiDeploymentNoWebUIV9:
     Type: AWS::ApiGateway::Deployment
     Condition: DoNotServeWebUICondition
     DependsOn:
@@ -5317,7 +5915,7 @@ Resources:
 
   # Execution logs (MethodSettings below) go to a log group whose name API
   # Gateway hardcodes: API-Gateway-Execution-Logs_<restApiId>/<stageName>.
-  # Pre-declaring it is the only way to get retention + CMK encryption on it —
+  # Pre-declaring it is the only way to get retention + CMK encryption on it -
   # otherwise API Gateway auto-creates it with no retention and no KMS key.
   # The ApiGatewayAccountSetting tag mirrors HttpApiAccessLogGroup's ordering
   # chain, conditional for the same reason.
@@ -5339,8 +5937,8 @@ Resources:
       RestApiId: !Ref HttpApi
       DeploymentId: !If
         - ServeWebUICondition
-        - !Ref HttpApiDeploymentWithWebUIV7
-        - !Ref HttpApiDeploymentNoWebUIV7
+        - !Ref HttpApiDeploymentWithWebUIV9
+        - !Ref HttpApiDeploymentNoWebUIV9
       StageName: api
       # JSON access-log format: request metadata only, never bodies. The error
       # and authorizer fields are what diagnose requests that never reach the
@@ -5369,7 +5967,7 @@ Resources:
       # nothing above creates a CFN dependency on HttpApiExecutionLogGroup. This
       # tag's !Ref forges that edge (conditionally, matching the log group's
       # condition) so the KMS/retention-configured group exists before the stage
-      # starts logging — otherwise API Gateway auto-creates an unencrypted one.
+      # starts logging - otherwise API Gateway auto-creates an unencrypted one.
       Tags:
         - Key: ExecutionLogGroup
           Value:
@@ -5456,6 +6054,13 @@ Outputs:
   HttpApiEndpoint:
     Description: Base URL of the REST API transport (stage 'api')
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/api"
+
+  HttpApiFieldFunctionMapParameterName:
+    Description: >-
+      Name of the SSM parameter holding the REST API's resolver routing map, which
+      the main stack publishes to extensions as the host value
+      HttpApiFieldFunctionMapParameterName.
+    Value: !Ref HttpApiFieldFunctionMapParam
 
   TestResultsResolverFunctionArn:
     Description: ARN of the Test Results Resolver Lambda function

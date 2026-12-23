@@ -27,3 +27,9 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* A command line in the Update available popover: a template URL has no spaces, so
+   let it wrap anywhere rather than overflow the popover. */
+.idp-update-command {
+  overflow-wrap: anywhere;
+}

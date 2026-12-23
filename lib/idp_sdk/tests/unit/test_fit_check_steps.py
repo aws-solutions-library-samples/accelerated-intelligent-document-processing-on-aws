@@ -28,7 +28,7 @@ from idp_sdk.operations.fit_check import FitCheckOperation
 @pytest.mark.unit
 def test_profile_settings_reads_mode_ocr_classes_and_granularity():
     config = {
-        "use_bda": False,
+        "use_aws_blueprints": False,
         "ocr": {"backend": "textract", "features": [{"name": "TABLES"}, "LAYOUT", {}]},
         "extraction": {"mode": "advanced"},
         "classification": {

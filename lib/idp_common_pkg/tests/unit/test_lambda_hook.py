@@ -255,7 +255,18 @@ class TestImageToS3Conversion:
         result = client._convert_images_to_s3_refs(content)
         assert result == content
 
-    def test_no_working_bucket_warns_and_returns_original(self):
+    def test_text_only_content_is_not_warned_about_without_a_bucket(self, caplog):
+        """A text-only request (a chat turn) runs with no staging bucket, and has
+        nothing to stage, so it must not log the missing-bucket warning."""
+        client = BedrockClient(region="us-east-1")
+        content = [{"text": "document text and a question"}]
+        with patch.dict(os.environ, {}, clear=True):
+            with caplog.at_level("WARNING"):
+                result = client._convert_images_to_s3_refs(content)
+        assert result == content
+        assert "WORKING_BUCKET not set" not in caplog.text
+
+    def test_no_working_bucket_warns_and_returns_original(self, caplog):
         """Without WORKING_BUCKET env var, should warn and return original content."""
         client = BedrockClient(region="us-east-1")
         content = [
@@ -265,9 +276,11 @@ class TestImageToS3Conversion:
         # Ensure WORKING_BUCKET is not set
         with patch.dict(os.environ, {}, clear=True):
             os.environ.pop("WORKING_BUCKET", None)
-            result = client._convert_images_to_s3_refs(content)
+            with caplog.at_level("WARNING"):
+                result = client._convert_images_to_s3_refs(content)
             # Should return original content unchanged
             assert len(result) == 2
+        assert "WORKING_BUCKET not set" in caplog.text
 
     def test_s3_location_images_pass_through(self):
         """Images that already have s3Location should pass through unchanged."""

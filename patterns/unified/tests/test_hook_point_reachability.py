@@ -4,7 +4,7 @@
 """Which hook states each processing mode reaches, and the table generated from it.
 
 `onError: fail` can only gate a document at a hook point the active processing
-mode actually EXECUTES. In BDA mode the state machine has no `postOcr`,
+mode actually EXECUTES. In Blueprint mode the state machine has no `postOcr`,
 `postClassification` or `postExtraction` state — BDA performs OCR, classification
 and extraction inside one Bedrock Data Automation invocation — so a hook
 registered at one of those never runs and its fail policy never runs either
@@ -195,7 +195,7 @@ def test_a_start_entry_that_can_reach_the_preprocessing_hook_is_refused():
 def test_a_shared_start_entry_that_reaches_a_pipeline_only_hook_is_refused():
     """An entry both modes use must stay inside the hooks both modes reach.
 
-    `apply_review_changes` runs in BDA mode too. Sent into the Pipeline branch it
+    `apply_review_changes` runs in Blueprint mode too. Sent into the Pipeline branch it
     would fire `postClassification` for a BDA configuration, which the table says
     cannot happen.
     """
@@ -283,7 +283,7 @@ def test_hook_states_reachable_per_branch_match_the_documented_table():
     in is as much a change to the contract as one that disappears. In particular,
     giving the BDA branch its own postOcr-equivalent state — issue #982's option
     3 — lands here, where it must be accompanied by a docs update, rather than
-    silently changing what `onError: fail` means in BDA mode.
+    silently changing what `onError: fail` means in Blueprint mode.
     """
     assert TABLE["always_states"] == EXPECTED_ALWAYS, (
         f"hook states ahead of {TABLE['router']} are {TABLE['always_states']}, "
@@ -389,7 +389,7 @@ def test_an_inverted_router_is_refused_rather_than_silently_relabelled():
     """The comparator is part of the match, not just the variable.
 
     Matching on `Variable` alone would read `BooleanEquals: false -> OCRStep` as the
-    BDA rule, swap the two labels, and hand BDA mode all seven points — reopening
+    BDA rule, swap the two labels, and hand Blueprint mode all seven points — reopening
     #982 with a green generator and green consumers.
     """
     asl = GEN.load_asl()
@@ -411,10 +411,10 @@ def test_an_inverted_router_is_refused_rather_than_silently_relabelled():
 def test_a_second_mode_switching_choice_is_refused_rather_than_adopted():
     """Uniqueness of the router is asserted, not assumed.
 
-    "Run this extra step only in BDA mode" is a plausible future edit, and it adds a
+    "Run this extra step only in Blueprint mode" is a plausible future edit, and it adds a
     second Choice switching on the same variable with the same comparator. Taking the
     first match would adopt it as the router if it were ordered earlier — and its two
-    sides are not the processing-mode branches, so the table would hand BDA mode the
+    sides are not the processing-mode branches, so the table would hand Blueprint mode the
     three step-specific points and reopen #982 by a different door than the
     comparator assertion closes.
     """

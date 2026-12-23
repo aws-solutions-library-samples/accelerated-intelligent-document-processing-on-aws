@@ -31,7 +31,7 @@ reach a hook state outside it.
 BDA performs OCR, classification and extraction inside one Bedrock Data
 Automation invocation, so the BDA branch has no separate step to hook after and
 the three step-specific points do not exist there. A hook registered at one of
-them under `use_bda: true` never runs, and neither does its `onError: fail`
+them under `use_aws_blueprints: true` never runs, and neither does its `onError: fail`
 gate — the dispatcher is never invoked, so nothing raises and nothing appears in
 the execution history (#982). Callers use :func:`unreachable_hook_points` to say
 so at registration time and at runtime instead of leaving it silent.

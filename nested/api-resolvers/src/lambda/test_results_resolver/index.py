@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 
 import copy
+import gzip
 import json
 import logging
 import math
@@ -356,10 +357,22 @@ def handler(event, context):
             if scope_allows(scope, (run or {}).get("configVersion"))
         ]
     elif field_name == "getTestRun":
-        test_run_id = event["arguments"]["testRunId"]
-        logger.info(f"Processing getTestRun request for test run: {test_run_id}")
+        args = event["arguments"]
+        test_run_id = args["testRunId"]
+        # The captured configuration is returned only when asked for (#2701): on a
+        # profile with one class per document it is most of the reply, and the
+        # reply's budget is what bounds how much per-field detail fits. Only a
+        # literal ``true`` counts, so a direct invoke passing the string "false"
+        # is not read as a request for it.
+        include_config = args.get("includeConfig") is True
+        logger.info(
+            f"Processing getTestRun request for test run: {test_run_id} "
+            f"(includeConfig={include_config})"
+        )
         _assert_runs_in_scope(scope, [test_run_id])
-        return get_test_results(test_run_id)
+        result = get_test_results(test_run_id, include_config=include_config)
+        _fit_test_run_reply(result, include_config=include_config)
+        return result
     elif field_name == "getTestRunStatus":
         test_run_id = event["arguments"]["testRunId"]
         logger.info(f"Processing getTestRunStatus request for test run: {test_run_id}")
@@ -632,32 +645,249 @@ def handle_cache_update_request(event, context):
             }
 
             table = dynamodb.Table(os.environ["TRACKING_TABLE"])  # type: ignore[attr-defined]
-            # The attempt counter is cleared in the same write that records the
-            # result, because the sweeper reads it as *consecutive* failures when
-            # sizing its backoff. ``ADD`` only ever increments it, so left in
-            # place it becomes a lifetime total: a run that failed a few times,
-            # succeeded, and later needs recomputing — a release adding a key to
-            # these metrics, or a cache invalidation — would be deferred by up to
-            # a day on the strength of failures that are over. Clearing it here
-            # is what makes the counter mean what the throttle reads.
-            table.update_item(
-                Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
-                UpdateExpression=(
-                    f"SET testRunResult = :metrics "
-                    f"REMOVE {trs.CACHE_UPDATE_ATTEMPTS_ATTR}"
-                ),
-                ExpressionAttributeValues={
-                    ":metrics": float_to_decimal(metrics_to_cache)
-                },
-            )
+            storage = _write_cached_metrics(table, test_run_id, metrics_to_cache)
 
-            logger.info(f"Successfully cached metrics for test run: {test_run_id}")
+            logger.info(
+                f"Successfully cached metrics for test run: {test_run_id} "
+                f"(storage: {storage})"
+            )
 
         except Exception as e:
             logger.error(
                 f"Failed to process cache update for {record.get('body', 'unknown')}: {e}"
             )
             # Don't raise - let other messages in batch continue processing
+
+
+# The parts of a cached ``testRunResult`` whose size grows with the number of
+# fields in the schema or of documents in the run. The other keys are a fixed
+# handful of numbers: the figures the run list, the comparison and the results
+# page headline read. A run over a schema with thousands of fields (ExtractBench
+# Pro has one class per document) produces a ``fieldMetrics`` and
+# ``confidenceMetrics`` that, uncompressed, exceed DynamoDB's 400 KB item limit
+# on their own, and the run then had no cached figures at all (#2663).
+_CACHE_DETAIL_KEYS = (
+    "weightedOverallScores",
+    "confidenceMetrics",
+    "fieldMetrics",
+    "splitClassificationMetrics",
+    "gradedPacketMetrics",
+    "classificationErrors",
+    "costBreakdown",
+)
+# Binary attribute beside ``testRunResult`` holding the detail keys as gzip JSON,
+# written only when the inline form does not fit. Named apart from
+# ``testRunResult`` so the run list's projection and the sweeper's, which read
+# only whether a cache exists, never fetch it.
+_CACHE_DETAIL_ATTR = "testRunResultDetail"
+# Key in ``testRunResult`` listing the detail keys that were dropped from the cache:
+# the compressed form did not fit the item, or the detail was over the
+# cached-detail ceiling (``_CACHE_DETAIL_MAX_BYTES``). A reply can add to it when a
+# part does not fit the response (``_fit_comparison_to_budget``). Absent when nothing
+# was dropped.
+_CACHE_OMITTED_KEY = "omittedDetail"
+
+
+def _item_too_large(error):
+    """Whether a DynamoDB write was refused because the item exceeds 400 KB.
+
+    That refusal is deterministic: retrying the same write fails the same way,
+    so it is told apart from every other ``ClientError``.
+    """
+    if not isinstance(error, ClientError):
+        return False
+    details = error.response.get("Error", {})
+    return details.get(
+        "Code"
+    ) == "ValidationException" and "maximum allowed size" in str(
+        details.get("Message", "")
+    )
+
+
+def _detail_default(key):
+    """The value a detail key reads as when it holds no data."""
+    return None if key == "confidenceMetrics" else {}
+
+
+# Ceiling on the uncompressed size of the detail a compressed write stores,
+# measured as compact JSON. The item limit bounds only the compressed bytes, and
+# per-field metric JSON compresses many times over, so without this the cache could
+# hold far more detail than any reply can carry. 3 MB holds the detail of a full
+# ExtractBench Pro run (about 2.4 MB, most of it ``fieldMetrics``); a ceiling below
+# that drops detail whose compressed form fits the item many times over. It does
+# not bound a reply: ``getTestRun`` and ``compareTestRuns`` are each fitted to the
+# Lambda response limit when they are returned (``_TEST_RUN_RESPONSE_BUDGET_BYTES``).
+# A detail over this size is treated as not fitting and goes to the next omission
+# step.
+_CACHE_DETAIL_MAX_BYTES = 3_000_000
+
+# What the compressed form drops, cumulatively and in this order, when even it
+# does not fit: the two maps with one entry per field first, since they are
+# what grows with the schema, and everything else last.
+_CACHE_OMISSION_STEPS = (
+    (),
+    ("fieldMetrics",),
+    ("fieldMetrics", "confidenceMetrics"),
+    _CACHE_DETAIL_KEYS,
+)
+
+
+def _write_cached_metrics(table, test_run_id, metrics_to_cache):
+    """Store ``metrics_to_cache`` on the run's metadata item in the first form
+    that fits, and return the name of that form.
+
+    1. ``inline``: everything in ``testRunResult``, as before.
+    2. ``compressed``: the detail keys (``_CACHE_DETAIL_KEYS``) as one gzip
+       Binary attribute and the headline figures inline. Lossless; the read
+       path merges them back.
+    3. ``compressed-omitting-<keys>``: the same, with detail keys dropped in
+       ``_CACHE_OMISSION_STEPS`` order and listed under ``omittedDetail``, down
+       to the headline figures alone.
+
+    A later form is tried only when DynamoDB refuses the earlier one for size,
+    which is deterministic, or when the detail is over
+    ``_CACHE_DETAIL_MAX_BYTES`` uncompressed; any other refusal is raised at
+    once. Compressed detail is serialised as JSON, so its numbers round-trip
+    through float rather than the exact ``Decimal`` the inline form stores; the
+    headline figures are always inline and keep their exact values. Every form
+    yields every key of ``metrics_to_cache`` on read (a dropped key as its empty
+    value), which keeps the staleness check in ``get_test_results`` from
+    re-queuing the run. Each write also removes what an earlier write left in
+    the other attribute, so a stale detail blob never overrides fresh figures.
+
+    The attempt counter is cleared in the same write that records the result,
+    because the sweeper reads it as *consecutive* failures when sizing its
+    backoff. ``ADD`` only ever increments it, so left in place it becomes a
+    lifetime total: a run that failed a few times, succeeded, and later needs
+    recomputing — a release adding a key to these metrics, or a cache
+    invalidation — would be deferred by up to a day on the strength of failures
+    that are over. Clearing it here is what makes the counter mean what the
+    throttle reads.
+    """
+    key = {"PK": f"testrun#{test_run_id}", "SK": "metadata"}
+    attempts = trs.CACHE_UPDATE_ATTEMPTS_ATTR
+
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression=(
+                f"SET testRunResult = :metrics REMOVE {attempts}, {_CACHE_DETAIL_ATTR}"
+            ),
+            ExpressionAttributeValues={":metrics": float_to_decimal(metrics_to_cache)},
+        )
+        return "inline"
+    except ClientError as e:
+        if not _item_too_large(e):
+            raise
+        logger.warning(
+            f"Cached metrics for test run {test_run_id} exceed the DynamoDB item "
+            "size limit inline; storing the per-field detail compressed"
+        )
+
+    headline = {
+        k: v for k, v in metrics_to_cache.items() if k not in _CACHE_DETAIL_KEYS
+    }
+    # Which limit pushed the write past each omission step, so the log names the
+    # real cause: the cached-detail ceiling, the DynamoDB item, or both.
+    limits_hit = []
+    for omitted in _CACHE_OMISSION_STEPS:
+        cached = dict(headline)
+        # Only the parts that held data are recorded as dropped: a run with no
+        # packets or no classification step has those keys as empty maps, and
+        # the results page would otherwise say they "could not be stored" when
+        # there was nothing to store (#2687).
+        dropped = [k for k in omitted if metrics_to_cache.get(k)]
+        if dropped:
+            cached[_CACHE_OMITTED_KEY] = dropped
+        detail = {
+            k: metrics_to_cache.get(k) for k in _CACHE_DETAIL_KEYS if k not in omitted
+        }
+        encoded = json.dumps(detail, cls=DecimalEncoder, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        if len(encoded) > _CACHE_DETAIL_MAX_BYTES:
+            if "the cached-detail ceiling" not in limits_hit:
+                limits_hit.append("the cached-detail ceiling")
+            logger.warning(
+                f"Cached metrics detail for test run {test_run_id} is "
+                f"{len(encoded)} bytes uncompressed omitting {list(omitted)}, over "
+                f"the {_CACHE_DETAIL_MAX_BYTES}-byte cached-detail ceiling"
+            )
+            continue
+        blob = gzip.compress(encoded)
+        try:
+            table.update_item(
+                Key=key,
+                UpdateExpression=(
+                    f"SET testRunResult = :metrics, {_CACHE_DETAIL_ATTR} = :detail "
+                    f"REMOVE {attempts}"
+                ),
+                ExpressionAttributeValues={
+                    ":metrics": float_to_decimal(cached),
+                    ":detail": blob,
+                },
+            )
+        except ClientError as e:
+            if not _item_too_large(e):
+                raise
+            logger.warning(
+                f"Cached metrics for test run {test_run_id} exceed the DynamoDB "
+                f"item size limit compressed ({len(blob)} bytes) omitting "
+                f"{list(omitted)}"
+            )
+            if "the DynamoDB item limit" not in limits_hit:
+                limits_hit.append("the DynamoDB item limit")
+            continue
+        if omitted:
+            logger.warning(
+                f"Test run {test_run_id}: cached without "
+                f"{dropped or list(omitted)} to stay within "
+                f"{' and '.join(limits_hit)}; headline figures are kept"
+            )
+            return "compressed-omitting-" + "+".join(omitted)
+        return "compressed"
+
+    # The rest of the metadata item (the captured configuration, the Files
+    # list) is what fills it. Retrying cannot help, so this is said distinctly
+    # rather than in the generic failure line, and nothing more is attempted.
+    logger.error(
+        f"Test run {test_run_id}: metadata item exceeds the DynamoDB item size "
+        "limit even with only headline metrics cached; not retryable"
+    )
+    raise ValueError(f"Cached metrics for test run {test_run_id} do not fit")
+
+
+def _with_cached_detail(metadata, cached_metrics):
+    """``cached_metrics`` with the compressed detail keys merged back in.
+
+    A key listed under ``omittedDetail`` reads as its empty value. An unreadable
+    blob is logged and every detail key reads as empty, so a corrupt attribute
+    degrades the run's detail panels rather than its headline figures.
+    """
+    blob = metadata.get(_CACHE_DETAIL_ATTR)
+    if blob is None:
+        return cached_metrics
+    empty = {k: _detail_default(k) for k in _CACHE_DETAIL_KEYS}
+    raw = blob if isinstance(blob, bytes) else bytes(blob)
+    try:
+        detail = json.loads(gzip.decompress(raw).decode("utf-8"), parse_float=Decimal)
+    except Exception as e:
+        logger.error(f"Failed to decompress cached test run metrics detail: {e}")
+        detail = {}
+    return {**empty, **cached_metrics, **detail}
+
+
+def _omitted_detail(cached_metrics):
+    """The detail keys ``cached_metrics`` records as dropped, in ``_CACHE_DETAIL_KEYS``
+    order, so two runs that lost the same parts get the same notice wording.
+
+    Only names from ``_CACHE_DETAIL_KEYS`` are returned, so the field carries a
+    closed vocabulary the UI can label, whatever the stored list holds.
+    """
+    stored = cached_metrics.get(_CACHE_OMITTED_KEY)
+    if not isinstance(stored, (list, tuple)):
+        return []
+    return [key for key in _CACHE_DETAIL_KEYS if key in stored]
 
 
 def _average_weighted_overall_score(doc_weighted_scores):
@@ -1039,6 +1269,146 @@ def _build_comparator_diff(runs_methods):
     return diff_rows
 
 
+# What a test results response costs at the limit that binds it: the dispatcher's
+# own reply, whose ``body`` is the payload serialised by ``json.dumps`` (default
+# separators) and which the Lambda runtime serialises again, escaping every quote
+# in that string. That reply carries the 6 MB (6,291,456-byte) synchronous Lambda
+# limit, and is larger than the resolver's reply to the dispatcher, so it is what is
+# measured. A ``getTestRun`` reply is the whole result; a comparison's ``metrics``
+# are measured, and its configuration differences and comparator diff, added after,
+# come out of the larger reserve below.
+_TEST_RUN_RESPONSE_BUDGET_BYTES = 6_000_000
+_COMPARE_METRICS_BUDGET_BYTES = 5_200_000
+
+#: What a response drops, run by run, largest first, when it is over its budget:
+#: the two maps with one entry per field, then the per-document scores.
+_COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics", "weightedOverallScores")
+
+#: On each run of a comparison's ``metrics``: the parts of ``omittedDetail`` that
+#: the comparison itself left out and that the run's ``getTestRun`` reply, and so its
+#: results page, still carries. Absent when there are none.
+_COMPARISON_OMITTED_KEY = "comparisonOmittedDetail"
+
+
+class _WireEncoder(json.JSONEncoder):
+    """The encoding the dispatcher applies (``api_adapter._DecimalEncoder``): an
+    integral ``Decimal`` as an int, any other as a float."""
+
+    def default(self, obj):
+        if isinstance(obj, Decimal):
+            return int(obj) if obj % 1 == 0 else float(obj)
+        return super().default(obj)
+
+
+def _wire_size(value):
+    """Bytes ``value`` occupies in the dispatcher's reply, as described above."""
+    return len(json.dumps(json.dumps(value, cls=_WireEncoder)))
+
+
+def _certain_fit_size(value, budget):
+    """``value``'s compact size when it certainly fits ``budget``, else None.
+
+    Escaping at most doubles a serialisation, so a compact size under half the
+    budget needs no full measurement. Keeps the common ``getTestRun`` to one cheap
+    pass."""
+    size = _compact_size(value)
+    return size if 2 * size + 2 <= budget else None
+
+
+def _compact_size(value):
+    return len(json.dumps(value, cls=DecimalEncoder, separators=(",", ":")))
+
+
+def _fit_comparison_to_budget(results, budget, *, keep_config=False):
+    """Drop detail from ``results`` until their reply fits ``budget``; returns the
+    reply size (``_wire_size``), or the compact size when that is small enough to
+    fit certainly.
+
+    The drop is estimated from each map's own measured size, which for a map
+    nested inside the list is a slight over-count of what removing it saves, so
+    the final measurement is never above the estimate.
+
+    For a comparison, each run's captured ``config`` is removed first and always:
+    the comparison returns the differences between the configurations separately,
+    and no reader of its ``metrics`` uses the copy, which is about 1.9 MB per run
+    on a profile with one class per document. ``getTestRun`` passes
+    ``keep_config`` only when its ``includeConfig`` argument asked for the
+    configuration, which the results page does when it exports it. Then,
+    while the runs are over ``budget``, the largest remaining map of each
+    ``_COMPARE_SHEDDABLE_KEYS`` in turn is emptied and its name added to that
+    run's ``omittedDetail``, so the reply names what it is missing instead of being
+    one the Lambda cannot return. The data stays in the run's record. Mutates
+    ``results``.
+    """
+    if not keep_config:
+        for result in results:
+            result.pop("config", None)
+    certain = _certain_fit_size(results, budget)
+    if certain is not None:
+        return certain
+    # Measured, then reduced by what each drop removes, then measured again, until
+    # the measurement fits or nothing is left to drop: re-measuring the whole set
+    # after every drop is several multi-megabyte serialisations inside the
+    # dispatcher's time budget, and the estimate alone could stop short.
+    size = _wire_size(results)
+    while size > budget:
+        sizes = {
+            key: [_wire_size(r.get(key)) if r.get(key) else 0 for r in results]
+            for key in _COMPARE_SHEDDABLE_KEYS
+        }
+        estimate, dropped = size, False
+        for key in _COMPARE_SHEDDABLE_KEYS:
+            while estimate > budget:
+                index = max(range(len(results)), key=lambda i: sizes[key][i])
+                if not sizes[key][index]:
+                    break
+                largest = results[index]
+                empty = _detail_default(key)
+                estimate -= sizes[key][index] - _wire_size(empty)
+                sizes[key][index] = 0
+                largest[key] = empty
+                omitted = list(largest.get("omittedDetail") or [])
+                if key not in omitted:
+                    omitted.append(key)
+                largest["omittedDetail"] = [
+                    k for k in _CACHE_DETAIL_KEYS if k in omitted
+                ]
+                dropped = True
+                logger.warning(
+                    f"Test results response: dropped {key} of test run "
+                    f"{largest.get('testRunId')} to keep the reply under {budget} bytes"
+                )
+        if not dropped:
+            break
+        size = _wire_size(results)
+    if size > budget:
+        logger.error(
+            f"Test results response: {size} bytes after dropping per-field "
+            f"detail, over the {budget}-byte budget"
+        )
+    return size
+
+
+def _fit_test_run_reply(result, *, include_config=False):
+    """Fit ``result`` to the ``getTestRun`` reply, which is what a run's results
+    page reads. One response, bounded like a comparison; see
+    ``_fit_comparison_to_budget``. Mutates ``result``.
+
+    The reply carries the run's captured ``config`` only for ``includeConfig:
+    true`` (#2701), and the results page loads without it, fetching it only for
+    its export. So the default here, ``include_config=False``, removes ``config``
+    before measuring, which is the reply the results page reads.
+
+    ``compare_test_runs`` relies on this being exactly how ``getTestRun`` fits its
+    reply: it calls it on a copy of each run whose detail it left out, and tells
+    the comparison view the results page shows only the parts that survive. Any
+    change to how ``getTestRun`` shapes or bounds its reply belongs in here, or the
+    comparison's notice states something false about the results page (#2713)."""
+    _fit_comparison_to_budget(
+        [result], _TEST_RUN_RESPONSE_BUDGET_BYTES, keep_config=include_config
+    )
+
+
 def compare_test_runs(test_run_ids):
     """Compare multiple test runs"""
     logger.info(f"Comparing test runs: {test_run_ids}")
@@ -1053,6 +1423,11 @@ def compare_test_runs(test_run_ids):
     results = []
     configs = []
     runs_methods: dict = {}
+    # Each run's ``config`` as ``get_test_results`` returned it. The prediction below
+    # hands it to ``_fit_test_run_reply``, which drops it as the results page's own
+    # ``getTestRun`` reply does (#2701, #2713). It cannot change the prediction
+    # today: ``_fit_test_run_reply``'s default drops ``config`` before measuring.
+    reply_configs: dict = {}
 
     # Fan out the sample-attribute-methods reads across runs in parallel.
     # Each call scans the tracking table and reads S3 — serial fanout would
@@ -1099,7 +1474,12 @@ def compare_test_runs(test_run_ids):
             if test_result:
                 logger.info(f"Found results for {test_run_id}: {test_result.keys()}")
                 results.append(test_result)
-                config = _get_test_run_config(test_run_id)
+                # ``get_test_results`` already read and migrated it; the
+                # comparison's metrics do not carry it (_fit_comparison_to_budget).
+                config = test_result.pop("config", None)
+                reply_configs[test_run_id] = config
+                if config is None:
+                    config = _get_test_run_config(test_run_id)
                 configs.append({"testRunId": test_run_id, "config": config})
             else:
                 logger.warning(f"No results found for test run: {test_run_id}")
@@ -1155,6 +1535,29 @@ def compare_test_runs(test_run_ids):
         logger.warning(f"Insufficient results for comparison: {len(results)}")
         return {"metrics": [], "configs": []}
 
+    # A run's ``omittedDetail`` names, together, the parts its record never stored,
+    # the parts this comparison leaves out to fit its reply, and among those any its
+    # own ``getTestRun`` reply leaves out as well. Only the parts that reply carries
+    # are on the run's results page, so the comparison view is told which those are
+    # (#2713). The fit replaces each map it drops rather than emptying it, so a
+    # shallow copy taken before it still holds the run's detail.
+    before_fit = [dict(r) for r in results]
+    metrics_size = _fit_comparison_to_budget(results, _COMPARE_METRICS_BUDGET_BYTES)
+    for result, original in zip(results, before_fit):
+        stored_omitted = original.get(_CACHE_OMITTED_KEY) or []
+        left_out = [
+            key
+            for key in result.get(_CACHE_OMITTED_KEY) or []
+            if key not in stored_omitted
+        ]
+        if not left_out:
+            continue
+        reply = dict(original, config=reply_configs.get(result["testRunId"]))
+        _fit_test_run_reply(reply)
+        not_on_page = reply.get(_CACHE_OMITTED_KEY) or []
+        on_page = [key for key in left_out if key not in not_on_page]
+        if on_page:
+            result[_COMPARISON_OMITTED_KEY] = on_page
     metrics_comparison = {result["testRunId"]: result for result in results}
     # Plant the comparator diff inside the metrics AWSJSON payload under a
     # ``_``-prefixed key so it rides on the response without a new GraphQL
@@ -1183,12 +1586,27 @@ def compare_test_runs(test_run_ids):
         metrics_comparison["_comparator_diff"] = _build_comparator_diff(runs_methods)
     configs_comparison = _build_config_comparison(configs)
 
-    logger.info(f"Configs data: {configs}")
-    logger.info(f"Config comparison result: {configs_comparison}")
+    logger.info(
+        f"Config comparison: {len(configs)} configuration(s), "
+        f"{len(configs_comparison)} difference(s)"
+    )
 
     comparison_result = {"metrics": metrics_comparison, "configs": configs_comparison}
 
-    logger.info(f"Final comparison result: {comparison_result}")
+    # Only the runs are fitted; the configuration differences and the comparator
+    # diff are added after, out of the reserve between the two budgets. Measured
+    # here so a reply over the limit says so in the log rather than only as the
+    # dispatcher's "payload too large".
+    reply_size = _wire_size(comparison_result)
+    if reply_size > _TEST_RUN_RESPONSE_BUDGET_BYTES:
+        logger.error(
+            f"compareTestRuns: the assembled reply is {reply_size} bytes, over the "
+            f"{_TEST_RUN_RESPONSE_BUDGET_BYTES}-byte budget, of which "
+            f"{metrics_size} are the runs' metrics"
+        )
+    logger.info(
+        f"Comparison result: {len(results)} run(s), {reply_size} bytes in the reply"
+    )
 
     return comparison_result
 
@@ -1258,8 +1676,14 @@ def _count_completed_documents(table, test_run_id, files):
     return completed_count
 
 
-def get_test_results(test_run_id, *, unreadable_count_as_none=False):
+def get_test_results(
+    test_run_id, *, unreadable_count_as_none=False, include_config=True
+):
     """Get detailed test results for a specific test run.
+
+    With ``include_config`` false the result carries no ``config`` key and the
+    run's captured configuration is not read: ``getTestRun`` returns it only when
+    its ``includeConfig`` argument asks for it (#2701).
 
     For an aborted run whose completed-document count has not been taken yet,
     a count that cannot read every document raises by default, and nothing is
@@ -1300,6 +1724,7 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
     # Check if cached results exist and are complete
     cached_metrics = metadata.get("testRunResult")
     if cached_metrics is not None:
+        cached_metrics = _with_cached_detail(metadata, cached_metrics)
         logger.info(f"Retrieved cached metrics for test run: {test_run_id}")
 
         # Check if cached data is missing keys added by a later release (or was
@@ -1392,7 +1817,7 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
         # Use cached metrics but get dynamic fields from current metadata.
         # Keys absent from an older cache default to {} / 0, which every
         # consumer already treats as "no data for this panel".
-        return {
+        result = {
             "testRunId": test_run_id,
             "testSetId": metadata.get("TestSetId"),
             "testSetName": metadata.get("TestSetName"),
@@ -1419,6 +1844,10 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             "gradedPacketMetrics": cached_metrics.get("gradedPacketMetrics", {}),
             "classificationErrors": cached_metrics.get("classificationErrors", {}),
             "excludedDocumentCount": cached_metrics.get("excludedDocumentCount", 0),
+            # The detail keys a cache write dropped because the run's record
+            # could not hold them even compressed (see _write_cached_metrics), so
+            # the results page can say why those panels are empty (#2687).
+            "omittedDetail": _omitted_detail(cached_metrics),
             "totalCost": cached_metrics.get("totalCost", 0),
             "costBreakdown": cached_metrics.get("costBreakdown", {}),
             "createdAt": _format_datetime(metadata.get("CreatedAt")),
@@ -1430,8 +1859,10 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             "configRevision": _as_int(metadata.get("ConfigRevision")),
             "testSetVersion": metadata.get("TestSetVersion"),
             "testSetDraftVersion": _as_int(metadata.get("TestSetDraftVersion")),
-            "config": _get_test_run_config(test_run_id),
         }
+        if include_config:
+            result["config"] = _get_test_run_config(test_run_id)
+        return result
     else:
         # No aggregate metrics have been cached yet. This happens when all
         # files finished processing but the evaluation aggregation step hasn't
@@ -1460,7 +1891,7 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             if not _cache_update_recently_queued(metadata):
                 _queue_cache_update(test_run_id)
 
-        return {
+        partial = {
             "testRunId": test_run_id,
             "testSetId": metadata.get("TestSetId"),
             "testSetName": metadata.get("TestSetName"),
@@ -1478,6 +1909,11 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             "testSetVersion": metadata.get("TestSetVersion"),
             "testSetDraftVersion": _as_int(metadata.get("TestSetDraftVersion")),
         }
+        # The run captured its configuration when it started, so it can be
+        # exported before its metrics are aggregated, as the cached branch allows.
+        if include_config:
+            partial["config"] = _get_test_run_config(test_run_id)
+        return partial
 
 
 # What ``_build_test_run_list`` and ``_display_status`` read from a run row, and

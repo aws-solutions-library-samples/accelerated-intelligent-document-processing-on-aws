@@ -1,0 +1,213 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# Baseline stack for one account of a personal test-account pool.
+#
+# `scripts/test_pool/create_accounts.py` deploys this template into each new account
+# as the stack `test-account-pool-baseline`, passing the parameters below. It also
+# writes a rendered copy, in which every parameter line ending in a
+# `# render: <Name>` marker has its Default replaced with the value given on the
+# command line, for an account provider whose creation tool deploys a template from
+# a path but cannot pass stack parameters. Deployed directly, the markers are only
+# comments.
+#
+# What it creates:
+#   * CIDeployRole - the role the integration and local-suite drivers use in this
+#     account. Trusted by exactly one principal, the developer's devbox role in their
+#     main dev account (TrustedPrincipalArn).
+#   * SharedPermissionsBoundary - the account-wide permissions boundary the
+#     integration harness looks up by name (SHARED_BOUNDARY_POLICY_NAME in
+#     scripts/sdlc/codebuild_deployment.py) and would otherwise create on first use.
+#   * MonthlyBudget - an AWS Budgets cost budget with email alerts.
+#
+# S3 Block Public Access is an account-level setting with no CloudFormation resource
+# type, so bootstrap.py confirms it (and sets it with --enable-s3-bpa) instead.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Personal IDP test-account pool baseline: CI deploy role, the shared permissions
+  boundary the integration harness expects, and a monthly cost budget.
+
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: >-
+      IAM role ARN of the developer's devbox (in their main dev account) that may
+      assume CIDeployRole. A role ARN, not an assumed-role session ARN.
+    Default: ""  # render: TrustedPrincipalArn
+    # One IAM role, never `*`, an account root or a session; empty is refused by
+    # the RequireTrustedPrincipal rule below.
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+)?$"
+  CIRoleName:
+    Type: String
+    Description: Name of the CI deploy role. Does not start with idp-, so no harness reaper selects it.
+    Default: "IDPTestPoolCIDeployRole"  # render: CIRoleName
+    AllowedPattern: "^[A-Za-z0-9+=,.@_-]{1,64}$"
+  BudgetLimitUsd:
+    Type: Number
+    Description: Monthly cost budget for this account, in USD.
+    Default: 300  # render: BudgetLimitUsd
+    MinValue: 1
+  BudgetEmail:
+    Type: String
+    Description: Address that receives the budget alerts.
+    Default: ""  # render: BudgetEmail
+
+Rules:
+  RequireTrustedPrincipal:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref TrustedPrincipalArn, ""]]
+        AssertDescription: TrustedPrincipalArn must name the devbox role ARN.
+  RequireBudgetEmail:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref BudgetEmail, ""]]
+        AssertDescription: BudgetEmail must name the address for budget alerts.
+
+Resources:
+  # The harness's shared probe boundary, created ahead of its first use. Its document
+  # is the one `_ensure_boundary_policy` writes: {Action: *, Resource: *}. The
+  # service role's CreateOrChangeRolesOnlyWithBoundary condition compares the
+  # boundary's ARN, never its contents, so a wide document still exercises the
+  # delegation end to end, whereas a boundary sized to real least privilege would
+  # break the deployed Lambdas the suite then tests. This is a disposable personal
+  # test account; do not copy this document into a customer deployment, where the
+  # boundary is the whole containment argument (iam-roles/cloudformation-management).
+  # The per-stack boundaries of the primary suite are still created and deleted by
+  # the harness itself, named <stack>-PermissionsBoundary.
+  SharedPermissionsBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_288
+            comment: Permissions boundary for a disposable test account; it bounds, it grants nothing.
+          - id: CKV_AWS_289
+            comment: Permissions boundary for a disposable test account; it bounds, it grants nothing.
+          - id: CKV_AWS_290
+            comment: Permissions boundary for a disposable test account; it bounds, it grants nothing.
+          - id: CKV_AWS_355
+            comment: Permissions boundary for a disposable test account; it bounds, it grants nothing.
+    Properties:
+      ManagedPolicyName: idp-cicd-shared-PermissionsBoundary
+      Description: CI permissions boundary for IDP integration-test deployments
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: "*"
+            Resource: "*"
+
+  # The drivers deploy and delete whole IDP stacks here: IAM roles, CodeBuild
+  # projects, ECR repositories, CloudFront, Cognito, Bedrock and dozens of other
+  # services, and the harness's own pre-stack creates IAM roles itself. A curated
+  # list would be the union of every template in the repository and would drift
+  # with each of them, so the role carries AdministratorAccess in an account that
+  # holds nothing but disposable test stacks, and the explicit Deny below keeps it
+  # from editing the things that make the account a pool member. The Deny guards
+  # against accidents, not intent: an administrator can create another role, give
+  # it AdministratorAccess and act through it. MaxSessionDuration is one hour
+  # because the role is reached by role chaining, which AWS caps at one hour; the
+  # SDK renews the session from the source profile.
+  CIDeployRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_274
+            comment: Deploy role of a disposable personal test account; see the comment above.
+    Properties:
+      RoleName: !Ref CIRoleName
+      Description: Deploy role for IDP live tests in this personal pool account
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess"
+      Policies:
+        - PolicyName: KeepPoolBaseline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: KeepThisRole
+                Effect: Deny
+                Action:
+                  - iam:AttachRolePolicy
+                  - iam:DeleteRole
+                  - iam:DeleteRolePermissionsBoundary
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                  - iam:PutRolePolicy
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
+                  - iam:TagRole
+                  - iam:UntagRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${CIRoleName}"
+              - Sid: KeepSharedBoundary
+                Effect: Deny
+                Action:
+                  - iam:CreatePolicyVersion
+                  - iam:DeletePolicy
+                  - iam:DeletePolicyVersion
+                  - iam:SetDefaultPolicyVersion
+                Resource: !Ref SharedPermissionsBoundary
+              - Sid: KeepBaselineStack
+                Effect: Deny
+                Action:
+                  - cloudformation:DeleteStack
+                  - cloudformation:UpdateStack
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:ExecuteChangeSet
+                Resource: !Ref AWS::StackId
+              # budgets:ModifyBudget is the IAM action behind the UpdateBudget and
+              # DeleteBudget API calls; Budgets has no budgets:DeleteBudget action.
+              # The *BudgetAction ones cover automated budget actions.
+              - Sid: KeepBudget
+                Effect: Deny
+                Action:
+                  - budgets:ModifyBudget
+                  - budgets:CreateBudgetAction
+                  - budgets:UpdateBudgetAction
+                  - budgets:DeleteBudgetAction
+                Resource: "*"
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BudgetLimitUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+
+Outputs:
+  CIDeployRoleArn:
+    Description: Role the pool's lease tool assumes into this account.
+    Value: !GetAtt CIDeployRole.Arn
+  SharedPermissionsBoundaryArn:
+    Description: The boundary the integration harness passes as PermissionsBoundaryArn.
+    Value: !Ref SharedPermissionsBoundary

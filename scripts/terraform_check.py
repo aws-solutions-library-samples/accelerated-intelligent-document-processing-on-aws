@@ -34,12 +34,71 @@ steps:
    (``terraform/translator/idp_tf/hclfmt.py``), so translation needs no
    binary; this step is the authority that layout is checked against.
 
+   Every in-tree feature-platform extension (``extension_templates`` in the
+   translator: each ``feature-platform/*/`` holding ``feature.yaml``) is translated
+   too, with ``--extension`` (``HostValueSource`` fixed to ``ssm``), and goes
+   through the same steps 3 to 5 as a variant. Its plan reads each host value
+   from an ``override_data`` with a sample of that value's shape
+   (``PLAN_HOST_VALUE_SAMPLES``), and it is planned under its defaults and, where
+   it has true/false parameters, with them inverted; an extension has no rule
+   probe.
+5. Plan every variant's module offline with each **Terraform** binary:
+   ``terraform test`` over a generated ``.tftest.hcl`` whose runs are
+   ``command = plan``, with ``mock_provider`` blocks for ``aws`` and ``time``
+   (see "The offline plan" below). A run that errors fails the gate.
+
 What it does NOT prove, stated so a green run is not over-read: nothing is
-planned or deployed, so no AWS-side validation (IAM policy grammar, a property
-value the service rejects, quotas, cross-resource ordering at apply time)
-happens here. ``validate`` checks HCL syntax, references, types, and every
-attribute against the provider schemas. The translator's own unit tests run in
-``make test`` and are not repeated here.
+deployed, and no real provider plans anything, so no AWS-side validation (IAM
+policy grammar, a property value the service rejects, quotas, cross-resource
+ordering at apply time) happens here. ``validate`` checks HCL syntax, references,
+types, and every attribute against the provider schemas. The translator's own
+unit tests run in ``make test`` and are not repeated here.
+
+**The offline plan.** ``validate`` evaluates the module with every input variable
+unknown, so whatever depends on a value it never sees: a ``count`` or
+``for_each`` that does not resolve to a valid number or collection, a mapping
+lookup whose key a parameter selects and the mapping lacks, a type conversion of a
+concrete value, a variable ``validation`` and the template's ``Rules`` (emitted as
+``precondition`` blocks in ``rules.tf``). A plan evaluates those against concrete
+values, so step 5 plans each module under three parameter sets built by
+:func:`plan_cases`: the defaults; every ``"true"``/``"false"`` parameter the
+module declares inverted at once, with the companion values the template's rules
+then require (``PLAN_COMPANION_VALUES``); and, on the standard variant only, a
+probe that sets ``DeployInVPC=true`` with no network and expects the template rule
+``DeployInVPCRequiresParams`` to refuse it, so a run in which the rules are not
+evaluated cannot pass. Two corners of the parameter space, not every combination;
+the other enumerated parameters keep their defaults.
+
+Why a mock plan and not ``terraform plan``: the module reads
+``aws_caller_identity``, a data source the provider answers by calling AWS
+during plan, so even ``plan -refresh=false``
+with fake credentials and every ``skip_*`` provider setting stops at
+``GetCallerIdentity``. Mock providers answer every data source without a call,
+and leave a resource's computed attributes unknown, as a first plan against empty
+state does. A data source's attributes get generated values instead (random
+strings, zero, false, empty collections), except for ``aws_partition``,
+``aws_region`` and ``aws_caller_identity``, which the mocks give realistic values
+because the module indexes mappings and conditions by them: the partition and
+region are per variant (``PLAN_PSEUDO_PARAMETERS``), so the govcloud variant is
+planned in ``aws-us-gov``. The run is given no credentials, no ``TF_VAR_*``, and a
+proxy on a closed local port, so a call that tried to leave the machine would fail
+the run rather than reach AWS. What a mock skips is the real provider's own
+plan-time logic (``CustomizeDiff``, plan modifiers, a value only AWS can supply).
+
+Why Terraform only: OpenTofu's test framework fills a mocked resource's computed
+attributes with **random** strings during plan as well as apply, with no option to
+leave them unknown, and the AWS provider's validators and the module's own
+expressions then reject values no real plan would hold: a random string where an
+ARN, a Cognito user-pool id or a custom resource's JSON ``result`` is expected
+(measured on the standard module under OpenTofu 1.10.10 when this step was
+written: 65 errors with plain mocks, and 20 still after every computed ARN
+attribute of every resource type was mocked to a well-formed ARN, from user-pool
+ids and from ``jsondecode`` of a mocked Lambda invocation's ``result``). Making
+those pass would mean per-resource mock values that no real plan holds, and a
+false failure on every new resource type. OpenTofu still runs steps 3 and 4. It
+is a fork of Terraform evaluating the same language, so most plan-time defects
+show under both, but one that only OpenTofu's evaluator raises at plan time is not
+checked here.
 
 **Providers are pinned for the gate.** The generated ``versions.tf`` carries
 ranges (``aws >= 6.0, < 7.0``), which is right for the module's users and wrong
@@ -68,11 +127,13 @@ version bump should be reviewed against the vendor's signed release.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -312,6 +373,25 @@ def variant_label(template: str, variant: str | None) -> str:
     return f"{template}[{variant or 'standard'}]"
 
 
+#: The label of an extension module: ``extension:<directory>``.
+EXTENSION_LABEL_PREFIX = "extension:"
+
+
+def extension_templates() -> list[str]:
+    """Every in-tree extension template, from the translator's derivation."""
+    sys.path.insert(0, str(TRANSLATOR_DIR))
+    from idp_tf.cli import extension_templates as derive  # noqa: PLC0415
+
+    found = derive(REPO_ROOT)
+    if not found:
+        raise GateError("no feature-platform extension found to translate")
+    return found
+
+
+def extension_label(template: str) -> str:
+    return EXTENSION_LABEL_PREFIX + Path(template).parent.name
+
+
 def first_party_env() -> dict[str, str]:
     """Environment for the translator: every ``lib/*`` root on ``PYTHONPATH``.
 
@@ -327,7 +407,10 @@ def first_party_env() -> dict[str, str]:
 
 
 def translate(
-    out: Path, template: str = "template.yaml", variant: str | None = None
+    out: Path,
+    template: str = "template.yaml",
+    variant: str | None = None,
+    extension: bool = False,
 ) -> None:
     missing = [m for m in TRANSLATOR_IMPORTS if importlib.util.find_spec(m) is None]
     if missing:
@@ -343,11 +426,16 @@ def translate(
         "--offline",
         "--out",
         str(out),
-        "--label-template",
-        str(REPO_ROOT / template),
-        "--version",
-        "0.0.0-offline",
     ]
+    if extension:
+        command.append("--extension")
+    else:
+        command += [
+            "--label-template",
+            str(REPO_ROOT / template),
+            "--version",
+            "0.0.0-offline",
+        ]
     if variant:
         command += ["--variant", variant]
     result = subprocess.run(  # nosec B603 - fixed argv, no shell
@@ -361,10 +449,10 @@ def translate(
     if result.returncode != 0:
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
-        raise GateError(
-            f"translation of {variant_label(template, variant)} failed "
-            f"(exit {result.returncode})"
+        label = (
+            extension_label(template) if extension else variant_label(template, variant)
         )
+        raise GateError(f"translation of {label} failed (exit {result.returncode})")
     last = result.stdout.strip().splitlines()[-1:] or [""]
     print(f"  {last[0]}")
 
@@ -389,6 +477,13 @@ class Result:
     validate_s: float = 0.0
     errors: int = 0
     warnings: int = 0
+    #: The initialised working directory and binary, kept for the plan step.
+    workdir: Path | None = None
+    exe: Path | None = None
+    #: "ok", "FAILED", or "n/a" when the binary is not plan-checked (see the
+    #: module docstring) or its validate already failed.
+    plan: str = "n/a"
+    plan_s: float = 0.0
 
 
 def check_one(
@@ -474,11 +569,442 @@ def check_one(
     result.ok = (
         validate.returncode == 0 and result.errors == 0 and report.get("valid", False)
     )
+    result.workdir, result.exe = workdir, exe
     print(
         f"  {'valid' if result.ok else 'INVALID'}: {result.errors} error(s), "
         f"{result.warnings} warning(s)"
     )
     return result
+
+
+# --- The offline plan (step 5; see the module docstring) -----------------------
+
+#: Tools step 5 does not run with. OpenTofu's test framework fills a mocked
+#: resource's computed attributes with random strings at plan time, where
+#: Terraform leaves them unknown, so a plan under OpenTofu fails on values no real
+#: plan holds (module docstring). Registered in scripts/tests/gate_exemptions.json.
+PLAN_EXCLUDED_TOOLS = ("tofu",)
+
+
+def plan_checked(binary: Binary) -> bool:
+    return binary.tool not in PLAN_EXCLUDED_TOOLS
+
+
+PLAN_TESTS_DIR = "zz_gate_plan_tests"
+
+#: Values for every variable a variant declares as required. A new required
+#: parameter fails the gate by name until it has a sample here.
+PLAN_REQUIRED_VALUES: dict[str, object] = {
+    "stack_name": "idp-plan",
+    "admin_email": "admin@example.com",
+    # An extension's two required parameters.
+    "main_stack_name": "idp-plan",
+    "feature_bucket": "idp-plan-artifacts-us-east-1",
+}
+
+#: A value of each host value's shape, for the ``override_data`` an extension's
+#: plan reads its ``aws_ssm_parameter`` data sources from. The mock provider's
+#: generated strings would reach validators that want an ARN, a URL or an id. A
+#: host value an extension reads with no sample here fails the gate by name.
+_ACCOUNT = "123456789012"
+PLAN_HOST_VALUE_SAMPLES: dict[str, str] = {
+    "ApplicationWebUrl": "https://d111111abcdef8.cloudfront.net",
+    "ConfigurationBucketName": "idp-plan-configuration",
+    "ConfigurationTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-configuration",  # arn-partition-ok: plan fixture value, never deployed
+    "ConfigurationTableName": "idp-plan-configuration",
+    "CustomerManagedEncryptionKeyArn": f"arn:aws:kms:us-east-1:{_ACCOUNT}:key/11111111-2222-3333-4444-555555555555",  # arn-partition-ok: plan fixture value, never deployed
+    "DiscoveryBucketName": "idp-plan-discovery",
+    "HostVersion": "0.7.0",
+    "HttpApiFieldFunctionMapParameterName": "/idp-plan/http-api-field-function-map",
+    "InputBucketName": "idp-plan-input",
+    "OutputBucketName": "idp-plan-output",
+    "ReportingBucketArn": "arn:aws:s3:::idp-plan-reporting",  # arn-partition-ok: plan fixture value, never deployed
+    "ReportingBucketName": "idp-plan-reporting",
+    "TestSetBucketName": "idp-plan-test-sets",
+    "TrackingTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-tracking",  # arn-partition-ok: plan fixture value, never deployed
+    "TrackingTableName": "idp-plan-tracking",
+    "UserPoolClientId": "1example23456789example0123",
+    "UserPoolId": "us-east-1_EXAMPLE12",
+    "UsersTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-users",  # arn-partition-ok: plan fixture value, never deployed
+    "UsersTableName": "idp-plan-users",
+    "WebUIBucketName": "idp-plan-webui",
+    "WorkingBucketName": "idp-plan-working",
+    "WorkflowsApiUrl": "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/prod",
+    "WorkflowsIamApiUrl": "https://f6g7h8i9j0.execute-api.us-east-1.amazonaws.com/prod",
+    "WorkflowsIamApiId": "f6g7h8i9j0",
+    "WorkflowsTableName": "idp-plan-workflows",
+    "CasesTableName": "idp-plan-cases",
+    "PoliciesTableName": "idp-plan-policies",
+}
+
+_SSM_DATA = re.compile(
+    r'data "aws_ssm_parameter" "(\w+)" \{\s*name\s*= "/idp/\$\{var\.main_stack_name\}/(\w+)"'
+)
+
+
+def host_value_overrides(module: Path) -> list[tuple[str, str]]:
+    """``(data source label, sample value)`` for every host value ``module``
+    reads (its ``ssm_parameters.tf``)."""
+    path = module / "ssm_parameters.tf"
+    found = _SSM_DATA.findall(path.read_text()) if path.is_file() else []
+    missing = sorted({name for _, name in found if name not in PLAN_HOST_VALUE_SAMPLES})
+    if missing:
+        raise GateError(
+            f"{module.name} reads host value(s) {', '.join(missing)} with no sample; "
+            "add one to PLAN_HOST_VALUE_SAMPLES in scripts/terraform_check.py"
+        )
+    return [(label, PLAN_HOST_VALUE_SAMPLES[name]) for label, name in found]
+
+
+#: What the template's rules require once the inverted case turns every
+#: ``"true"``/``"false"`` parameter over: DeployInVPC needs a VPC, subnets and a
+#: security group, EnableJobsApi an execute-api endpoint, DeployBastionHost a
+#: subnet and group, EnableMLflow a tracking server, S3PresignedUrlViaVpcEndpoint
+#: an S3 endpoint. Set only where the variant declares the variable. A new toggle
+#: whose rule needs another value fails the inverted run with that rule's
+#: message, which names what to add here.
+PLAN_COMPANION_VALUES: dict[str, object] = {
+    "vpc_id": "vpc-0123456789abcdef0",
+    "private_subnet_ids": ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"],
+    "lambda_subnet_ids": ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"],
+    "lambda_security_group_id": "sg-0123456789abcdef0",
+    "api_gateway_vpc_endpoint_id": "vpce-0123456789abcdef0",
+    "bastion_host_subnet_id": "subnet-0123456789abcdef0",
+    "bastion_host_security_group_id": "sg-0123456789abcdef1",
+    "mlflow_tracking_uri": (
+        "arn:aws:sagemaker:us-east-1:123456789012:"  # arn-partition-ok: plan fixture value, never deployed
+        "mlflow-tracking-server/idp-plan"
+    ),
+    "s3_vpc_endpoint_id_override": "vpce-0123456789abcdef1",
+    "s3_vpc_endpoint_dns_name_override": (
+        "vpce-0123456789abcdef1-abcdefgh.s3.us-east-1.vpce.amazonaws.com"
+    ),
+}
+
+#: The non-vacuity probe, run on the standard variant: DeployInVPC=true with no
+#: network must be refused by the template rule DeployInVPCRequiresParams, so a
+#: plan that did not evaluate the rules cannot pass.
+PLAN_RULE_PROBE_VARIABLES: dict[str, object] = {"deploy_in_vpc": "true"}
+PLAN_RULE_PROBE_EXPECTS = "terraform_data.cfn_rule_deploy_in_vpc_requires_params"
+
+#: The partition and region the mocks report, per template variant. The module
+#: reads its pseudo-parameters from ``aws_partition`` and ``aws_region`` and
+#: indexes mappings and conditions by them, so the govcloud variant is planned in
+#: its own partition: planned as commercial AWS, its GovCloud-only lookups and
+#: branches would never be evaluated.
+PLAN_PSEUDO_PARAMETERS: dict[str | None, tuple[str, str]] = {
+    None: ("aws", "us-east-1"),
+    "headless": ("aws", "us-east-1"),
+    "govcloud": ("aws-us-gov", "us-gov-west-1"),
+}
+
+
+def plan_pseudo_parameters(variant: str | None) -> tuple[str, str]:
+    if variant not in PLAN_PSEUDO_PARAMETERS:
+        raise GateError(
+            f"no partition and region for variant {variant!r}: add it to "
+            "PLAN_PSEUDO_PARAMETERS in scripts/terraform_check.py"
+        )
+    return PLAN_PSEUDO_PARAMETERS[variant]
+
+
+def mock_providers(partition: str, region: str) -> str:
+    """The ``mock_provider`` blocks of the generated test file.
+
+    The three data sources the root reads its pseudo-parameters from get
+    realistic values. Every other data source gets generated values (random
+    strings, zero, false, empty collections), and a resource's computed
+    attributes stay unknown, as in a first plan against empty state.
+    """
+    return f"""\
+mock_provider "aws" {{
+  mock_data "aws_partition" {{
+    defaults = {{
+      partition  = "{partition}"
+      dns_suffix = "amazonaws.com"
+    }}
+  }}
+  mock_data "aws_region" {{
+    defaults = {{
+      name   = "{region}"
+      region = "{region}"
+    }}
+  }}
+  mock_data "aws_caller_identity" {{
+    defaults = {{
+      account_id = "123456789012"
+    }}
+  }}
+}}
+
+mock_provider "time" {{}}
+"""
+
+
+#: Where the plan's HTTP(S) traffic is sent: a closed port on the loopback
+#: interface, so any request that tried to leave the machine fails the run.
+PLAN_OFFLINE_PROXY = "http://127.0.0.1:9"
+PLAN_TIMEOUT_SECONDS = 900
+
+_VARIABLE_BLOCK = re.compile(r'^variable "(\w+)" \{\n(.*?)^\}', re.S | re.M)
+_TOGGLE_VALIDATION = re.compile(r'contains\(\["(?:true", "false|false", "true)"\]')
+_STRING_DEFAULT = re.compile(r'^  default\s+= "(true|false)"$', re.M)
+
+
+def root_variables(module: Path) -> dict[str, str]:
+    """``{name: body}`` of every ``variable`` block in the module's root."""
+    found: dict[str, str] = {}
+    for tf in sorted(module.glob("*.tf")):
+        for name, body in _VARIABLE_BLOCK.findall(tf.read_text()):
+            found[name] = body
+    return found
+
+
+def toggle_variables(module: Path) -> dict[str, str]:
+    """``{name: current value}`` of every root variable restricted to true/false.
+
+    Read from the generated ``validation`` the translator emits for a parameter
+    whose ``AllowedValues`` are exactly those two, so a new toggle is inverted
+    without an edit here.
+    """
+    toggles: dict[str, str] = {}
+    for name, body in root_variables(module).items():
+        if not _TOGGLE_VALIDATION.search(body):
+            continue
+        default = _STRING_DEFAULT.search(body)
+        if default:
+            toggles[name] = default.group(1)
+        elif name in PLAN_REQUIRED_VALUES:
+            toggles[name] = str(PLAN_REQUIRED_VALUES[name])
+    return toggles
+
+
+@dataclass(frozen=True)
+class PlanCase:
+    name: str
+    variables: dict
+    expect_failures: tuple[str, ...] = ()
+    #: ``(data source label, insecure_value)`` overrides, for an extension's
+    #: Parameter Store reads.
+    data_overrides: tuple[tuple[str, str], ...] = ()
+
+
+def _required_variables(module: Path) -> list[str]:
+    manifest = json.loads((module / "idp-terraform.json").read_text())
+    names = ["stack_name"] + [
+        spec["variable"]
+        for spec in manifest["parameters"].values()
+        if spec.get("required")
+    ]
+    return sorted(set(names))
+
+
+def plan_cases(module: Path, probe: bool, extension: bool = False) -> list[PlanCase]:
+    """The parameter sets step 5 plans ``module`` under (module docstring)."""
+    declared = root_variables(module)
+    required: dict[str, object] = {}
+    missing = []
+    for name in _required_variables(module):
+        if name in PLAN_REQUIRED_VALUES:
+            required[name] = PLAN_REQUIRED_VALUES[name]
+        else:
+            missing.append(name)
+    if missing:
+        raise GateError(
+            f"{module.name} declares required variable(s) {', '.join(missing)} with "
+            "no sample value; add one to PLAN_REQUIRED_VALUES in "
+            "scripts/terraform_check.py"
+        )
+    toggles = toggle_variables(module)
+    if extension:
+        overrides = tuple(host_value_overrides(module))
+        if not overrides:
+            raise GateError(
+                f"{module.name} reads no host value from Parameter Store; is it an "
+                "extension translated with --extension?"
+            )
+        ext_cases = [PlanCase("defaults", {})]
+        if toggles:
+            ext_cases.append(
+                PlanCase(
+                    "every_toggle_inverted",
+                    {n: "false" if v == "true" else "true" for n, v in toggles.items()},
+                )
+            )
+        return [
+            PlanCase(c.name, {**required, **c.variables}, data_overrides=overrides)
+            for c in ext_cases
+        ]
+    if not toggles:
+        raise GateError(
+            f"{module.name}: no true/false parameter found to invert, so the "
+            "inverted plan would equal the default one; has the translator's "
+            "validation for AllowedValues changed?"
+        )
+    inverted: dict[str, object] = {
+        name: "false" if value == "true" else "true" for name, value in toggles.items()
+    }
+    inverted.update({k: v for k, v in PLAN_COMPANION_VALUES.items() if k in declared})
+    cases = [
+        PlanCase("defaults", {}),
+        PlanCase("every_toggle_inverted", inverted),
+    ]
+    if probe:
+        kind, name = PLAN_RULE_PROBE_EXPECTS.split(".", 1)
+        rules = "".join(p.read_text() for p in sorted(module.glob("*.tf")))
+        if f'resource "{kind}" "{name}"' not in rules:
+            raise GateError(
+                f"{module.name} no longer declares {PLAN_RULE_PROBE_EXPECTS}, the "
+                "rule the plan's non-vacuity probe expects to fail; point "
+                "PLAN_RULE_PROBE_* in scripts/terraform_check.py at another rule"
+            )
+        absent = [k for k in PLAN_RULE_PROBE_VARIABLES if k not in declared]
+        if absent:
+            raise GateError(
+                f"{module.name} does not declare {', '.join(absent)}, which the "
+                "plan's non-vacuity probe sets"
+            )
+        cases.append(
+            PlanCase(
+                "rule_probe_deploy_in_vpc_without_network",
+                dict(PLAN_RULE_PROBE_VARIABLES),
+                (PLAN_RULE_PROBE_EXPECTS,),
+            )
+        )
+    return [
+        PlanCase(c.name, {**required, **c.variables}, c.expect_failures) for c in cases
+    ]
+
+
+def _hcl_value(value: object) -> str:
+    # Strings and lists of strings only, for which JSON is valid HCL.
+    return json.dumps(value)
+
+
+def render_plan_tests(
+    cases: list[PlanCase], pseudo: tuple[str, str] = PLAN_PSEUDO_PARAMETERS[None]
+) -> str:
+    """A ``.tftest.hcl`` holding one ``command = plan`` run per case, with the
+    mocks reporting the ``(partition, region)`` in ``pseudo``."""
+    out = [
+        "# Written by scripts/terraform_check.py: the offline plan of make",
+        "# terraform-check. Not part of the generated module.",
+        mock_providers(*pseudo),
+    ]
+    for case in cases:
+        out.append(f'run "{case.name}" {{')
+        out.append("  command = plan")
+        out.append("  variables {")
+        width = max((len(k) for k in case.variables), default=0)
+        for key, value in sorted(case.variables.items()):
+            out.append(f"    {key:<{width}} = {_hcl_value(value)}")
+        out.append("  }")
+        if case.expect_failures:
+            out.append(f"  expect_failures = [{', '.join(case.expect_failures)}]")
+        for label, value in case.data_overrides:
+            out.append("  override_data {")
+            out.append(f"    target = data.aws_ssm_parameter.{label}")
+            out.append(f"    values = {{ insecure_value = {_hcl_value(value)} }}")
+            out.append("  }")
+        out.append("}")
+        out.append("")
+    return "\n".join(out)
+
+
+def plan_env() -> dict[str, str]:
+    """No credentials, no AWS configuration, and no route off the machine.
+
+    ``TF_VAR_*`` is dropped too: an exported one would override the cases'
+    variables, so the "defaults" run would plan whatever the shell had set.
+    """
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("AWS_", "TF_CLI_ARGS", "TF_VAR_"))
+        and k.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+    }
+    env.update(
+        {
+            "AWS_CONFIG_FILE": os.devnull,
+            "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+            "AWS_EC2_METADATA_DISABLED": "true",
+            "HTTP_PROXY": PLAN_OFFLINE_PROXY,
+            "HTTPS_PROXY": PLAN_OFFLINE_PROXY,
+            "ALL_PROXY": PLAN_OFFLINE_PROXY,
+            "TF_IN_AUTOMATION": "1",
+            "TF_INPUT": "0",
+            "CHECKPOINT_DISABLE": "1",
+        }
+    )
+    return env
+
+
+_TEST_SUMMARY = re.compile(r"(\d+) passed, (\d+) failed")
+
+
+def _error_blocks(text: str) -> list[str]:
+    """The ``Error:`` diagnostics of a ``terraform test`` transcript, warnings dropped."""
+    blocks: list[list[str]] = []
+    inside = False
+    for line in text.splitlines():
+        if line.startswith("Error: "):
+            blocks.append([])
+            inside = True
+        elif (
+            line.startswith(("Warning: ", "  run ", "(and "))
+            or ".tftest.hcl... " in line
+        ):
+            inside = False
+        if inside:
+            blocks[-1].append(line)
+    return ["\n".join(b).rstrip() for b in blocks]
+
+
+def plan_one(
+    exe: Path,
+    workdir: Path,
+    cases: list[PlanCase],
+    pseudo: tuple[str, str] = PLAN_PSEUDO_PARAMETERS[None],
+) -> tuple[bool, str]:
+    """Run ``terraform test`` over ``cases`` in an initialised ``workdir``.
+
+    Returns ``(passed, report)``. Passed only when the binary exits 0 *and*
+    reports every case as passed, so a run it skipped or never collected cannot
+    read as green.
+    """
+    tests = workdir / PLAN_TESTS_DIR
+    tests.mkdir(exist_ok=True)
+    (tests / "plan.tftest.hcl").write_text(render_plan_tests(cases, pseudo))
+    try:
+        result = subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), "test", f"-test-directory={PLAN_TESTS_DIR}", "-no-color"],
+            cwd=workdir,
+            env=plan_env(),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PLAN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"    timed out after {PLAN_TIMEOUT_SECONDS}s"
+    text = result.stdout + result.stderr
+    runs = [line.strip() for line in text.splitlines() if line.startswith('  run "')]
+    summary = _TEST_SUMMARY.findall(text)
+    passed = (
+        result.returncode == 0
+        and bool(summary)
+        and summary[-1] == (str(len(cases)), "0")
+    )
+    lines = [f"    {r}" for r in runs]
+    if not passed:
+        lines += ["    " + b.replace("\n", "\n    ") for b in _error_blocks(text)]
+        if not summary:
+            lines.append(text[-3000:])
+        lines.append(
+            f"    exit {result.returncode}; expected {len(cases)} passed, 0 failed, "
+            f"got {', '.join('/'.join(s) for s in summary) or 'no summary'}"
+        )
+    return passed, "\n".join(lines)
 
 
 CLI_SAMPLE_DIRS = ("root-minimal", "root-full", "migration")
@@ -679,6 +1205,15 @@ def run(args: argparse.Namespace) -> int:
             translate(module, template, variant)
             print(f"  translated {label} in {time.monotonic() - started:.1f}s")
             modules.append((label, module))
+        variant_count = len(modules)
+        for template in extension_templates():
+            label = extension_label(template)
+            module = Path(tmp) / f"module-{label.replace(':', '-')}"
+            started = time.monotonic()
+            translate(module, template, extension=True)
+            print(f"  translated {label} in {time.monotonic() - started:.1f}s")
+            modules.append((label, module))
+        print(f"  extensions: {len(modules) - variant_count}")
         samples = Path(tmp) / "idp-cli-root-files"
         cli_samples(modules[0][1] / "idp-terraform.json", samples)
         fmt_targets = modules + [
@@ -695,25 +1230,110 @@ def run(args: argparse.Namespace) -> int:
                 if not fmt_check(binary, exe, label, directory):
                     fmt_failed.append(f"{binary} fmt on {label}")
 
+        run_plans(
+            results,
+            dict(modules),
+            variant_label("template.yaml", None),
+            args.plan_jobs,
+            {
+                **{variant_label(t, v): plan_pseudo_parameters(v) for t, v in variants},
+                **{
+                    label: PLAN_PSEUDO_PARAMETERS[None]
+                    for label, _ in modules
+                    if label.startswith(EXTENSION_LABEL_PREFIX)
+                },
+            },
+        )
+
     print(
         "\nbinary             variant                     install   init  validate"
-        "  errors  warnings  result"
+        "  errors  warnings     plan  result"
     )
     for r in results:
+        plan = f"{r.plan_s:.0f}s" if r.plan == "ok" else r.plan
         print(
             f"{str(r.binary):<18} {r.variant:<26} {r.install_s:7.1f}s "
-            f"{r.init_s:5.1f}s {r.validate_s:8.1f}s {r.errors:7d} {r.warnings:9d}  "
-            f"{'ok' if r.ok else 'FAILED'}"
+            f"{r.init_s:5.1f}s {r.validate_s:8.1f}s {r.errors:7d} {r.warnings:9d} "
+            f"{plan:>8}  {'ok' if r.ok and r.plan != 'FAILED' else 'FAILED'}"
         )
-    failed = [f"{r.binary} on {r.variant}" for r in results if not r.ok] + fmt_failed
+    failed = [
+        f"{r.binary} on {r.variant}" for r in results if not r.ok or r.plan == "FAILED"
+    ] + fmt_failed
     if failed:
         print(f"\nterraform-check FAILED for {', '.join(failed)}")
         return 1
+    planned = sorted({str(r.binary) for r in results if r.plan == "ok"})
     print(
         "\nterraform-check: every binary initialised and validated every variant's "
-        "module, and found it and every idp-cli root file fmt-clean"
+        "module, and found it and every idp-cli root file fmt-clean; "
+        + (
+            f"{', '.join(planned)} planned every variant offline"
+            if planned
+            else "NO module was planned offline (no Terraform binary was given)"
+        )
     )
     return 0
+
+
+def run_plans(
+    results: list[Result],
+    modules: dict[str, Path],
+    standard: str,
+    jobs: int,
+    pseudo: dict[str, tuple[str, str]],
+) -> None:
+    """Step 5 over every validated module of a plan-checked binary, ``jobs`` at once.
+
+    Each ``terraform test`` process is close to single-threaded (measured: CPU
+    time within 10% of wall time), so running them side by side is what keeps the
+    step's wall time near one module's plans rather than the sum. ``pseudo`` maps
+    each variant label to the partition and region its mocks report.
+    """
+    pending = [r for r in results if r.ok and plan_checked(r.binary)]
+    skipped = sorted({str(r.binary) for r in results if not plan_checked(r.binary)})
+    if skipped:
+        print(
+            f"\n== offline plan: not run for {', '.join(skipped)} (OpenTofu's mocks "
+            "fill computed attributes with random values at plan time; see "
+            "scripts/terraform_check.py)"
+        )
+    if not any(plan_checked(r.binary) for r in results):
+        print(
+            "\n== offline plan: SKIPPED, not a pass: --binaries names no Terraform "
+            "release, so no module was planned"
+        )
+    if not pending:
+        return
+    cases = {
+        label: plan_cases(
+            modules[label],
+            label == standard,
+            extension=label.startswith(EXTENSION_LABEL_PREFIX),
+        )
+        for label in modules
+    }
+    for label, these in cases.items():
+        print(
+            f"\n== offline plan cases for {label}: {', '.join(c.name for c in these)}"
+        )
+
+    def one(r: Result) -> tuple[Result, bool, str, float]:
+        assert r.workdir is not None and r.exe is not None
+        started = time.monotonic()
+        passed, report = plan_one(r.exe, r.workdir, cases[r.variant], pseudo[r.variant])
+        return r, passed, report, time.monotonic() - started
+
+    started = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        for r, passed, report, seconds in pool.map(one, pending):
+            r.plan, r.plan_s = ("ok" if passed else "FAILED"), seconds
+            print(f"\n== {r.binary}: offline plan of {r.variant} ({seconds:.0f}s)")
+            print(report)
+            print(f"  plan {'ok' if passed else 'FAILED'}")
+    print(
+        f"\n== offline plan: {len(pending)} module(s), {jobs} at a time, in "
+        f"{time.monotonic() - started:.0f}s"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -733,6 +1353,12 @@ def main(argv: list[str] | None = None) -> int:
         "--cache-dir",
         default="~/.cache/idp-terraform-check",
         help="where verified binaries and the provider plugin cache live",
+    )
+    parser.add_argument(
+        "--plan-jobs",
+        type=int,
+        default=4,
+        help="how many offline plans (one per binary and variant) run at once",
     )
     parser.add_argument(
         "--update-lock",

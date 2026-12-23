@@ -299,6 +299,15 @@ class TestRealReadingsReachTheSolverExactly:
         # collapsed to a double is `unsat` for a rule that is true.
         assert self._outcome(self.BELOW_ULP, f"(= n {self.BELOW_ULP})") == "sat"
 
+    def test_a_float_reading_is_its_binary_value(self):
+        # Pinned because the S-FEEL routing reader reads a float as its shortest
+        # decimal form (#2628) and shares `exact_numeric_reading` with this
+        # validator; the validator's float reading is left as it was. The double
+        # nearest 0.1 is above the decimal 0.1, so `(= n 0.1)` is unsat here.
+        assert self._outcome(0.1, "(= n 0.1)") == "unsat"
+        assert self._outcome(0.1, "(> n 0.1)") == "sat"
+        assert exact_numeric_reading(0.1, "Real") == Fraction(0.1)
+
     def test_an_inequality_is_unaffected_either_way(self):
         # Stated so the bound on the claim is in the suite: this is why the
         # rounding was invisible in every threshold rule.

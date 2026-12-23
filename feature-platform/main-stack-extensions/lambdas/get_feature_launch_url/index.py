@@ -113,8 +113,16 @@ _CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
 _CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
 _DEFAULT_CUSTOMER_IDENTIFIER = os.environ.get("DEFAULT_CUSTOMER_IDENTIFIER", "")
 _MAIN_STACK_NAME = os.environ.get("MAIN_STACK_NAME", "")
+# idp_feature_sdk.host_values.SOURCE_PARAMETER and SOURCE_SSM; this function ships
+# without that package.
+_HOST_VALUE_SOURCE_PARAMETER = "HostValueSource"
+_HOST_VALUE_SOURCE_SSM = "ssm"
 _INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 _ADMIN_GROUP = os.environ.get("ADMIN_GROUP", "Admin")
+# "terraform" on a host deployed with Terraform (the HostDeploymentTool template
+# parameter, which the translator fixes), else "cloudformation".
+_HOST_DEPLOYMENT_TOOL = os.environ.get("HOST_DEPLOYMENT_TOOL", "cloudformation")
+_TERRAFORM_RUNNER_ENABLED = os.environ.get("TERRAFORM_RUNNER_ENABLED") == "true"
 
 # Catalog lives in the stack's own ConfigurationBucket (Lambda's default region).
 _config_s3 = boto3.client("s3")
@@ -446,8 +454,16 @@ def _parameters_for_feature(
     version: str,
     manifest: Optional[Dict[str, Any]],
     feature_bucket: str,
+    catalog_entry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, str]:
     """Compute the set of pre-filled CFN parameters.
+
+    This host publishes its values in Parameter Store (/idp/<host>/...), so an
+    extension whose catalog entry lists ``hostValueSources`` with ``ssm`` (the
+    publisher writes it from the template's HostValueSource parameter, and a
+    marketplace entry states it) is given ``HostValueSource=ssm``. One without it
+    keeps the template's default, which reads the exports this host also has.
+    The value is applied last, so a ``defaultParameters`` entry cannot point it back.
 
     Every feature template is required to accept at least:
       - MainStackName (the IDP stack name; used by the feature to look up Exports)
@@ -485,6 +501,9 @@ def _parameters_for_feature(
     # in the template" in the CFN console.
     params.pop("FeatureVersion", None)
     params.pop("FeatureArtifactPrefix", None)
+    sources = (catalog_entry or {}).get("hostValueSources") or []
+    if isinstance(sources, list) and _HOST_VALUE_SOURCE_SSM in sources:
+        params[_HOST_VALUE_SOURCE_PARAMETER] = _HOST_VALUE_SOURCE_SSM
     return params
 
 
@@ -626,7 +645,24 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         version,
         manifest,
         feature_bucket=param_feature_bucket,
+        catalog_entry=catalog_entry,
     )
+
+    # A Terraform host installs extensions as Terraform modules: no console link,
+    # and no CloudFormation call at all (an account may deny cloudformation:*).
+    # The UI reads deploymentTool and asks getExtensionTerraformConfiguration.
+    if _HOST_DEPLOYMENT_TOOL == "terraform":
+        logger.info("getFeatureLaunchUrl: featureId=%s on a Terraform host", feature_id)
+        return {
+            "featureId": feature_id,
+            "version": version,
+            "launchUrl": "",
+            "templateUrl": template_url,
+            "stackName": stack_name,
+            "parameters": json.dumps(params),
+            "deploymentTool": "terraform",
+            "terraformRunnerEnabled": _TERRAFORM_RUNNER_ENABLED,
+        }
 
     # Resolve the existing stack's full ARN. If we can — and the stack is in
     # an updatable state — use the update-form URL so the admin lands on
@@ -662,4 +698,6 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         "templateUrl": template_url,
         "stackName": stack_name,
         "parameters": json.dumps(params),  # AWSJSON
+        "deploymentTool": "cloudformation",
+        "terraformRunnerEnabled": False,
     }

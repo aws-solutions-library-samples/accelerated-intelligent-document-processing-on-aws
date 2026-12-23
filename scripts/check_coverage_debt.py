@@ -559,6 +559,12 @@ TREES: tuple[Tree, ...] = (
         ".",
         ("tests",),
     ),
+    Tree(
+        "pii_anonymizer_tokenizer",
+        "feature-platform/pii-anonymizer/tokenizer",
+        ".",
+        ("tests",),
+    ),
 )
 
 TREES_BY_NAME = {tree.name: tree for tree in TREES}

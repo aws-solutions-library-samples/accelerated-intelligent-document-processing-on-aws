@@ -1339,6 +1339,49 @@
         }
       ]
     },
+    "getExtensionTerraformConfiguration": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "action",
+          "non_null": true,
+          "type": "String"
+        }
+      ]
+    },
+    "getExtensionTerraformRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "runId",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "logToken",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
     "getFeatureLaunchUrl": {
       "args": [
         {
@@ -1636,6 +1679,13 @@
           "name": "testRunId",
           "non_null": true,
           "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "includeConfig",
+          "non_null": false,
+          "type": "Boolean"
         }
       ]
     },
@@ -2502,6 +2552,24 @@
         }
       ]
     },
+    "protectReviewEdits": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "edits",
+          "non_null": true,
+          "type": "AWSJSON"
+        }
+      ]
+    },
     "publishCircuitBreakerStatus": {
       "args": [
         {
@@ -3090,6 +3158,31 @@
           "name": "input",
           "non_null": false,
           "type": "AWSJSON"
+        }
+      ]
+    },
+    "revealProtectedValues": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "objectKey",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "content",
+          "non_null": true,
+          "type": "AWSJSON"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": true,
+          "name": "pageIds",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -3689,6 +3782,24 @@
         }
       ]
     },
+    "startExtensionTerraformRun": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "featureId",
+          "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "action",
+          "non_null": true,
+          "type": "String"
+        }
+      ]
+    },
     "startMultiDocDiscovery": {
       "args": [
         {
@@ -3783,6 +3894,45 @@
       ]
     },
     "syncBdaIdp": {
+      "args": [
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "direction",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "versionName",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "bdaProjectArn",
+          "non_null": false,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "saveArn",
+          "non_null": false,
+          "type": "Boolean"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "syncMode",
+          "non_null": false,
+          "type": "String"
+        }
+      ]
+    },
+    "syncBlueprints": {
       "args": [
         {
           "elem_non_null": false,

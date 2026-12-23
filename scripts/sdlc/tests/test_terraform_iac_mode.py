@@ -165,6 +165,8 @@ def test_main_refuses_before_any_sweep_publish_or_deploy(cbd, monkeypatch):
     monkeypatch.setenv("IDP_IAC", "terraform")
     monkeypatch.setenv("IDP_RUN_PROBES", "true")
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     published, notified = [], []
     monkeypatch.setattr(cbd, "publish_summary_to_s3", published.append)
@@ -272,6 +274,22 @@ def test_the_job_fails_on_a_refused_combination(itd, monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Publish
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("iac", ["cloudformation", "terraform"])
+def test_the_ci_publish_leaves_out_the_dockerfile_recipe_images(cbd, iac):
+    """No CI suite deploys their extensions, and from an x86_64 runner the publish
+    would otherwise build the decider in an AWS CodeBuild build on every run."""
+    argv = shlex.split(cbd.build_publish_command("b", "p", "us-east-1", iac))
+    assert argv[0] == "IDP_SKIP_DOCKERFILE_IMAGES=1"
+    assert argv[1:3] == ["idp-cli", "publish"]
+
+
+def test_the_transform_deploy_test_leaves_them_out_too():
+    source = (
+        Path(__file__).resolve().parents[1] / "transform_deploy_test.py"
+    ).read_text()
+    assert '"IDP_SKIP_DOCKERFILE_IMAGES=1 "\n            f"idp-cli deploy' in source
 
 
 def test_publish_adds_terraform_only_in_terraform_mode(cbd):
@@ -1720,6 +1738,8 @@ def test_main_runs_the_reaper_first_and_hands_its_runs_to_the_stack_sweep(
     cbd, monkeypatch
 ):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     calls = []
     for sweep in cbd.STARTUP_SWEEPS:
@@ -1752,6 +1772,8 @@ def test_main_runs_the_reaper_first_and_hands_its_runs_to_the_stack_sweep(
 
 def test_a_failed_state_listing_reaches_the_stack_sweep_as_unknown(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     seen = {}
     for sweep in cbd.STARTUP_SWEEPS:

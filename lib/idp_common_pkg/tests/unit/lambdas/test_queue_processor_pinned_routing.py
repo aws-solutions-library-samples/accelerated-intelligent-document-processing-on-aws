@@ -3,11 +3,11 @@
 
 """The queue processor routes a document by its pinned revision (#1619).
 
-``start_workflow`` chooses the BDA or pipeline branch from ``use_bda``. It used
+``start_workflow`` chooses the BDA or pipeline branch from ``use_aws_blueprints``. It used
 to read that from the profile head, so a save made while a document was queued
 could send it down a branch its own pinned revision does not select. These tests
 drive the real queue processor and the real ``ConfigurationManager`` against
-moto's DynamoDB and S3, with a profile whose revision history holds a ``use_bda``
+moto's DynamoDB and S3, with a profile whose revision history holds a ``use_aws_blueprints``
 value that differs from the head's, and assert the routing flags in the input
 handed to Step Functions.
 
@@ -97,12 +97,12 @@ def _profile_with_history(pinned_use_bda: bool, head_use_bda: bool) -> int:
     """Save the profile twice; return the first revision, which the head is not."""
     manager = ConfigurationManager(table_name=_CONFIG_TABLE)
     manager.save_configuration("Config", _preset(), version="default")
-    first = dict(_preset(), use_bda=pinned_use_bda)
+    first = dict(_preset(), use_aws_blueprints=pinned_use_bda)
     manager.save_configuration("Config", first, version=_PROFILE)
     pinned = manager.resolve_published_revision(_PROFILE)
-    second = dict(_preset(), use_bda=head_use_bda)
-    # A change beyond use_bda, so a second revision is cut even when the two
-    # use_bda values are equal.
+    second = dict(_preset(), use_aws_blueprints=head_use_bda)
+    # A change beyond use_aws_blueprints, so a second revision is cut even when the two
+    # use_aws_blueprints values are equal.
     second["extraction"] = {**second["extraction"], "temperature": 0.37}
     manager.save_configuration("Config", second, version=_PROFILE)
     head = manager.resolve_published_revision(_PROFILE)
@@ -138,8 +138,8 @@ def test_routing_follows_the_pinned_revision_not_the_head(
 
     started = _route(env, pinned)
 
-    assert started["use_bda"] is pinned_use_bda, started
-    assert ("bda_project_arn" in started) is pinned_use_bda, started
+    assert started["use_aws_blueprints"] is pinned_use_bda, started
+    assert ("blueprint_project_arn" in started) is pinned_use_bda, started
 
 
 def test_a_bda_document_routes_to_bda_when_its_pin_is_the_head(env):
@@ -147,7 +147,7 @@ def test_a_bda_document_routes_to_bda_when_its_pin_is_the_head(env):
     manager = ConfigurationManager(table_name=_CONFIG_TABLE)
     manager.save_configuration("Config", _preset(), version="default")
     manager.save_configuration(
-        "Config", dict(_preset(), use_bda=True), version=_PROFILE
+        "Config", dict(_preset(), use_aws_blueprints=True), version=_PROFILE
     )
     manager.set_bda_project_arn(_PROFILE, _BDA_ARN)
     pinned = manager.resolve_published_revision(_PROFILE)
@@ -155,8 +155,8 @@ def test_a_bda_document_routes_to_bda_when_its_pin_is_the_head(env):
 
     started = _route(env, int(pinned))
 
-    assert started["use_bda"] is True
-    assert started["bda_project_arn"] == _BDA_ARN
+    assert started["use_aws_blueprints"] is True
+    assert started["blueprint_project_arn"] == _BDA_ARN
 
 
 def test_a_profile_with_no_history_routes_from_the_head(env):
@@ -165,15 +165,15 @@ def test_a_profile_with_no_history_routes_from_the_head(env):
     manager = ConfigurationManager(table_name=_CONFIG_TABLE)
     manager.save_configuration("Config", _preset(), version="default")
     manager.save_configuration(
-        "Config", dict(_preset(), use_bda=True), version=_PROFILE
+        "Config", dict(_preset(), use_aws_blueprints=True), version=_PROFILE
     )
     manager.set_bda_project_arn(_PROFILE, _BDA_ARN)
     assert manager.resolve_published_revision(_PROFILE) is None
 
     started = _route(env, None)
 
-    assert started["use_bda"] is True
-    assert started["bda_project_arn"] == _BDA_ARN
+    assert started["use_aws_blueprints"] is True
+    assert started["blueprint_project_arn"] == _BDA_ARN
     assert started.get("config_revision") is None, started
 
 
@@ -188,8 +188,8 @@ def test_without_the_bucket_a_pinned_bda_document_is_not_sent_to_pipeline(env):
 
     started = _route(env, pinned)
 
-    assert started["use_bda"] is True
-    assert started["bda_project_arn"] == _BDA_ARN
+    assert started["use_aws_blueprints"] is True
+    assert started["blueprint_project_arn"] == _BDA_ARN
 
 
 def test_an_unreadable_revision_falls_back_to_the_head_not_to_pipeline(env):
@@ -215,5 +215,5 @@ def test_an_unreadable_revision_falls_back_to_the_head_not_to_pipeline(env):
     started = _route(env, pinned)
 
     assert reads == [f"config_revisions/{_PROFILE}/{pinned:06d}.json.gz"], reads
-    assert started["use_bda"] is True
-    assert started["bda_project_arn"] == _BDA_ARN
+    assert started["use_aws_blueprints"] is True
+    assert started["blueprint_project_arn"] == _BDA_ARN

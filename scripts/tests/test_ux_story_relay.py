@@ -1790,8 +1790,9 @@ _ANNOTATE = "components/test-studio/AnnotationWorkspace.tsx"
 _ASSIGN = "components/review-queues/AssignModal.tsx"
 _BREAKER = "components/common/CircuitBreakerPanel.tsx"
 _CONFIG = "components/configuration-layout/ConfigurationLayout.tsx"
-#: The dialog that confirms a BDA sync: before activating a BDA profile on the
-#: Configuration Profiles list, and Sync to BDA on a profile's page.
+#: The dialog that confirms a blueprint sync: before activating a Blueprint-mode
+#: profile on the Configuration Profiles list, and Sync blueprints to project on a
+#: profile's page.
 _BDA_SYNC = "components/configuration-layout/BdaSyncConfirmModal.tsx"
 _DETAIL_ACTIONS = "components/document-actions/use-document-actions.tsx"
 _EDIT_TEXT = "components/document-actions/EditPageTextDialog.tsx"
@@ -1840,6 +1841,9 @@ _WIZARD = "components/test-studio/CreateTestSetWizard.tsx"
 #: an entry whose mutation is gone, so a new mutation reaches this table as an
 #: unaccounted one; every control listed must still be in its file and refused.
 MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
+    "ProtectReviewEdits": (
+        Shipped("components/edit-screen/protected-values.tsx", "Apply edits"),
+    ),
     "AbortTestRuns": (Shipped("components/test-studio/AbortTestModal.tsx", "Abort"),),
     "SelectActiveTenant": (
         Shipped(
@@ -2221,6 +2225,28 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
             "\U0001f50d Start Discovery",
         ),
     ),
+    # The confirm button of the extension Terraform dialog's run tab, on a
+    # Terraform host; its label is one branch of an ICU select on the action.
+    "StartExtensionTerraformRun": (
+        Shipped(
+            "components/feature-page/ExtensionTerraformModal.tsx",
+            "Start the installation",
+            source="install {Start the installation}",
+            inside_dialog=True,
+        ),
+        Shipped(
+            "components/feature-page/ExtensionTerraformModal.tsx",
+            "Start the update",
+            source="update {Start the update}",
+            inside_dialog=True,
+        ),
+        Shipped(
+            "components/feature-page/ExtensionTerraformModal.tsx",
+            "Uninstall",
+            source="other {Uninstall}}",
+            inside_dialog=True,
+        ),
+    ),
     "StartTestRun": (
         Shipped("components/test-studio/TestRunner.tsx", "Run Test"),
         Shipped("components/test-studio/TestResults.tsx", "Re-Run Test"),
@@ -2228,8 +2254,11 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "SubscribeFeature": (
         Shipped("components/feature-page/FeatureStateMessages.tsx", "Subscribe"),
     ),
-    "SyncBdaIdp": (
-        Shipped(_CONFIG, "Sync from BDA"),
+    # The confirm button of Sync blueprints from project, on the profile's page.
+    "SyncBlueprints": (
+        Shipped(
+            _CONFIG, "Sync blueprints", source="defaultMessage: 'Sync blueprints',"
+        ),
         Shipped(_BDA_SYNC, "Confirm Sync", source="defaultMessage: 'Confirm Sync'"),
     ),
     "TakeOverReviewItem": (Shipped(_PRODUCTION_MODEL, "Take over"),),
@@ -2339,6 +2368,9 @@ SIDE_NAVIGATION_HANDLERS: tuple[str, ...] = (
     "onFollowHandler = defaultOnFollowHandler,",
     "onFollow={onFollowHandler}",
     "onClick={() => window.dispatchEvent(new CustomEvent('openQuickStart'))}",
+    # The update popover's acknowledgement checkbox: it sets the popover's own state,
+    # which reveals the CloudFormation console link, and sends nothing.
+    "onChange={({ detail }) => setAcknowledged(detail.checked)}",
 )
 #: What the module's own follow handler may call: it cancels a link to an item that
 #: is not a page, such as the stack's name, and logs every other.

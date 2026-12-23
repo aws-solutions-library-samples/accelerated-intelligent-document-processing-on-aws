@@ -122,6 +122,7 @@ REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import cognito_srp  # noqa: E402
+import teardown_sweeps  # noqa: E402
 
 UPSTREAM_REPO = "https://github.com/awslabs/genai-idp-terraform"
 
@@ -753,10 +754,17 @@ def physical_names(state: Dict[str, Any]) -> Dict[str, List[str]]:
         "bda_projects": [],
         "roles": [],
         "kms_aliases": [],
+        "functions": [],
     }
     for inst in state_instances(state):
         a = inst["attributes"]
         t = inst["type"]
+        if t in ("aws_lambda_function", "awscc_lambda_function") and a.get(
+            "function_name"
+        ):
+            # Not deleted by name: Lambda names each VPC network interface it
+            # creates for a function after it, and those are swept (Sweeper._enis).
+            names["functions"].append(a["function_name"])
         if t in ("aws_s3_bucket",) and a.get("bucket"):
             names["buckets"].append(a["bucket"])
         elif t == "awscc_s3_bucket" and a.get("bucket_name"):
@@ -787,6 +795,23 @@ def physical_names(state: Dict[str, Any]) -> Dict[str, List[str]]:
     # ``alias/aws/...`` is AWS's own namespace: no state creates one.
     names["kms_aliases"] = [n for n in names["kms_aliases"] if run_alias(n)]
     return {k: sorted(set(v)) for k, v in names.items()}
+
+
+#: The Terraform resource types a Glue crawler is declared with, here and upstream.
+GLUE_CRAWLER_TYPES = ("aws_glue_crawler", "awscc_glue_crawler")
+
+
+def state_crawlers(state: Dict[str, Any]) -> List[str]:
+    """The names of the Glue crawlers in a Terraform state (``terraform state pull``
+    shape), which a destroy cannot delete while they run (issue #2742)."""
+    return sorted(
+        {
+            str(inst["attributes"]["name"])
+            for inst in state_instances(state)
+            if inst["type"] in GLUE_CRAWLER_TYPES
+            and (inst.get("attributes") or {}).get("name")
+        }
+    )
 
 
 def _plain_name(value: Any) -> str:
@@ -1530,6 +1555,22 @@ class Run:
                 config=Config(retries={"max_attempts": 10, "mode": "adaptive"}),
             )
         return self._boto_cache[service]
+
+    def stop_crawlers(self, state: Dict[str, Any], name: str) -> List[str]:
+        """Stop the state's running Glue crawlers before its destroy (issue #2742).
+
+        ``teardown_sweeps.stop_crawlers``: bounded, never raises, and what it could
+        not stop is printed, so the destroy is attempted regardless.
+        """
+        crawlers = state_crawlers(state)
+        if not crawlers:
+            return []
+        try:
+            glue = self.boto("glue")
+        except Exception as e:  # noqa: BLE001 - printed; the destroy still runs
+            print(f"  ⚠ Glue crawlers not stopped before the destroy: {e}")
+            return [f"Glue crawlers not stopped: {e}"]
+        return teardown_sweeps.stop_crawlers(glue, crawlers, name)
 
     def env(self) -> Dict[str, str]:
         env = dict(os.environ)
@@ -3047,9 +3088,11 @@ class Run:
         )
 
     def phase_old_destroy(self) -> str:
+        old_state = self.old_state()
         self.ctx["oldNames"] = merge_names(
-            self.ctx.get("oldNames") or {}, physical_names(self.old_state())
+            self.ctx.get("oldNames") or {}, physical_names(old_state)
         )
+        self.stop_crawlers(old_state, self.s.old_name)
         if "apiGatewayRoleBeforeOldDestroy" not in self.ctx:
             # Once: a resumed destroy compares against the setting before the first
             # attempt, not against what a partial destroy left. None when it cannot
@@ -3127,6 +3170,7 @@ class Run:
             self.ctx.get("newNames") or {}, physical_names(state)
         )
         self.save()
+        self.stop_crawlers(state, self.s.new_name)
         args = [
             "delete",
             "--terraform",
@@ -3711,6 +3755,7 @@ class Sweeper:
             "_bda",
             "_stacks",
             "_gateways",
+            "_enis",
         ):
             setattr(self, name, self._retrying(getattr(self, name)))
 
@@ -3845,6 +3890,37 @@ class Sweeper:
                 out.append(name)
         return out
 
+    def _enis(self) -> List[Tuple[str, str, str]]:
+        """Lambda VPC network interfaces (id, function, status) of this run's
+        functions: one a state recorded, or one under the run's names. Lambda
+        releases an interface some time after its function is deleted, and one
+        left ``available`` holds its subnet and security group, so a VPC stack
+        built for the run cannot be deleted while it stands (measured: two blocked
+        a VPC fixture's deletion after this check had passed)."""
+        ec2 = self.owner.boto("ec2")
+        out = []
+        kwargs: Dict[str, Any] = {
+            "Filters": [{"Name": "description", "Values": ["AWS Lambda VPC ENI-*"]}]
+        }
+        while True:
+            page = ec2.describe_network_interfaces(**kwargs)
+            for eni in page.get("NetworkInterfaces") or []:
+                match = teardown_sweeps.LAMBDA_ENI_DESCRIPTION_RE.match(
+                    eni.get("Description") or ""
+                )
+                if match and self.owned(match.group("function"), "functions"):
+                    out.append(
+                        (
+                            eni["NetworkInterfaceId"],
+                            match.group("function"),
+                            eni.get("Status") or "",
+                        )
+                    )
+            token = page.get("NextToken")
+            if not token:
+                return sorted(out)
+            kwargs["NextToken"] = token
+
     def _gateways(self) -> List[Tuple[str, str]]:
         """AgentCore gateways (id, name) under the run's names: upstream's MCP
         integration names its gateway ``<prefix>-api-analytics-gateway`` and the
@@ -3881,6 +3957,13 @@ class Sweeper:
             (
                 "agentcore gateways",
                 lambda: [f"agentcore gateway {i} ({n})" for i, n in self._gateways()],
+            ),
+            (
+                "lambda network interfaces",
+                lambda: [
+                    f"lambda network interface {i} ({fn}, {status})"
+                    for i, fn, status in self._enis()
+                ],
             ),
         ]
         for kind, list_kind in kinds:
@@ -3976,8 +4059,33 @@ class Sweeper:
             attempt(
                 f"role {role}", lambda r=role: delete_role(self.owner.boto("iam"), r)
             )
+        enis = listed("lambda network interfaces", self._enis)
+        if enis:
+            # The shared sweep: deletes each detached interface and waits, within
+            # its bound, for an attached one to be released.
+            record = teardown_sweeps.StackRecord(
+                stack_name=self.new, functions=sorted({fn for _i, fn, _s in enis})
+            )
+            found = teardown_sweeps.sweep_lambda_enis(
+                record,
+                self.owner.boto("ec2"),
+                log=lambda line: print(line, flush=True),
+                wait_seconds=ENI_SWEEP_WAIT_SECONDS,
+                sleep=lambda seconds: time.sleep(seconds),
+            )
+            errors += found
+            remaining = {i for i, _fn, _s in self._enis()}
+            deleted += [
+                f"lambda network interface {i}"
+                for i, _fn, _s in enis
+                if i not in remaining
+            ]
         return deleted, errors
 
+
+#: How long the sweep waits for Lambda to release a run function's network
+#: interface (teardown_sweeps.sweep_lambda_enis), the shared sweep's default.
+ENI_SWEEP_WAIT_SECONDS = teardown_sweeps.DEFAULT_ENI_WAIT_SECONDS
 
 #: KMS key states in which deletion is already under way: a key in one of them
 #: needs nothing more from a sweep.

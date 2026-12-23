@@ -375,12 +375,15 @@ def upload_all_configs(stack, cells, res=None, native=False):
 
 
 def config_requests_bda(path):
-    """Whether the config file at ``path`` selects BDA mode (``use_bda: true``)."""
+    """Whether the config file at ``path`` selects Blueprint mode (``use_bda: true``)."""
     try:
         cfg = yaml.safe_load(open(path)) or {}
     except (OSError, yaml.YAMLError):
         return False
-    return isinstance(cfg, dict) and cfg.get("use_bda") is True
+    return (
+        isinstance(cfg, dict)
+        and cfg.get("use_aws_blueprints", cfg.get("use_bda")) is True
+    )
 
 
 def linked_bda_project(res, version):
@@ -419,7 +422,7 @@ def link_bda_project(stack, version, res):
     profile = os.environ.get("AWS_PROFILE", "default")
     r = sh(
         f'PYTHONPATH="{_first_party_pythonpath()}" AWS_PROFILE={profile} '
-        f"idp-cli config-sync-bda --stack-name {stack} --config-profile {version} "
+        f"idp-cli config-sync-blueprints --stack-name {stack} --config-profile {version} "
         f"--direction idp-to-bda --mode replace --region {lib.REGION}"
     )
     if r.returncode != 0:
@@ -438,7 +441,7 @@ def link_bda_project(stack, version, res):
 
 
 def link_all_bda_projects(stack, cells, res, skip_versions=(), link=None):
-    """Link a BDA project to every uploaded version whose config selects BDA mode.
+    """Link a BDA project to every uploaded version whose config selects Blueprint mode.
 
     Returns ``(linked, failed)``: ``{version: project_arn}`` and
     ``{version: reason}``. A version that is not linked must not be launched — the
@@ -1142,7 +1145,7 @@ def main():
         pairs, ref_pairs, cells + ref_cells, failed_versions
     )
 
-    # A cell whose config selects BDA mode needs a BDA project linked to its
+    # A cell whose config selects Blueprint mode needs a BDA project linked to its
     # profile, or the product runs it through the pipeline and it completes like
     # any other run: every BDA-labelled row this suite published before this step
     # existed was a pipeline-mode run. So link one, as the product's own sync does,

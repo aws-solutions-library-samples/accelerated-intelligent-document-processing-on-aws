@@ -990,10 +990,10 @@ class TestValidateConfig:
         assert "ocr.backend is 'none'" in _page_order_findings(result)[0]
 
     def test_bda_mode_is_a_warning(self):
-        result = _validated("printed_page_numbers", use_bda=True)
+        result = _validated("printed_page_numbers", use_aws_blueprints=True)
         assert result["valid"] is True
         assert len(_page_order_findings(result)) == 1
-        assert "use_bda is true" in _page_order_findings(result)[0]
+        assert "use_aws_blueprints is true" in _page_order_findings(result)[0]
 
     def test_scan_with_no_ocr_text_is_not_reported(self):
         result = _validated("scan", ocr={"backend": "none"})

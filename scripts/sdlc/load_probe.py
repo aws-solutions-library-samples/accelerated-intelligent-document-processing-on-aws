@@ -170,7 +170,7 @@ class Arm:
 #: Settings every arm carries, so the probe measures the features under load and
 #: not whatever the stack's default profile happens to enable.
 COMMON_OVERLAY: dict[str, Any] = {
-    "use_bda": False,
+    "use_aws_blueprints": False,
     "hitl.enabled": False,
     "summarization.enabled": False,
     "extraction.confidence.mode": "separate",

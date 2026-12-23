@@ -13,7 +13,8 @@ tier of the Terraform documentation; the user guide is
 | `translator/tests/` | unit tests and the offline per-template gate |
 | `translator/schemas/create_only.json` | the CloudFormation registry's create-only properties for each type the templates use, read from `cfn-lint` |
 | `translator/scripts/refresh_create_only.py` | regenerates that list |
-| `translator/renames.yaml` | logical-id and nested-stack renames, from which a release writes `moved` blocks |
+| `translator/examples/s3_bucket_plugin/` | an example [plug-in](#plug-ins-a-deployers-module-for-a-resource-type) that writes every bucket as a call of a minimal local module |
+| `translator/renames.yaml` | logical-id and nested-stack renames, from which a release writes `moved` blocks, and `forget_old` renames of custom resources, from which it writes `removed` blocks |
 | `bridge/` | the Lambda function that runs CloudFormation custom-resource handlers for Terraform |
 | `tools/parity.py` | the release-time property comparison of a Terraform deployment with its CloudFormation twin (`make terraform-parity`), and its explained differences, `tools/parity_baseline.json` |
 | `tools/replay_releases.py` | replays the current translator over the templates of past release tags |
@@ -44,11 +45,18 @@ tier of the Terraform documentation; the user guide is
      the bridge;
    - `module` for `AWS::CloudFormation::Stack`, which becomes a child module, itself
      translated recursively;
-   - `aws` for a type with a hand mapping to `hashicorp/aws`, when the mode is
-     `hybrid` and the type is in `aws_mappers.HYBRID_TYPES`, or when `awscc` does not
-     have the type at all;
-   - `awscc` for everything else, generated from the `awscc` schema.
+   - `aws` for every other type in the default mode, `aws`, through its hand mapping
+     to `hashicorp/aws`; a type without one fails the translation. In the comparison
+     modes, only `aws_mappers.HYBRID_TYPES` (`hybrid`) or nothing (`awscc`) goes to
+     `aws`, plus any type `awscc` does not have;
+   - `awscc` for everything else in the comparison modes, generated from the `awscc`
+     schema.
    Resources whose `DeletionPolicy` is anything but `Delete` are recorded as retained.
+   Before planning, `oauth_urls.custom_resource_writes_oauth_urls` rewrites the
+   translator's copy of a template holding the `WebUIClientOAuthUrlsG2` custom
+   resource, so that one writer owns the Cognito client's OAuth URL lists (see
+   `LIFECYCLE_OVERRIDES` below). It fails the translation with `OAuthUrlsShapeError`
+   when the template no longer has the shape it expects.
 4. **Render.** Each plan is emitted as HCL, and conditions, mappings, parameters and
    outputs become `locals.tf`, `variables.tf` and `outputs.tf`. Intrinsic functions are
    translated to Terraform expressions.
@@ -85,11 +93,22 @@ at the first, which is how to see the whole of what a template change needs.
 
 ### Provider mapping
 
-The default mode, `hybrid`, sends the types in `aws_mappers.HYBRID_TYPES` to
-hand-written `hashicorp/aws` mappings (`aws_mappers.py` and `aws_mappers_storage.py`),
-and everything else the `awscc` schema has to generated `awscc` resources. A type is
-hand-mapped for one of three reasons, each found by a live deploy or re-plan rather
-than by reading:
+The default mode, `aws`, sends every type to a hand-written `hashicorp/aws`
+mapping, so the module needs neither the `awscc` provider nor the Cloud Control API,
+whose actions are in the `cloudformation:` IAM namespace and which a service control
+policy denying CloudFormation also denies. The mappings are split by service family:
+`aws_mappers.py` (IAM roles and policies, Lambda functions, log groups, CodeBuild,
+EventBridge, ECR, WAF web ACLs, the Cognito user pool, CloudFront), and
+`aws_mappers_storage.py`, `aws_mappers_apigw.py`, `aws_mappers_compute.py`,
+`aws_mappers_data.py`, `aws_mappers_identity.py` and `aws_mappers_messaging.py`.
+`mapper_registry.py` gathers them and refuses a type mapped twice. `hashicorp/aws` has
+no Lambda version resource, so an `AWS::Lambda::Version` makes its function publish
+(`publish = true`) and becomes a `terraform_data` carrying the published version.
+
+Releases before the `aws` mode generated `hybrid` modules: the types in
+`aws_mappers.HYBRID_TYPES` went to `hashicorp/aws` and every other type the `awscc`
+schema has to generated `awscc` resources. Those types were hand-mapped first, for one
+of three reasons, each found by a live deploy or re-plan rather than by reading:
 
 - `awscc` has no resource for it (CodeBuild projects, Cognito user pools, the
   CloudFront distribution, the WAF web ACL, SQS queue policies, inline IAM policies);
@@ -103,8 +122,107 @@ than by reading:
   Cognito user attributes, and IAM policy documents, where IAM stores a one-element
   array as a scalar). `hashicorp/aws` compares these semantically.
 
-`--mode awscc` sends everything `awscc` supports to `awscc`. It exists for comparison;
-it does not produce an empty re-plan or a clean destroy.
+`--mode hybrid` and `--mode awscc` remain for comparison, and `--mode hybrid
+--aws-types <type>,...` sends named types to their hand mappings while the rest stay
+`awscc`, which is how one family can be checked while the others are not yet mapped.
+`--mode awscc` does not produce an empty re-plan or a clean destroy.
+
+### DynamoDB table encryption
+
+A table's `SSESpecification` chooses one of three keys, and the mapper writes each as
+the provider's `server_side_encryption` block, which it always emits when the property
+is present:
+
+| CloudFormation | Key | `server_side_encryption` |
+|---|---|---|
+| `SSEEnabled` false or unset | AWS-owned | `enabled = false` |
+| `SSEEnabled` true, no `KMSMasterKeyId` | AWS-managed (`aws/dynamodb`) | `enabled = true`, `kms_key_arn` unset |
+| `SSEEnabled` true with `KMSMasterKeyId` | customer-managed | `enabled = true`, `kms_key_arn` the key's ARN |
+
+Any of the three properties may be an `Fn::If`, with `AWS::NoValue` branches, which
+is how an extension chooses between the AWS-owned or AWS-managed key and a key the
+deployer supplies. Each argument then renders as a conditional expression, for
+example `enabled = (local.c_has_kms_key ? true : false)` and
+`kms_key_arn = (local.c_has_kms_key ? var.kms_key_arn : null)`. An unset
+`SSEEnabled` is false, CloudFormation's default. The provider sets `SSEType`
+itself, to `KMS` whenever encryption is enabled, so `SSEType` is checked rather than
+written. The mapper evaluates every combination of the conditions the three
+properties use, treating a condition defined as another's `Fn::Not`, or as the same
+expression, as the same choice (so `HasKey` and its complement `NoKey` are never
+both true); conditions that differ in any other way are taken as independent. It
+refuses the property, naming the combination, when a branch
+sets `SSEType` to anything but `KMS` or unset, or names a key while `SSEEnabled`
+is not a literal true there (false, unset, or a parameter or `Condition` whose value
+cannot be read), because the provider drops the key without a word whenever
+encryption is off. It also refuses an `SSESpecification` that is itself an `Fn::If`,
+and one whose properties branch on more than eight independent conditions. `enabled = false` is written rather
+than leaving the block out because the block is optional and computed: an absent
+block would never move a table that holds a KMS key back to the AWS-owned key, and
+the provider shows no change for `enabled = false` on a table that already uses it.
+⚠️ `kms_key_arn` is computed too, so a condition that changes from a customer key to
+the AWS-managed key after the table exists plans no change, and the table keeps the
+customer key until the setting is changed outside Terraform. A change to or from the
+AWS-owned key is planned.
+`translator/tests/test_aws_mappers_storage.py` pins each form, and plans a
+translated module under mock providers for both values of the condition.
+
+### Adopting a deployment's awscc resources
+
+A type `hybrid` sent to `awscc` has deployments whose state holds an `awscc_*`
+resource for it, and Terraform cannot move a resource between types. So every mapper
+of such a type (in the vendored `awscc` schema and not in `HYBRID_TYPES`,
+`mapper_registry.needs_adoption`) declares how an upgrade imports the existing
+resource, and the translation fails if one does not:
+
+- a `SpecMapper` writing one resource sets `import_id`, a template of the
+  `hashicorp/aws` resource's import id with `{attr}` placeholders filled from the old
+  `awscc` resource's state attributes (`{id}` is Cloud Control's identifier, `{a.b}`
+  a nested one) and literals the mapper knows;
+- any other mapper gives `adoptions(tr, plan)`, `(address, template)` for each
+  resource it writes that is kept; an empty list forgets the old resource;
+- a mapper whose logical ids change between releases (SAM's hashed
+  `<Api>Deployment<hash>`) may give `fallback_adoptions(tr, plan)`, `(regex over the
+  old <type>.<name>, targets)`, used when the exact old address is not in state and
+  exactly one resource of the module matches.
+
+`cli.tree_adoptions` writes the result into `idp-terraform.json` (since format 4) as
+`adoptions`: per resource, the old address (`from`, or `fromPattern` with
+`fallbackFor`) and each new address with its `importId` and its `instanceKind`
+(`count`, `for_each` or `single`, read from the rendered resource block), which decides
+the instance key the import names: the earlier module's key is not carried over,
+because a resource may have gained or lost `count` since (the stack KMS key and its
+alias gained it after 0.6.15). `tests/test_upgrade_safety.py` runs the SDK's adoption
+from each published module with `awscc` resources
+(`tests/fixtures/<version>-awscc-instance-kinds.json`, written by
+`scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
+Each exact `from` also gets a `removed` block with `destroy = false` in the module that
+holds it (`cli.tree_adopted_awscc`, written with the `forget_old` renames by
+`moved.removed_tf`; see [`removed` blocks for `forget_old` renames](#removed-blocks-for-forget_old-renames)),
+so a root configuration that upgrades without the adoption forgets the old resource
+instead of destroying it. A fallback entry (`fromPattern`) gets none, since a `removed`
+block cannot name a pattern, and neither does a resource that is not adopted (a
+mapper's `not_adopted`, an API Gateway deployment whose logical id changed, a resource
+the new release no longer has): those still plan as destroys when the adoption is
+skipped, and `idp-cli` destroys or forgets them on purpose when it adopts (forgetting
+them in the module would orphan them on that path too). An extension module writes
+none (`--extension`): an extension's root configuration has never configured an `awscc` provider, so no extension state holds an `awscc` resource. A
+`removed` block names a resource type, not a provider requirement, so a fresh
+deployment still installs no `awscc` provider: `tests/test_forget_old.py` measures
+that with every pinned binary, on a fixture with nothing but an empty provider mirror
+and on the whole main module (`terraform get` and `terraform providers`).
+`usesAwscc` says whether the
+module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
+provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
+state, writes root `import` blocks, removes the old addresses from state, and refuses a
+plan that leaves an import out or replaces an adopted resource; `docs/terraform.md`
+describes it from the user's side. An adopted resource must then plan as no change or
+an in-place update: a force-new argument whose value an adopted resource cannot match
+is kept with `ignore_changes`, and a name the module generates for a type that needs
+adoption is kept for the resource's lifetime (`aws_mappers.generated_name_lifecycle`),
+because Cloud Control generated the adopted resource's name in another form.
+`translator_lifecycle` applies `LIFECYCLE_OVERRIDES` and `STABLE_CUSTOM_OUTPUTS` to a
+hand mapping as `emit_awscc` does, keeping the awscc path's key names so an upgrade
+keeps the keys.
 
 `awscc` attribute names are the CloudFormation property names in snake_case, because
 the provider is generated from the CloudFormation registry. `awscc_schema.py` matches
@@ -176,6 +294,38 @@ on the first call, while its own role propagates. And it signs the response URL 
 the regional S3 endpoint, because the global endpoint answers a new bucket outside
 `us-east-1` with a 307, which `urllib` does not follow on `PUT`.
 
+With `DeployInVPC=true` the bridge is in the VPC like every other function. Its
+`vpc_config` is the one the module's own functions most often carry, rendered the same
+way, so it attaches under the same condition to the same subnets and security group,
+and its role is given AWS's managed `AWSLambdaVPCAccessExecutionRole` policy under
+that condition, as the template's roles get it (under `DeployInVPC`, or from SAM for a
+function with no explicit `Role`). In the pattern stack that
+shape also carries the functions' second branch, `LambdaSubnetIds` when
+`ApiGatewayVisibility=PRIVATE` without `DeployInVPC`, which the template's rules
+refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is
+true. With `DeployInVPC=false` it has neither the attachment nor the policy. A module
+whose own functions have no `VpcConfig` gives its bridge none.
+
+A response that answers `NoEcho` comes back with its `Data` left out. CloudFormation
+masks such a response's data; Terraform would keep it in the invocation's `result`,
+which `hashicorp/aws` does not mark sensitive and which plan output prints whenever the
+invocation is updated, replaced or destroyed. A `GetAtt` of a NoEcho custom resource
+is therefore translated as a read from the value's own source, through a data source
+whose attribute the provider marks sensitive: `NO_ECHO_CUSTOM_READS` in
+`translate.py` names each (type, attribute) and how to read it, such as
+`Custom::ResolveSecret`'s `SecretValue`, read with `aws_secretsmanager_secret_version`.
+`test_every_custom_resource_that_answers_no_echo_is_read_from_its_source` fails when a
+handler that answers NoEcho has no entry there, or an entry names a type whose handler
+does not.
+
+Values the module generates are kept out of plan output in the same way. A
+`GenerateSecretString` becomes a `random_password` (`hashicorp/random`), whose
+`result` is sensitive and whose `id` is `none`, rather than the
+`aws_secretsmanager_random_password` data source, whose `id` is the generated value
+and is printed by every plan. `test_no_generated_secret_is_an_id_or_a_displayed_attribute`
+fails if a generated module holds a type whose `id` is a generated value, or a data
+source whose `id` nobody has checked.
+
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
 image build, took under two minutes.
@@ -230,15 +380,19 @@ upgrade from losing data, and the plan guard in `idp-cli` backs them up.
 `idp_tf/safety.py` declares `STATEFUL_TYPES`, every type whose replacement or
 deletion loses something the template cannot recreate, each with what is lost,
 and `NOT_STATEFUL`, the types a reader might expect there with the reason each is
-not. An `AWS::SSM::Parameter` with a `LIFECYCLE_OVERRIDES` entry is stateful too,
-because a second writer owns its value. The translator computes
+not. A resource with a `LIFECYCLE_OVERRIDES` entry is stateful too, because a
+second writer owns part of its value. The translator computes
 `statefulAddresses` from those lists; nothing is listed by hand.
 `idp-cli deploy --terraform` refuses a plan that deletes or replaces any address in
 `statefulAddresses` or `retainedAddresses`, of the installed module or the new one
 (`protected_deletions` in `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`), unless
 given `--terraform-allow-replace-stateful` (the earlier name,
 `--terraform-allow-replace-retained`, still works). A deletion of an old address
-whose resource moved without a `moved` block is refused the same way.
+whose resource moved without a `moved` block is refused the same way. So is a
+deletion of any address in `forgottenAddresses`, whatever its type (see
+[`removed` blocks for `forget_old` renames](#removed-blocks-for-forget_old-renames)):
+an `aws_lambda_invocation` is in no stateful list, so without this a missing or
+bare `removed` block would send the old handler its Delete with nothing refused.
 
 ### Create-only properties fed by a custom resource
 
@@ -309,6 +463,28 @@ it, a positional address in the previous manifest fails the translation. A
 zip or a module directory, not JSON) fails the translation with a `translation
 failed:` message naming the option.
 
+A role's managed-policy attachments are keyed by policy, not by position, for the
+same reason: IAM identifies an attachment by its role and its policy ARN. The
+`for_each` map of `aws_iam_role_policy_attachment.<role>` is keyed by the last
+segment of a literal ARN (`AWSLambdaBasicExecutionRole`), the label of a policy
+resource, or the name of a variable, read from the expression so the key is known
+at plan time; an `Fn::If` element contributes its key under its condition. Modules
+up to 0.6.18 keyed them `"0"`, `"1"`, … by position, and inserting an ARN gave
+every later one a new key: the upgrade destroyed the old key's attachment and
+created the new key's, both naming one policy, and when the detach ran last the
+role lost the policy and the re-plan wanted to create it again. Given
+`--previous-module`, the translator reads each positional attachment block
+(`moved.positional_attachments`) and writes an instance move from each index to
+the key that now names the same policy (`["1"]` to
+`["AWSLambdaSQSQueueExecutionRole"]`), which the manifest keeps in `moves` so a
+deployment that skips releases still follows it. An index that depends on a
+condition (an element after a conditional part of a different length) cannot be
+moved by a static block and is reported as a warning; no published module has
+that shape. A previous attachment block the translator cannot read (an
+unrecognised layout or `for_each`, or an ARN expression that yields no policy
+key) fails the translation, naming the block, because its instances would get
+no move and the upgrade would detach their policies.
+
 A `moved` block is written in the module that holds both of its ends, as
 `modules/<name>/moved.tf` with module-relative addresses, and only a move
 between modules goes in the root `moved.tf`. A root block naming a resource
@@ -366,12 +542,125 @@ templates, add an entry to `renames.yaml` in the same pull request:
 renames:
   - from: PATTERNSTACK/OldBucket
     to: PATTERNSTACK/NewBucket
-    since: 0.7.0
+    since: "0.7.0"
     reason: why it was renamed
 ```
 
 The translation fails if `to` names nothing, or if `from` still exists. Leave
-entries in place after the release that needed them.
+entries in place after the release that needed them. Every entry needs `since`, as
+a string (quote a value such as `"0.10"`, which YAML reads as a number), or the
+translation fails: the release replay checks an entry only against the releases
+from `since` on (see [Replay over past releases](#replay-over-past-releases)).
+
+### `removed` blocks for `forget_old` renames
+
+A custom resource renamed because its old release's Delete handler is destructive
+(the `…G2` renames) must not be moved. Under a `moved` block the new resource
+inherits the old state and receives an Update, so its adopt-or-create Create never
+runs; without any block Terraform destroys the old resource, which sends the old
+handler the Delete. Such an entry carries `forget_old: true`:
+
+```yaml
+renames:
+  - from: PATTERNSTACK/OldCustomResource
+    to: PATTERNSTACK/OldCustomResourceG2
+    since: "0.7.0"
+    forget_old: true
+    reason: the old release's Delete handler is destructive
+```
+
+`moved.py` excludes it from every move (`_renamed`), and `plan_forgets` turns it
+into one address to forget, the old `aws_lambda_invocation`, derived from the
+identity (each nested stack is a `module.<snake id>`), so no previous manifest is
+needed. `to` must be a custom resource, and so must the previous release's
+`from` when the previous manifest has it; any other type fails the translation,
+because only an invocation is forgotten. The old `aws_lambda_permission` companion
+is not forgotten and is destroyed. That removes the bridge's permission statement
+for the old resource; a Lambda permission belongs to the function, so the bridge
+keeps any other statement on the same handler. Each address becomes
+
+```hcl
+removed {
+  from = aws_lambda_invocation.old_custom_resource
+
+  lifecycle {
+    destroy = false
+  }
+}
+```
+
+in the `removed.tf` of the module that holds it after this release's `moved`
+blocks, with a module-relative address, or in the root with the full address when
+the current tree no longer calls that module. Terraform applies a module call's
+move before it matches a `removed` block, so a resource under a nested stack that
+was renamed (in the forgetting release or any later one) is forgotten at the
+address the move gives it; a block at the old module path would name nothing, and
+the resource would be destroyed. The recorded address is the moved one. A `removed` block takes no instance key; one in a module called with
+`count`, or naming a counted resource, applies to every instance.
+
+The `lifecycle` sub-block is what makes this safe, and it is not optional. Without
+it Terraform 1.7.5 and 1.17.1 read `removed` as `destroy = true` and sent the old
+Delete for every renamed resource, with no warning, while OpenTofu read the same
+block as a forget. `removed_tf` is the only writer and has no bare form, and the
+translator checks the tree it wrote (`tree_removed_errors`) and fails the
+translation on any `removed` block without `lifecycle { destroy = false }`,
+whoever wrote it. OpenTofu before 1.10.0 refuses the sub-block at `init`
+(`Blocks of type "lifecycle" are not expected here`), so the gate's OpenTofu floor
+is 1.10 and `idp-cli` refuses an older OpenTofu before `init`
+(`OPENTOFU_MIN_VERSION`); `required_version` cannot express that, because
+Terraform 1.7 reads the same constraint.
+
+The manifest (format 5) records `forgottenAddresses`, and every later release
+writes the blocks again from the previous manifest, as it carries `moves`, so a
+deployment that skips the renaming release is still covered. A deployment that
+skipped an earlier ordinary move of the same resource still holds it at that
+move's source, and the move itself is dropped once its destination is gone, so
+every address the previous manifest's `moves` chain to a forgotten one is
+forgotten too, with both ends of each recorded move mapped through the module
+moves first, so a resource renamed inside a nested stack that is renamed later is
+still found. The old address is read from the previous manifest when it records
+the resource.
+
+The same `removed.tf` files carry a second source of blocks: the old `awscc` address
+of every resource the module adopts (`cli.tree_adopted_awscc`, described under the
+awscc adoption above), merged with these addresses without duplicates. Those are
+derived from the tree on every release, so they are deliberately not recorded in
+`forgottenAddresses`, and the plan guard of `idp-cli` (`protected_addresses` in
+`idp_sdk/_core/terraform_deploy.py`) does not list them. It does not need to, because
+`idp-cli deploy --terraform` and `adopt-awscc --apply` remove those addresses from
+state before planning, which makes the blocks no-ops there.
+
+A move recorded inside a nested stack names the stack's path at that release at
+both ends, so when a later release renames or moves the stack, `carry_history`
+carries the move where the stack's move puts it (Terraform applies the module
+call's move first, then the move inside it). A release that only renames a nested
+stack, between a release that renamed a resource inside it and the release that
+forgets that resource, therefore keeps the inner move in its manifest, and a
+deployment that skips both releases still has the resource's first address
+forgotten. A block naming an
+address absent from state is a no-op (a fresh install, a second apply, or a
+resource whose condition was false). A carried address the tree declares again is
+dropped with a warning, because Terraform refuses a `removed` block for a resource
+the configuration has, and an address that is, after the module moves, exactly
+an end of a `moved` block fails the translation.
+
+`tests/test_forget_old.py` translates a toy tree (a root custom resource, a
+conditional one, and one in a conditional nested stack) with the real translator,
+builds an appliable configuration from its permission and invocation blocks and
+its `removed.tf` files, and applies it with every pinned Terraform and OpenTofu
+release against a loopback stand-in for the Lambda Invoke API, offline. On each
+binary it asserts that the upgrade plans the old invocations as `forget`, that no
+Invoke during the apply, a second apply or the destroy carries an old logical id
+(the bridge sends a handler a Delete only for an invocation carrying that
+handler's logical id), and that the `…G2` resources receive `create`. It also
+covers a release that skips the renaming one, a fresh install and a condition
+that was false, a nested stack renamed in the forgetting release or in a later
+one, and a deployment that skipped an ordinary rename of the resource before the
+release that forgets it. The control applies the same upgrade without the `removed.tf`
+files and asserts that the stand-in does see the old Deletes and that the plan
+guard refuses that plan. What it does not run is the real bridge and handlers, so
+the last step to "no handler Delete" is read from `bridge/index.py`, and it does
+not apply the full generated module. It runs in `make terraform-binary-tests`.
 
 ## Completeness
 
@@ -390,8 +679,9 @@ by type and property path, saying where it went (a DynamoDB key type is the
 attribute name `hash_key`; inline Lambda source is a zip). Measured on 2026-11-07
 against the standard template, the check found 53 values, all on DynamoDB tables
 and in three classes: the key type of a table's and of a GSI's `KeySchema`, and
-`SSESpecification.SSEType`. All three are declared, and the mapper now refuses
-any `SSEType` but `KMS`. Writing the check also showed that the table mapper read
+`SSESpecification.SSEType`. All three are declared, and the mapper refuses any
+`SSEType` but `KMS` or unset (see [DynamoDB table
+encryption](#dynamodb-table-encryption)). Writing the check also showed that the table mapper read
 `PointInTimeRecoverySpecification`, `StreamSpecification`,
 `TimeToLiveSpecification` and a GSI's `Projection` key by key and dropped any other
 key without a word; it now refuses one, and maps `RecoveryPeriodInDays`. No
@@ -422,14 +712,15 @@ Each failure line names the resource and what is missing. The usual cases:
 - **An unmapped `GetAtt`** (`unmapped GetAtt X`). Add the attribute to the mapper's
   `attrs`, with the Terraform attribute and, where CloudFormation's value differs in
   shape, a format string (the log group's `Arn` adds CloudFormation's `:*`).
-- **A new type with no mapping and no `awscc` resource.** Add a mapper and register it
-  in `MAPPERS` or `STORAGE_MAPPERS`. If `awscc` does support it and the type is merely
-  missing from the vendored schema, refresh the schema instead (next section).
+- **A new type with no mapping** (`has no hashicorp/aws mapping`). Add a mapper to the
+  family module it belongs to and register it in that module's `MAPPERS`. A type no
+  release ever sent to `awscc` needs no import id; one that a `hybrid` release did
+  needs one (see [Adopting a deployment's awscc resources](#adopting-a-deployments-awscc-resources)).
 - **A provider-required attribute CloudFormation defaults silently**, such as
   `log_format` on a Lambda function. Declare it in the spec under the `DEFAULTS` key.
-- **A type that translates but will not re-plan clean or destroy clean on `awscc`.**
-  Hand-map it and add it to `HYBRID_TYPES`. This is found only by a live deploy (see
-  [Testing live](#testing-live)).
+- **A type whose hand mapping will not re-plan clean** (a service normalising what it
+  stores, a provider default CloudFormation does not apply). Fix the mapper; this is
+  found only by a live deploy (see [Testing live](#testing-live)).
 - **A type missing from `create_only.json`.** Run
   `python3 terraform/translator/scripts/refresh_create_only.py` with the pinned
   `cfn-lint` installed, and commit the file.
@@ -503,8 +794,14 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
 - **`LIFECYCLE_OVERRIDES`**, keyed by `(type, logical ID)`. CloudFormation never
   notices that a resource has a second writer; Terraform does, and reverts it. Each
   entry gives the attributes for `lifecycle { ignore_changes = [...] }` and the reason.
-  The one entry today is `SettingsParameter`, whose value the `UpdateSettings` custom
-  resource rewrites at deploy time. An entry naming a resource the standard template
+  `SettingsParameter` is one: the `UpdateSettingsValuesG2` custom resource rewrites its value
+  at deploy time. `UserPoolClient` is another: under Terraform the
+  `WebUIClientOAuthUrlsG2` custom resource writes its `callback_urls` and
+  `logout_urls` in every hosting mode, adding the API Gateway Web UI's URL, which the
+  client cannot reference because the API resolvers module waits for the feature
+  platform module that uses the client (`idp_tf/oauth_urls.py`). An entry also makes
+  its resource a stateful address (`safety.stateful_reason`), so a plan that would
+  replace it is refused. An entry naming a resource the standard template
   no longer has is reported, and `tests/test_upgrade_safety.py` fails on it, so an
   override cannot outlive what it described.
 - **`UPDATED_BY_REPLACEMENT`**, keyed by type. Cloud Control applies an update's
@@ -530,8 +827,9 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   replaces a user whose attributes change, Terraform leaves it. Both let an existing
   pool be adopted with an `import {}` block instead of being replaced.
 - **`TERRAFORM_DIRECTORY_READERS`**, keyed by function logical ID. These functions walk
-  the stack tree at run time through CloudFormation; today that is
-  `DataMartRollupFunction` alone. In the root module each gets
+  the stack tree at run time through CloudFormation: `DataMartRollupFunction`, and
+  `AgentCoreMCPHandlerFunction`, whose MCP batch tools read the stack's resources
+  through the IDP SDK. In the root module each gets
   `IDP_TF_RESOURCE_DIRECTORY` (the S3 URL of the resource directory) and an inline
   policy allowing `s3:GetObject` on that one object.
   `idp_common.utils.terraform_stack.install_if_terraform()` installs the lookup hook
@@ -542,6 +840,127 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   module, the same name the resource directory gives the nested stack). A variant that
   removes a reader skips it, and `tests/test_offline_templates.py` fails if a reader
   is not a function in the standard template.
+
+## Plug-ins: a deployer's module for a resource type
+
+Some organisations allow Terraform only through their own approved modules (an
+approved S3 bucket module, for example), not raw `aws_*` resources. A plug-in lets a
+deployer generate the module that way on every release instead of rewriting it by
+hand. `--plugin <file.py or module name>` loads a Python module; for every
+CloudFormation type it claims, the translator writes the `module` block the plug-in
+describes in place of the hand mapping's resources, in every module of the tree.
+Every type it does not claim is translated exactly as without a plug-in: without
+`--plugin`, or with a plug-in claiming none of the template's types, the tree is byte
+for byte the same, which `tests/test_plugin.py` checks over the whole standard
+template.
+
+⚠️ **Loading a plug-in runs its code**, with the permissions of whoever runs the
+translator, in the same process. That is the design, not a side effect: the plug-in
+is ordinary Python. Load only a plug-in you would be willing to run as a script.
+
+The interface is in `idp_tf/plugin.py`. A plug-in module defines:
+
+| Name | What it is |
+|---|---|
+| `CLAIMS` | the CloudFormation types it handles, for example `{"AWS::S3::Bucket"}`. `Custom::*`, `AWS::CloudFormation::CustomResource` and `AWS::CloudFormation::Stack` cannot be claimed: the translator writes those as custom-resource invocations and child modules |
+| `emit(resource)` | called once per claimed resource with a `ClaimedResource`; returns a `ModuleCall`. Raising (`PluginError` or anything else) refuses the resource, and the translation fails naming it |
+| `module_files()` | optional: `{path: bytes}` written into the generated tree, relative to its root module, for a plug-in that ships its module with it. A path must be inside a subdirectory other than `modules/`, `zips/` and `bridge/` |
+
+`ClaimedResource` carries the logical id, type, the `module` block's label, the
+nested-stack path, the CloudFormation `Condition` (for information; the translator
+writes the `count`), the properties after the SAM transform, and `root`, the relative
+path from the module holding the resource back to the root module (`.`, `../..`, ...)
+for a local `source`. `expr(value)` renders any property value, intrinsics included,
+as an HCL expression in that module, and a reference it renders makes the `module`
+block wait for what it references, as the built-in mapping would. `type_of(id)` gives
+another resource's type, for a value whose shape depends on what it references.
+
+`ModuleCall` is what to write and how to read it back:
+
+| Field | Meaning |
+|---|---|
+| `source`, `version` | the module's source and, for a registry module, its version constraint |
+| `inputs` | argument name to HCL expression, written in that order. `source`, `version`, `count`, `for_each`, `depends_on`, `providers` and `lifecycle` are refused: the translator writes the meta-arguments |
+| `ref` | the output equal to CloudFormation's `Ref` for the resource |
+| `attributes` | `Fn::GetAtt` attribute name to output name |
+| `stateful` | addresses inside the module (`aws_s3_bucket.this`) that hold the resource's data, written to `statefulAddresses` as `module.<label>.<address>` |
+| `retained` | addresses inside the module that `idp-cli delete --terraform` keeps for a `DeletionPolicy` other than `Delete`; defaults to `stateful` when unset. An empty tuple for a retained resource is refused, because it would keep nothing |
+
+The translator keeps everything around the plug-in's arguments:
+
+- **Conditions.** A resource with a `Condition` gets `count`, and every reference to it
+  reads `one(module.<label>[*].<output>)`. Its call is counted as a module call for
+  the `moved` blocks a change of `count` needs (see
+  [`moved` blocks and the rename table](#moved-blocks-and-the-rename-table)).
+- **References.** Every `Ref`, `Fn::GetAtt` and `Fn::Sub` reference to the resource,
+  in any other resource's arguments, an IAM policy document, a nested module's
+  parameters or an output, resolves through the outputs the plug-in names. A
+  reference to an attribute it names no output for fails the translation, naming the
+  attribute.
+- **Dependencies.** `DependsOn` the resource becomes `depends_on = [module.<label>]`,
+  and so does any reference to it, because a reference to one output waits only for
+  what feeds that output while CloudFormation's dependant waits for the whole resource
+  (a bucket's encryption and public access block included). This is what nested
+  stacks already do.
+- **The checks.** [Completeness](#completeness) reads the `module` block, so a
+  property the plug-in drops fails the translation as a dropped property of a hand
+  mapping does. `customOutputEdges` reads the registry's create-only properties for
+  the type; what the plug-in's module replaces on is not known to it.
+
+A claim the translator cannot carry over is refused rather than written with a
+setting missing: a type that holds data (`safety.STATEFUL_TYPES`) without `stateful`
+addresses, a retained resource with neither list or with `retained=()`, because `idp-cli`'s plan guard and
+its delete match exact resource addresses and a module address alone would protect
+nothing; and any resource with an entry in `LIFECYCLE_OVERRIDES`,
+`STABLE_CUSTOM_OUTPUTS` or `UPDATED_BY_REPLACEMENT`, or a function in
+`TERRAFORM_DIRECTORY_READERS` or its role, because each of those is a `lifecycle`
+block or an added policy on a resource the translator writes, and a `module` block
+has no place for them.
+
+Two things a plug-in does not cover. The custom-resource bridge in `bridge.tf` (its
+`aws_s3_bucket.cfn_bridge`, role, function and log group) is written by the translator
+rather than translated from a template, so it is never offered to a plug-in, and the
+CLI says so when a plug-in is given; an organisation whose rule covers every bucket
+still has that one per module with custom resources. And switching an **existing**
+deployment to a plug-in changes the address of every claimed resource
+(`aws_s3_bucket.input_bucket` becomes `module.input_bucket.aws_s3_bucket.this`). The
+translator writes no `moved` blocks for that, because it does not know the plug-in
+module's internal addresses beyond `stateful`, and with `--previous-manifest` it warns
+that each old address will be destroyed; `idp-cli deploy --terraform` then refuses the
+plan for every stateful one. Use a plug-in from the first deployment, or write the
+`moved` blocks yourself. That refusal is `idp-cli`'s: a `terraform apply` from the
+deployer's own root configuration has no such guard, and the plan check to run there
+is in [Reviewing a plan before it is applied](../docs/terraform.md#reviewing-a-plan-before-it-is-applied).
+
+Regenerating a plug-in module for a later release follows the same `moved`-block
+rules as the published module, with one difference in what to pass:
+`--previous-manifest` and `--previous-module` must name the deployer's own last
+plug-in-generated module, not the published release's. The published manifest
+records the hand-mapped addresses, so against it every claimed resource reads as
+removed. The recipe is in
+[Generating the module with your own approved modules](../docs/terraform.md#generating-the-module-with-your-own-approved-modules).
+
+`examples/s3_bucket_plugin/` is a working example: `plugin.py` claims
+`AWS::S3::Bucket`, and `module/` is a minimal bucket module that takes each bucket
+property in CloudFormation's shape and writes the same resources the built-in mapping
+does. `module_files` copies the module into the tree as
+`plugin-modules/s3-bucket/`, so the tree stays self-contained:
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli ../../template.yaml --offline --out ../build/plugin \
+    --plugin examples/s3_bucket_plugin/plugin.py
+```
+
+With it, every bucket of the standard template is a `module` block, nothing refers to
+an `aws_s3_bucket` of a template bucket, and the tree validates. `tests/test_plugin.py`
+checks all three, and under `make terraform-binary-tests` (part of `make
+terraform-check`) it also plans the whole tree offline: `terraform test` with
+`command = plan` and `mock_provider` blocks for `aws` and `time`
+(`tests/fixtures/plugin_plan.tftest.hcl`), which answer every data source and computed
+attribute without credentials or a network call. A mock plan evaluates every
+expression, reference, `count` and module call, and the provider's schema; it does not
+run the real provider's own planning logic. The example has not been deployed.
 
 ## Testing live
 
@@ -571,7 +990,9 @@ the validation below is:
    [Provider mapping](#provider-mapping)).
 5. Run the integration steps of `scripts/sdlc/codebuild_deployment.py` against the
    deployment name, with `idp-cli` and the SDK installed from the same checkout so the
-   SDK's hook is in place.
+   SDK's hook is in place. Call the steps from Python rather than running the script:
+   its `main()` first deletes the resources it judges leaked by earlier CI runs, so
+   outside CodeBuild it refuses to start unless `IDP_SDLC_ALLOW_LOCAL=1` is given.
 6. Compare properties with a CloudFormation twin deployed from the same template with
    the same parameters: `make terraform-parity CFN_STACK=<name> TF_STACK=<name>
    [REGION=<region>]` (`tools/parity.py`). It reads every resource of both, main and
@@ -691,8 +1112,16 @@ between the two runs.
 `govcloud` variants (the translator's `TEMPLATE_VARIANTS`) and runs `init` and
 `validate` on each under every Terraform and OpenTofu release it pins
 (`TERRAFORM_CHECK_BINARIES` in the `Makefile`: the oldest release `versions.tf` admits
-and a recent one, of each). Nothing it runs reaches AWS: the generated module is
-never planned or applied. It then runs, in
+and a recent one, of each). With each Terraform release it then plans every variant
+offline with `terraform test`, `command = plan` and mock providers, under the
+defaults, under every `"true"`/`"false"` parameter inverted, and under a probe a
+template rule must refuse; that evaluates the `count`s, lookups, validations and
+rules `validate` leaves unknown. A real `terraform plan` is not possible offline,
+because the `aws_caller_identity` data source calls AWS
+during plan, and OpenTofu is not planned, because its mocks fill computed attributes
+with random strings that the provider's validators reject;
+`scripts/terraform_check.py` has the detail. Nothing it runs reaches AWS: the
+generated module is never applied. It then runs, in
 order, `make terraform-binary-tests` (the tests that need a real Terraform binary,
 which fail rather than skip when the cache lacks a pinned binary or provider; they
 run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS),
@@ -804,19 +1233,18 @@ same principal's credentials. Nested templates have no logging
 bucket of their own, so the root passes both down to every module through two
 variables the translator adds (`cfn_bridge_kms_key_arn` and
 `cfn_bridge_access_log_bucket`). At the root the stack's key waits on
-`IsStacknameLengthOK`, a custom resource the bridge runs, which would be a cycle; the
+`ImageBootstrapPreflight`, a custom resource the bridge runs, which would be a cycle; the
 translator leaves that one `DependsOn` out of the key, because the root module's
 `stack_name` validation refuses the same names at plan, before anything is created,
 and says so in the translation report. A key that waits on any other custom resource
 is not used. The bridge's remaining baselined checks are on its Lambda function:
 `CKV_AWS_115` (no reserved concurrency), `CKV_AWS_116` (no dead-letter queue, as
-Terraform invokes it synchronously), `CKV_AWS_117` (not in a VPC), `CKV_AWS_173`
-(its environment is not encrypted with a customer key; it holds only its bucket's
-name), and its bucket's `CKV_AWS_21` (no versioning, as every object is regenerated
-or consumed once). The baseline gives each reason in full.
+Terraform invokes it synchronously), `CKV_AWS_173` (its environment is not encrypted
+with a customer key; it holds only its bucket's name), and its bucket's `CKV_AWS_21`
+(no versioning, as every object is regenerated or consumed once). The baseline gives each reason in full.
 
-The one softer entry is `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole`.
-It is not a translation difference: checkov evaluates the CloudFormation policy's
+The two softer entries are `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole` and
+on `PATTERNSTACK/TextractInsightsOCRProjectFunctionRole`. Neither is a translation difference: checkov evaluates the CloudFormation policy's
 `!If [DeployInVPC, ...]` at its default and drops the statement, while the Terraform
 side holds the same statement in a policy whose `count` checkov does not evaluate.
 
@@ -830,7 +1258,12 @@ reason on the CloudFormation side, which the entry cites.
 
 `tools/replay_releases.py` extracts each release tag's templates with
 `git archive`, following the nested `TemplateURL`s, and translates them with the
-current translator `--offline --survey`. Measured on 2026-11-07, translator at this
+current translator `--offline --survey`. Each release gets only the entries of
+`renames.yaml` whose `since` is that release or an earlier one: the translator
+checks every entry it is given against the template, and an older release still
+has the `from` side and lacks the `to` side, so the whole table would fail every
+release before a rename. The translator refuses an entry with no `since`.
+Measured on 2026-11-07, translator at this
 branch:
 
 | Release | Types | New AWS types | New properties on hand-mapped types | Unmapped types | Failures |
@@ -857,8 +1290,10 @@ not counted as new types. Every 0.5.x template was read; none failed for a reaso
 other than mapping.
 
 What it shows about per-release cost: across the fifteen 0.6 releases the templates
-added two AWS resource types, both translated through the vendored `awscc` schema
-with no hand mapping, and five properties on hand-mapped types, four of them a
+added two AWS resource types, both translated at the time through the vendored `awscc`
+schema with no hand mapping (in the `aws` mode each new type needs a mapper, written
+when the template change that adds it fails the translation on its pull request), and
+five properties on hand-mapped types, four of them a
 spec entry and one (an ECR repository policy) a separate resource; every 0.6
 release translates with no failure. The cost concentrates at
 architectural changes: every 0.5 release fails on the same twelve types, the

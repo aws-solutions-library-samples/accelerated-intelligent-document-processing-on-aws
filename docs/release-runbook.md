@@ -69,7 +69,7 @@ advertise; a region that was not published cannot be deployed.
 | `<prefix>/idp-main.yaml` | Overwritten by every release | Launch Stack buttons, and `idp-cli deploy` (see below) |
 | `<prefix>/idp-main_<VERSION>.yaml` | Written once per version | Anyone who wants to deploy or upgrade to that exact version, such as the `## Templates` links in `CHANGELOG.md` |
 | `<prefix>/idp-main-latest.json` | Overwritten by every release | The Web UI's "update available" indicator in deployed stacks |
-| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation and CodeBuild while a stack deploys: nested and pattern templates, Lambda code and layers, the Web UI bundle, the configuration library and samples |
+| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, the image layout under `images/` that each stack copies its images from, the Web UI bundle, the configuration library and samples |
 | `<prefix>/extensions/<id>/…` | Not versioned | The feature platform's extension catalog |
 
 `idp-main.yaml` and `idp-main-latest.json` are the only keys a release overwrites, so
@@ -143,10 +143,15 @@ so they run after Step 3.
 ### 1.3 Local toolchain
 
 The publisher checks for `aws`, `sam` (1.129.0 or later) and `uv` on the `PATH`, and for
-Python 3.12 or later. It also needs tools it does not check for in advance:
+Python 3.12 or later. It also checks for Docker with a reachable daemon, the buildx
+plugin, a docker-container builder named `idp-publish` running BuildKit 0.13 or later
+(created if missing, from `BUILDKIT_IMAGE` when that is set), and Node.js 26 or later
+with npm. `make check-build-tools` reports the Docker, buildx, Node.js, npm and uv part
+of these with the install command for the host, and `make setup-build-tools` installs the buildx plugin for the user and
+creates the builder. It also needs tools it does not check for in advance:
 
-- **Node.js and npm.** The publish builds the Web UI with `npm ci` and `npm run build`,
-  and fails if that build fails.
+- **A Web UI that builds.** The publish builds the Web UI with `npm ci` and
+  `npm run build`, and fails if that build fails.
 - **`ruff` and `cfn-lint`, at the versions the `Makefile` pins** (`RUFF_VERSION`,
   `CFN_LINT_VERSION`). The publish runs `ruff check`, `ruff format --check` and
   `cfn-lint` on the packaged templates, and fails on findings. It uses the copy on
@@ -154,12 +159,40 @@ Python 3.12 or later. It also needs tools it does not check for in advance:
   through `uv tool run`, which needs network access the first time. When neither
   works the publish fails and names both versions; `--lint off` skips both linters
   explicitly.
-- **An interpreter with pip.** Components built with `BuildMethod: makefile` run
-  `$(PYTHON) -m pip`, and the publisher sets `PYTHON` to the interpreter it runs
-  under when that interpreter has pip, so run the publish with a Python 3.12 or
-  later that does.
 
-Docker is not needed. Container images are built by CodeBuild when a stack deploys.
+Container images are built by the publish, with the Docker toolchain above; a
+stack builds nothing when it deploys.
+
+**The release builds the two `dockerfile`-recipe images.** They are the Strands
+Decider image (which carries the model's weights) and the Test Set Generator's
+container, and both carry their upstream LICENSE and NOTICE files (a build whose
+image lacks one is refused). Their build steps run arm64 code, so from an x86_64
+release host the publish builds them in an AWS CodeBuild build in the publishing
+account (the remote arm64 builder, in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)),
+which needs the extra permissions in section 1.4; from an arm64 Linux host it builds
+them locally. What that adds:
+
+| | Decider | Test Set Generator |
+|---|---|---|
+| Build, once per release (the first Region; the others reuse the local image cache, whose key does not depend on the Region) | about 8 minutes in CodeBuild, measured December 2026 | about 3 minutes in CodeBuild |
+| Image size, per Region, in the release's image layout | about 2.7 GB | about 0.6 GB |
+| CodeBuild charge, per release | about $0.12 at the arm64 large per-minute price in us-west-2 | about $0.05 |
+
+Every image the publish builds, these two included, goes to each release bucket
+under `<prefix>/<version>/images/` (one OCI image layout, `images.json` last), and
+each function's template pins its image by digest. See
+[Deployment](./deployment.md#what-the-publish-uploads-for-the-images).
+
+`IDP_SKIP_DOCKERFILE_IMAGES=1` in the environment leaves the two images out on
+purpose: every publish line then prints a warning naming them, and the two
+extensions are left out of that release: their templates are not uploaded and the
+catalog does not list them. `aws-release.sh` prints which of
+the two it is doing before the first publish, and both it and `scripts/release.py`
+refuse any other value than an opt-out (`1`, `true`, `yes`, `y`, `on`) or an empty
+or false one, so a typo cannot change what the release contains. The CI publish and
+the transform deploy test always leave the images out, so a pipeline never runs a
+decider build.
 
 ### 1.4 Account, credentials and buckets
 
@@ -191,6 +224,26 @@ profile.
 
 Enabling versioning on the release buckets is recommended. It lets you recover an
 earlier copy of an overwritten key if you ever need to.
+
+**From an x86_64 host, unless `IDP_SKIP_DOCKERFILE_IMAGES=1`**, the identity also
+needs what the remote arm64 builder calls: `codebuild:` project and build
+actions on its own project, `logs:` actions on its own log group,
+`s3:DeleteObject` on the bucket's `idp-remote-arm64-builds/` prefix, and
+`iam:PassRole` of its service role to CodeBuild. With that role created in advance
+and named in `IDP_REMOTE_ARM64_ROLE_ARN` (the publisher role below sets this up),
+that is all; without it the publish creates the role and also needs `iam:` actions
+on it and `s3:GetEncryptionConfiguration` on the bucket. The full list is in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+
+**A ready-made role.** `iam-roles/publisher/IDP-Publisher-Role.yaml` is a
+least-privilege role holding what a publish calls, the remote builder's part
+included, with no IAM write, scoped to one bucket basename in every Region. ⚠️ The
+release publishes to two basenames from one command (`aws-release.sh` sends
+ca-central-1 to a different bucket basename), so one such role cannot run it; run the
+release with an identity granted the permissions above on both basenames, and use the
+publisher role for a publish to one basename. A test derives the calls from the
+publisher's code, so the role and the code cannot drift; see
+[its README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md).
 
 ## 2. Ordered steps
 
@@ -255,8 +308,13 @@ How the publish behaves:
 - **Run it from the repository root.** `--source-dir .` and `./VERSION` are relative to
   the current directory. If you run the script detached or from elsewhere, pass an
   absolute `--source-dir`.
-- **Each region is a full build.** The build cache is keyed on the bucket and region as
-  well as the source, so plan for one complete build per region.
+- **The first region builds the images; the others reuse them.** The image build's
+  cache keys do not depend on the bucket or the region, so the later publish lines
+  build no image and only upload the layout, which takes a few minutes per region at
+  the release's size. The SAM packaging of the templates still runs for each region,
+  because its checksums include the bucket and region. Every region publishes the same
+  `images.json`, which `scripts/release.py` checks after the publish (see
+  [§5](#5-post-release-verification-checklist)).
 - **Public ACLs are applied at the end of each region's run**, after all of that
   region's uploads.
 
@@ -333,14 +391,13 @@ a working day and to incur Bedrock charges.
   overwritten by the retry or left unreferenced.
 - Build checksums are written only after a successful run, so the retry rebuilds and
   re-uploads whatever did not finish.
-- Uploads that already succeeded are cheap to repeat. A layer zip the retry rebuilds
-  is uploaded again even though its key exists, because the key carries only a source
-  hash and so is shared by every build of the same sources; one the retry reuses from
-  the local cache is skipped when the object's length already matches. The
-  configuration library is uploaded with `aws s3 sync`, which skips unchanged files.
+- Uploads that already succeeded are cheap to repeat. An image blob whose key already
+  exists with the same size is skipped, `images.json` is rewritten only when it changed,
+  and the configuration library is uploaded with `aws s3 sync`, which skips unchanged
+  files.
 
-If you suspect the build cache, for example after editing a data file bundled into a
-Lambda layer, add `--clean-build`.
+If you suspect the build cache, add `--clean-build`, which deletes the checksums and the
+image build's caches (the local image layout is kept and refilled).
 
 **Re-run promptly.** `idp-main.yaml` and `idp-main-latest.json` are written before the
 ACL step at the end of the run. Until a run completes, the floating template can already
@@ -446,8 +503,9 @@ for RB in $RELEASES; do
   curl -sI "$B/idp-main.yaml"     -o /dev/null -w '  floating   %{http_code}\n'
   curl -s  "$B/idp-main-latest.json"; echo
   curl -s  "$B/idp-main_$V.yaml" | grep -m1 '^Description:'
-  Z=$(curl -s "$B/idp-main_$V.yaml" | grep -om1 'idp-common-base-[0-9a-f]*\.zip')
-  curl -sI "$B/$V/layers/$Z" -o /dev/null -w "  layer      %{http_code}  $Z\n"
+  curl -s  "$B/$V/images/images.json" | sha256sum | sed 's/^/  images.json /'
+  # The content-addressed copy the templates name; the same bytes, so the same hash.
+  curl -s  "$B/idp-main_$V.yaml" | grep -m1 -o 'images/manifests/sha256-[0-9a-f]*\.json' | sed 's/^/  ManifestKey /'
 done
 ```
 
@@ -456,7 +514,8 @@ done
 - [ ] `idp-main-latest.json` reads `{"version": "<VERSION>", "templateUrl": …}`, with
       that region's own bucket in `templateUrl`, in every region.
 - [ ] The versioned template's `Description:` line ends with `(v<VERSION>)`.
-- [ ] A layer zip from the versioned prefix returns **200** in every region.
+- [ ] `images.json` under the versioned prefix has the same SHA-256 in every region
+      (`scripts/release.py` checks this too, and reports a difference as a problem).
 - [ ] The template URLs in the new `CHANGELOG.md` section resolve:
       ```bash
       grep -oE "https://s3[^\`]*idp-main_$(cat VERSION)\.yaml" CHANGELOG.md \

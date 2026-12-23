@@ -144,7 +144,21 @@ def canadian_spacing(message: str) -> str:
     space before a colon that ends a phrase, that is one followed by a space, the end of
     the message, the end of a plural or select branch, or a closing tag (so ``https://``,
     ``10:30``, ``{h}:{m}`` and a ``::`` number skeleton keep theirs). The model is asked
-    for the same and does not keep the no-break spaces, so they are applied here."""
+    for the same and does not keep the no-break spaces, so they are applied here. Text
+    inside ``<code>`` is left as written: it is a setting or a command the reader types,
+    and ``use_aws_blueprints: true`` must not become ``use_aws_blueprints : true``."""
+    parts = _CODE_SPAN.split(message)
+    return "".join(
+        part if index % 2 else _canadian_spacing_of_prose(part)
+        for index, part in enumerate(parts)
+    )
+
+
+#: A ``<code>`` span, captured whole so ``split`` keeps it.
+_CODE_SPAN = re.compile(r"(<code>.*?</code>)", re.DOTALL)
+
+
+def _canadian_spacing_of_prose(message: str) -> str:
     message = re.sub(f"{_SPACES}+(?=[;?!])", "", message)
     message = re.sub(f"«{_SPACES}*", "«\u00a0", message)
     message = re.sub(f"{_SPACES}*»", "\u00a0»", message)

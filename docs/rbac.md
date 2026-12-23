@@ -33,6 +33,30 @@ Each role is a Cognito User Pool group (the `AWS::Cognito::UserPoolGroup` resour
 | **Viewer** | `Viewer` | Read-only access to documents, configuration, agent chat |
 | **Annotator** | `Annotator` | Works the review queues that list it in **Eligible Annotators**, Production and Test Studio, claiming their items or taking those an Admin assigns to it: production review items (save, skip, complete, send back, reject) and Test Studio documents (annotate, complete). A minimal console (Home: Inbox, Tasks, Queues; Deployment Info), with no Document List and no configuration pages. No test sets outside its `allowedTestSets`; its document reads are answered within its configuration-profile scope, as for every role. See [Annotators and review queues](#annotators-and-review-queues). |
 
+### PiiRevealer: real values in place of PII tokens
+
+`PiiRevealer` is a Cognito group that grants a **permission, not a role**. It lets its
+members turn on **Show real values** in the section editor for documents processed in
+the PII Anonymization extension's
+[tokenize-and-restore mode](extensions/pii-anonymizer.md#tokenize-and-restore-mode),
+whose fields otherwise show tokens such as `[PII_NAME_0001]`.
+
+- **It needs a role as well.** The two operations behind the view,
+  `revealProtectedValues` and `protectReviewEdits`, require Admin, Author or
+  Reviewer, and the resolver then requires `PiiRevealer` on top. A user who holds only
+  `PiiRevealer` has no role and sees the "no role yet" page.
+- **It is not part of `ANY_GROUP`.** Its resource in `template.yaml` carries
+  `Metadata: idp:group-kind: capability`, and the RBAC manifest generator leaves capability
+  groups out of the "any role" floor, so holding it admits no operation by itself.
+- **Every reveal is checked and recorded.** The resolver checks the document against the
+  caller's configuration-profile scope and requires the document's profile to name a
+  value-protection provider (`value_protection` in the configuration). The provider
+  records each reveal and each edit conversion, with the caller's Cognito `sub` and no
+  values.
+- **Assign it in Cognito or from the IdP.** With an external IdP, set
+  `ExternalIdPPiiRevealerGroupName`; the pre-token trigger then syncs membership at each
+  fresh sign-in. Without it, add users to the group in the Cognito console.
+
 ### Multi-Group Support
 
 Users can belong to multiple groups. Permissions are the **union** of all group permissions. For example, a user in both `Author` and `Reviewer` groups can both write documents and perform HITL reviews.
@@ -135,7 +159,7 @@ the Annotator role.
     is read-only for an item the caller doesn't hold; saving and the dispositions need
     the claim. `sendBackReviewItem` withdraws the review and has the document processed
     again. It takes the document, the review cycle and an optional note, and no start
-    step: the run starts at classification, or at the beginning in BDA mode and for a
+    step: the run starts at classification, or at the beginning in Blueprint mode and for a
     document whose page text is missing, and a request that names a step is refused
     as a bad request. The service accepts it only from the item's holder (or an
     Admin), and then queues the run itself, so a reviewer who may send a document back
@@ -267,7 +291,7 @@ first folder of its key names a test run that has a `testrun#<id>` record in the
 tracking table. Only the test runner writes that record, so a customer folder that
 happens to look like a run id is not mistaken for one. The rule and the group list
 are in `idp_common/testrun_documents.py`, which the two document-list resolvers and
-the object-read resolver vendor because they carry no `idp_common` layer.
+the object-read resolver vendor because their images do not include `idp_common`.
 
 For a caller without Test Studio:
 
@@ -482,7 +506,7 @@ widen one's own access. New deployments should prefer one profile per use case w
 revisions for its history, and exact-name scope entries.
 
 The matcher lives in `idp_common/config_scope.py`. The two document-list resolvers
-carry no `idp_common` layer (they are on the hottest UI query and are kept
+do not include `idp_common` in their images (they are on the hottest UI query and are kept
 dependency-free), so they vendor that file verbatim; a unit test fails if the copies
 drift, because a scope matcher that differs between call sites is a
 privilege-escalation bug.
@@ -512,10 +536,13 @@ key spaces on the same table**:
   case-sensitive while mail systems are not. Each of those reads as "no row", which
   means unrestricted — so keying on the `sub` is what keeps the restriction applied.
   See [External IdP integration](./external-idp.md).
-- **Every consumer passes the claims as issued.** The email and `sub` reach the lookup
-  exactly as `caller_email_from_claims` and `caller_sub_from_claims` return them
-  (stripped, never case-changed), including when they are recorded for a later
-  re-check, as a bulk review job records `RequesterIssuedEmail`. User management stores
+- **Every consumer passes the identifiers as issued.** For a caller, the email and
+  `sub` reach the lookup exactly as `caller_email_from_claims` and
+  `caller_sub_from_claims` return them (stripped, never case-changed), including when
+  they are recorded for a later re-check, as a bulk review job records
+  `RequesterIssuedEmail`. For the Annotator an Admin assigns an item to, who presents
+  no token, they are the `email` and `sub` attributes of their Cognito account, read
+  as stored. User management stores
   the address as typed and `EmailIndex` matches it exactly, so a lowercased address
   would miss a row whose address has capitals and read as unrestricted. Where an
   address is compared case-insensitively (queue membership, owners, history) or shown,
@@ -554,10 +581,10 @@ pointer can only ever *tighten*. **Every** reader enforces the same invariant fr
 side — a pointer that resolves an unscoped row is treated as stale, logged, and the email
 join is tried instead — and *every* is load-bearing: the claim is about the deployment,
 not about one module, so a single reader that believed such a pointer would make it
-untrue. The implementations, across five spellings, are
-`resolve_allowed_config_versions` and the vendored `config_scope` copies that inherit
-it byte-for-byte; the Chat-with-Document processor and its vendored twin; the
-PII-anonymizer feature API; and `getMyProfile`. Rule **SCOPE6** in
+untrue. The implementations, across two spellings, are `find_scope_row` in
+`idp_common.config_scope` — which `resolve_allowed_config_versions`, the vendored
+`config_scope` copies (byte-for-byte), the PII-anonymizer feature API and `getMyProfile`
+all reach — and the Chat-with-Document processor with its vendored twin. Rule **SCOPE6** in
 `scripts/tests/test_scope_lookup_fail_closed.py` holds it as a class — any module that
 reads the pointer key space and does not normalise the row it finds fails the gate —
 because per-reader tests alone are what allowed one of them to spell the check with raw
@@ -620,16 +647,16 @@ their own code instead:
 
 | Artifact | Files | Why it is not an import |
 |---|---|---|
-| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` layer — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
-| `src/lambda/user_management` | 1 | Has the layer and imports the key builders from it, but resolves its own-profile lookup in its own code, stating both key rules there, and is the **writer** for the `sub` pointer |
-| `feature-platform/pii-anonymizer/feature-api` | 1 | Ships as its own stack, so it cannot depend on the host's layer. States both key rules, the scope normaliser and the glob matcher |
+| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` in their images — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
+| `src/lambda/user_management` | 1 | Finds its own-profile row with `find_scope_row`, but derives the caller's claims in its own code, and is the **writer** for the `sub` pointer |
+| `feature-platform/pii-anonymizer/feature-api` | 1 | Finds the row with `find_scope_row`, and reads the host's isolation mode and grant source from Parameter Store, so it judges the row in its own code: it states the claim rules, the scope normaliser and the glob matcher |
 | The Chat-with-Document processor | 2 | Imports the matcher but implements its own lookup, and is vendored into the chat-streaming bundle |
 
 The vendored `config_scope.py` copies (in `list_documents_gsi_resolver`,
 `list_documents_range_resolver` and `get_file_contents_resolver`) are byte-identical by
 construction. The **restatements** are not, and are not claimed to be: the
-PII-anonymizer copy omits the canonical lookup's per-container cache, which is
-performance rather than policy. Its matcher is behaviourally identical to
+PII-anonymizer feature API omits the canonical lookup's per-container cache, which is
+performance rather than policy, though the row it finds is the canonical lookup's. Its matcher is behaviourally identical to
 `scope_allows` today — both delegate to `fnmatchcase` under the same
 normalise-and-deny-unnamed rules — and nothing mechanical holds it there.
 
@@ -674,8 +701,8 @@ can be one of another surface that the page did not return; and `getTestSetDocum
 the test set, the `objectKey` and the `search`, so a token from a search is refused
 without it and one from the whole set is refused under a search. A position that
 opens but names another partition is refused too. `listAgentJobs` is served by the
-API dispatcher itself, and `listChatSessions` by a resolver with no `idp_common`
-layer, which carries a byte-identical copy of `idp_common.page_tokens` like the two
+API dispatcher itself, and `listChatSessions` by a resolver whose image has no `idp_common`,
+which carries a byte-identical copy of `idp_common.page_tokens` like the two
 document-list resolvers.
 
 - **A token names nothing outside the caller's scope.** It is unreadable to the caller,
@@ -725,6 +752,7 @@ document-list resolvers.
 | **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. `listDiscoveryJobs` returns only the jobs whose profile is in the caller's scope (a job that records no profile is hidden), and `deleteDiscoveryJob` refuses a job outside it. A multi-document zip upload gets a key of its own under the uploader's Cognito `sub`, and `startMultiDocDiscovery` starts a zip job only on a key `uploadMultiDocDiscoveryZip` returned to the same caller for that file name, for every caller, Admins included. `autoDetectSections` returns page ranges and short labels only. Admins are never looked up |
 | **Test Studio profile arguments** (server-side) | `generateDraftLabels`, `reextractTestSetDocument` and `estimateReviewEffort` accept an optional `configVersion`; a profile named there must be in the caller's scope unless it is the test set's own profile. With none named, `estimateReviewEffort` reads the set's own profile, and `reextractTestSetDocument` runs the set's own profile when the set has one. Otherwise a run with no profile named, and every `generateDraftLabels` run with none named, uses the active profile, which is held to the caller's scope unless it is the set's own, as on `startTestRun`. The set itself is governed by `allowedTestSets`, and Admins are never looked up |
 | **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus`, `compareTestRuns`, `abortTestRuns` and `deleteTests` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
+| **Review Assignment** (server-side) | `reassignReviewItem` (**Assign to…**) assigns an item only to an Annotator whose `allowedConfigVersions` admits the item's profile; a scope that cannot be read refuses the assignment, and an assignee who is an Admin is unscoped. This is the one check applied to someone other than the caller |
 | **Config Profile List** (server-side) | `getConfigVersions` Lambda resolver filters returned profiles |
 | **Config Profile Access** (server-side) | `getConfigVersion` Lambda resolver rejects requests for out-of-scope profiles |
 | **Revision Operations** (server-side) | All five `*ConfigProfileRevision*` operations reject out-of-scope profiles before doing any work |
@@ -908,7 +936,7 @@ operation declares one of:
 
 | Policy | The dispatcher requires | Count |
 |---|---|---|
-| a group list, e.g. `[Admin, Author]` | one of those groups | 205 |
+| a group list, e.g. `[Admin, Author]` | one of those groups | 211 |
 | `ANY_GROUP` | **any** group the stack creates — so a caller in *no* group is refused | 28 |
 | `ANY` | authentication only; group membership is not consulted | 8 |
 | `IAM_ONLY` | rejects every Cognito caller (backend/IAM principals only) | 2 |
@@ -1200,7 +1228,7 @@ enforcement itself is Layer 2.
 | `updatePricing`, `restoreDefaultPricing` | Admin |
 | `updateModelConfigLimits`, `restoreDefaultModelConfigLimits` | Admin |
 | `deleteDocument`, `updateConfiguration`, `setActiveVersion` | Admin, Author |
-| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in BDA mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
+| `uploadDocument`, `reprocessDocument`, `abortWorkflow` | Admin, Author. `uploadDocument` writes the Input, Output and Evaluation Baseline buckets only, never the Configuration bucket (its `config_library/` and `samples/` key spaces) or the Test Set bucket. An Output- or Evaluation-Baseline-bucket key must sit under a tracked document inside the caller's configuration-profile scope, and `fileName` must be a file name rather than a path. In the Output bucket the only object it writes is a page's text (`<document>/pages/<n>/result.json`, or `parsedResult.json` in Blueprint mode), and it refuses that for a document in a review queue (`QUEUE_MANAGED`); section results, review objects, recorded usage, summaries and run objects are refused. In the Evaluation Baseline bucket it refuses a Test Studio run's document for every role, as `copyToBaseline` does. `reprocessDocument` answers with a result for each document; a document outside the caller's scope refuses the whole request |
 | `getReprocessOptions` | Admin, Author. The steps each named document can be reprocessed from; scope-checked like `reprocessDocument`, and it reads only |
 | `getProcessChangesPlan` | Admin, Reviewer. What `processChanges` would run for the document as saved: the step the run starts at, its steps and the sections extracted again. It starts no run and writes nothing. A caller who is not an Admin passes the same review-ownership, review-state, document-status and configuration-scope checks as for `processChanges`; a document in a review queue is refused (`QUEUE_MANAGED`) |
 | `sendBackReviewItem` | Admin, Annotator, Reviewer. The item's holder, or an Admin, within their configuration scope |
@@ -1347,6 +1375,12 @@ authorization model, and the deployment keeps that set narrow:
   handler's reprocess tool, a review queue send-back, deleting or aborting a Test
   Studio run, starting a run from a test set, and two resolvers that re-invoke
   themselves asynchronously.
+- The upgrade neutraliser's tag deny leaves out the logical id of the MCP
+  credential manager, a resolver that also backs a custom resource, and it is
+  denied the current copy by name. This is a temporary exception for stacks
+  deployed from development builds whose old copy of that function carries the
+  resolver tag, which the neutraliser probes during an upgrade with an event its
+  shim answers. No released copy carries the tag.
 - Every resolver carries the tag `idp:api-resolver=true`, and the roles whose invoke
   grants are patterns — the pipeline's `GENAIIDP-*` decision-model and custom-prompt
   Lambdas, and the pipeline-hook dispatcher's `GENAIIDP-*` and `idp:feature-id` tag
@@ -1447,7 +1481,7 @@ resolver author happened to write.
 **To declare a per-object refusal, raise `ResourceAccessDenied`**
 (`idp_common.api_adapter`, a `PermissionError` subclass, so every mapping that keyed
 on `PermissionError` still applies). It is recognised by **class name** across the
-invoke boundary like `ResourceNotFound`, so a resolver with no `idp_common` layer may
+invoke boundary like `ResourceNotFound`, so a resolver whose image has no `idp_common` may
 declare its own class of that name — the read-path copy of the S3 helper does. Keep
 the `Unauthorized` message prefix, which is what maps the refusal to 403 rather than
 500 on a dispatcher that predates the class.
@@ -1688,6 +1722,13 @@ model, is refused with a 400 before the turn starts; the chat processor applies 
 same check before it calls Bedrock (`idp_common.chat_models`). An empty `modelId`
 uses the profile's model.
 
+When the profile's chat model is `LambdaHook`, the processor ignores `modelId` and
+sends the turn to the profile's hook, so a request cannot route a turn around the
+hook to a Bedrock model; a value the schema does not offer is still refused with a
+400 by the two entry points. `LambdaHook` itself names no Bedrock model, so a
+request naming it is accepted only when it is the profile's own chat model, and
+refused with a 400 for a profile on a Bedrock model.
+
 ### Layer 3: UI Adaptation (UX Convenience)
 
 The UI adapts based on the user's role and scope:
@@ -1711,7 +1752,7 @@ The UI adapts based on the user's role and scope:
   | MCP Configuration | Admin | `listMcpCredentials` |
 
   The Document List, a document's page and its edit page, and the Knowledge Base query open for every role. An extension's own tabs follow the same rule: the Sample: Health Insurance Review extension shows its Rules Discovery tab, which lists and starts discovery jobs, to Admins and Authors only. So a Reviewer who holds no Admin, Author or Viewer group, whose navigation is Home, reaches these and the review pages, and is shown the notice on every page in the table that does not name Reviewer.
-- Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or BDA mode)
+- Action buttons and menu items (delete, reprocess, upload, save, import, and the document page's actions) are hidden for roles that can never perform them; disabled, with the reason, when they don't apply now (for example a past version, a document in a review queue or still processing, or Blueprint mode)
 - Profile dropdowns are automatically filtered to show only scoped profiles
 - The top navigation badge shows the user's role with color coding (blue=Admin, green=Author, grey=Reviewer/Viewer)
 - **Admin-only buttons**: "Save as Profile", "Save as Default" in Configuration; Import/Restore/Save in Pricing and Model Limits

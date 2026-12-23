@@ -64,8 +64,8 @@ PLAN_PARAMETER_STATES = {"StartAtExtractionForSections", "StartAtPolicyRuleValid
 #: Tasks that get the whole execution input, and the key it arrives under.
 EXECUTION_INPUT_TASKS = ("ApplyReviewChangesStep", "RoutingStep", "AssessmentStep")
 
-#: The assembly steps of BDA mode. No run of a completed review passes them: in
-#: BDA mode such a run starts at ApplyReviewChangesStep.
+#: The assembly steps of Blueprint mode. No run of a completed review passes them: in
+#: Blueprint mode such a run starts at ApplyReviewChangesStep.
 BDA_ASSEMBLY_TASKS = ("BDA_AssembleDocumentStep", "AssembleExistingDocumentStep")
 ASSEMBLY_TASKS = ("Pipeline_AssembleDocumentStep", *BDA_ASSEMBLY_TASKS)
 #: The entries of a run that extracts again: every section, or the named ones.

@@ -187,7 +187,7 @@ These alarms publish to `AlertsTopic`:
   counter item is the opposite of benign and reaches the same alarm.**
   `active_count > 0` is also false when the `workflow_counter` item or its
   `active_count` attribute does not exist, so the refusal looks identical. That
-  state should be unreachable: `InitializeConcurrencyTableCustomResource` writes
+  state should be unreachable: `InitializeConcurrencyTableCustomResourceG2` writes
   the item at `0` on stack create, and a compensating hand-back always follows a
   *successful* increment, whose own `active_count < MaxConcurrentWorkflows`
   condition would already have refused against a missing attribute. So if you
@@ -644,11 +644,12 @@ comes from `AWS::StackName` **inside the nested pattern template**, which is the
 nested stack's CloudFormation-generated name, not the root stack's — so list on the
 `/<StackName>-PATTERNSTACK` prefix rather than typing the path. A failure logs
 "Deterministic (non-retryable) assessment failure"; a skip logs what the section
-was missing. The six causes worth checking first:
+was missing. The causes worth checking first:
 
 | Symptom in the recorded issue | Likely cause | Fix |
 |---|---|---|
 | `ValidationException: Input is too long for requested model.` | The confidence model's input limit is smaller than the sections being assessed | Lower `extraction.confidence.list_batch_size`, or configure a confidence model with a larger context window |
+| `RequestImagePayloadTooLarge`, naming a byte budget | A confidence request's page images were over the size Amazon Bedrock accepts for one request, even after being re-encoded smaller. The limit is on bytes, not tokens | Lower `extraction.confidence.image.target_width` / `target_height`, or process smaller sections. A model with a larger context window does not help |
 | `AccessDeniedException` on `bedrock:InvokeModel` | The configured confidence model is not granted, or model access was revoked | Grant the model in Bedrock console → Model access, and check the Lambda role |
 | `ValidationException` naming the model id | The model id is not available in this region | Choose a model enabled in the deployment region |
 | No exception at all, and the code is `assessment_skipped_confidence_unavailable` | The section reached assessment with nothing to assess: no extraction result, no pages, or an empty `inference_result` | Look at the stage that produced the section — Extraction for a missing or empty result, Classification for a section with no pages — not at the confidence model |
@@ -929,7 +930,7 @@ X-Ray write policy only to a role it *generates*:
 | Functions in the six extension templates | Traces recorded |
 |---|---|
 | Those with a SAM-generated execution role — the majority, and every one that serves requests | Yes — SAM attaches its X-Ray managed policy because `Tracing` is declared, so these emit segments and are billed |
-| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `DockerBuildRunFunction` and `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
+| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
 
 To see the split for the version you are running, rather than trusting a number
 written down here, `scripts/tests/test_xray_tracing.py`'s `_traced_without_a_grant`
@@ -959,16 +960,16 @@ entry to be removed.
 The unified pattern stack creates one dashboard covering both processing modes, and
 the `DashboardMerger` Lambda combines it with the main stack's dashboard. Both
 branches are always deployed, so the widgets for both are always present — which of
-them carries data depends on the `use_bda` configuration flag the documents were
+them carries data depends on the `use_aws_blueprints` configuration flag the documents were
 processed under. A mode you are not using reads as flat rather than as missing.
 
-**BDA mode** (`use_bda: true`) widgets cover the BDA API — *BDA API Request
+**Blueprint mode** (`use_aws_blueprints: true`) widgets cover the BDA API — *BDA API Request
 Status*, *BDA API Request Retries*, *BDA Job Executions* — plus duration,
 long-running-invocation and error widgets for *InvokeBDAFunction* and
 *ProcessResults*. The branch's completion-handling function has no widget of its
 own; its failures surface on the state machine and in its log group.
 
-**Pipeline mode** (`use_bda: false`, the default) widgets cover OCR throttling and
+**Pipeline mode** (`use_aws_blueprints: false`, the default) widgets cover OCR throttling and
 errors, the Bedrock token, request-status, retry and latency series, and duration,
 long-running-invocation and error widgets per step for OCR, Classification,
 Extraction, Assessment and Summarization.
@@ -1235,6 +1236,21 @@ Processing Report for those. `ExecutionsTimedOut` is a separate metric, covered 
 > If you upgrade a stack that has been failing silently, expect notifications to
 > start arriving immediately — that is the fix working, not a new problem.
 
+### Pipeline hook failures — every stack, hooks or not
+
+`WorkflowErrorsAlarm` also covers documents failed by the pipeline hooks
+dispatcher, and this applies to a stack with no hooks registered too. When a hook
+dispatch cannot complete, the workflow checks whether a hook at that point gates;
+if that check also cannot run (the dispatcher function throttled, broken by a
+deployment, or unable to read the configuration after its retries), the document
+fails rather than continuing as though no gate existed, `postprocessing` included,
+where the outputs are already written. Such executions fail with the error
+`HookFailClosed`, or end in the `PreprocessingHookFailed` state at the first hook
+point. To tell these apart from other failures, filter failed executions on that
+error or state name; a burst of them across many documents points at the
+dispatcher rather than at any document. See
+[Optional: pipeline hooks](./feature-platform-developer-guide.md#optional-pipeline-hooks).
+
 ### `SlowExecutionsAlarm` — check the threshold against your documents
 
 This compares the **average** execution time over 5 minutes against
@@ -1451,7 +1467,7 @@ against 6) to have any effect: if the BDA bound is the larger of the two, the
 execution-level bound fires first and the document simply ends `TIMED_OUT`, instead of
 the BDA step failing with a catchable `States.Timeout` that the pipeline can record.
 
-In BDA mode (`use_bda: true`) the `InvokeDataAutomationStep` step uses the Step
+In Blueprint mode (`use_aws_blueprints: true`) the `InvokeDataAutomationStep` step uses the Step
 Functions `.waitForTaskToken` integration: it blocks until something outside the
 state machine returns the token. The return path is
 BDA job → EventBridge (`BDAEventRule`) → `BDACompletionFunction` → task token
@@ -1482,6 +1498,18 @@ and see `States.Timeout` failures on documents that were progressing normally. A
 timeout is deliberately **not** retried — re-invoking would start a second BDA
 job, paying twice and risking double-processing, for a callback that may still be
 in flight.
+
+**What the failed step says.** When the bound trips, `InvokeDataAutomationStep`
+catches `States.Timeout` and runs `DescribeDataAutomationTimeoutStep`, which asks
+the job's service for its status and fails with `BlueprintJobTimedOut` naming the
+job and what the service reports: still running, or failed with the service's own
+error. That text is the step error in **Reports › Processing Flow** on the
+document, where an empty `States.Timeout` used to be. It matters because a job can
+outlast the bound by seconds: an Amazon Textract Insights job measured at 7,212
+seconds reported `InternalServerError` after the 7,200-second default had already
+failed the step, and a report arriving after the wait has ended is rejected. The
+describe step reads the job's state at that moment, so the reason is kept either
+way.
 
 > **Pipeline mode is unaffected.** Those steps are direct Lambda invocations with
 > their own function timeouts plus `Retry`/`Catch`, so they cannot hang: a failure

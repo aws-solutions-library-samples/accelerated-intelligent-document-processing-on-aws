@@ -26,6 +26,11 @@ from idp_common.agents.common.config import configure_logging
 from idp_common.agents.factory import agent_factory
 from idp_common.api_adapter import caller_safe_error_summary
 from idp_common.chat_session_agents import orchestrator_selection, requested_agents
+from idp_common.config.hook_only import (
+    HookOnlyFeatureRefused,
+    HookOnlyPolicyUnconfirmed,
+    refuse_if_active_profile_is_hook_only,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure logging for both application and Strands framework
@@ -42,6 +47,23 @@ session = boto3.Session()
 # Get environment variables
 AGENT_TABLE = os.environ.get("AGENT_TABLE")
 QUICK_START_AGENT_ID = "Quick-Start-Agent"
+ERROR_ANALYZER_AGENT_ID = "Error-Analyzer-Agent"
+
+
+def _refuse_if_hook_only(agent_ids):
+    """Raise ``HookOnlyFeatureRefused`` while the active profile is hook-only.
+
+    Every agent a job can name calls Bedrock through Strands, which cannot go
+    through a LambdaHook. A job naming only the Error Analyzer is the Troubleshoot
+    dialog's, and is refused as the error analyzer; any other is refused as the
+    agent companion chat.
+    """
+    feature = (
+        "error_analyzer"
+        if set(agent_ids) == {ERROR_ANALYZER_AGENT_ID}
+        else "agent_companion_chat"
+    )
+    refuse_if_active_profile_is_hook_only(feature)
 
 
 def validate_job_ownership(table, user_id, job_id):
@@ -102,7 +124,9 @@ def process_agent_query(query: str, agent_ids: list, job_id: str = None, user_id
             raise ValueError("At least one agent ID is required")
         if QUICK_START_AGENT_ID in agent_ids:
             raise ValueError("Quick Start runs from its own panel, not as an analytics agent")
-            
+        # Before the configuration is read or any agent is built.
+        _refuse_if_hook_only(agent_ids)
+
         logger.info(f"Processing query with agent IDs: {agent_ids}")
         
         # Get analytics configuration
@@ -351,7 +375,31 @@ def handler(event, context):
                     )
                 logger.info(f"Successfully processed agent query on attempt {attempt + 1}: {job_id}")
                 break  # Success, exit retry loop
-                
+
+            except HookOnlyFeatureRefused as refused:
+                unconfirmed = isinstance(refused, HookOnlyPolicyUnconfirmed)
+                if unconfirmed and attempt < max_retries - 1:
+                    # The profile could not be read and no earlier reading is
+                    # known: retried like any transient failure.
+                    logger.warning(
+                        f"Model-routing policy unconfirmed on attempt "
+                        f"{attempt + 1}/{max_retries} for job {job_id}; retrying"
+                    )
+                    time.sleep(retry_delay) # semgrep-ignore: arbitrary-sleep - Intentional delay. Duration is hardcoded and not user-controlled.
+                    continue
+                # The active profile is hook-only: not retried, since a retry
+                # would be refused the same way, and stored with its own message,
+                # which names the setting rather than an error class. An
+                # unconfirmed policy that outlasted the retries is stored the
+                # same way; its message says to retry.
+                update_job_status(
+                    job_id=job_id,
+                    status="FAILED",
+                    user_id=user_id,
+                    error=str(refused),
+                )
+                return {"statusCode": 503 if unconfirmed else 409, "body": str(refused)}
+
             except Exception as e:
                 logger.warning(f"Agent query processing failed on attempt {attempt + 1}/{max_retries} for job {job_id}: {str(e)}")
                 processing_error = e

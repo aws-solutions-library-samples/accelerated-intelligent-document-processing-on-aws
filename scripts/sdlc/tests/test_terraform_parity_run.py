@@ -211,15 +211,21 @@ _INVITE = {"EmailMessage": "Your username is {username}"}
 _TARGET = {"Id": "Track", "Arn": "arn:fn", "RetryPolicy": {"MaximumRetryAttempts": 3}}
 _BASELINED = [
     (
-        "Build",
-        "AWS::CodeBuild::Project",
-        "b1",
-        "b2",
-        {"Name": "b1", "Artifacts": {"Type": "S3"}},
+        "CrawlerSecurity",
+        "AWS::Glue::SecurityConfiguration",
+        "g1",
+        "g2",
         {
-            "Name": "b2",
-            "Artifacts": {"Type": "S3", "OverrideArtifactName": False},
-            "LogsConfig": {"CloudWatchLogs": {"Status": "ENABLED"}},
+            "EncryptionConfiguration": {
+                "S3Encryptions": [{"S3EncryptionMode": "SSE-S3"}]
+            }
+        },
+        {
+            "EncryptionConfiguration": {
+                "S3Encryptions": [{"S3EncryptionMode": "SSE-S3"}],
+                "CloudWatchEncryption": {"CloudWatchEncryptionMode": "DISABLED"},
+                "JobBookmarksEncryption": {"JobBookmarksEncryptionMode": "DISABLED"},
+            }
         },
     ),
     (
@@ -292,8 +298,8 @@ _BASELINED = [
         {"UserAttributes": [{"Name": "sub", "Value": "1811f3f0-5071"}]},
     ),
 ]
-#: The explained differences _BASELINED produces, one per entry except the
-#: CodeBuild project, which carries two.
+#: The explained differences _BASELINED produces, one per entry (the Glue
+#: security configuration carries two).
 BASELINED_DIFFERENCES = 7
 
 

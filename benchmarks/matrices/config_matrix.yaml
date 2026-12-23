@@ -152,10 +152,10 @@ axes:
     v067:
       classification.combined.page.task_prompt: "@file:classification_task_prompt_v067.txt"
   ocr:                                     # OCR backend / features
-    textract_layout:  {use_bda: false, ocr.backend: textract, ocr.features: [LAYOUT]}
-    textract_tables:  {use_bda: false, ocr.backend: textract, ocr.features: [TABLES, LAYOUT]}
-    bda:              {use_bda: true}
-    bedrock_llm:      {use_bda: false, ocr.backend: bedrock, ocr.task_prompt: "Extract all text from this document image: {DOCUMENT_IMAGE}. Preserve the layout, including paragraphs, tables (as markdown pipe-tables), and formatting."}   # LLM-based OCR (Nova)
+    textract_layout:  {use_aws_blueprints: false, ocr.backend: textract, ocr.features: [LAYOUT]}
+    textract_tables:  {use_aws_blueprints: false, ocr.backend: textract, ocr.features: [TABLES, LAYOUT]}
+    bda:              {use_aws_blueprints: true}
+    bedrock_llm:      {use_aws_blueprints: false, ocr.backend: bedrock, ocr.task_prompt: "Extract all text from this document image: {DOCUMENT_IMAGE}. Preserve the layout, including paragraphs, tables (as markdown pipe-tables), and formatting."}   # LLM-based OCR (Nova)
   extraction_mode:                         # extraction.mode (+ agentic.enabled derived)
     simple:   {extraction.mode: simple}
     advanced: {extraction.mode: advanced}  # agentic sharding + table tool
@@ -185,7 +185,9 @@ axes:
     opus5:        {extraction.model: us.anthropic.claude-opus-5}
     # Claude Opus 5.5. The reason it needs its own arm rather than inheriting Opus
     # 5's numbers is that the launch claim is a RATIO and every term of it moved:
-    # $4/$20 per 1M in/out against Opus 5's $5/$25, a cache read at 0.05x input
+    # $4/$20 per 1M in/out against Opus 5's $5/$25 at the `global.` band (the band
+    # both `us.` rows carried when the recorded runs were priced; the opus55 `us.`
+    # row carries $4.40/$22.00 since #2812), a cache read at 0.05x input
     # ($0.20/1M) where every other model here is 0.1x, and "fewer tokens for the
     # same task". Cheaper per token AND fewer tokens AND cheaper cache reads
     # compound, so the cost delta cannot be predicted from the rate card alone —
@@ -207,6 +209,40 @@ axes:
     #     run the same prose path and the delta would be zero for a reason that has
     #     nothing to do with forcing.
     opus55:       {extraction.model: us.anthropic.claude-opus-5-5}
+    # Claude Opus 5.6. Its own arm because its numbers cannot be inherited from
+    # Opus 5.5's: the price, the default window and possibly the token count all
+    # differ. pricing.yaml prices its `us.` id at
+    # $4.40/$22.00 per 1M in/out, cache read $0.22 (0.05x input), cache write $5.50,
+    # read from the geo-CRIS band of the price list, the same band the opus55 `us.`
+    # row carries since #2812. ⚠️ The opus55 figures recorded before #2812 were
+    # priced at the `global.` band, 1/1.1 of it, so do NOT publish a 5.6-vs-5.5 rate
+    # ratio from a new Opus 5.6 run against those recorded figures; compare them
+    # from the AWS price list. Four behaviours change how its cells read, none a harness bug:
+    #   * thinking cannot be disabled (adaptive thinking is always on; both
+    #     `disabled` and `between_tools` are rejected), so `reasoning_effort` is the
+    #     only spend lever (no accelerator path disables thinking on any model, so
+    #     this does not separate it from opus55 today). Like every cell here it runs at `default_cell`'s `low`,
+    #     not the model's own `medium` default. It accepts all five effort levels
+    #     (low/medium/high/xhigh/max), so the three on the `reasoning_effort` axis
+    #     are all valid on it.
+    #   * a forced `toolChoice` (any or tool) is rejected, so a `forcing` or
+    #     `enforcement` cell on this model measures the PROSE path whatever the knob
+    #     says — the same caveat as opus55. Read forced_tool_honored_rate first, and
+    #     do not build a `forcing` A/B on it.
+    #   * temperature/top_p/top_k are rejected and stripped by the accelerator, so
+    #     its cells sample where a Nova cell runs at temperature 0.
+    #   * 1M is its DEFAULT window with no `:1m` id (unlike Opus 5.5), so the
+    #     derived agentic shard budget is the wide one sonnet55's note describes, and
+    #     its agentic cost is not comparable with opus55's unless
+    #     extraction.agentic.shard_token_budget is pinned. pricing.yaml has one
+    #     prompt-length band for it and so does the AWS price list, so nothing is
+    #     under-reported.
+    # Before launching this arm, run `aws bedrock get-account-data-retention --region
+    # <region>`: its model card requires an account data-retention mode, calls were
+    # refused where the mode was `inherit`, and the refusal is a generic
+    # ValidationException, so every run of the arm fails with no cause shown (see
+    # "Opus 5.6 needs a Bedrock data-retention mode" in the bedrock README).
+    opus56:       {extraction.model: us.anthropic.claude-opus-5-6}
     # OpenAI GPT-6 Astra. Converse (NOT the bedrock-mantle path GPT-5.x uses), so
     # it works in both simple and advanced mode. 1.05M context, 128K output.
     # PRICE: $11/$55 per 1M in/out on `us.`, $10/$50 on `global.` — about 4x Sonnet
@@ -283,6 +319,17 @@ axes:
     # rates by a separately-tracked decision. Do NOT publish a 5.5-vs-5 cost ratio from
     # this arm: compare the two from the AWS price list.
     sonnet55:     {extraction.model: us.anthropic.claude-sonnet-5-5}
+    # Claude Sonnet 5.6. Per-token prices are identical to Sonnet 5.5's ($2.20/$11.00
+    # in/out, $0.11 cache read, $2.75 cache write per 1M on `us.`), so a cost delta
+    # against sonnet55 is a token-count delta. Caveats 1-3 on sonnet55 above apply
+    # unchanged (forced toolChoice rejected, sampling parameters stripped, 1M default
+    # window with no `:1m` id). One capability differs: thinking CANNOT be disabled
+    # on Sonnet 5.6 (Sonnet 5.5 can be, with a `between_tools` payload; 5.6 rejects
+    # that and `disabled`), so `reasoning_effort` is its only thinking control. No
+    # accelerator path sends a `thinking` field to any model, so this does not
+    # separate a 5.6 cell from a 5.5 cell today; both run at the model's default
+    # thinking behaviour at `low` effort. All five effort levels are accepted.
+    sonnet56:     {extraction.model: us.anthropic.claude-sonnet-5-6}
   # extraction.agentic.max_pages_per_shard — the lever that decides whether a big
   # context window is reachable at all on the AGENTIC path.
   #
@@ -566,7 +613,11 @@ sweeps:
   # the three caveats on its axis entry above read first: the forcing interaction and
   # the shard-budget cost hazard both make individual columns non-comparable with
   # Sonnet 5's even though accuracy and completeness are.
-  extraction_model: [nova_lite, nova_pro, sonnet5, sonnet5_1m, opus5, opus55, astra, haiku55, sonnet55]
+  # sonnet56 and opus56 are swept because #2808 makes both selectable, and a guide
+  # whose newest Sonnet and Opus rows are a release behind recommends from a stale
+  # price list. Read their axis entries first: thinking cannot be disabled on
+  # either, and the forcing interaction and wide shard budget apply as on sonnet55.
+  extraction_model: [nova_lite, nova_pro, sonnet5, sonnet5_1m, opus5, opus55, opus56, astra, haiku55, sonnet55, sonnet56]
   confidence_model: [nova_lite, nova_2_lite, sonnet5]
   # haiku55 is swept; haiku45 deliberately is not, which keeps this sweep the same
   # width as before plus one. The Haiku-4.5-vs-5.5 comparison this model's cost case
@@ -938,7 +989,7 @@ suites:
   # cell runs the BDA branch on a stack: run_matrix links a BDA project to each
   # cell's profile before launching, and aggregate.py reports every run that took
   # the pipeline instead under "NOT MEASURED AS LABELLED". Before that link existed
-  # no BDA cell ever ran BDA. In BDA mode BDA itself extracts, so the extraction
+  # no BDA cell ever ran BDA. In Blueprint mode BDA itself extracts, so the extraction
   # mode the two cells differ by is not read and they measure one configuration
   # (measured: identical cost per document in both cells on a v0.6.18 stack).
   bdacheck: {cells: [core-bda-simple-sep, core-bda-adv-sep], docs: "corefast", repeats: 1}

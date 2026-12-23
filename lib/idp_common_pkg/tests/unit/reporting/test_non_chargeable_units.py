@@ -114,6 +114,14 @@ EXPECTED_WRITER_UNITS = {
         "totalTokens",
         "total_tokens",
     },
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-converse-v2-proxy/index.py": {
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+    },
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-embeddings-proxy/index.py": {
+        "inputTokens",
+    },
     "samples/lambda-hook-inference/GENAIIDP-bedrock-proxy/index.py": {
         "inputTokens",
         "outputTokens",
@@ -206,9 +214,15 @@ DECLARED_ENTRY_COUNT = 4
 #: count: a Bedrock entry that omits a cache unit has to name the price-list
 #: model it was read against, so the shielded set is closed by construction and a
 #: number to keep in step would be redundant.
+#:
+#: 106 -> 110 when Claude Sonnet 5.6 and Claude Opus 5.6 added ``us.`` and
+#: ``global.`` Bedrock entries each. Audited: all four price ``inputTokens``,
+#: ``outputTokens``, ``cacheReadInputTokens`` and ``cacheWriteInputTokens`` and
+#: neither ``totalTokens`` nor ``requests``. There is no ``eu.`` or ``:1m`` entry to
+#: count, because Bedrock rejects both ids for these models (2026-12-21).
 EXPECTED_SHIELDED_SITES = {
-    ("bedrock", "totalTokens"): 106,
-    ("bedrock", "requests"): 106,
+    ("bedrock", "totalTokens"): 110,
+    ("bedrock", "requests"): 110,
     ("lambda_hook", "totalTokens"): 2,
     ("lambda_hook", "requests"): 2,
 }

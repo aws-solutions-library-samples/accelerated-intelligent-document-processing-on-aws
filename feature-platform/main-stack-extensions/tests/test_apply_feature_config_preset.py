@@ -450,7 +450,7 @@ _HOOK_ARN = "arn:aws:lambda:us-east-1:123456789012:function:redact-hook"
 
 
 def _seed_bda_default(with_stored_hook: bool = False) -> None:
-    """A readable full `Config#default` in BDA mode.
+    """A readable full `Config#default` in Blueprint mode.
 
     Without a parseable default, `_merge_over_default` falls back to a sparse write
     and no IDPConfig is ever built — so this row is what puts the install on the
@@ -460,7 +460,7 @@ def _seed_bda_default(with_stored_hook: bool = False) -> None:
         "Configuration": "Config#default",
         "_config_format": "full",
         "IsActive": True,
-        "use_bda": True,
+        "use_aws_blueprints": True,
         "classes": [{"name": "Invoice"}],
     }
     if with_stored_hook:
@@ -529,7 +529,7 @@ def test_a_self_contradictory_preset_is_refused_on_the_sparse_path_too(
     """No `Config#default` to merge with is not a reason to skip the check.
 
     With the default unreadable, `_merge_over_default` returns None and the preset is
-    written raw by `_write_sparse`. A preset that sets `use_bda: true` AND registers
+    written raw by `_write_sparse`. A preset that sets `use_aws_blueprints: true` AND registers
     an `onError: fail` hook at `postOcr` is determinable from the preset alone — no
     host default needed — so losing that case to the fallback would leave the docs
     claiming a check this path does not make.
@@ -537,7 +537,7 @@ def test_a_self_contradictory_preset_is_refused_on_the_sparse_path_too(
     mod = _preload(monkeypatch, load_lambda)
     # No Config#default row is seeded, so the merge path is unavailable.
     preset = {
-        "use_bda": True,
+        "use_aws_blueprints": True,
         "ocr": {
             "postHook": [
                 {
@@ -564,7 +564,7 @@ def test_a_self_contradictory_preset_is_refused_on_the_sparse_path_too(
 def test_a_sparse_preset_without_a_mode_is_still_installable(
     monkeypatch, configuration_table, load_lambda
 ):
-    """The ordinary sparse install: no `use_bda` in the preset and no default to
+    """The ordinary sparse install: no `use_aws_blueprints` in the preset and no default to
     read means no basis to judge reachability, and the install proceeds."""
     mod = _preload(monkeypatch, load_lambda)
     result = mod.handler(

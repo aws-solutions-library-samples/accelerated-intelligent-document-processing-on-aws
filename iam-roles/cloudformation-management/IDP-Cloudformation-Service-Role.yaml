@@ -35,7 +35,7 @@ Parameters:
   # the two ceilings are not merely different but mutually exclusive, so no
   # single value could be correct:
   #
-  #   * the boundary this role FORCES ONTO THE ROLES IT CREATES must be tight —
+  #   * the boundary this role FORCES ONTO THE ROLES IT CREATES must be tight -
   #     it is the ceiling on every IDP Lambda execution role, and the whole
   #     containment argument for this template rests on it being small;
   #   * the boundary attached to THIS ROLE ITSELF must be permissive enough to
@@ -52,7 +52,7 @@ Parameters:
     Description: >-
       REQUIRED. The TIGHT ceiling. ARN of an existing IAM permissions boundary
       policy that bounds every IAM role this service role creates. Pass the SAME
-      ARN as the IDP stack's own PermissionsBoundaryArn parameter — the IDP
+      ARN as the IDP stack's own PermissionsBoundaryArn parameter - the IDP
       templates attach it to every role they create (explicit roles and
       SAM-generated ones alike), and this role may only create or re-permission a
       role carrying exactly this boundary. Create the boundary policy first; it
@@ -70,8 +70,8 @@ Parameters:
       (Optional) The WIDE ceiling, attached to this deployment role itself. Leave
       BLANK unless a Service Control Policy in your organization requires every
       role to carry a boundary. If you set it, the policy it names must permit
-      everything in this role's own policy — cloudformation:*, the IAM actions
-      below and the service wildcards in IDPAcceleratorPermissions — or this role
+      everything in this role's own policy - cloudformation:*, the IAM actions
+      below and the service wildcards in IDPAcceleratorPermissions - or this role
       will be unable to deploy an IDP stack. It is NOT the same value as
       CreatedRolePermissionsBoundaryArn, and passing that (tight) ARN here will
       break deployment. Blank leaves this role unbounded, which is the shipped
@@ -153,7 +153,7 @@ Resources:
         # (`create-stack --role-arn`), AWS documents the trust policy with the
         # service principal and no conditions, and does not state that
         # CloudFormation populates aws:SourceAccount / aws:SourceArn on that
-        # sts:AssumeRole call — it documents those keys for StackSets
+        # sts:AssumeRole call - it documents those keys for StackSets
         # administration roles and for registry extension execution roles. A
         # plain StringEquals on a key that is not populated evaluates false and
         # would deny EVERY stack operation, including the rollback.
@@ -177,7 +177,7 @@ Resources:
         # role assumption by a third party, and CloudFormation does not send one.
         # The load-bearing control for this role is who holds iam:PassRole on it
         # (see PassRolePolicy) plus the cloudformation:RoleArn condition key on
-        # the deploying principal's own policy — a role in this account cannot be
+        # the deploying principal's own policy - a role in this account cannot be
         # passed to CloudFormation from another account.
         Statement:
           - Sid: AllowCloudFormationFromThisAccount
@@ -210,17 +210,17 @@ Resources:
               # boundaries"): every one of these actions supports the
               # iam:PermissionsBoundary condition key, so a role created or
               # re-permissioned through this identity can never exceed the
-              # boundary — which is what stops this role from being a
+              # boundary - which is what stops this role from being a
               # transitive account administrator.
               #
-              # Every role the IDP templates create sets PermissionsBoundary —
+              # Every role the IDP templates create sets PermissionsBoundary -
               # the explicit AWS::IAM::Role resources and the roles SAM generates
-              # for AWS::Serverless::Function alike — so this holds for a real
+              # for AWS::Serverless::Function alike - so this holds for a real
               # deployment PROVIDED the IDP stack is deployed with its
               # PermissionsBoundaryArn parameter set to the SAME value as
               # CreatedRolePermissionsBoundaryArn here. Deploying the IDP stack
               # with a blank PermissionsBoundaryArn while using this service role
-              # will fail on iam:CreateRole — that is intentional. It is also the
+              # will fail on iam:CreateRole - that is intentional. It is also the
               # single most common way to wedge an EXISTING deployment when
               # adopting this hardened role: see "Updating an existing
               # deployment" in README.md before you update.
@@ -247,7 +247,7 @@ Resources:
               # release that edits a role's trust policy (e.g. adding a
               # federated principal) or any change to the IDP stack's own
               # PermissionsBoundaryArn parameter fail mid-update with
-              # AccessDenied — and the rollback
+              # AccessDenied - and the rollback
               # needs the same actions, so the stack wedges in
               # UPDATE_ROLLBACK_FAILED and can only be recovered with
               # `continue-update-rollback --resources-to-skip`. See issue #632.
@@ -258,7 +258,7 @@ Resources:
               # and iam:UpdateAssumeRolePolicy all list iam:PermissionsBoundary
               # among their action-level condition keys; only iam:TagRole and
               # iam:UntagRole do not). An earlier revision of this comment claimed
-              # all five lacked the key. That was wrong — it was carried over from
+              # all five lacked the key. That was wrong - it was carried over from
               # AWS's canonical example, which is written for IAM *users*, where
               # iam:DeleteUser genuinely has no action-level condition keys.
               #
@@ -302,7 +302,7 @@ Resources:
               #
               # The list is what the IDP templates actually pass a role to. Review
               # removed three entries that could never match, because they were
-              # not PassRole targets at all — they came from RESOURCE-POLICY
+              # not PassRole targets at all - they came from RESOURCE-POLICY
               # principals elsewhere in template.yaml and were transcribed here by
               # mistake: dynamodb and indexing.s3vectors are Principal entries in
               # the CustomerManagedEncryptionKey key policy, and logging.s3 is a
@@ -338,12 +338,14 @@ Resources:
                       # stack rolls back (59 sibling resources cancelled).
                       #
                       # The PassRolePolicy managed policy below grants the same pass
-                      # — but it is for the deploying HUMAN to hold, and is not
+                      # - but it is for the deploying HUMAN to hold, and is not
                       # attached to this role, so it does nothing for the role
                       # passing itself. Two different principals, two grants needed.
                       - !Sub 'cloudformation.${AWS::URLSuffix}'
                       - !Sub 'cloudfront.${AWS::URLSuffix}'
                       - !Sub 'cloudwatch.${AWS::URLSuffix}'
+                      # UPGRADE-ONLY: the CodeBuild delete handler declares
+                      # iam:PassRole (see LegacyCodeBuildProjectLifecycle).
                       - !Sub 'codebuild.${AWS::URLSuffix}'
                       - !If
                         - IsGovCloudWest
@@ -359,7 +361,7 @@ Resources:
                       - !Sub 'logs.${AWS::URLSuffix}'
                       # AWS::GuardDuty::MalwareProtectionPlan passes
                       # MalwareScanRole to GuardDuty (MalwareScanning=CREATE_PLAN
-                      # only). The principal is NOT `guardduty.` — the plan's own
+                      # only). The principal is NOT `guardduty.` - the plan's own
                       # sub-service principal is what the role trusts and what
                       # appears in iam:PassedToService, so a `guardduty.` entry
                       # here would read as correct and deny anyway.
@@ -382,7 +384,7 @@ Resources:
               # The optional bastion host declares an AWS::IAM::InstanceProfile
               # (named after the stack, so the same prefix applies). None of
               # these actions supports iam:PermissionsBoundary, so the name
-              # prefix is the only scope available — but the escalation that
+              # prefix is the only scope available - but the escalation that
               # matters is still contained: AWS requires the caller of
               # AddRoleToInstanceProfile to hold iam:PassRole on the role being
               # added, and this role holds PassRole only for prefix-named roles,
@@ -485,7 +487,7 @@ Resources:
               # default version of its own PassRole policy and hand itself to any
               # service. The ARN is built with !Sub rather than !Ref PassRolePolicy
               # because referencing the policy resource from inside this role would
-              # create a circular dependency — PassRolePolicy already depends on
+              # create a circular dependency - PassRolePolicy already depends on
               # this role's ARN. It must stay in step with the ManagedPolicyName
               # below.
               - Sid: DenyModifyingThisRolesPassRolePolicy
@@ -521,7 +523,7 @@ Resources:
               # that were here are gone because nothing declares a resource in
               # them: textract and sagemaker (called only at RUNTIME by Lambda
               # execution roles, and MLflow is referenced by ARN rather than
-              # created — and via the distinct sagemaker-mlflow: prefix — so
+              # created - and via the distinct sagemaker-mlflow: prefix - so
               # CloudFormation never calls either), and application-autoscaling
               # (no scalable target or scaling policy is declared anywhere, and
               # every DynamoDB table is PAY_PER_REQUEST, so none uses
@@ -538,12 +540,12 @@ Resources:
               # deliberate trade rather than an oversight. `Resource: "*"` stays
               # because CloudFormation assigns physical resource names at deploy
               # time, long after this role is created, so there is no ARN
-              # pattern to match on beyond the stack name — and unlike IAM,
+              # pattern to match on beyond the stack name - and unlike IAM,
               # these services have no equivalent of iam:PermissionsBoundary to
               # bound the result. The `<service>:*` action wildcard stays
               # because an action list that turns out to be one call short fails
               # the stack operation AND its rollback, wedging the stack in
-              # UPDATE_ROLLBACK_FAILED (issue #632) — a far more likely outcome
+              # UPDATE_ROLLBACK_FAILED (issue #632) - a far more likely outcome
               # than the escalation it would prevent, given that only
               # CloudFormation can assume this role. Narrowing them safely means
               # deriving the action list from CloudTrail across a create, an
@@ -572,7 +574,6 @@ Resources:
                   - sqs:*
                   - ssm:*
                   - secretsmanager:*
-                  - codebuild:*
                   - scheduler:*
                   - ec2:*
                   - ecr:*
@@ -580,14 +581,14 @@ Resources:
                   # declares an AWS::GuardDuty::MalwareProtectionPlan. Granted
                   # unconditionally because this one role serves every deploy
                   # variant and CloudFormation revalidates nothing per
-                  # parameter — but note the asymmetry: with the default
+                  # parameter - but note the asymmetry: with the default
                   # `DISABLED`, or with `GATE_ONLY`, no GuardDuty resource is
                   # created and this statement is never exercised. A deployer
                   # who will never use `CREATE_PLAN` can remove this line; the
                   # gate in scripts/sdlc/tests/ derives what is required from
                   # the templates, so it would then fail and say so.
                   #
-                  # ⚠️ The verb set this feature actually needs is small and
+                  # Warning: The verb set this feature actually needs is small and
                   # closed (Create/Get/Update/Delete/ListMalwareProtectionPlans
                   # plus Tag/UntagResource), and narrowing to it would keep this
                   # role out of GuardDuty's detector, findings and member-account
@@ -599,10 +600,10 @@ Resources:
                   # and `test_shipped_service_role_satisfies_the_main_stack`
                   # fails. Narrowing any one service here therefore means
                   # changing that validator for all of them, which is a separate
-                  # change with its own blast radius — not something to smuggle
+                  # change with its own blast radius - not something to smuggle
                   # in behind a new feature.
                   #
-                  # ⚠️ If `scripts/sdlc/validate_service_role_permissions.py`
+                  # Warning: If `scripts/sdlc/validate_service_role_permissions.py`
                   # ever gains per-action support, THIS is the statement to
                   # revisit: a deployer who will never set
                   # MalwareScanning=CREATE_PLAN can already drop this line
@@ -610,6 +611,42 @@ Resources:
                   # "Enabling it".
                   - guardduty:*
                 Resource: '*'
+              # UPGRADE-ONLY, like the AppSync statement below. No template
+              # declares an AWS::CodeBuild::Project any more: container images
+              # and the web UI are built when a release is published, and a stack
+              # builds nothing. A stack created by a release before 0.7 does hold
+              # CodeBuild projects, so this keeps their LIFECYCLE and nothing else:
+              # the actions CloudFormation's AWS::CodeBuild::Project handlers
+              # declare for create, update, read and delete (`aws cloudformation
+              # describe-type --type-name AWS::CodeBuild::Project`), with
+              # iam:PassRole through the PassedToService list above. No build is
+              # started, read or stopped through this role, and nothing else in
+              # CodeBuild is granted. Create and Update stay because:
+              #   * an in-place CloudFormation upgrade deletes the old projects in
+              #     its cleanup phase (Delete, BatchGetProjects), but a Terraform
+              #     deployment has no automatic rollback: going back is applying
+              #     the previous module again, which recreates them;
+              #   * deploying a release from before 0.7 with this role, which the
+              #     weekly Terraform upgrade test does with a role derived from this
+              #     one (scripts/sdlc/codebuild_deployment.py,
+              #     terraform_deploy_role_template), creates them.
+              # Projects are named per account and Region (an older template gave
+              # some generated names without the stack name), so the resource is
+              # the account's projects, in every Region, like the role's other
+              # statements (it has no Region condition). Remove this statement once
+              # releases from before 0.7 are no longer deployed or upgraded from.
+              - Sid: LegacyCodeBuildProjectLifecycle
+                Effect: Allow
+                Action:
+                  - codebuild:CreateProject
+                  - codebuild:UpdateProject
+                  - codebuild:BatchGetProjects
+                  - codebuild:DeleteProject
+                  - codebuild:UpdateProjectVisibility
+                  - codebuild:CreateWebhook
+                  - codebuild:UpdateWebhook
+                  - codebuild:DeleteWebhook
+                Resource: !Sub 'arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/*'
               # UPGRADE-ONLY. No current template declares an AWS::AppSync::*
               # resource, so a first-time deployment of 0.6.0 or later never
               # exercises this statement. It exists because an IN-PLACE update
@@ -618,7 +655,7 @@ Resources:
               # performs those deletions with THIS role's permissions, not the
               # caller's.
               #
-              # Measured, at tag v0.5.16: 151 AWS::AppSync::* resources —
+              # Measured, at tag v0.5.16: 151 AWS::AppSync::* resources -
               # 24 in template.yaml (including the GraphQLApi resource
               # itself, so this is NOT only a nested-stack concern), 106 in
               # nested/appsync/template.yaml, and 21 in
@@ -640,7 +677,7 @@ Resources:
               # CloudFormation resource-provider schemas declare the delete path
               # as appsync:DeleteGraphqlApi, appsync:DeleteResolver,
               # appsync:DeleteDataSource and appsync:GetDataSource (note the
-              # irregular casing: DeleteGraphqlApi, not DeleteGraphQLApi — the
+              # irregular casing: DeleteGraphqlApi, not DeleteGraphQLApi - the
               # resource type is GraphQLApi but the IAM action is Graphql).
               # That list is NOT sufficient to rely on here:
               #   * the GraphQLSchema resource type is a legacy type with no
@@ -650,8 +687,8 @@ Resources:
               #     CREATE-side actions too (CreateGraphqlApi, CreateDataSource,
               #     CreateResolver, TagResource, plus iam:PassRole and
               #     s3:GetObject);
-              #   * this is the one path that cannot be rehearsed — it needs a
-              #     real pre-0.6.0 stack — so an action list that is one call
+              #   * this is the one path that cannot be rehearsed - it needs a
+              #     real pre-0.6.0 stack - so an action list that is one call
               #     short would only be discovered by wedging a customer.
               # That is the same trade the statement above documents for the
               # other 24 services (issue #632): one missing action fails the
@@ -680,6 +717,10 @@ Resources:
             reason: "Explicit role name required for consistent cross-stack references in delegated deployment model"
     Properties:
       ManagedPolicyName: !Sub '${AWS::StackName}-PassRolePolicy'
+      # The Description is left as it was first written: changing it replaces the
+      # policy, and with a fixed ManagedPolicyName a replacement cannot be
+      # created, so every existing stack's update would fail. A new statement in
+      # PolicyDocument is an in-place update (a new policy version).
       Description: Policy to allow passing the IDP CloudFormation service role to CloudFormation
       PolicyDocument:
         Version: '2012-10-17'
@@ -696,6 +737,22 @@ Resources:
             Condition:
               StringEquals:
                 iam:PassedToService: !Sub 'cloudformation.${AWS::URLSuffix}'
+          # `idp-feature-cli deploy --role-arn <this role>` reads the host's
+          # /idp/<host>/ContractVersion as the deploying identity, not as this
+          # role, to choose where the extension reads the host's values, and
+          # refuses to install when the read is denied. Read only, and bounded to
+          # the hosts this role may deploy, whose names start with
+          # ManagedStackNamePrefix, in every Region the role is used in (see
+          # "Regional Restrictions" in the README). CloudFormation resolves the
+          # extension's {{resolve:ssm:...}} references as the service role
+          # ("CloudFormation always uses that role for all operations that are
+          # performed on that stack", using-iam-servicerole.html), which holds
+          # ssm:*; measured with an installer holding no ssm:GetParameters.
+          - Sid: ReadHostValuesForExtensionInstalls
+            Effect: Allow
+            Action:
+              - ssm:GetParameter
+            Resource: !Sub 'arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/idp/${ManagedStackNamePrefix}*'
 
 Outputs:
   ServiceRoleArn:

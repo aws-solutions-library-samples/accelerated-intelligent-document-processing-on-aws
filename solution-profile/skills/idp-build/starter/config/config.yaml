@@ -6,14 +6,14 @@
 #   make init PRESET=<preset-name>
 # Every setting not written here is inherited from the system defaults.
 
-use_bda: false
+use_aws_blueprints: false
 
 # The confidence below which a field is routed to human review when review is on.
 # Set it deliberately for each engagement; tests/test_config.py requires it here.
 hitl:
   confidence_threshold: "0.8"
 
-notes: "Bank statement sample settings. Set use_bda: true for BDA mode."
+notes: "Bank statement sample settings. Set use_aws_blueprints: true for Blueprint mode."
 
 chat:
   # Chat-with-Document: inherits defaults from system base-chat.yaml.

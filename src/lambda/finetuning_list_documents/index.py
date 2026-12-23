@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 import boto3
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Environment variables
 TRACKING_TABLE_NAME = os.environ.get("TRACKING_TABLE", "")

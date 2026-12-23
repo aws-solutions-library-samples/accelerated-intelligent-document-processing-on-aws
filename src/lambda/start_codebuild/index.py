@@ -118,6 +118,10 @@ CODEBUILD_RUN_TYPES = ("Custom::CodeBuildRun", "Custom::DockerBuild")
 # resource an Update carrying the PREVIOUS version's properties (#1824).
 ROLLBACK_STACK_STATUS = "UPDATE_ROLLBACK_IN_PROGRESS"
 
+# The last segment of the stack id the Terraform bridge sends
+# (terraform/bridge/index.py). A CloudFormation stack id ends in a UUID.
+TERRAFORM_STACK_ID_SUFFIX = "/terraform"
+
 # Recorded in the resource's Data when a rollback reuses the previous version's
 # images instead of rebuilding them, so the poller can answer without a build id.
 BUILD_SKIPPED_KEY = "build_skipped"
@@ -217,7 +221,10 @@ def _rollback_can_reuse_images(event) -> bool:
       version and the expected images (the root template's UI build names none of
       them, so it never gets this far and needs no CloudFormation permission);
     * the stack reports ROLLBACK_STACK_STATUS. Nothing in the custom-resource event
-      itself marks a rollback, so the stack is asked;
+      itself marks a rollback, so the stack is asked. Under the Terraform bridge
+      there is no stack and no rollback, and the bridge says so in the stack id it
+      sends, so the stack is not asked: a service control policy denying
+      ``cloudformation:*`` would otherwise make every such Update log a failure;
     * every expected tag is present. That check is required, not a refinement:
       both repositories carry an image-count lifecycle rule, so an older version's
       images can expire, and a rollback whose images are gone has to rebuild them.
@@ -230,6 +237,9 @@ def _rollback_can_reuse_images(event) -> bool:
     image_version = properties.get("ImageVersion")
     expected_images = properties.get("ExpectedImages")
     if not (repository_name and image_version and expected_images):
+        return False
+
+    if str(event.get("StackId", "")).endswith(TERRAFORM_STACK_ID_SUFFIX):
         return False
 
     try:

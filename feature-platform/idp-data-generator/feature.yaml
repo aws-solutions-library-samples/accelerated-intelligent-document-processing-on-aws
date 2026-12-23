@@ -4,20 +4,22 @@
 # package) plus the accelerator's synthesis adapter (idp_common.synthesis) as a
 # standalone, installable extension that attaches to a deployed IDP Accelerator
 # host stack by MainStackName — the AutoTune / sample-health-insurance-review
-# pattern. Built at install via CodeBuild -> ECR -> Custom::AgentCoreRuntime.
+# pattern. Its AgentCore Runtime container is built at publish time
+# (agent-source/Dockerfile) and run by Custom::AgentCoreRuntime.
 #
 # Published with the accelerator's Feature Platform SDK. The SDK is first-party
 # (lib/idp_feature_sdk) and is NOT on PyPI — install it from the local checkout
 # (see docs/dependency-confusion.md):
-#   pip install -e lib/idp_feature_sdk                  # (run from the repo root)
+# (publish also needs the checkout's SDK, so install the three together):
+#   pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk   # (from the repo root)
 #   idp-feature-cli publish --feature-bucket <bucket>   # (run from this dir)
 #
 # STAGED DRAFT — not yet deploy-verified end-to-end on this branch. The image
-# build (seed-data + idp_common[synthesis]) and AgentCore runtime need a live
-# CodeBuild/ECR/AgentCore cycle to validate. See README.md.
+# (seed-data + idp_common[synthesis]) and AgentCore runtime need a live
+# ECR/AgentCore cycle to validate. See README.md.
 featureId: idp-data-generator
 displayName: "Test Set Generator"
-version: 0.1.10
+version: 0.1.16
 description: |
   Generate labeled synthetic document test sets from a document-class schema or
   an existing configuration version, using the SEED generator on an Amazon
@@ -36,16 +38,6 @@ ui:
       argv: ["npm", "ci"]
     - cwd: feature-ui
       argv: ["npm", "run", "build"]
-
-# agentSource — packaged by the publisher (idp-feature-cli runs packageCommand
-# from this dir) and uploaded to
-# <FeatureBucket>/<artifactPrefix>/<version>/agent-source.zip. The template's
-# CodeBuild Source reads that zip and builds the linux/arm64 image at install.
-# package_agent_source.sh stages lib/idp_common_pkg into the build context and
-# zips it with the runtime bits; the SEED generator is pip-installed (seed-data).
-agentSource:
-  packageCommand: "bash package_agent_source.sh"
-  artifactPath: agent-source.zip
 
 defaultParameters:
   LogLevel: INFO

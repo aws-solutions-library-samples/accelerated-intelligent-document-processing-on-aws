@@ -17,7 +17,7 @@ The web interface allows real-time configuration updates without stack redeploym
 
 - **Document Classes**: Define and modify document categories and their descriptions (using JSON Schema format). Choose from **35+ pre-built standard classes** (Invoice, Receipt, W-2, Bank Statement, etc.) or create custom classes from scratch.
 - **Extraction Attributes**: Configure fields to extract for each document class (defined as JSON Schema properties)
-- **Few Shot Examples**: Upload and configure example documents to improve accuracy (pipeline mode only — BDA mode does not run the LLM classification and extraction calls they feed)
+- **Few Shot Examples**: Upload and configure example documents to improve accuracy (pipeline mode only — Blueprint mode does not run the LLM classification and extraction calls they feed)
 - **Model Selection**: Choose between available Bedrock models for classification and extraction
   > **💡 Cost Attribution Tip:** You can replace standard model IDs with [Bedrock Application Inference Profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-create.html) ARNs to enable cost-allocation tagging (e.g., for MAP migration tracking). This is a configuration-only change — no code modifications required. See [Cost Attribution with Application Inference Profiles](./cost-calculator.md#cost-attribution-with-bedrock-application-inference-profiles) for step-by-step instructions.
   > **🤖 OpenAI GPT-6 Astra:** `us.openai.gpt-6-astra` (US regions) and `global.openai.gpt-6-astra` (every region, and cheaper) are selectable for OCR, classification, extraction — **including agentic extraction** — assessment, summarization, evaluation, and chat. Astra runs on the standard Converse API (**not** the bedrock-mantle path the GPT-5.x models use), has a 1.05M context window with automatic prompt caching, and is tuned via `reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`/`max`) instead of temperature/top_p, which it rejects. It is **not** supported for Discovery or Policy Discovery. Note input above 272K tokens bills at roughly double the rate recorded in `pricing.yaml`. See [OpenAI Models](./openai-models.md#gpt-6-astra-converse) for the full support matrix and caveats.
@@ -49,7 +49,19 @@ A pinned revision is filled from the current `default` profile exactly as the pr
 
 #### Managed Configuration Profiles
 
-The stack automatically deploys **managed configuration profiles** for each pre-deployed test set (`fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`). These are marked with `managed: true` and have the following behavior:
+The stack automatically deploys **managed configuration profiles** for each pre-deployed test set (`fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`), and three for comparing the processing modes on the lending package sample (`samples/lending_package.pdf`):
+
+| Profile | Processing |
+|---|---|
+| `lending-package-pipeline` | Pipeline mode: Textract OCR, then classification and extraction with Bedrock models |
+| `lending-package-bda` | Blueprint mode on Amazon Bedrock Data Automation |
+| `lending-package-textract-insights` | Blueprint mode on [Amazon Textract Insights](./textract-insights.md), in the Regions it serves |
+
+The three have the same classes as the `lending-package-sample` preset; only the mode differs. They are deployed in the commercial partition only: they name commercial model IDs, and Textract Insights is not offered in AWS GovCloud (US), whose stacks use the `lending-package-sample-govcloud` preset instead. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. Until it is synced, a document processed with it runs in Pipeline mode instead, and its details record why. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
+
+A test set turned off with its stack parameter (see [Choosing which test sets a stack deploys](test-studio.md#choosing-which-test-sets-a-stack-deploys)) has no managed profile loaded; the three lending profiles have no test set and are always loaded.
+
+Managed profiles are marked with `managed: true` and have the following behavior:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution (each update that changes one is recorded as a new revision)
 - **Save disabled** — the Save button is disabled and an info banner explains the config is stack-managed
@@ -77,7 +89,7 @@ For comprehensive documentation, see [configuration-profiles.md](configuration-p
     - **Dual Format Support**: Automatically detects and imports both `config.yaml` and `config.json` formats
     - **README Preview**: View markdown-formatted documentation before importing to understand configuration purpose and features
     - **Format Indicators**: Visual badges show file format (YAML/JSON) and README availability
-    - **Library Contents**: Includes sample configurations like lending-package-sample, bank-statement-sample and rvl-cdip
+    - **Library Contents**: Includes sample configurations like bank-statement-sample and rvl-cdip. The lending package preset (`lending-package-sample`) is not listed, because every stack already has it as the stack-managed `lending-package-pipeline`, `lending-package-bda` and `lending-package-textract-insights` profiles; to edit one, use **Create profile** on it
   - **Existing profiles are untouched**: the imported configuration becomes a new profile you name in the import dialog.
 
 Configuration changes are validated and applied immediately; to roll back a save, restore an earlier revision from **Configuration revisions…**. See [web-ui.md](web-ui.md) for details on using the administration interface.
@@ -109,7 +121,7 @@ CustomConfigPath: "s3://my-bucket/custom-config/config.yaml"
 - **Override Default Configuration**: When specified, your custom configuration completely replaces the default pattern configuration
 - **S3 URI Format**: Accepts standard S3 URI format (e.g., `s3://my-bucket/custom-config/config.yaml`)
 - **Least-Privilege Security**: IAM permissions are conditionally granted only to the specific S3 bucket and object you specify
-- **Both Processing Modes Supported**: Works whether the configuration selects BDA mode or pipeline mode (`use_bda`)
+- **Both Processing Modes Supported**: Works whether the configuration selects Blueprint mode or pipeline mode (`use_aws_blueprints`)
 
 **Security Benefits:**
 - Eliminates wildcard S3 permissions (`arn:aws:s3:::*/*`)
@@ -131,15 +143,22 @@ The GenAI IDP Accelerator uses a **system defaults** architecture where configur
 ### How It Works
 
 1. **System defaults** are loaded first from `lib/idp_common_pkg/idp_common/config/system_defaults/`:
-   - `pattern-1.yaml` - BDA mode defaults
+   - `pattern-1.yaml` - Blueprint mode defaults
    - `pattern-2.yaml` - Pipeline mode defaults
 
    Which of the two is used comes from the caller's explicit pattern argument. Where
    that is omitted, the tools that auto-detect it (the SDK's config download and
-   upload, and the `update_configuration` Lambda) read the top-level **`use_bda`**
+   upload, and the `update_configuration` Lambda) read the top-level **`use_aws_blueprints`**
    flag: `pattern-1.yaml` when it is set, `pattern-2.yaml` otherwise. That is the same
    flag that routes the workflow at run time, so the defaults merged underneath a
-   configuration match the branch it will actually take.
+   configuration match the branch it will actually take. In Blueprint mode,
+   **`blueprint_service`** chooses the managed service the profile runs on:
+   `bedrock-data-automation` (the default) or `textract-insights` (see
+   [Amazon Textract Insights](./textract-insights.md)).
+
+   > **Note**: `use_bda`, the flag's earlier name, is still accepted and is read as
+   > `use_aws_blueprints`, with a deprecation warning. Existing configuration files
+   > keep working unchanged.
 
 2. **User configurations** are merged on top, overriding only the specified values
 
@@ -181,7 +200,7 @@ yet. The authoritative enumeration is the `system_defaults/` directory itself:
 | `base-confidence.yaml` | assessment / confidence |
 | `base-routing.yaml` | Review Routing: the routing table and its built-in routing rules (see [Review Routing](./review-routing.md)) |
 | `base-evaluation.yaml`, `base-summarization.yaml`, `base-discovery.yaml`, `base-agents.yaml`, `base-chat.yaml`, `base-geometry.yaml`, `base-rule-validation.yaml`, `base-rule-discovery.yaml`, `base-classes.yaml`, `base-notes.yaml` | the remaining stages |
-| `pattern-1.yaml` / `pattern-2.yaml` | which of the above compose for BDA vs Pipeline mode |
+| `pattern-1.yaml` / `pattern-2.yaml` | which of the above compose for Blueprint vs Pipeline mode |
 
 Every key in those files carries its shipped default and an inline comment explaining
 what it does, when to change it, and — where it has been measured — the evidence. Reading
@@ -327,6 +346,29 @@ The `config_library/` directory contains example configurations demonstrating th
 - **Overrides** - Only settings that differ from system defaults
 
 See the [config_library README](../config_library/README.md) for available configurations and usage examples.
+
+### Model IDs a Region cannot call
+
+A cross-Region inference profile can be called only from its geography's Regions, so
+a configuration that names `eu.amazon.nova-2-lite-v1:0` for a stack in `us-east-1`
+fails every call with `ValidationException: The provided model identifier is
+invalid`. In a `us-` Region only `us.` and `us-gov.` profiles pass, in an `eu-`
+Region only `eu.` profiles, and in a `ca-` Region only `us.` and `ca.` profiles.
+`global.` profiles and unprefixed model IDs are never judged, and neither is any
+Region outside those three families. This is the same rule that decides which
+models a stack's picklists offer, so in a GovCloud Region (`us-gov-*`) a `us.`
+profile is not refused, although GovCloud cannot call one.
+
+- `idp-cli config-validate --region <region>` and `client.config.validate(region=...)`
+  report such an ID as an error. Without a Region the check does not run.
+- `idp-cli config-upload` and `client.config.upload()` run it against the Region the
+  stack is found in, so the file is refused before it is stored.
+- A save from the web UI, or any other save through the configuration API, is
+  accepted and returns a warning naming the field, because a Save as copies a whole
+  profile and refusing would block copying one that already holds such an ID.
+
+Only the model fields the file or save itself sets are checked, not the defaults
+it inherits.
 
 ### Retired and legacy Bedrock models
 
@@ -755,7 +797,7 @@ Key parameters that can be configured during CloudFormation deployment:
 - **Configuration Preset**: `ConfigurationPreset` — Select from available presets (lending-package-sample, bank-statement-sample, etc.)
 - **Custom Model ARNs**: Optional custom fine-tuned classification/extraction model ARNs
 
-> **Note**: The processing mode (BDA vs Pipeline) is controlled by the `use_bda` flag in the configuration, not by deployment parameters. See the [architecture docs](./architecture.md) for details.
+> **Note**: The processing mode (Blueprint vs Pipeline) is controlled by the `use_aws_blueprints` flag in the configuration, not by deployment parameters. See the [architecture docs](./architecture.md) for details.
 
 ### Optional Features
 - `EvaluationBaselineBucketName`: Optional existing bucket for ground truth data
@@ -836,6 +878,28 @@ returned by the model, so a malicious PDF or Office document — whose payload i
 the file's structure, not its extracted text — is invisible to them. Scanning the
 file itself is a separate, optional control: see
 [Malware Scanning](#malware-scanning) below.
+
+## Hook-only profiles
+
+`model_routing.require_lambda_hook` (**Model routing** on the Configuration page,
+default `false`) makes a profile hook-only: every model call it selects must go to a
+[LambdaHook](lambda-hook-inference.md) rather than to Bedrock.
+
+```yaml
+model_routing:
+  require_lambda_hook: true
+```
+
+With it on, the Configuration page offers only `LambdaHook` in model choices and
+shows the options and class-schema overrides that have no hook path as disabled,
+with the reason. A save that selects any of them is refused with a message naming
+each setting, on every save path: the Configuration page, the API,
+`idp-cli config-validate` and `idp-cli config-upload`. While the active profile is
+hook-only, the features that cannot use a hook (Quick Start, the agent companion
+chat, the error analyzer, multi-document discovery, the Knowledge Base query and
+workflow agent steps) are not offered and their routes refuse. With it off, nothing
+changes. The full rules are in
+[Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
 
 ## Malware Scanning
 
@@ -977,6 +1041,17 @@ of 900 s at 2.5× backoff) before failing anyway. Every Lambda task state now
 carries the single-attempt timeout retrier, which previously only `EvaluationStep`
 had. Throttling and Lambda service errors keep the full ladder — the split narrows
 what is retried, it does not weaken retrying for genuinely transient faults.
+
+`AssessmentStep` is the one exception, in both directions. Its timeout retrier has
+`MaxAttempts: 0`, because the confidence pass saves nothing until it completes, so a
+second attempt repeats the first one's whole run and its model calls. And it has a
+Catch on the same three codes that routes to `RecordAssessmentTimeoutStep`, which
+runs the Assessment function in a branch that makes no model call: it records the
+error-severity `assessment_failed_confidence_unavailable` issue on the section and
+the section completes with its extraction, so the document is not failed over the
+missing confidence. The function also bounds itself: it gives the pass a deadline
+45 s before its own and stops waiting for it then, taking the same degrade, so the Catch is the backstop
+for a timeout the function could not avoid (for example an S3 or DynamoDB stall).
 
 ```json
 {
@@ -1129,8 +1204,18 @@ Map's entry in the document's execution history, then the failed child execution
 #### Sharded extraction: the shard Map, and the budget inside one shard
 
 Advanced (agentic) extraction splits a section into shards and runs each in its own
-Lambda invocation through a Distributed Map, `ExtractionShardMap`. Three things about
-how that Map handles failure, because they interact:
+Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document shows
+`EXTRACTING` while its shards run, as it does on the single-request path: the plan
+step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
+
+**Known limitation:** the merge concatenates each shard's list rows with no notion of
+row identity, so a record that several shards each extract, for example on detail
+pages and on a summary page of the same records, appears once per shard
+([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`, avoids
+it, at the cost of sharding's benefits.
+
+Three things about how that Map handles failure, because they interact:
 
 **No shard failure is tolerated, on purpose.** The Map sets neither
 `ToleratedFailurePercentage` nor `ToleratedFailureCount`, so Step Functions' default
@@ -1175,7 +1260,7 @@ Inside one shard, several durations draw on the same invocation:
 | | Value | What it bounds |
 |---|---|---|
 | Agentic `read_timeout` | 600 s | One socket read on the **streamed** extraction call — time to first response event, then each inter-event gap |
-| Confidence `read_timeout` | 300 s | One **non-streamed** `converse`, which bounds the whole response rather than a gap, so it is legitimately larger. Inside the shard invocation whenever confidence runs in `separate` mode |
+| Bedrock client `read_timeout` | 300 s | One socket read on the `BedrockClient` call. For a **non-streamed** `converse` (assessment, and confidence in `separate` mode, inside the shard invocation) that is the whole response. For simple-mode extraction, which **streams**, it is the time to the first event and then each gap between events, and the Lambda deadline bounds the call as a whole (the call stops `DEADLINE_RESERVE_SECONDS` before it, with a retryable error). A 22-page ExtractBench Pro document whose streamed call ran 324 s completed under it; the time to its first event was not measured |
 | botocore attempts per call | 1 | botocore retries a read timeout *itself*, multiplying either timeout above inside a single call, where no deadline check can see it |
 | Strands attempts per model call | 1 | Strands' default retry strategy sleeps up to 124 s on a throttle inside a single model call, and starts again after every successful one, where neither the allowance below nor the deadline can see it |
 | Retry backoff allowance | 90 s | Total time the retry ladder around the agent call may spend asleep, across all attempts |
@@ -1243,8 +1328,8 @@ reading the resolved client configurations rather than the source, so botocore's
 attempt count is inside the bound, along with the ladder's stop behaviour and the Map's
 `Retry`, `Catch` and zero tolerance.
 
-**The `BedrockClient` ladder is bounded the same way, not by the table.** The client
-used for the non-streamed call makes 7 retries backing off 2 s doubling to 300 s, with
+**The `BedrockClient` ladder is bounded the same way, not by the table.** The client's
+ladder, used for both its non-streamed and its streamed calls, makes 7 retries backing off 2 s doubling to 300 s, with
 no cumulative allowance, so its own worst case is far outside one invocation whatever
 the table says — eight attempts at a 300 s read timeout is 2,400 s, and three fill a
 900 s function exactly. It consults the invocation deadline at every retry decision and
@@ -1685,7 +1770,7 @@ extraction:
     {DOCUMENT_TEXT}
 ```
 
-Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across similar requests, while content after it remains dynamic. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum (below) is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)). No benchmark in this repository has measured caching's effect on response time.
+Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across similar requests, while content after it remains dynamic. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum (below) is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)). No benchmark in this repository has measured caching's effect on response time.
 
 #### Best Practices
 
@@ -1695,7 +1780,7 @@ Everything **before** the `<<CACHEPOINT>>` delimiter is cached and reused across
 
 #### Benefits
 
-- **Cost**: A cache read is billed at 0.1× the input price on most Claude models, 0.05× on Claude Sonnet 5.5 and Opus 5.5, and 0.25× on Nova (per-model rates are in `config_library/pricing.yaml`). A cache write is billed at 1.25× on Claude models and at no charge on Nova, so on Claude a prefix that is written and not read again within five minutes costs more than no caching ([prompt caching study §3](./benchmarking/studies/prompt-caching.md#3-the-cache-write-premium-on-a-document-processed-once))
+- **Cost**: A cache read is billed at 0.1× the input price on most Claude models, 0.05× on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6, and 0.25× on Nova (per-model rates are in `config_library/pricing.yaml`). A cache write is billed at 1.25× on Claude models and at no charge on Nova, so on Claude a prefix that is written and not read again within five minutes costs more than no caching ([prompt caching study §3](./benchmarking/studies/prompt-caching.md#3-the-cache-write-premium-on-a-document-processed-once))
 - **Share of the bill**: Only the prefix is discounted. On the `ocr-benchmark` corpus the prefix was about 1,000–2,900 of roughly 7,800 input tokens per document, so the discount applies to that fraction of the input rather than to the whole bill ([prompt caching study §6](./benchmarking/studies/prompt-caching.md#6-end-to-end-effect-on-cost))
 - **Where it matters most**: long system prompts or few-shot examples, where the prefix is a large share of each request
 
@@ -1708,7 +1793,7 @@ request. The minimum is model-dependent and **newer is not safer**:
 
 | Model | Minimum cacheable prefix |
 |---|---:|
-| Claude Opus 5, Opus 5.5, Fable 5, **Haiku 5.5**, **Sonnet 5.5** | 512 tokens |
+| Claude Opus 5, Opus 5.5, **Opus 5.6**, Fable 5, **Haiku 5.5**, **Sonnet 5.5**, **Sonnet 5.6** | 512 tokens |
 | Claude **Sonnet 5**, Sonnet 4.6, Sonnet 4.5, Sonnet 4, Opus 4.8, Opus 4.1, Opus 4, 3.7 Sonnet | 1,024 tokens |
 | Claude Opus 4.7 | 2,048 tokens |
 | Claude Opus 4.6, Opus 4.5, **Haiku 4.5** | **4,096 tokens** |
@@ -1817,7 +1902,7 @@ For pricing details on cached tokens, see [cost-calculator.md](cost-calculator.m
 
 ## Regex-Based Classification (pipeline mode)
 
-Pipeline mode supports optional regex patterns in document class definitions for performance optimization and deterministic classification when patterns are known. BDA mode does not inherit the classification defaults these settings belong to, so they have no effect there.
+Pipeline mode supports optional regex patterns in document class definitions for performance optimization and deterministic classification when patterns are known. Blueprint mode does not inherit the classification defaults these settings belong to, so they have no effect there.
 
 ### Configuration
 
@@ -1857,12 +1942,12 @@ For examples and demonstrations, see the `step2_classification_with_regex.ipynb`
 
 ## OCR Backend Configuration (pipeline mode)
 
-Pipeline mode supports multiple OCR backend engines for flexible document processing. BDA mode runs its own integrated OCR and does not inherit the `ocr` defaults, so these settings apply only when `use_bda` is false:
+Pipeline mode supports multiple OCR backend engines for flexible document processing. Blueprint mode runs its own integrated OCR and does not inherit the `ocr` defaults, so these settings apply only when `use_aws_blueprints` is false:
 
 ### Available Backends
 
 - **Textract** (default): AWS Textract with advanced feature support (TABLES, FORMS, SIGNATURES, LAYOUT). Cheapest for raw text (~$1.50/1K pages); TABLES +$15/1K, FORMS +$50/1K.
-- **BDA**: Amazon Bedrock Data Automation "standard output" used as a pure OCR engine — reading-order markdown with **tables and layout** plus word-level confidence/bounding boxes in one call, flat **$10/1K pages**. Auto-enables the agentic extraction table tool. Best for table-heavy documents and predictable pricing without composing Textract features. (Distinct from the whole-pipeline BDA mode `use_bda`, which also does classification/extraction.)
+- **BDA**: Amazon Bedrock Data Automation "standard output" used as a pure OCR engine — reading-order markdown with **tables and layout** plus word-level confidence/bounding boxes in one call, flat **$10/1K pages**. Auto-enables the agentic extraction table tool. Best for table-heavy documents and predictable pricing without composing Textract features. (Distinct from the whole-pipeline Blueprint mode `use_aws_blueprints`, which also does classification/extraction.)
 - **Bedrock**: LLM-based OCR using Claude/Nova models with customizable prompts for better handling of complex documents
 - **None**: Image-only processing without OCR (useful for pure visual analysis)
 
@@ -2175,7 +2260,7 @@ For more details on OCR configuration and feature selection, see the pattern-spe
 
 ## Custom Prompt Lambda (pipeline mode)
 
-Pipeline mode supports injection of custom business logic into the extraction process through a Lambda function. The setting carries no mode guard of its own, but it is read only on the LLM extraction path, which BDA mode does not run — so setting it on a BDA-mode configuration has no effect.
+Pipeline mode supports injection of custom business logic into the extraction process through a Lambda function. The setting carries no mode guard of its own, but it is read only on the LLM extraction path, which Blueprint mode does not run — so setting it on a Blueprint-mode configuration has no effect.
 
 ### Configuration
 

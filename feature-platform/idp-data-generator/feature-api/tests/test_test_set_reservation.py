@@ -490,6 +490,56 @@ class TestTheProcessorReleasesAnUnusedClaim:
         assert saves == []
         assert _row(aws, "w2-synthetic")["status"] == "GENERATING"
 
+    def test_a_hook_only_refusal_fails_once_and_releases_the_claim(
+        self, api, processor, aws, monkeypatch
+    ):
+        """A save refused because the class would break a hook-only profile (#2611)
+        cannot succeed on redelivery either: the job fails with the refusal, SQS is
+        not asked to retry, and the new set is released rather than left GENERATING."""
+        import idp_common.config.configuration_manager as cm
+
+        claimed = self._claim(api)
+        real_merge = processor.bootstrap_mod.merge_class_into_version
+        invocations = self._real_job(processor, monkeypatch)
+        monkeypatch.setattr(
+            processor.bootstrap_mod, "merge_class_into_version", real_merge
+        )
+        failed = []
+        monkeypatch.setattr(
+            processor,
+            "_status",
+            lambda job_id, status, **k: (
+                failed.append(k) if status == "FAILED" else None
+            ),
+        )
+        refusal = (
+            "Configuration profile 'new' was not saved: This profile is hook-only ..."
+        )
+
+        class _HookOnlyConfig:
+            def get_raw_configuration(self, _kind, _version):
+                return None
+
+            def list_config_versions(self, raise_errors=False):
+                return []
+
+            def save_raw_configuration(self, *args, **kwargs):
+                raise cm.ConfigurationValidationError(refusal)
+
+        monkeypatch.setattr(cm, "ConfigurationManager", _HookOnlyConfig)
+        job = {
+            **claimed,
+            "preauthoredSchema": {"$id": "W2", "type": "object", "properties": {}},
+            "targetVersion": "new",
+        }
+
+        out = processor.handler(_record(job), None)
+
+        assert out == {"batchItemFailures": []}
+        assert invocations == []
+        assert failed == [{"error": refusal}]
+        assert _row(aws, "w2-synthetic")["status"] == "FAILED"
+
     def test_a_refused_target_profile_fails_once_and_releases_the_claim(
         self, api, processor, aws, monkeypatch
     ):

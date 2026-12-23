@@ -12,6 +12,7 @@ import './DocumentPanel.css';
 import SectionsPanel from '../sections-panel';
 import PagesPanel from '../pages-panel';
 import ChatPanel from '../chat-panel';
+import { isChatEnabled } from '../chat-panel/chat-config';
 import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -29,6 +30,7 @@ import { DocumentVersionProvider } from '../../contexts/document-version';
 import usePolling from '../../hooks/use-polling';
 import useClassificationComparison from '../../hooks/use-classification-comparison';
 import { isProfileReadable } from '../../utils/readable-profile';
+import { blueprintServiceName, blueprintServicesFromMetering } from '../../utils/blueprint-mode';
 import { lastSkipAllReason, normalizeHitlStatus, reviewResultLabel } from '../common/review-status';
 import { SLOW_POLL_STATUSES, TERMINAL_STATUSES } from '../common/document-statuses';
 import ActionBar from '../common/ActionBar';
@@ -194,6 +196,7 @@ const fieldLabels = defineMessages<{
   completed: NoMessageValues;
   duration: NoMessageValues;
   configProfile: NoMessageValues;
+  blueprintService: NoMessageValues;
   pageCount: NoMessageValues;
   evaluation: NoMessageValues;
   reviewStatus: NoMessageValues;
@@ -239,6 +242,12 @@ const fieldLabels = defineMessages<{
     id: 'documents.panel.field.configProfile',
     defaultMessage: 'Config Profile',
     description: 'Document Details field label for the configuration profile the document was processed with.',
+  },
+  blueprintService: {
+    id: 'documents.panel.field.blueprintService',
+    defaultMessage: 'Blueprint service',
+    description:
+      'Document Details field label for the AWS service that processed the document in Blueprint mode (Amazon Bedrock Data Automation or Amazon Textract Insights). Shown only for a document processed in Blueprint mode.',
   },
   pageCount: {
     id: 'documents.panel.field.pageCount',
@@ -419,6 +428,8 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
   // A Reviewer's or an Annotator's profile name is text: the Configuration page is not theirs.
   const { groups } = useUserRole();
   const skipAll = isHitlSkippedStatus(item.hitlStatus) ? lastSkipAllReason(item.hitlReviewHistory) : null;
+  // Which Blueprint service processed the document, from its metering keys; none for Pipeline mode.
+  const blueprintServices = blueprintServicesFromMetering(item.metering);
   return (
     <ColumnLayout columns={4} minColumnWidth={160} variant="text-grid">
       <Field label={intl.formatMessage(fieldLabels.documentId)}>{item.objectKey}</Field>
@@ -448,7 +459,7 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
         {/*
           Document-level issues, shown beside the configuration because most say
           how it was chosen or applied: the prefix mappings could not be read, so
-          none was applied; or the profile selects BDA mode with no BDA project
+          none was applied; or the profile selects Blueprint mode with no blueprint project
           linked, so the document ran in pipeline mode. The other says intake
           dropped some of the document's attributes.
         */}
@@ -462,6 +473,11 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
           </Box>
         ))}
       </Field>
+      {blueprintServices.length > 0 && (
+        <Field label={intl.formatMessage(fieldLabels.blueprintService)}>
+          {intl.formatList(blueprintServices.map((service) => blueprintServiceName(service, intl)))}
+        </Field>
+      )}
       <Field label={intl.formatMessage(fieldLabels.pageCount)}>{item.pageCount || 0}</Field>
       <Field label={intl.formatMessage(fieldLabels.evaluation)}>
         {evaluationCell ?? (item.evaluationStatus || <FormattedMessage {...messages.notApplicable} />)}
@@ -850,7 +866,9 @@ export const DocumentPanel = ({
               onViewVersion={handleViewVersion}
               completionTime={localItem.completionTime}
             />
-            <ChatPanel objectKey={localItem.objectKey} configVersion={docConfigVersion} />
+            {/* chat.enabled false in the document's profile turns chat off; the
+                server refuses a turn that arrives anyway. */}
+            {isChatEnabled(documentVersionConfig) && <ChatPanel objectKey={localItem.objectKey} configVersion={docConfigVersion} />}
           </SpaceBetween>
         </div>
 

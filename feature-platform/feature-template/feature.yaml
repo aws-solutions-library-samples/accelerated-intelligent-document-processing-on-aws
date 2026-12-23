@@ -59,7 +59,7 @@ ui:
                                       # registerFeatureHooks at install — see the Developer Guide.
                                       # postOcr/postClassification/postExtraction exist only in
                                       # PIPELINE mode: BDA does those three steps in one call, so
-                                      # a hook there never runs under use_bda: true (and with
+                                      # a hook there never runs under use_aws_blueprints: true (and with
                                       # onError: fail the registration is refused). Use
                                       # preprocessing for anything that must gate.
 

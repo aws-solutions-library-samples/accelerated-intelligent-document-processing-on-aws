@@ -68,6 +68,10 @@ class TestProcessingPathOfMetering:
     def test_bda_phases_are_bda(self):
         assert lib.processing_path_of_metering(BDA_METERING) == lib.PATH_BDA
 
+    def test_textract_insights_phases_are_blueprint_mode(self):
+        metering = {"TextractInsights/textract-insights/documents-custom": {"pages": 3}}
+        assert lib.processing_path_of_metering(metering) == lib.PATH_BDA
+
     def test_pipeline_phases_are_pipeline(self):
         assert lib.processing_path_of_metering(PIPELINE_METERING) == lib.PATH_PIPELINE
 
@@ -223,7 +227,8 @@ class TestRequestedPath:
         never fire on a real grid."""
         axes = aggregate._matrix_axes()
         assert any(
-            isinstance(spec, dict) and spec.get("use_bda") is True
+            isinstance(spec, dict)
+            and spec.get("use_aws_blueprints", spec.get("use_bda")) is True
             for values in axes.values()
             if isinstance(values, dict)
             for spec in values.values()
@@ -417,7 +422,8 @@ class TestLinkBdaProjects:
         assert (arn, reason) == ("arn:project/bench-bda", None)
         (cmd,) = commands
         assert (
-            "idp-cli config-sync-bda --stack-name stk --config-profile bench-bda" in cmd
+            "idp-cli config-sync-blueprints --stack-name stk --config-profile bench-bda"
+            in cmd
         )
         assert "--direction idp-to-bda" in cmd
 

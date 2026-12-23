@@ -10,7 +10,7 @@
 // shows what it will do. Complete may reroute the document with a reroute reason (routing
 // then decides where it goes). Reject ends the review with the document rejected, and
 // Release gives the item back to its queue (the draft is kept). Cancel leaves without
-// finishing. The page grouping can be changed during the review, except in BDA mode,
+// finishing. The page grouping can be changed during the review, except in Blueprint mode,
 // where one section cannot be extracted alone. Only the assignee edits. Any Annotator
 // listed on the item's queue can open it read-only, and Claim an unassigned item to work
 // it. An Admin edits an unassigned item directly: the first draft save, or Process

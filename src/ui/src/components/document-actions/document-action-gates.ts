@@ -13,7 +13,7 @@
 // An action that is offered but does not apply now is disabled with its reason. The
 // reasons are checked in one order and the first that applies wins: a past version is
 // being viewed (H), the document is in a review queue (Q), it is still processing (P),
-// its configuration is loading (C), it is in BDA mode (B), then the action's own
+// its configuration is loading (C), it is in Blueprint mode (B), then the action's own
 // availability. The actions that call processChanges are, for a caller who is not an
 // Admin, also refused unless the caller holds the document's open review (O), as the
 // server refuses them.
@@ -24,6 +24,7 @@ import { ABORTABLE_STATUSES } from '../common/document-statuses';
 import { inReviewQueueEditReason, isHitlReviewFinished, isInReviewQueue, normalizeHitlStatus } from '../common/review-status';
 import { documentEditStatusMessages, isEditableStatus } from '../edit-screen/document-edit-status';
 import { actionReasonMessages } from './action-reasons';
+import { hookOnlyFeatureMessage } from '../common/hook-only-messages';
 
 export type DocumentActionId =
   | 'history'
@@ -160,6 +161,11 @@ export interface GateInput {
   baselineRequestInFlight: boolean;
   /** Whether the Default review queue is on (``null``/absent = not known yet: the server decides). */
   defaultQueueEnabled?: boolean | null;
+  /**
+   * The active configuration profile is hook-only, so the error analyzer behind
+   * Troubleshoot, which has no hook path, is refused (absent = not hook-only).
+   */
+  activeProfileHookOnly?: boolean;
 }
 
 export interface ActionGate {
@@ -172,7 +178,7 @@ export type DocumentActionGates = Record<DocumentActionId, ActionGate> & {
   editInQueue: boolean;
   /** Whether Edit Page Grouping may change a section's class (a Reviewer-only user's lock). */
   canChangeClass: boolean;
-  /** Why Save and Re-extract can't run now (configuration, BDA mode, the review owner rule), for the board. */
+  /** Why Save and Re-extract can't run now (configuration, Blueprint mode, the review owner rule), for the board. */
   reextractBlockedReason?: string;
 };
 
@@ -197,7 +203,18 @@ const first = (...checks: [boolean, string | undefined][]): string | undefined =
  * without it, the English source text the exported reason constants hold.
  */
 export const documentActionGates = (input: GateInput, intl?: IntlShape): DocumentActionGates => {
-  const { roles, doc, displayed, isHistorical, holdsReview, bdaMode, configLoading, baselineRequestInFlight, defaultQueueEnabled } = input;
+  const {
+    roles,
+    doc,
+    displayed,
+    isHistorical,
+    holdsReview,
+    bdaMode,
+    configLoading,
+    baselineRequestInFlight,
+    defaultQueueEnabled,
+    activeProfileHookOnly,
+  } = input;
   // A reason in the UI's language; without `intl`, its English source text, the exported constant's value.
   const reason = (message: TypedMessageDescriptor<NoMessageValues>): string =>
     intl ? intl.formatMessage(message) : String(message.defaultMessage);
@@ -297,7 +314,7 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
     delete: gate('delete', H),
     // Buttons.
     download: gate('download'),
-    troubleshoot: gate('troubleshoot'),
+    troubleshoot: gate('troubleshoot', [!!activeProfileHookOnly, reason(hookOnlyFeatureMessage('error_analyzer'))]),
     refresh: gate('refresh', H),
     'start-review': {
       shown: inGroups(roles, ACTION_GROUPS['start-review']) && pendingReview && !hasOwner,

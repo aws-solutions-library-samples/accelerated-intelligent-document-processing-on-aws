@@ -106,7 +106,7 @@ tool, you choose the step the run starts at:
   are cleared before the run; what the earlier steps produced is reused. A document
   in a review queue has its review withdrawn.
 - **Which steps are offered.** A step is available when the document has the output of
-  the steps before it. In BDA mode a run starts at the beginning, at Policy Rule
+  the steps before it. In Blueprint mode a run starts at the beginning, at Policy Rule
   Validation or later; Classification, Extraction and Assessment are steps of Pipeline
   mode. A document that is being processed, or that the malware scan held or refused,
   cannot be reprocessed. The dialog shows why a step is not available.
@@ -133,7 +133,7 @@ reprocess, such a run becomes a new version when it completes:
 |---|---|---|---|
 | Review completed | Apply Review Changes | Apply Review Changes (the reviewer's corrections are written onto the extracted values), policy rule validation, Review Routing, summarization, evaluation | Pages, classes, sections and the extracted values, with the corrections on them |
 | Review completed after the page grouping was changed (Pipeline mode) | Extraction, for the sections that were added, whose pages changed or that have no extracted values | Extraction and assessment of those sections, Apply Review Changes (the corrections saved for them are set on the new values), then the steps above | Pages and classes; the values of the other sections |
-| Review sent back | Classification in Pipeline mode; the beginning in BDA mode, and for a document whose page text or images are missing | That step and every later step. The review's corrections and any page regrouping are discarded | Page text and images, when the run starts at classification |
+| Review sent back | Classification in Pipeline mode; the beginning in Blueprint mode, and for a document whose page text or images are missing | That step and every later step. The review's corrections and any page regrouping are discarded | Page text and images, when the run starts at classification |
 | Review removed or skipped | Policy rule validation | Policy rule validation, Review Routing (which does not hold the document again), summarization, evaluation | The machine's extracted values |
 | Review rejected | — | Nothing: the document ends `REJECTED` | Everything |
 
@@ -249,6 +249,14 @@ policy, including why a group check is not a per-document check.
 - **Logical grouping is by object key.** Two different S3 keys are two different
   logical documents. To version a packet, upload it under the same key each
   time.
+- **Tokenized documents keep no earlier page versions.** In the PII anonymizer's
+  tokenize-and-restore mode, the tokenizer deletes every earlier version of each
+  OCR artifact and page image it rewrites, so that no untokenized original survives
+  as a noncurrent version. When such a document is reprocessed in a run that repeats
+  OCR, that also deletes the versions earlier runs' manifests pin, so the version view of an earlier run can
+  no longer show its page images or OCR text. The current version is unaffected. See
+  [Page images](extensions/pii-anonymizer.md#page-images) in the anonymizer's guide
+  and [issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869).
 
 ## Related
 

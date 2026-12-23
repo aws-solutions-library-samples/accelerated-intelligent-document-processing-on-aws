@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.7 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.18 |
+| **Document Version** | 3.10 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Classification** | Internal |
 
 > **v3.0 update.** All UI flows were rewritten: AppSync GraphQL + subscriptions
@@ -24,8 +24,11 @@
 > ingest (§2.1), decision models (§2.2), both human-review paths, bulk review and
 > the finalize execution (§2.4), the Inbox and the review status object as an
 > outbound interface (§2.6), the MCP server (§4.4), the Terraform deployment
-> route (§5.3) and the Workflows preview (`nested/workflows`, `EnableWorkflows=true`;
-> §5.4). In-flight fixes are cited by issue
+> route (§5.3), the Workflows preview (`nested/workflows`, `EnableWorkflows=true`;
+> §5.4), extension installs on a Terraform host and the extension Terraform
+> runner (`feature-platform/main-stack-extensions`, §5.5), and host values in
+> Parameter Store across host updates (`idp_feature_sdk.host_values`,
+> `idp_sdk._core.host_value_drift`; §5.6). In-flight fixes are cited by issue
 > number and marked **pending**; nothing marked pending is a control today.
 
 ## 1. Overview
@@ -126,7 +129,7 @@ sequenceDiagram
 **Security-relevant characteristics**:
 - The hook runs **before** any classification/extraction model sees the document, which is the point of the PII feature — but the **detection call itself sends the un-redacted document to Bedrock** (TB3→TB4). This is an accepted, documented residual exposure (see PII.T01).
 - Writing the redacted copy back to the *input* bucket creates a re-entrancy risk; a marker + guard prevents redaction loops (PII.T02).
-- `onError: fail` is terminal **here**: a failed preprocessing hook stops the execution rather than falling through to processing the un-redacted original (a fail-**closed** design; see PII.T03). At this hook point any error is caught to `PreprocessingHookFailed`; at the other six, `HookFatalError` — what `onError: fail` raises — is caught first and routed to a terminal failure state, and other errors route forward (HOOK.T07, closed by issue #919).
+- `onError: fail` is terminal **here**: a failed preprocessing hook stops the execution rather than falling through to processing the un-redacted original (a fail-**closed** design; see PII.T03). At this hook point any error is caught to `PreprocessingHookFailed`; at the other six, `HookFatalError` — what `onError: fail` raises — is caught first and routed to a terminal failure state, and other errors reach the point's policy step, which fails the document when a hook there declares `onError: fail`, or when that check itself cannot complete, and otherwise continues (HOOK.T07, closed by issue #919).
 - For a document held by a review queue, this hook runs again in the finalize execution (§2.4).
 
 **Trust boundary crossings**: TB3→TB6 (hook is customer/feature-managed), TB3→TB4 (PII detection call).
@@ -183,7 +186,7 @@ sequenceDiagram
 > stage; the standalone Assessment step auto-skips. The former `Assess`
 > participant is retained only for `confidence.mode: separate`.
 
-**Sensitive data exposure**: Full document text is sent to Textract and to the configured model endpoint. Where the configured model is an OpenAI GPT-5.x variant, that text goes to the `bedrock-mantle` OpenAI Responses API — a **different model family within TB4** than the Anthropic/Nova default. Deployments with data-residency or model-vendor constraints must account for this (see PM.T08). Extracted PII/sensitive data flows through Lambda memory and is written to S3.
+**Sensitive data exposure**: Full document text is sent to Textract and to the configured model endpoint. Where the configured model is an OpenAI GPT-5.x variant, that text goes to the `bedrock-mantle` OpenAI Responses API — a **different model family within TB4** than the Anthropic/Nova default. Deployments with data-residency or model-vendor constraints must account for this (see PM.T08). A `global.` model id routes the request to any commercial Region, and some models (Claude Sonnet 5.6 and Opus 5.6) have no EU or Canada geography profile, so the model a profile selects decides where inference runs (PM.T11). With `ocr.backend: textract-insights` each page goes to a stack-scoped Amazon Textract Insights project instead of Textract's synchronous API. A step whose model is `LambdaHook` sends its request, with images and documents by S3 reference, to the customer's `GENAIIDP-*` function instead of Bedrock (§8.1). Extracted PII/sensitive data flows through Lambda memory and is written to S3.
 
 **Decision models.** When a configuration selects a decision model, page images
 (by default; at most `max_pages` per section) and the configuration's class
@@ -202,7 +205,7 @@ than a silent change of model.
 - TB3→TB4: Lambda sends document text to Textract and Bedrock (Anthropic/Nova **or** OpenAI via mantle)
 - TB3→TB6: page images to a decision model, when configured
 
-### 2.3 BDA Mode Processing
+### 2.3 Blueprint Mode Processing (Bedrock Data Automation or Textract Insights)
 
 ```mermaid
 sequenceDiagram
@@ -220,8 +223,16 @@ sequenceDiagram
 
 **Data transformation**: Raw document → BDA-processed results → normalized to standard pipeline output format.
 
+The diagram shows Bedrock Data Automation, the default `blueprint_service`; with
+`blueprint_service: textract-insights` the same step submits the document to the
+profile's Amazon Textract Insights project and reads its result the same way. When
+the job outlasts `BDACallbackTimeoutSeconds`, `DescribeDataAutomationTimeoutStep`
+asks the service for the job's status with read-only grants and fails the document
+naming the service's error. A profile that selects Blueprint mode with no linked
+project runs in Pipeline mode and records a warning on the document.
+
 **Trust boundary crossings**:
-- TB3→TB4: Lambda provides S3 URI to BDA service; BDA reads document directly from S3
+- TB3→TB4: Lambda provides S3 URI to the blueprint service, which reads the document directly from S3
 
 ### 2.4 Shared Processing Tail
 
@@ -424,8 +435,8 @@ an invocation that brings its own `identity` is not taken as the caller.
 Two mechanical details are load-bearing when reading resolver code: the REST
 authorizer places claims at `requestContext.authorizer.claims` and flattens
 `cognito:groups` into a comma-joined string, which
-`idp_common.api_adapter._coerce_groups` restores to a list before any group
-comparison; and the REST API's CloudFormation logical id is `HttpApi` although
+`idp_common.api_adapter._coerce_groups` (the parser in
+`idp_common.cognito_groups`) restores to a list before any group comparison; and the REST API's CloudFormation logical id is `HttpApi` although
 its type is `AWS::ApiGateway::RestApi`.
 
 **Trust boundary crossings**: TB1→TB2 (browser to CloudFront/Cognito), TB2→TB3 (JWT to API Gateway → dispatcher → resolvers).
@@ -533,6 +544,14 @@ script and string evaluation do not run, while `style-src` keeps `'unsafe-inline
 happens inside the app against `/op`), but the PRIVATE endpoint policy and the
 optional WAF WebACL still gate them.
 
+In both modes the bucket holds the web UI built once when the release is published:
+the stack's `WebUIDeployment` custom resource copies the published bundle in and
+writes `runtime-config.json` from the stack's values (pool ids, API and streaming
+URLs, Region), which the UI fetches before it starts. No stack builds the UI. Hashed
+assets are served immutable and `index.html` and `runtime-config.json` with
+`no-cache`; under API Gateway hosting `GET /api` redirects to `/api/index.html`
+(UI.T04, UI.T05).
+
 ### 3.6 Tenant Grants (`TenantGrantSource`, v0.6.14)
 
 ```mermaid
@@ -625,6 +644,13 @@ sequenceDiagram
 
 See CHAT.T03 (streaming-path authorization) and CHAT.T06 (caller identity) for the
 full analysis.
+
+Chat with Document follows the document's profile on both transports: with
+`chat.enabled: false` a turn is refused, a profile that cannot be read refuses the
+turn rather than using defaults, and with `chat.model: LambdaHook` every turn goes to
+the profile's `GENAIIDP-*` function rather than to Bedrock. While the active profile
+is hook-only (`model_routing.require_lambda_hook`) the agent chat is refused, with
+HTTP 503 when the setting cannot be read (HOOK.T11).
 
 **(b) Non-streaming transport — REST resolver (fallback; GovCloud without streaming)**
 
@@ -796,7 +822,7 @@ sequenceDiagram
 - Uses a **separate Cognito user pool** (`ApiUserPool`) from the Web UI pool — so Jobs API clients are *not* subject to the five-group RBAC model at all. Authorization is by OAuth **scope** (`jobs.read` / `jobs.write`), not Cognito group.
 - The client has a **static secret** (`GenerateSecret: true`); there are no per-document or per-config-version restrictions on what a `jobs.write` client may submit.
 - Endpoint is `PRIVATE` with a resource policy denying any request whose `aws:SourceVpce` doesn't match the supplied endpoint — so exposure is VPC-scoped, not internet-scoped.
-- **Not covered** by `make api-test` (which targets the UI `/op` route).
+- **Not covered** by `make api-test` (which targets the UI `/op` route). The Jobs API stack test (`make stacktest-jobsapi`, and the weekly variant probe) calls the API from inside the VPC with a client-credentials token and asserts the no-token refusal, the creating client's own read and the fixed error body; no test presents a single-scope or second-client token (JOB.T02).
 
 See [JOB.T01–T03](../feature-threats/jobs-api.md).
 
@@ -805,22 +831,32 @@ See [JOB.T01–T03](../feature-threats/jobs-api.md).
 ```mermaid
 sequenceDiagram
     participant Admin as Admin
+    participant SSM as Parameter Store /idp/host/*
     participant CFN as CloudFormation
     participant FeatStack as Feature Stack (own template)
+    participant Art as Release artifacts (images/ layout)
+    participant ECR as Extension's own ECR repository
+    participant Reg as host-fp-register-feature
     participant Deployer as Feature ui-deployer
     participant WebUIB as S3 Web UI Bucket
     participant Host as Host SPA (browser)
     participant APIGW as API Gateway REST
 
-    Admin->>CFN: Deploy feature stack (out-of-band, console/CLI)
-    CFN->>FeatStack: Create feature resources + register feature
+    Admin->>SSM: idp-feature-cli deploy reads ContractVersion (ssm:GetParameter)
+    Admin->>CFN: Deploy feature stack (console, idp-feature-cli, optional --role-arn)
+    CFN->>SSM: Resolve host values (ssm:GetParameters, HostValueSource=ssm)
+    CFN->>FeatStack: Create feature resources
+    FeatStack->>Art: ImageBootstrap reads the release manifest (SHA-256 pinned) and image blobs
+    FeatStack->>ECR: Copy this extension's images, then create functions by digest
+    FeatStack->>Reg: Custom resource invokes the host install function by fixed name
+    Reg->>Reg: Record registration (hostValues, artifact, deployer)
     FeatStack->>Deployer: Run ui-deployer
     Deployer->>WebUIB: Write features/<id>/v<ver>/ui-bundle.js (Cache-Control 300)
     Note over Deployer,WebUIB: Scoped write: only its own prefix
 
     Host->>APIGW: POST /op/listInstalledFeatures (any authenticated user)
     APIGW-->>Host: Feature registry incl. uiBundlePath
-    Host->>Host: createElement('script') src=/<path>/ui-bundle.js
+    Host->>Host: createElement('script') src=./<path>/ui-bundle.js (relative to index.html)
     WebUIB-->>Host: Bundle bytes (SAME ORIGIN as host SPA)
     Host->>Host: Bundle calls IdpFeatures.register(); gets React,<br/>Cloudscape, amplify, IdpFeatureHost.generateClient
     Host->>APIGW: Feature-initiated API calls using the USER'S session
@@ -834,12 +870,30 @@ both hosting modes admits same-origin script, and the bundle is same-origin). In
 privilege of every user who loads the UI. Install is Admin-gated and the
 ui-deployer's S3 write is prefix-scoped, but there is **no integrity check**
 (no SRI hash, no signature) on the bundle at load time: `FeatureLoader` appends
-a `<script>` whose `src` is `/<feature>/ui-bundle.js` with `crossOrigin` set and
-**no `integrity` attribute**, so nothing binds the bytes reviewed at install time
-to the bytes the browser executes later. The controls that do apply are the
-bucket's write permissions and the install-time decision to trust the feature.
+a `<script>` whose `src` is `./<feature>/ui-bundle.js`, relative to `index.html`
+so that it resolves under `/` (CloudFront) and `/api/` (API Gateway hosting),
+with `crossOrigin` set and **no `integrity` attribute**, so nothing binds the
+bytes reviewed at install time to the bytes the browser executes later. The
+controls that do apply are the bucket's write permissions and the install-time
+decision to trust the feature.
 
-See [FEAT.T01–T04](../feature-threats/feature-platform.md).
+**Install-time crossings.** The install reads the host's values from Parameter
+Store as two principals: the identity running `idp-feature-cli deploy`
+(`ContractVersion`, before anything is created; it stops rather than falling back
+to the exports) and the principal CloudFormation creates the stack as (the
+`--role-arn` service role, or the caller). The extension's image bootstrap copies
+its images from the release's published layout, named by a manifest key and
+SHA-256 stamped into the template, into the extension's own ECR repository before
+any function that pulls one exists; its role reaches only that repository, the
+release's `images/` prefix and its own stack. Registration is a direct invoke of
+`<host>-fp-register-feature` (and `-register-feature-hooks`,
+`-apply-feature-config-preset`) by fixed name; an `unregisterFeature` naming an
+older version than the registered one deletes nothing. On an upgrade the
+extension's own neutraliser, ordered last, keeps the replaced release's custom
+resources from unregistering it.
+
+See [FEAT.T01–T04 and FEAT.T06](../feature-threats/feature-platform.md); host values
+are §5.6 and FEAT.T08.
 
 ### 5.3 Terraform Deployment Flow (experimental)
 
@@ -849,9 +903,9 @@ sequenceDiagram
     participant Art as S3 artifact bucket (templates + module zip + sha256 + pointer)
     participant Dir as Working directory (main.tf, tfvars, state)
     participant TF as terraform / tofu
-    participant AWS as AWS APIs (aws + awscc providers, Cloud Control)
+    participant AWS as AWS APIs (hashicorp/aws provider)
     participant Bridge as Custom-resource bridge Lambda + bucket
-    participant Label as Label stack (CloudFormation)
+    participant Label as Label stack (CloudFormation, optional)
     participant SDK as idp-cli / SDK (later calls)
 
     Op->>Art: Read pointer + module zip (signed, retried unsigned on refusal; sha256 checked against the pointer)
@@ -862,9 +916,9 @@ sequenceDiagram
     Op->>TF: apply (deploying credentials, or --terraform-assume-role-arn)
     TF->>AWS: Create roles (PermissionsBoundaryArn), key, buckets, functions ...
     TF->>Bridge: Run each custom-resource handler as CloudFormation would
-    TF->>Label: Create/update read-only label stack + resource directory object
+    TF->>Label: Create/update read-only label stack (unless enable_cfn_stack_label = false) + resource directory object
     TF->>Dir: Write state (every setting and resource attribute, incl. client secrets)
-    SDK->>Label: DescribeStacks / ListStackResources
+    SDK->>Label: DescribeStacks / ListStackResources (with the label)
     Note over SDK,Label: The SDK's hook answers resource lookups from the resource directory object
 ```
 
@@ -887,7 +941,13 @@ sequenceDiagram
   the handler a delete for the old id, as CloudFormation does. Every first-party
   custom-resource handler keeps the id it was sent (system overview §7), so an
   update that runs a handler again does not run its delete step.
-- Feature-platform extensions still install as their own CloudFormation stacks.
+- Every resource is a `hashicorp/aws` resource; the module no longer uses the
+  `awscc` provider or Cloud Control. With the label stack off
+  (`--terraform-no-label`, or `enable_cfn_stack_label = false`) the deployment
+  makes no CloudFormation call, and `idp-cli` and the SDK cannot address it by
+  `--stack-name`.
+- The host publishes `/idp/<host>/HostDeploymentTool = terraform` beside its host
+  values, and its extensions install as Terraform modules (§5.5).
 
 **Migration from `genai-idp-terraform`.** `idp-cli terraform
 migrate-from-genai-idp-terraform` reads the old deployment's state, disables its
@@ -955,12 +1015,119 @@ sequenceDiagram
 - Workflow state machines and event source mappings are created by the Workflow
   API, not by CloudFormation, and outlive a stack deletion (WF.T07).
 - The state machines log errors without execution data, and metrics in
-  `IDP/Workflows` carry no case data. Workflow functions run outside a VPC.
+  `IDP/Workflows` carry no case data. With `DeployInVPC=true` every workflow function, the DMN engine included, is attached to the VPC; with it `false` they run outside a VPC.
 
 **Trust boundary crossings**: TB1→TB3 (Cognito route); in-account service
 principal→TB9 (IAM route); TB9→TB3 (Input and Output reads, Test Set reads for calibration cases, `workflows/`
 submissions, `HITLTable` case items, tracking and configuration reads); TB9→TB4
 (agent steps); TB9→customer queues (actions and triggers). See WF.T01–WF.T07.
+
+### 5.5 Extension Install on a Terraform Host (generated configuration and runner)
+
+```mermaid
+sequenceDiagram
+    participant Admin as Admin (web UI) or operator
+    participant Disp as Host dispatcher
+    participant XTF as ExtensionTerraformFunction (Admin only)
+    participant Cat as Catalog (ConfigurationBucket)
+    participant Art as Module zip + .sha256 + terraform/latest.json (artifacts or seller bucket)
+    participant ECS as Runner task (ECS Fargate, runner task role)
+    participant SSM as Parameter Store /idp/host/*
+    participant State as Runner state bucket + runs table
+    participant AWS as AWS APIs
+    participant Reg as host-fp-register-feature
+
+    alt Operator pipeline (idp-feature-cli deploy --terraform, or generated files)
+        Admin->>Disp: getExtensionTerraformConfiguration(featureId, action)
+        Disp->>XTF: Group floor Admin; function checks the group again
+        XTF->>Cat: Catalog entry for the extension
+        XTF->>Art: Pointer, zip and .sha256; checked against each other and the release
+        XTF-->>Admin: main.tf (module source ...zip?checksum=sha256:...), tfvars, backend.tf, commands
+        Note over Admin,AWS: Applied from the operator's own pipeline, with its credentials and its own state
+    else In-account runner (EnableExtensionTerraformRunner=true)
+        Admin->>Disp: startExtensionTerraformRun(featureId, action)
+        Disp->>XTF: Admin only; id and action validated
+        XTF->>State: Conditional lock row (409 while another run holds it)
+        XTF->>Cat: Catalog entry; module read and checked as above
+        XTF->>ECS: ecs:RunTask (task definition, cluster) with RUN_ID, FEATURE_ID, ACTION only
+        ECS->>Cat: Read the catalog entry again
+        ECS->>Art: Read and check the module again
+        ECS->>SSM: aws_ssm_parameter data sources (host values)
+        ECS->>AWS: terraform plan / apply or destroy (runner tag on every resource; refuses a plan replacing data)
+        AWS->>Reg: Extension's custom-resource bridge registers through the host's handler
+        ECS->>State: State object, lock file and applied module zip; run row SUCCEEDED/FAILED; lock released
+    end
+```
+
+**Security-relevant characteristics**:
+- Both routes take the module the host's catalog names, from the release's
+  `<prefix>/extensions/<id>` in the artifacts bucket or a marketplace entry's
+  seller bucket for the Region, and refuse a zip that does not match both its
+  pointer's sha256 and its `.sha256`, or a pointer behind the release
+  `latest.json` names. The check proves integrity, not publisher authenticity:
+  pointer, checksum and zip share a bucket.
+- On the operator route `terraform init` checks the checksum in the module source;
+  `idp-feature-cli deploy --terraform` downloads and checks the zip itself. State is
+  local or in the operator's S3 backend (`--terraform-state`), and holds the
+  extension's resource attributes.
+- On the runner route the task role is the principal that creates the extension's
+  roles and functions (FEAT.T07): writes need the runner tag or a
+  `<host>-feature-*` name, CloudFormation-tagged resources are denied, every role
+  it creates carries the extension role boundary, and it may assume no role. Its S3
+  bucket and HTTP API patterns are wider than this host, and code it installs runs
+  with the boundary's data access. State is one object per extension in a
+  retained, versioned bucket on the host's key, TLS-only, with access logging.
+  The run's log (Admin-only) names the extension's resources and the host values it
+  read. With `DeployInVPC=true` the task runs in the host's subnets (the egress
+  subnets when set); otherwise in the default VPC with a public IP. Terraform's
+  providers come from the image, so a run reaches no registry.
+- The runner manages only extensions it installed and refuses the Strands Decider
+  and the Test Set Generator. An extension that declares Workflow API service roles
+  is published without a Terraform module and cannot be installed by either route.
+
+**Trust boundary crossings**: TB1→TB3 (Admin request); TB3→TB7 (the runner task
+role is a deploying principal that lives inside the deployment, started by a web
+UI request); publisher or seller bucket→TB7 (the module applied); TB7→TB6 (code the
+run installs). See FEAT.T07.
+
+### 5.6 Host Values in Parameter Store and Host Updates
+
+```mermaid
+sequenceDiagram
+    participant HostDeploy as Host deployment (CloudFormation or Terraform)
+    participant SSM as Parameter Store /idp/host/Name
+    participant ExtCfn as Extension stack (HostValueSource=ssm)
+    participant ExtTf as Extension module (Terraform)
+    participant CLI as idp-cli deploy / upgrade check / reapply-extensions
+    participant UI as Web UI Update link
+
+    HostDeploy->>SSM: Write each host value (String), ContractVersion, HostDeploymentTool
+    ExtCfn->>SSM: resolve:ssm at create/update only (value then kept)
+    ExtTf->>SSM: Read at every plan
+    CLI->>HostDeploy: Change set (or saved Terraform plan) of the host update
+    CLI->>CLI: Which values will/may change; which extensions read them (hostValues + template references)
+    alt An affected extension cannot be applied again
+        CLI-->>CLI: Refuse the update (unless --allow-stale-extensions)
+    end
+    CLI->>HostDeploy: Update the host
+    CLI->>SSM: Snapshot values before and after
+    CLI->>ExtCfn: Re-apply with its running template, references pinned to the versions read
+    UI-->>UI: Lists extensions reading host values; console link only after Admin acknowledgement
+    CLI->>SSM: reapply-extensions: parameter history vs each extension's last update
+```
+
+**Security-relevant characteristics**:
+- A parameter, unlike an imported export, can be overwritten by any principal with
+  `ssm:PutParameter` on it, and a host update can change it with nothing refusing.
+  No runtime role in the deployment writes a host value. Nothing compares a value
+  with the host's template, and re-apply and every Terraform plan take the value the
+  parameter holds now (FEAT.T08).
+- An extension's grants on host resources are built from these values, so a value
+  decides which bucket, table, pool or client the extension is granted and uses.
+- None of the values is a secret; each is a plain String mirroring an export.
+
+**Trust boundary crossings**: TB3→TB6 (host identity to extension stacks);
+TB7→TB3 (host update and re-apply by the operator). See FEAT.T03, FEAT.T08.
 
 ## 6. Reporting & Analytics Data Flow
 
@@ -1003,7 +1170,9 @@ sequenceDiagram
 
 The processing pipeline does not query the Knowledge Base; users do, through
 `queryKnowledgeBase`. Under `TenantIsolationMode=Strict` or an external
-`TenantGrantSource` that operation is Admin-only (TEN.T01). See KB.T01–KB.T04.
+`TenantGrantSource` that operation is Admin-only (TEN.T01), and while the active
+profile is hook-only it is refused. The scheduled sync embeds with the stack's
+`KnowledgeBaseEmbeddingModel`, which no profile setting governs. See KB.T01–KB.T04.
 
 ## 8. Lambda Hook Data Flows
 
@@ -1011,21 +1180,37 @@ The processing pipeline does not query the Knowledge Base; users do, through
 
 ```mermaid
 sequenceDiagram
-    participant Fn as Pipeline Lambda (classification / extraction / assessment)
-    participant Hook as Customer Lambda Hook
+    participant Fn as Step Lambda (pipeline steps, evaluation, rule validation, discovery, chat)
+    participant S3 as Working / Discovery bucket temp/lambdahook/
+    participant Hook as Customer Lambda Hook (GENAIIDP-*)
     participant ExtModel as External Model / API
 
-    Fn->>Hook: Invoke with document data + context
+    Fn->>S3: Stage images and documents (expire after one day)
+    Fn->>Hook: Invoke with request + context (v1, or v2 converse / embed)
+    Hook->>S3: s3:GetObject on staged references (hook's own role)
     Hook->>ExtModel: Custom inference call
     ExtModel-->>Hook: Model results
-    Hook-->>Fn: Results in expected format
+    Hook-->>Fn: Results (a v2 reply must echo protocolVersion 2)
 ```
 
-`LambdaHook` inference and decision models (§2.2) share one control: the pipeline
-functions may invoke only functions named `GENAIIDP-*`. Anything deployed in the
-account under that prefix is therefore invocable with document content by those
-functions, and who may create such a function is an account-level decision outside
-this stack.
+`LambdaHook` inference and decision models (§2.2) share one control: the
+functions that run hookable steps may invoke only functions named `GENAIIDP-*`,
+and none tagged `idp:api-resolver`. Beyond the pipeline functions these include
+evaluation, rule validation, Z3 rule generation, discovery, the multi-document
+discovery embed and save functions, and both Chat with Document functions, so a
+hook can receive chat questions and discovery samples as well as pipeline
+documents. In agentic extraction and agentic policy discovery every agent turn,
+with the whole conversation and the tool specs, goes to the hook. Anything deployed
+in the account under that prefix is therefore invocable with document content by
+those functions, and who may create such a function is an account-level decision
+outside this stack. A profile with `model_routing.require_lambda_hook: true` is
+refused on save if any call it can make would go elsewhere, and the features that
+cannot use a hook refuse at their routes while it is active; this is a
+configuration check, not an IAM control (HOOK.T11). A call sent to a hook is not
+covered by the stack's Bedrock guardrail.
+
+**Trust boundary crossings**: TB3→TB6 (request and staged content to the hook);
+TB6→External (whatever the hook calls). See HOOK.T03, HOOK.T05, HOOK.T09, HOOK.T11.
 
 ### 8.2 Post-Processing Hook
 
@@ -1050,11 +1235,20 @@ sequenceDiagram
 > state; at the other six (`postOcr`, `postClassification`, `postExtraction`,
 > `postRuleValidation`, `postSummarization`, `postprocessing`) `HookFatalError`,
 > which the dispatcher raises for a failed `onError: fail` hook, is caught first
-> and routed to a terminal failure state, while other errors route forward. See
+> and routed to a terminal failure state, while other errors fail the document at a point with an `onError: fail` hook, or when the check that decides this cannot complete. See
 > HOOK.T07, closed by **issue #919**. The post-processing Lambda hook shown in this
 > flow is different: EventBridge invokes it after the execution has succeeded, so
 > it cannot halt the document, and it is skipped for `HITL_IN_PROGRESS` and
 > `REJECTED`.
+
+> **Document identity across hook points.** A pipeline hook that returns an
+> updated document is held to the run's identity (`id`, `input_key`,
+> `input_bucket`, `output_bucket`, `workflow_execution_arn`, `test_set_id`,
+> `submission_source`), read by the dispatcher from the inline document or from
+> the stored body a compressed reference points at (its role reads the working
+> bucket's `compressed_documents/` prefix for that). An update that changes it is
+> refused and the run continues with the previous document; `Document.decompress()`
+> checks every later load against its reference (HOOK.T01).
 
 ## 9. Summary of Cross-Boundary Data Flows
 
@@ -1075,12 +1269,17 @@ sequenceDiagram
 | Chat messages (REST path) | TB1 | TB3→TB4 | Medium-High | Group check + `ownerSub` ownership check |
 | **Jobs API submission** | TB1 | TB3 | High | Separate Cognito pool, OAuth scopes, PRIVATE endpoint + VPCe resource policy (JOB.T01) |
 | **Feature UI bundle** | TB6 | TB1 | High (runs as the user) | Admin-gated install, prefix-scoped S3 write; **no SRI/signature, same-origin, unsandboxed** (FEAT.T01) |
+| **Extension install (CloudFormation)** | TB7 | TB3, TB6 | High (extension roles reach host data) | Installer's credentials or `--role-arn` service role; host values read through the contract; images copied by the extension's own bootstrap against a pinned manifest; registration by fixed install-function name; stale unregister ignored (FEAT.T03, FEAT.T06) |
+| **Extension install (Terraform, operator)** | TB7 | TB3, TB6 | High (state holds resource attributes) | Operator's credentials; module from the catalog, `?checksum=sha256` and the CLI's own check; state local or in the operator's backend (FEAT.T03) |
+| **Extension Terraform runner** (`EnableExtensionTerraformRunner=true`) | TB1 → TB7 | TB3, TB6 | Restricted (creates IAM roles and functions) | Admin-only start, one run per extension; catalog-bound module checked by function and task; runner tag or name scope on writes, CloudFormation-tagged resources denied, extension role boundary on every created role, no `sts:AssumeRole*`; bucket and HTTP API patterns wider than the host; installed code has the boundary's data access (FEAT.T07) |
+| **Host values** (`/idp/<host>/*`) | TB3 | TB6 | Medium (decides which host resources an extension is granted) | Written only by the host's deployment; plain Strings; append-only names; drift check, refusal and re-apply in `idp-cli`; Admin acknowledgement before the UI's Update link; integrity rests on who can write the parameters (FEAT.T08) |
 | **Preprocessing / PII hook** | TB3 | TB6→TB4 | High (un-redacted document) | Fail-closed `onError: fail` (terminal here, as at every other hook point — HOOK.T07, closed by issue #919); re-entrancy guard; detection call still sees raw PII (PII.T01) |
 | MCP tool calls (External MCP agents in chat) | TB3 | TB6→External | Variable (depends on tool) | Off unless enabled per conversation; not offered once Analytics or Error Analyzer results are in it; IAM; the external service is the customer's responsibility |
 | **MCP server tool calls** (`EnableMCP=true`) | TB1 | TB2→TB3 | High (document results to an external client and its model) | Cognito access token from an allow-listed app client; interceptor resolves the principal's role and scope and refuses or filters tools; HMAC-signed caller block verified by the handler; per-document scope in every tool; `provenance` label on document text (MCP.T01–T06) |
 | **MCP service credentials** | TB3 | TB1 (secret shown once) | Restricted (client secrets) | Admin-only operations; a scoped Admin grants only profiles inside their own scope and one tenant; secrets in Secrets Manager under the stack CMK; expiry with a daily revocation sweep; revoked when MCP is switched off |
 | **Decision model calls** | TB3 | TB6 | High (page images, class descriptions, extraction questions) | Invoke grant limited to `GENAIIDP-*` and the same prefix checked in `idp_common.decision_model.invoker`; refusal or failure fails the section, never falls back to an LLM; what the function does with the images is the customer's responsibility |
-| Lambda hooks | TB3 | TB6 | High (full processing results) | IAM, invocation-only permissions |
+| Lambda hooks | TB3 | TB6 | High (full processing results) | IAM, invocation-only permissions; a pipeline hook's returned document held to the run's identity (HOOK.T01) |
+| **LambdaHook inference** | TB3 | TB6 | High (document text, page images, chat turns, agent conversations) | `GENAIIDP-*` invoke grant with `lambda:FunctionName` condition and API-resolver Deny on every function that runs a hookable step; staged content under `temp/lambdahook/`, expired after a day; v2 replies must echo the version; hook-only profiles checked on save and at routes, not in IAM (HOOK.T09, HOOK.T11) |
 | Analytics queries | TB3 | TB5 | High (aggregated processing data) | IAM; the account's `primary` Athena workgroup; agent queries limited to the caller's rows (AGT.T05) |
 | KB retrieval | TB1 | TB3→TB4/TB5 | Medium (processed document chunks) | Group floor on `queryKnowledgeBase`, conversation bound to its owner; Admin-only under `Strict` or an external grant source; IAM, encryption |
 | SDK/CLI calls | Operator | TB3 | High | The operator's IAM credentials; no Cognito group or profile scope |

@@ -20,12 +20,18 @@ wrong configuration body, and the revision it depended on stayed prunable. No un
 test could catch it: they mock `ConfigurationManager`, so they pass either way.
 
 This test compares source imports against the deployed template instead.
+
+A function converted to a container image has no layers. It carries `idp_common`
+when its `requirements.txt` names `lib/idp_common_pkg` by path, which the publish
+build installs into the image, so for an image the same question is answered from
+that file (`scripts/tests/idp_common_carriers.py`, which uses the build's parser).
 """
 
 from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,6 +39,10 @@ import yaml
 
 # scripts/sdlc/tests/<this file> -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+if str(REPO_ROOT / "scripts" / "tests") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "tests"))
+import idp_common_carriers  # noqa: E402
 
 TEMPLATES = (
     REPO_ROOT / "nested/api-resolvers/template.yaml",
@@ -104,10 +114,25 @@ def _functions(template_path: Path) -> dict[str, dict]:
     }
 
 
+def _is_image(body: dict) -> bool:
+    return (body.get("Properties") or {}).get("PackageType") == "Image"
+
+
+def _image_source(body: dict) -> str | None:
+    """``Metadata.IdpImage.source`` (repository-relative), for a converted image."""
+    idp_image = (body.get("Metadata") or {}).get("IdpImage") or {}
+    source = idp_image.get("source") if isinstance(idp_image, dict) else None
+    return source if isinstance(source, str) and source else None
+
+
 def _code_dir(template_path: Path, body: dict) -> Path | None:
+    """The function's code directory: its CodeUri, or its image's source."""
+    if _is_image(body):
+        source = _image_source(body)
+        return (REPO_ROOT / source).resolve() if source else None
     code_uri = (body.get("Properties") or {}).get("CodeUri")
     if not isinstance(code_uri, str):
-        return None  # container image, or an intrinsic we cannot resolve
+        return None  # an intrinsic we cannot resolve
     return (template_path.parent / code_uri).resolve()
 
 
@@ -165,6 +190,19 @@ def _has_layer(body: dict) -> bool:
         return False
     rendered = str(layers)
     return any(ref in rendered for ref in LAYER_REFS)
+
+
+def _carries_idp_common(body: dict) -> bool:
+    """Whether the function can import ``idp_common`` at run time.
+
+    A zip function carries it through an ``IDPCommon*`` layer. A container image has
+    no layers; it carries it when its ``requirements.txt`` names
+    ``lib/idp_common_pkg``, read with the image build's own parser.
+    """
+    if _is_image(body):
+        source = _image_source(body)
+        return bool(source) and idp_common_carriers.idp_common_extras(source) is not None
+    return _has_layer(body)
 
 
 # The idp_common layers are built on the x86_64 build host and declare no
@@ -268,21 +306,31 @@ def test_function_importing_idp_common_has_the_layer(template_path, name, body, 
     importers = _imports_idp_common(code_dir)
     if not importers:
         return
-    assert _has_layer(body), (
+    if _is_image(body):
+        remedy = (
+            "is a container image whose requirements.txt does not name "
+            "lib/idp_common_pkg. Add the path line with the extras it needs "
+            "(../../lib/idp_common_pkg[...] at the right depth), or drop the import."
+        )
+    else:
+        remedy = (
+            "declares no idp_common layer. Add the layer that carries what it imports "
+            "(base / reporting / agents / multi-document-discovery), or drop the import."
+        )
+    assert _carries_idp_common(body), (
         f"{name} ({template_path.relative_to(REPO_ROOT)}) imports idp_common in "
-        f"{importers} but declares no idp_common layer. At runtime the import "
-        f"raises ImportError, which these resolvers swallow — so the feature "
-        f"silently does nothing. Add the layer that carries what it imports "
-        f"(base / reporting / agents / multi-document-discovery), or drop the import."
+        f"{importers} but {remedy} At runtime the import raises ImportError, which "
+        f"these resolvers swallow — so the feature silently does nothing."
     )
 
 
 @pytest.mark.unit
 def test_the_layer_free_resolvers_only_use_vendored_modules():
     """
-    The document-list resolvers are intentionally layer-free. This asserts they
-    stay that way honestly: no idp_common import, and their sibling imports are
-    the vendored ones.
+    The document-list resolvers are intentionally free of idp_common (no layer as
+    zip functions; no lib/idp_common_pkg line as images), because they serve the
+    hottest UI query. This asserts they stay that way honestly: no idp_common
+    import, nothing that carries it, and their sibling imports are the vendored ones.
     """
     template_path = REPO_ROOT / "nested/api-resolvers/template.yaml"
     functions = _functions(template_path)
@@ -290,6 +338,10 @@ def test_the_layer_free_resolvers_only_use_vendored_modules():
         body = functions[name]
         code_dir = _code_dir(template_path, body)
         assert code_dir is not None and code_dir.is_dir(), name
+        assert not _carries_idp_common(body), (
+            f"{name} is deliberately free of idp_common (it is on the hottest UI "
+            "query), and now carries it; vendor what it needs instead."
+        )
         assert not _imports_idp_common(code_dir), (
             f"{name} is deliberately layer-free (it is on the hottest UI query). "
             f"Vendor what you need instead — see config_scope.py and its drift test."

@@ -27,6 +27,25 @@ class StackDeploymentResult(BaseModel):
         default=None,
         description="UTC timestamp when deployment was initiated (for filtering stale events)",
     )
+    host_value_lines: List[str] = Field(
+        default_factory=list,
+        description="The host-value pre-flight's report (deploy_terraform only)",
+    )
+    extension_reapply: Optional[List[Any]] = Field(
+        default=None,
+        description=(
+            "One ReapplyResult per extension applied again after the update because "
+            "a host value it reads changed (deploy_terraform only); None when the "
+            "re-apply did not run"
+        ),
+    )
+    extension_reapply_error: Optional[str] = Field(
+        default=None,
+        description=(
+            "Why the re-apply of the extensions could not run after the update "
+            "(deploy_terraform only); the update itself succeeded"
+        ),
+    )
 
 
 class StackDeletionResult(BaseModel):

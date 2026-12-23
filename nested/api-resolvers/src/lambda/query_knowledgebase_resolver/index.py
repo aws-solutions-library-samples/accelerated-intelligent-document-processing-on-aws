@@ -17,6 +17,11 @@ from idp_common.chat_session_owner import (
     claim_chat_session,
     recorded_owner,
 )
+from idp_common.config.hook_only import (
+    HookOnlyFeatureRefused,
+    HookOnlyPolicyUnconfirmed,
+    refuse_if_active_profile_is_hook_only,
+)
 from idp_common.config_scope import unscoped_is_denied
 from idp_common.document_scope import assert_not_hidden_test_run_document
 from idp_common.testrun_documents import (
@@ -31,7 +36,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.getLevelName(os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
-print("Boto3 version: ", boto3.__version__)
+logger.info("Boto3 version: %s", boto3.__version__)
 
 # Try environment variable first (backward compatibility), then Settings
 KB_ID = os.environ.get("KB_ID")
@@ -104,6 +109,17 @@ def get_kb_response(query, sessionId, context=None):
     # Check if Knowledge Base is configured
     if not KB_ID:
         return {"systemMessage": "Knowledge Base is not configured for this deployment"}
+    # RetrieveAndGenerate calls its model inside Bedrock, so it cannot go through
+    # a LambdaHook; a hook-only active profile turns the query off (#2611).
+    # HookOnlyPolicyUnconfirmed (the profile could not be read and no earlier
+    # reading is known) is not answered in band: it leaves the resolver under its
+    # own name, which the dispatcher maps to 503, so the caller retries.
+    try:
+        refuse_if_active_profile_is_hook_only("knowledge_base_query")
+    except HookOnlyPolicyUnconfirmed:
+        raise
+    except HookOnlyFeatureRefused as e:
+        return {"systemMessage": str(e)}
 
     input = {
         "input": {"text": query},

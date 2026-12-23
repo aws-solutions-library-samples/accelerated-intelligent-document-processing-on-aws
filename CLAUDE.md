@@ -37,12 +37,51 @@ python3 publish.py idp-1234567890 idp us-east-1 --verbose
 
 The build process:
 - Checks system dependencies — the publisher's prerequisite check requires `aws`,
-  `sam` and `uv` on the path, plus a minimum SAM and Python version. **Docker is not
-  required to publish**; container images are built during stack deployment by
-  CodeBuild (see "Container-image Lambdas" below)
-- Builds CloudFormation templates and assets using SAM
-- All pattern functions are built within the unified pattern directory
+  `sam` and `uv` on the path and a minimum SAM and Python version, and also **Docker
+  with a reachable daemon, the buildx plugin, a docker-container builder named
+  `idp-publish` running BuildKit 0.13 or later (created if missing, from
+  `BUILDKIT_IMAGE` when set), and Node 26 or later with npm**. A missing piece stops
+  the publish before any work starts. `make check-build-tools` reports Docker, buildx, the
+  builder, Node, npm and uv with the install command for the host; `make setup`, `make setup-venv` and
+  the strict `make setup-build-tools` install the buildx plugin for the user when it is
+  missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
+  starts it
+- The two `dockerfile`-recipe images (the Strands Decider, which does not build under
+  QEMU, and the Test Set Generator's container) run arm64 commands while they build.
+  On an x86_64 host the publish builds each one it cannot build locally in an **AWS
+  CodeBuild arm64 build in the publishing account** (the remote arm64 builder,
+  `lib/idp_sdk/idp_sdk/_core/images/remote.py` and `_core/remote_arm64_builder.py`),
+  which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there
+  (`iam-roles/publisher/IDP-Publisher-Role.yaml` is a least-privilege publisher role with no IAM write:
+  it creates the builder's service role itself, for `IDP_REMOTE_ARM64_ROLE_ARN`, and holds everything a publish
+  calls, tied to the code by `scripts/tests/test_publisher_role.py`);
+  `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
+  leaves them out. The project's release builds both (from an x86_64 host in the
+  remote builder, so the release account needs its permissions) unless
+  `IDP_SKIP_DOCKERFILE_IMAGES=1` is set; the CI publish and the transform deploy test
+  always set it, so no pipeline runs a decider build. Nothing is built in a deployed
+  stack. With `IDP_SKIP_DOCKERFILE_IMAGES=1` the extensions that use those two images
+  are left out of the publish and its catalog (`extensions_missing_images` in
+  `lib/idp_sdk/idp_sdk/_core/publish.py`), because their templates could not be
+  stamped. See `docs/deployment.md`
+- Builds every Lambda image (every function except the inline `ImageBootstrapFunction`
+  is one) into `.aws-sam/images/oci`, **before** the rebuild detection, because
+  `images.json` is a dependency of the main template, and only the images of templates
+  the publish uploads (the root closure and the bundled extensions)
+- Uploads that layout to `<prefix>/<version>/images/` of the artifacts bucket, blobs
+  first (a key already present with the same size is skipped) and `images.json` last
+  (rewritten only when it changed), before any template. With `--ecr-repository` it
+  pushes the images to that repository instead and uploads only `images.json` and the
+  manifests (`lib/idp_sdk/idp_sdk/_core/image_publish.py`)
+- Builds CloudFormation templates with SAM, and stamps each `<IMAGE_DIGEST:<key>>`
+  token with the image's digest in the main template, the nested copies `sam build`
+  made and every extension template (keys `<extension directory>/<key>`). An upload of
+  any template that still holds a publish token is refused, and the publish fails if it
+  built an image no uploaded template names. No Lambda layer is built
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`
+- A re-run with nothing changed builds no image, uploads no image data and reuses the
+  packaged templates; a publish to another Region reuses every image from the local
+  cache and publishes the same `images.json` (`scripts/release.py` compares them)
 
 ### Code Quality & Linting
 
@@ -253,8 +292,7 @@ is an opaque value GitHub mints verbatim in every partition, so `${AWS::URLSuffi
 would render an audience that is never issued. Everything else in those templates now is. `cfn-lint`
 exempts nothing at **path** scope: no template is skipped. It does exempt specific
 *rules*, which is a different axis — it runs with `--ignore-checks
-$(CFN_LINT_IGNORE)` (E3043 disabled repo-wide, see below) and E1161/E3031 are
-suppressed at resource scope on three layer resources in `template.yaml`. Both
+$(CFN_LINT_IGNORE)` (E3043 disabled repo-wide, see below). Both
 targets run from `lint`, `fastlint` **and** `lint-cicd`, so local and CI gate sets
 match.
 
@@ -265,10 +303,10 @@ them buried the one line that matters — so `make lint` shows a single per-rule
 tally (`W1030 x88, ...`) and `make cfn-lint-warnings` (or
 `CFN_LINT_SHOW_WARNINGS=1`) prints them in full. The rules stay enabled: a
 genuinely malformed hardcoded id or ARN is still detected, and every `E*` line is
-always printed. The six `<ARTIFACT_BUCKET_TOKEN>` findings are suppressed at
-**resource** scope via `Metadata: cfn-lint:` on the three layer resources in
-`template.yaml` — not by disabling E1161/E3031 repo-wide, which would have hidden
-a genuinely malformed name anywhere else. `publish.py` substitutes those tokens.
+always printed. A finding about a publish token (`<..._TOKEN>`, which `publish.py`
+substitutes) is suppressed at **resource** scope via `Metadata: cfn-lint:` on the
+resource that holds it, never by disabling the rule repo-wide, which would hide a
+genuinely malformed value anywhere else; no template needs one today.
 
 The linter is **pinned** (`CFN_LINT_VERSION` in the Makefile, mirrored in both CI
 configs and asserted by `scripts/tests/test_ci_gate_parity.py`). An unpinned
@@ -281,6 +319,18 @@ entirely in CI and reports false positives against a stale copy locally — nois
 both. `scripts/tests/test_nested_stack_parameters.py` asserts that wiring directly
 against the **source** templates instead, and also covers the reverse direction
 (a required nested parameter the parent never passes) that E3043 ignores.
+
+**Every template is plain ASCII, comments included.** CloudFormation's
+`GetTemplate` returns each non-ASCII character of a stored template as `?`, so a
+template read back and resubmitted changes every value that held one, and a custom
+resource that stores its properties (the configuration schema in
+`patterns/unified/template.yaml`) stores the `?`.
+`scripts/tests/test_template_ascii.py` checks every template the same content
+discovery finds, raw text and every parsed key and value, with no exemption list;
+the publisher runs the same check (`lib/idp_sdk/idp_sdk/_core/template_ascii.py`)
+over each packaged template before uploading it, because `sam package` writes the
+character as an escape that only parsing sees. Write `-` for a dash and `->` for
+an arrow.
 
 **`make check-markdown-links`** resolves every relative link in every tracked
 `.md` file, discovered from `git ls-files` at run time. Five finding kinds, of
@@ -478,11 +528,18 @@ green run rather than reading the failing pipeline's own commit. That button run
 the primary suite only (`IDP_RUN_PROBES` counts only on a schedule), so a change to
 the probe path is verified with `make stacktest-*` or by pressing Run on the weekly
 schedule, not by the button.
+⚠️ **Press it once per batch, not once per PR.** Every `integration_tests` job and
+every scheduled deploy run share the `integration_deploy` resource group. That group
+runs one job at a time, in no set order, and each run takes one to three hours, so a
+queue of separately tested PRs runs one after another and can take most of a day.
+When several deploy-path PRs are ready, merge their heads into one batch branch, run
+the button on that batch's merge request, and merge the batch once it is green. The
+rule is in `.claude/rules/lint-and-gates.md`.
 `.deploy_affecting_changes` in `.gitlab-ci.yml` is still the
 maintained definition of that path list, but it now gates nothing and is
 documentation. The full trade is in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
-Of what runs only on GitLab apart from `ai_review_gate` (described below), four
+Of what runs only on GitLab apart from `ai_review_gate` (described below), five
 things are left to describe here, and none is a gate, so the parity assertion is unaffected by them. `deployment_validation` is
 the IAM check that runs alongside the deploy; it belongs to the deploy path
 above and is nightly-only for the same reason — note the *check itself* still runs on every MR
@@ -497,7 +554,12 @@ pipeline (never the weekly variant-probe or region ones), are all `allow_failure
 absent from `SHARED_GATES` (footnote ⁴ in the same file). The cross-feature edge
 sweep is the fourth: `edge_sweep`, in the same stage of the scheduled `develop`
 pipeline and only with `IDP_EDGE_SWEEP=true`, is `allow_failure: true` and absent
-from `SHARED_GATES` (footnote ⁵ in the same file).
+from `SHARED_GATES` (footnote ⁵ in the same file). The pytest `integration` marker
+tier is the fifth: `integration_marked_tests`, on the scheduled `develop` pipeline
+and as a manual button on a `develop` push, runs `make test-integration-all`
+against real Bedrock and Textract with the CI account's credentials, deploys
+nothing, is `allow_failure: true` and absent from `SHARED_GATES` (footnote ⁶ in
+the same file), and is to be made blocking after a week of green runs.
 
 ### The advisory AI review runs on both platforms
 
@@ -602,8 +664,10 @@ skipped them — the same class of gap as the SRT/dep-audit note below. Now on b
 `make check-coverage-debt-cicd`, the UI vitest suite,
 `scripts/check_first_party_deps.py`,
 `scripts/sdlc/validate_service_role_permissions.py`, `make srt-scan`,
-`scripts/security/dep_audit.py`, `make terraform-check` and `make dmn-engine-test`
-(the workflows DMN engine's Maven build and JUnit suite). The type gate is the
+`scripts/security/dep_audit.py`, `make terraform-check`, `make dmn-engine-test`
+(the workflows DMN engine's Maven build and JUnit suite) and `make images-smoke` (the
+publish-time image build with real Docker, run twice and compared; GitLab gives it a
+docker-in-docker service). The type gate is the
 whole-tree `make typecheck`; `make typecheck-pr` is a developer convenience and runs
 in neither CI.
 
@@ -613,11 +677,27 @@ translates `template.yaml` with `terraform/translator` offline, then runs
 and OpenTofu release pinned in the `Makefile` (`TERRAFORM_*_VERSION`,
 `OPENTOFU_*_VERSION`, mirrored in both CI configs and asserted by
 `test_ci_gate_parity.py`). Errors fail it and warnings do not. It proves the
-generated HCL loads and checks against the provider schemas, and nothing it runs
-reaches AWS: the generated module is never planned or applied, and its binary tests
-run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with
-local state holding only `terraform_data` resources and the module's own variables
-and rules. It needs network access: binaries are installed only when their archive
+generated HCL loads and checks against the provider schemas. With each pinned
+**Terraform** release it then plans every variant offline: `terraform test` with
+`command = plan` runs and `mock_provider` blocks for `aws` and `time`, under the
+defaults, under every `"true"`/`"false"` parameter inverted at once, and under a
+probe the template rule `DeployInVPCRequiresParams` must refuse. That evaluates
+what `validate` cannot, because `validate` sees every variable as unknown: `count`
+and `for_each`, parameter-keyed mapping lookups, conversions of concrete values,
+variable validations and the template's rules. A real `terraform plan` is not
+possible offline, because the module's `aws_caller_identity` data source
+calls AWS even under
+`-refresh=false` and every `skip_*` provider setting. A mock plan skips the real
+provider's own plan logic, the mocks report each variant's own partition (the
+`govcloud` variant plans in `aws-us-gov`), and the plan runs with no credentials
+and its proxy pointed at a closed local port. OpenTofu is validated but not planned, because its
+mocks fill computed attributes with random strings at plan time, which the AWS
+provider's validators and the module's expressions reject. The reasoning and the
+measurements are in `scripts/terraform_check.py`. Nothing it runs reaches AWS: the
+generated module is never applied, and its binary tests run `terraform plan` and
+`terraform apply -auto-approve` offline, on fixtures with local state holding only
+`terraform_data` resources and the module's own variables and rules. It needs
+network access: binaries are installed only when their archive
 matches both the published `SHA256SUMS` and the hash committed in
 `scripts/terraform_binaries.lock.json`, which also pins the provider versions.
 
@@ -747,14 +827,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-twelve of the fourteen shared gates live in `developer-tests.yml` (seven parallel jobs),
+thirteen of the fifteen shared gates live in `developer-tests.yml` (eight parallel jobs),
 the SRT scan in `security-checks.yml` (one), and the dependency audit in
 `dep-audit.yml`, which is path-filtered and so can never be required (see
-[Security Scanning](#security-scanning)). The fourteen shared gates therefore produce
-eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
-than it looks** — the test suites, the Terraform gate and the DMN engine build are their own contexts now, so all
-eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-eight so that
+[Security Scanning](#security-scanning)). The fifteen shared gates therefore produce
+nine requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+than it looks** — the test suites, the Terraform gate, the DMN engine build and the image build smoke test are their own contexts now, so all
+nine have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+nine so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -850,6 +930,26 @@ cd lib/idp_cli_pkg && python -m pytest -v
 pytest -m "unit"
 pytest -m "integration"
 ```
+
+#### Running the heavy gates remotely — `make premerge-remote`
+
+When the shared development host is loaded, run `make premerge` (or one heavy
+target) on the **remote gate runner** instead: `make premerge-remote`, or
+`make remote-gate TARGET="test-packages-cicd"`. It uploads the working tree
+(`git ls-files` plus untracked files git does not ignore, never `.venv`,
+`.aws-sam` or `node_modules`) to a CodeBuild project in the development account,
+streams the log here, puts the result files under `test-reports/remote/<run id>/`,
+and exits with the gate's exit code (`make` itself reports any failure as 2; call
+`python3 scripts/remote_gate.py run` directly for the exact code). The gates run in
+the image both CIs use, in a virtualenv built from the uploaded tree for that run,
+so a host-specific result such as a foreign editable install does not reach them,
+and with no AWS credentials in their environment. Runs
+share nothing, so several sessions can use it at once. A full `make premerge` takes
+about an hour on the default `BUILD_GENERAL1_XLARGE` and costs about $5; a single
+target costs cents. It is a developer tool, not a CI gate, and is in neither CI. Configure it once per host with
+`python3 scripts/remote_gate.py configure --account <dev account id> --region us-west-2`;
+the stack is `scripts/sdlc/cfn/remote-gate-runner.yml`, and the design, cost and
+measured differences are in `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
 
 #### A run measures the checkout you started it from — through `make`
 
@@ -997,11 +1097,13 @@ idp-cli download-results \
 
 ### Local Lambda Testing
 
-```bash
-cd patterns/unified/
-sam build
-sam local invoke OCRFunction -e ../../testing/OCRFunction-event.json --env-vars ../../testing/env.json
-```
+Every function is a container image whose template `ImageUri` is a digest in the
+stack's own ECR repository (see "Container-image Lambdas" below), and none has the
+Docker build metadata or code location SAM builds from, so `sam local invoke` has no
+image to run from the source templates. Test a handler with its unit tests
+(the suites `scripts/run_all_tests.py` registers, such as `src/lambda/<name>/tests/` and
+`patterns/unified/tests/`), and the image build with `make images-smoke`, which builds a
+handful of real images twice and compares them.
 
 ### Development Setup
 
@@ -1022,7 +1124,10 @@ The solution uses a modular architecture with the main template (`template.yaml`
 - DynamoDB Tables (Execution Tracking, Concurrency, Configuration)
 - Lambda Functions (Queue Processing, Queue Sending, Workflow Tracking, Document Status Lookup, Evaluation, UI Integration)
 - CloudWatch Alarms and Dashboard
-- Web UI Infrastructure (CloudFront, S3 for static assets, CodeBuild)
+- Web UI Infrastructure (CloudFront, S3 for static assets, and the `WebUIDeployment`
+  custom resource that copies the prebuilt UI there and writes `runtime-config.json`)
+- Container images (`ImageBootstrap`, which copies the release's images into the
+  stack's `ImageRepository`, and `UpgradeNeutraliser`, which runs last in an upgrade)
 - Authentication (Cognito User Pool, Identity Pool)
 - API Gateway REST API + dispatcher Lambda (for UI-backend communication)
 
@@ -1033,10 +1138,11 @@ The solution uses a modular architecture with the main template (`template.yaml`
 
 ### Processing Modes
 
-The unified architecture supports two processing modes, controlled by the `use_bda` configuration flag:
+The unified architecture supports two processing modes, controlled by the `use_aws_blueprints` configuration flag (`use_bda` is still accepted and read as it):
 
-1. **BDA Mode** (formerly Pattern 1)
-   - Uses AWS Bedrock Data Automation for end-to-end processing
+1. **Blueprint Mode** (formerly BDA mode, and before that Pattern 1)
+   - Hands OCR, splitting, classification and extraction to an AWS managed blueprint service, chosen by `blueprint_service`: Amazon Bedrock Data Automation (`bedrock-data-automation`, the default) or Amazon Textract Insights (`textract-insights`). See [docs/textract-insights.md](docs/textract-insights.md)
+   - Code lives in `idp_common.blueprints` (`idp_common.bda` is a compatibility alias). The `bda` OCR backend in Pipeline mode is not Blueprint mode
    - Handles packet or media documents with integrated OCR, classification, and extraction
 
 2. **Pipeline Mode** (formerly Pattern 2)
@@ -1162,10 +1268,12 @@ with `ls config_library/unified/` rather than trusting a list here:
 `rvl-cdip-with-few-shot-examples`.
 
 ⚠️ **Presets are not keyed by processing mode, and there is no BDA preset.** Resolve
-`use_bda` through the real merge and every one of them comes out `false` — most set it
+`use_aws_blueprints` through the real merge and every one of them comes out `false` — most set it
 explicitly, the rest inherit the default — and each preset's `notes` string says to
-set `use_bda: true` for BDA mode. Mode is a flag you flip on whichever preset you
-chose, not an axis the presets are organised along.
+set `use_aws_blueprints: true` for Blueprint mode. Mode is a flag you flip on whichever preset you
+chose, not an axis the presets are organised along. The stack-managed profiles in
+`config_library/managed_config/` are a different thing: the `lending-package-*` ones are the
+lending preset deployed once per mode, generated by `scripts/generate_lending_managed_configs.py`.
 
 Custom configurations override the selected preset when specified.
 
@@ -1532,23 +1640,44 @@ and the reasoning is in each hook's header.
 
 ### Container-image Lambdas
 
-Some Lambda functions are deployed as container images rather than ZIP files, because
-their dependencies do not fit the ZIP limits. **This is not mode-specific**: the
-image-packaged functions in `patterns/unified/template.yaml` include the BDA-branch
-functions as well as the pipeline ones, and `nested/multi-doc-discovery/template.yaml`
-has its own. Grep `PackageType: Image` for the current set rather than assuming a
-split by mode.
+Every Lambda function is deployed as an arm64 container image, except
+`ImageBootstrapFunction`, the inline function that delivers the images.
+`scripts/image_inventory.py` derives the image set from `Metadata.IdpImage` across the
+templates; run it rather than assuming a list.
 
-⚠️ **The images are built during stack deployment, not during publishing, so you do
-not need Docker to publish.** One CodeBuild project (`DockerBuildProject` in
-`patterns/unified/template.yaml`) builds every image, keyed on a content hash of the
-packaged source, and the functions reference the resulting ECR image URIs through
-`ImageUri`. `publish.py` only uploads the source zip CodeBuild will read; it contains
-no `docker`, `ecr` or `image` reference at all, and the publisher's prerequisite check
-requires `aws`, `sam` and `uv` — Docker is not among them.
+The images are built at publish time, not during stack deployment, and nothing is
+built in a deployed stack: `idp_sdk/_core/images` builds each image for arm64 on the
+publishing host (dependencies installed by uv for `aarch64-manylinux_2_34`, wheels
+only; COPY-only Dockerfiles, so no emulation, except the two `dockerfile`-recipe
+images, which the remote arm64 builder builds in the publishing account from an
+x86_64 host, as "Building and Publishing" above describes; unchecked-hash
+bytecode) into one
+deduplicated OCI layout, `.aws-sam/images/oci`, whose `images.json` records every
+digest. The publish uploads it to `<prefix>/<version>/images/` and stamps the digests
+into the templates (see "Building and Publishing" above); at deployment the root
+stack's `ImageBootstrap` copies the images of the root and nested stacks into the
+stack's `ImageRepository` (or, with `ExternalImageRepositoryUri`, checks that they are
+in that repository), and every function pulls `${ImageRepositoryUri}@sha256:<digest>`.
+The base images the build pulls are pinned by digest in
+`images/base-images.lock.json`, and the publish's mirror flags are listed in
+`docs/dependency-mirroring.md`. `make images-smoke` builds a handful of real images
+twice and compares them.
 
-Docker *is* needed for local Lambda testing (`sam local invoke`, below) and for the
-containerised dry run of the MR UX test. Neither is part of publishing or deploying.
+Every function is arm64. `LambdaArchitecture` and `LambdaWebAdapterLayerArn` remain
+root parameters for one release so that existing parameter files keep working, and are
+ignored. An upgrade from a release whose functions were zip files is one stack update:
+custom resources whose function is replaced are renamed with a `G2` suffix
+(`terraform/translator/renames.yaml`), and the root template's `UpgradeNeutraliser`
+(`src/lambda/upgrade_neutraliser`), ordered after every other resource, shims the
+previous release's functions so that the old custom resources' Deletes do nothing;
+`idp_sdk/_core/upgrade.py` holds the pre-flight `idp-cli upgrade check` runs and
+`SUPPORTED_FROM`. The `--headless` and `--govcloud` transforms read only the template
+layout `Metadata.IdpTransformFormat` declares (`SUPPORTED_TRANSFORM_FORMAT` in
+`idp_sdk/_core/template_transform.py`); raise both together when a template change
+alters what a transform removes. See `docs/migration-v0618-to-v070.md`.
+
+Docker is also needed for `make images-smoke` and for the containerised dry run of the
+MR UX test.
 
 ### GovCloud Compatibility
 
@@ -1568,11 +1697,12 @@ the API Gateway REST API + dispatcher that the web UI calls (logical id
 `APIRESOLVERSTACK`). (This stack was historically named `nested/appsync` /
 `APPSYNCSTACK` when the UI used AWS AppSync, which has since been removed.)
 
-### Lambda Layer Dependencies
+### `idp_common` in function images
 
-Lambda functions reference the `idp_common_pkg` library:
+Lambda functions name the `idp_common_pkg` library in their `requirements.txt`, and the
+image build installs it into each function's image:
 - In `requirements.txt`: `../../lib/idp_common_pkg[extraction]`
-- Use modular installation to minimize package size
+- Use modular installation to minimize image size
 - The library path is relative from Lambda source directories
 
 ### UI Checksum Optimization
@@ -1608,6 +1738,9 @@ document to push through a stack.
 ## Validation Scripts
 
 - `scripts/sdlc/validate_buildspec.py` - Validates CodeBuild buildspec files
+  (`make validate-buildspec`). No stack builds anything, so the tree may track none;
+  the target then reports that, and a test still fails if a tracked buildspec escapes
+  its discovery glob
 - `scripts/sdlc/validate_service_role_permissions.py` - Verifies IAM service role permissions
 - `scripts/sdlc/typecheck_pr_changes.py` - Type checks only the files a branch
   changes (`make typecheck-pr`), for local latency. It is a developer command, not
@@ -1638,7 +1771,7 @@ prefixes before concluding a function has no logs:
 |---|---|
 | `/<StackName>/lambda/<FunctionLogicalId>` | `patterns/unified` and every feature-platform extension — the pipeline-hooks dispatcher, feature hook Lambdas, `FeatureApiFunction`, `UiDeployerFunction` |
 | `/aws/lambda/<StackName>-<Name>` | 5 groups in the parent `template.yaml` (`CircuitBreakerManager`, `CalculateCapacity`, `CalculateCapacityResolver`, `VersionCheckResolver`, `AgentProcessor`) and 2 in `nested/api-resolvers/` |
-| `/aws/lambda/<fn>` (Lambda's default) | **custom-resource-only Lambdas**, which deliberately keep the auto-created group — they run only during a stack operation, so indefinite retention is an accepted cost. Includes `nested/bedrockkb/` (all 5), the `Custom::` handlers in `template.yaml`, and the feature-platform install hooks (`...-RegisterFeature...`, `...-RegisterFeatureHooks...`, `...-ApplyFeatureConfigPreset...`). Enforced by `scripts/tests/test_lambda_log_groups.py` |
+| `/aws/lambda/<fn>` (Lambda's default) | **custom-resource-only Lambdas** outside the main deployment, which may keep the auto-created group — they run only during a stack operation, so indefinite retention is an accepted cost. No stack of the main deployment uses this: the `Custom::` handlers in `template.yaml`, the `nested/bedrockkb/` handlers and the feature-platform install hooks each have a log group of their own, encrypted with the deployment's key, so they appear under the other shapes. A stack updated from a release before that keeps their old `/aws/lambda/<fn>` groups, with no retention, until someone deletes them. Enforced by `scripts/tests/test_lambda_log_groups.py` |
 | `<StackName>-<LogicalId>-<hash>` — **no prefix at all** | the ~84 groups that declare no `LogGroupName` and so take CloudFormation's generated name. This is the single most common shape in the repo and it does **not** start with `/`, so neither a `/aws/lambda/` nor a `/<StackName>/` prefix listing finds it. `aws logs describe-log-groups --log-group-name-prefix '<StackName>-'` is the third listing you need |
 
 Note the first shape is `/<StackName>/`, **not** `/aws/lambda/<StackName>-`, and
@@ -1660,7 +1793,8 @@ Request access to these models in Amazon Bedrock before deployment:
 
 These are what the shipped defaults in
 `lib/idp_common_pkg/idp_common/config/system_defaults/` call; grep that directory
-for the current set rather than trusting this list.
+for the current set rather than trusting this list. The stack-managed
+`extractbenchpro` profile also calls Claude Sonnet 5.5.
 
 ### Key AWS Services Used
 
@@ -1670,7 +1804,8 @@ for the current set rather than trusting this list.
   parameter takes a tracking-server ARN you already own). No template declares an
   `AWS::SageMaker::*` resource, so the solution deploys no SageMaker inference
   endpoint; the removed UDOP endpoint is not part of this architecture
-- AWS Lambda
+- AWS Lambda (every function an arm64 container image except the inline image bootstrap)
+- Amazon ECR (the stack's image repository)
 - AWS Step Functions
 - Amazon S3
 - Amazon SQS
@@ -1695,14 +1830,19 @@ python3 publish.py idp-1234567890 idp us-east-1 --verbose
 
 ### Container Image Build Issues
 
-Image builds happen inside the `DockerBuildProject` CodeBuild project during stack
-deployment, so a failure shows up as a stuck or failed CloudFormation resource rather
-than as a local error, and the evidence is in the CodeBuild build log. Check:
-- The CodeBuild project's log for the failing image
-- That the deployment role can push to the stack's ECR repository
-- That the unified-pattern source zip the publisher uploaded is the revision you
-  expect — the build is keyed on a content hash, so an unchanged hash reuses the
-  existing image rather than rebuilding
+Images are built by the publish, so a build failure is a local publish error
+(`.aws-sam/images/work/build.log` holds the tool output; the two `dockerfile`-recipe
+images may instead fail in the remote arm64 builder, whose log the publish prints).
+At deployment a failure to deliver them shows up at the root stack's `ImageBootstrap`
+resource (an extension stack has its own, copying only that extension's images),
+whose reason and log group (`ImageBootstrapLogGroup`) name the image or blob. Check:
+- That the publish uploaded `<prefix>/<version>/images/manifests/sha256-<hex>.json`,
+  the content-addressed image list the template's `ManifestKey` names, whose name and
+  bytes hash to the template's `ManifestSha256` (`images.json` beside it is the same
+  list, replaced by a re-publish; older templates name it instead)
+- With `ExternalImageRepositoryUri`, that the repository holds every digest (push with
+  `idp-cli publish --ecr-repository`)
+- A function's `ImageUri` digest against `images.json` for its key
 
 ### UI Build Issues
 
@@ -1736,6 +1876,7 @@ that domain:
 | `.claude/skills/product-demo/SKILL.md` | Recording a **product demo video** of changelog entries, a PR/MR or a named feature against a live stack, for the team or `docs/demo-videos.md`. Proposes three storyboards, records the one the user picks with `scripts/ux_recorder.py start --kind demo` (narrated, captioned mp4 ending on a Key-takeaways card), drafts the docs entry; confirmed storyboards live in `scripts/demo_storyboards.yaml`. Sibling of `ux-test.md`: that one judges the UI, this one shows it |
 | `.claude/skills/run-stack-tests/SKILL.md` | Running the deploy-variant stack-tests (`make stacktest-*`: ZAP DAST, Jobs API, WAF, APIGateway hosting variants) manually against a live stack — in CI they run only on the weekly variant-probe schedule, while it is active in the GitLab project, never on the nightly. Includes VPC auto-discovery + confirm for the VPC-requiring ones |
 | `.claude/skills/transform-deploy-test/SKILL.md` | Deploy-testing the `--headless` / `--govcloud` template **transforms** (`make transform-deploy-test-*`) — the only tier that deploys a transformed template and processes a real document. Includes the commercial-vs-GovCloud caveat you must report |
+| `.claude/skills/test-account-pool/SKILL.md` | Setting up, leasing from, sweeping or retiring a **personal pool of AWS test accounts** for the live tests (`scripts/test_pool/`, design in `scripts/sdlc/docs/TEST_ACCOUNT_POOL.md`). Accounts come from an account provider (`organizations`, `existing`, or one kept outside this repository and named by `IDP_TEST_POOL_PROVIDER`), each gets a baseline stack whose CI role trusts only its owner, and `bootstrap.py` files the quota, Bedrock model-access and opt-in requests a new account needs. `lease.py acquire` takes an account with a conditional DynamoDB write and a TTL and writes a key-less `idp-pool-<n>` role-chaining profile; drivers honour `IDP_TEST_ACCOUNT_PROFILE`; `release` sweeps the run's prefix and keeps the lease if anything is left. Account creation is the developer's own step, not an assistant's |
 | `.claude/skills/pr-review/SKILL.md` | Reviewing an external GitHub PR or GitLab MR at a URL (e.g. `review <url>`) |
 | `.claude/skills/pr-review-ci/SKILL.md` | The **unattended** contract for the same review, used by `scripts/sdlc/ai_mr_review.py` (`make ai-mr-review` for GitLab, `make ai-pr-review` for GitHub) — inputs arrive as files, SRT is skipped, the review is posted as a comment on the MR or PR, and the diff is treated as untrusted input. It defers to `pr-review.md` for every criterion rather than restating them |
 | `.claude/skills/edge-sweep/SKILL.md` | The **unattended** contract for one review of the nightly cross-feature edge sweep, `scripts/sdlc/edge_sweep.py` (CI job `edge_sweep`, inert until `IDP_EDGE_SWEEP=true`; `make ai-edge-sweep-plan` shows the selection with no model, `make ai-edge-sweep` runs it locally). The sweep picks the edges of `scripts/tests/feature_edges.yaml` that the day's merges to `develop` touched, by their `sides` globs and `grant:` sites, or every edge on the weekly full sweep; each review answers three questions only (breakage, staleness, UX drift), ranks its findings with paths and lines, and says what it did not check. Advisory: the report is a job artifact, and nothing is filed or posted |

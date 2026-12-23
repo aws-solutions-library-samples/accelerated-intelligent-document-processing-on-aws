@@ -346,6 +346,12 @@
       "Annotator",
       "Author"
     ],
+    "getExtensionTerraformConfiguration": [
+      "Admin"
+    ],
+    "getExtensionTerraformRun": [
+      "Admin"
+    ],
     "getFeatureLaunchUrl": [
       "Admin"
     ],
@@ -713,6 +719,11 @@
       "Admin",
       "Reviewer"
     ],
+    "protectReviewEdits": [
+      "Admin",
+      "Author",
+      "Reviewer"
+    ],
     "publishTestSetVersion": [
       "Admin",
       "Author"
@@ -818,6 +829,11 @@
     "retireRevision": [
       "Admin"
     ],
+    "revealProtectedValues": [
+      "Admin",
+      "Author",
+      "Reviewer"
+    ],
     "reverseCaseVerdict": [
       "Admin"
     ],
@@ -917,6 +933,9 @@
       "Admin",
       "Author"
     ],
+    "startExtensionTerraformRun": [
+      "Admin"
+    ],
     "startMultiDocDiscovery": [
       "Admin",
       "Author"
@@ -934,6 +953,10 @@
       "Admin"
     ],
     "syncBdaIdp": [
+      "Admin",
+      "Author"
+    ],
+    "syncBlueprints": [
       "Admin",
       "Author"
     ],

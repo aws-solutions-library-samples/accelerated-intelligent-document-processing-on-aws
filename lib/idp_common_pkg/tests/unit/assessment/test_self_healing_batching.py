@@ -132,11 +132,11 @@ def test_token_aware_sizes_by_column_count_not_value_length():
     assert compute_token_aware_batch_size(NOVA_PRO, with_nested, "ocr_only", 25) == 12
 
 
-def _scalar_heavy_section(n_rows: int) -> tuple[dict, dict]:
+def _scalar_heavy_section(n_rows: int, n_scalars: int = 60) -> tuple[dict, dict]:
     """A section whose scalars, which ride every slice unsliced, carry more output
     than the half of a 10,000-token cap the safety fraction leaves free once each
     leaf also emits a bounding box: 60 x 40 x 3 = 7,200 tokens."""
-    scalars = {f"Field{i}": f"value {i}" for i in range(60)}
+    scalars = {f"Field{i}": f"value {i}" for i in range(n_scalars)}
     return {"transactions": _rows(n_rows), **scalars}, scalars
 
 
@@ -195,9 +195,11 @@ def test_escalation_rung_reserves_the_output_that_rides_every_slice():
     model's calls too, and they are sized for the ESCALATION model's cap, not the
     primary's. Nova Pro as the escalation model keeps the cap small enough for the
     reserve to bind; Claude 3 Haiku as the primary has a smaller cap that, with the
-    same reserve, leaves room for only one row, so sizing the escalation batch off
-    the primary model would show up as one-row escalation calls."""
-    data, scalars = _scalar_heavy_section(12)
+    same reserve, leaves room for only two rows, so sizing the escalation batch off
+    the primary model would show up as two-row escalation calls. (50 scalars, not
+    60: with 60 the Haiku primary has no room for one row, and the section is then
+    scored in separate scopes, which is covered in test_fixed_part_scopes.py.)"""
+    data, scalars = _scalar_heavy_section(12, n_scalars=50)
     svc = LadderService("transactions", NOVA_PRO, primary_max_rows=0)
     assess_results_batched(
         svc,
@@ -215,7 +217,7 @@ def test_escalation_rung_reserves_the_output_that_rides_every_slice():
     expected = compute_token_aware_batch_size(
         NOVA_PRO, data["transactions"], "llm_grounded", 25, fixed_results=scalars
     )
-    assert expected == 5
+    assert expected == 10  # min(5,000, 10,000 - 6,000 - 1,500) // 240
     assert (
         compute_token_aware_batch_size(
             CLAUDE3_HAIKU,
@@ -224,7 +226,7 @@ def test_escalation_rung_reserves_the_output_that_rides_every_slice():
             25,
             fixed_results=scalars,
         )
-        == 1
+        == 2  # (8,192 - 6,000 - 1,500) // 240
     )
     assert svc.escalation_calls and max(svc.escalation_calls) == expected
 
@@ -993,14 +995,31 @@ def test_wrapper_process_document_section_accepts_and_forwards_deadline():
     captured = {}
 
     class _StubInner:
-        def process_document_section(self, document, section_id, deadline_epoch=None):
+        def process_document_section(
+            self, document, section_id, deadline_epoch=None, abandon_event=None
+        ):
             captured["deadline_epoch"] = deadline_epoch
+            captured["abandon_event"] = abandon_event
             return document
 
     w = Wrapper.__new__(Wrapper)  # bypass __init__ (no config/boto needed)
     w._service = _StubInner()
     w.process_document_section("doc", "sec-1", deadline_epoch=12345.0)
     assert captured["deadline_epoch"] == 12345.0
+
+    # #2568: the hard stop's abandon_event takes the same route, and the real
+    # service accepts it too (the wrapper/service mismatch above, one kwarg later).
+    import threading
+
+    from idp_common.assessment.service import AssessmentService as Inner
+
+    assert "abandon_event" in sig.parameters
+    assert (
+        "abandon_event" in inspect.signature(Inner.process_document_section).parameters
+    )
+    event = threading.Event()
+    w.process_document_section("doc", "sec-1", abandon_event=event)
+    assert captured["abandon_event"] is event
 
 
 # --------------------------------------------------------------------------- #
@@ -1460,6 +1479,131 @@ def test_a_fast_model_is_not_refused_work_the_clock_allowed(monkeypatch):
     # The budget really was tight relative to the chunk COUNT — the point of the
     # test is that the count is not what the guard measures.
     assert (deadline - clock["now"]) > mod._DEADLINE_SAFETY_RESERVE_SECONDS
+
+
+@pytest.mark.parametrize("workers", [1, 2], ids=["sequential", "fan-out"])
+def test_a_slow_model_is_priced_at_what_it_measured_not_the_floor(monkeypatch, workers):
+    """#2568: a dispatch slower than the flat estimate must not eat the reserve.
+
+    Each call here costs 100 s against the 60 s estimate. After the first batch
+    170 s remain: the flat price clears another dispatch (170 - 90 >= 60), which
+    then runs past the 90 s reserve the rest of the section's work needs (in the
+    fan-out, a whole wave). Priced at the slowest dispatch measured so far (100 s),
+    it is refused, and the pass ends with the reserve intact. The property asserted
+    is the one the guard exists for — time left at the end, not a call count.
+    """
+    clock = {"now": 6_000_000.0}
+    monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
+    slow = 100.0
+    assert slow > mod._ESTIMATED_MODEL_CALL_SECONDS
+    deadline = clock["now"] + slow + mod._DEADLINE_SAFETY_RESERVE_SECONDS + 80.0
+
+    svc, result = _clean_scorer_run(
+        deadline,
+        clock=clock,
+        rows=50,
+        batch_size=10,
+        max_concurrent_batches=workers,
+        seconds_per_call=slow,
+    )
+
+    assert len(svc.primary_calls) == 1, svc.primary_calls
+    assert result["split_stats"]["deadline_reached"] is True
+    assert _scored_flags(result) == [True] * 10 + [False] * 40
+    assert deadline - clock["now"] >= mod._DEADLINE_SAFETY_RESERVE_SECONDS
+
+
+def test_a_wave_is_priced_at_what_the_previous_wave_measured(monkeypatch):
+    """#2568: the fan-out learns from its waves, not only from the warm batch.
+
+    Every call costs exactly the 60 s estimate, so the warm batch alone teaches the
+    guard nothing. The driven clock serialises a wave's two calls, so a wave costs
+    120 s here: what is under test is the rule (the next wave is priced at the
+    slowest dispatch measured), not that a real wave costs the sum of its calls.
+    After the warm batch and one wave, 180 s remain: the flat price clears a
+    second wave (180 - 90 >= 60), which would end inside the reserve; the measured
+    price (120 s) refuses it.
+    """
+    clock = {"now": 7_000_000.0}
+    monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
+    call = mod._ESTIMATED_MODEL_CALL_SECONDS
+    deadline = (
+        clock["now"] + call + 2 * call + mod._DEADLINE_SAFETY_RESERVE_SECONDS + 90.0
+    )
+
+    svc, result = _clean_scorer_run(
+        deadline, clock=clock, rows=70, batch_size=10, max_concurrent_batches=2
+    )
+
+    assert len(svc.primary_calls) == 3, svc.primary_calls
+    assert result["split_stats"]["deadline_reached"] is True
+    assert _scored_flags(result) == [True] * 30 + [False] * 40
+    assert deadline - clock["now"] >= mod._DEADLINE_SAFETY_RESERVE_SECONDS
+
+
+class _ScheduledCostService(PartialProgressService):
+    """``PartialProgressService`` whose Nth call costs ``costs[N]`` seconds."""
+
+    def __init__(self, costs, **kw):
+        super().__init__(**kw)
+        self.costs = list(costs)
+        self._n = 0
+        self._cost_lock = threading.Lock()
+
+    def assess_results(self, **kw):
+        with self._cost_lock:
+            cost = self.costs[min(self._n, len(self.costs) - 1)]
+            self._n += 1
+            self.clock["now"] += cost
+        return super().assess_results(**kw)
+
+
+@pytest.mark.parametrize(
+    ("workers", "costs", "budget_after_first_two"),
+    [
+        # Sequential: 100 s, then 10 s. Priced at the LAST dispatch (10 s, floored
+        # at 60) the third batch is cleared with 95 s spare; at the slowest (100 s)
+        # it is refused.
+        (1, [100.0, 10.0], 185.0),
+        # Fan-out: the warm batch costs 100 s and the first wave 2 x 10 s (the
+        # driven clock serialises a wave). Same shape: last 20 s, slowest 100 s.
+        (2, [100.0, 10.0], 185.0),
+    ],
+    ids=["sequential", "fan-out"],
+)
+def test_the_price_is_the_slowest_dispatch_not_the_last(
+    monkeypatch, workers, costs, budget_after_first_two
+):
+    """#2568: a fast dispatch after a slow one does not reset the price.
+
+    The same rule as ``lambda_deadline.attempt_cannot_finish``: costs are not
+    monotonic, and pricing the next dispatch at the last one lets one fast batch
+    clear a slow one into the reserve.
+    """
+    clock = {"now": 8_000_000.0}
+    monkeypatch.setattr(mod.time, "time", lambda: clock["now"])
+    second = costs[1] * workers
+    deadline = clock["now"] + costs[0] + second + budget_after_first_two
+    svc = _ScheduledCostService(
+        costs, list_field="transactions", scored_per_call=10, clock=clock
+    )
+    result = assess_results_batched(
+        svc,
+        class_label="bank-statement",
+        extraction_results={"transactions": _rows(80), "account_holder": "Jane Doe"},
+        document_text="...",
+        page_images=[],
+        batch_size=10,
+        confidence_model_id=NOVA_LITE,
+        geometry_mode="llm_grounded",
+        escalation_enabled=False,
+        max_concurrent_batches=workers,
+        deadline_epoch=deadline,
+        max_retries=0,
+    )
+
+    assert len(svc.primary_calls) == 1 + workers, svc.primary_calls
+    assert result["split_stats"]["deadline_reached"] is True
 
 
 class ShortAnswerService:

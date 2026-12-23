@@ -47,6 +47,9 @@ SCHED_ROLE = f"{STACK}-DOCUMENTKB-DataSourceSchedulerRole-ZyXwVu654321"
 OTHER_RUN_ROLE = f"{STACK}2-DOCUMENTKB-StartIngestionJobFunction-Other0000000"
 FUNCTION = f"{STACK}-DashboardMergerFunction-Qq1Ww2Ee3Rr4"
 OTHER_FUNCTION = f"{STACK}2-DashboardMergerFunction-Zz9Xx8Cc7Vv6"
+CRAWLER = f"{STACK}-document-sections-crawler"
+# Not in today's nested templates: here to prove the record reads nested stacks.
+NESTED_CRAWLER = f"{STACK}-DOCUMENTKB-X1-crawler"
 UUID = "14364d8c-1c65-4fab-a760-f00000000001"
 UUID2 = "14364d8c-1c65-4fab-a760-f00000000002"
 
@@ -166,7 +169,12 @@ class _Cfn:
                         "LogicalResourceId": "DashboardMergerFunction",
                         "ResourceType": "AWS::Lambda::Function",
                         "PhysicalResourceId": FUNCTION,
-                    }
+                    },
+                    {
+                        "LogicalResourceId": "DocumentSectionsCrawler",
+                        "ResourceType": "AWS::Glue::Crawler",
+                        "PhysicalResourceId": CRAWLER,
+                    },
                 ]
             }
         assert StackName == KB_ID
@@ -181,6 +189,11 @@ class _Cfn:
                     "LogicalResourceId": "DataSourceSchedulerRole",
                     "ResourceType": "AWS::IAM::Role",
                     "PhysicalResourceId": SCHED_ROLE,
+                },
+                {
+                    "LogicalResourceId": "NestedCrawler",
+                    "ResourceType": "AWS::Glue::Crawler",
+                    "PhysicalResourceId": NESTED_CRAWLER,
                 },
                 {
                     "LogicalResourceId": "Unfinished",
@@ -199,6 +212,7 @@ def test_the_record_walks_nested_stacks_and_every_page():
     assert record.stack_ids == [ROOT_ID, KB_ID]
     assert sorted(record.retained_roles) == sorted([INGEST_ROLE, SCHED_ROLE])
     assert record.functions == [FUNCTION]
+    assert record.crawlers == [CRAWLER, NESTED_CRAWLER]
     assert not record.absent
 
 
@@ -320,6 +334,36 @@ def test_only_the_recorded_functions_available_enis_are_deleted(aws):
     assert {other, unrelated} <= left
 
 
+@pytest.mark.parametrize(
+    "description, function",
+    [
+        (f"AWS Lambda VPC ENI-{STACK}-Fn-{UUID}", f"{STACK}-Fn"),
+        # The shape Lambda wrote for a Terraform deployment's ImageBootstrapFunction
+        # in us-west-2: the function name, whose own suffix is hex, and no UUID.
+        (
+            "AWS Lambda VPC ENI-xv-1222-191849-ImageBootstrapFunction-102dca6f",
+            "xv-1222-191849-ImageBootstrapFunction-102dca6f",
+        ),
+        (f"AWS Lambda VPC ENI-{STACK}-Fn", f"{STACK}-Fn"),
+    ],
+)
+def test_a_lambda_eni_description_names_its_function_with_or_without_a_uuid(
+    description, function
+):
+    match = ts.LAMBDA_ENI_DESCRIPTION_RE.match(description)
+    assert match and match.group("function") == function
+
+
+def test_an_available_eni_with_no_uuid_in_its_description_is_deleted(aws):
+    mine = _eni(aws, f"AWS Lambda VPC ENI-{FUNCTION}")
+    other = _eni(aws, f"AWS Lambda VPC ENI-{OTHER_FUNCTION}")
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    findings = ts.sweep_lambda_enis(record, aws.ec2, log=lambda _m: None)
+    assert findings == []
+    left = _enis(aws)
+    assert mine not in left and other in left
+
+
 class _Ec2:
     """Lambda ENIs that detach after `polls` reads."""
 
@@ -410,11 +454,24 @@ def test_cleanup_stack_records_before_the_delete_and_sweeps_before_iam(
     monkeypatch.setattr(
         cbd, "cleanup_iam_resources", lambda s: order.append("iam") or []
     )
+    monkeypatch.setattr(
+        cbd,
+        "_stop_crawlers_before_delete",
+        lambda s, r=None, crawlers=None: order.append(("stop", s, r)) or ["x"],
+    )
 
     findings = cbd.cleanup_stack({"stack_name": STACK})
 
+    # A crawler that would not stop is logged, not a teardown finding.
     assert findings == ["role finding"]
-    assert order == [("record", STACK), "read", "delete", ("sweep", record), "iam"]
+    assert order == [
+        ("record", STACK),
+        "read",
+        ("stop", STACK, record),
+        "delete",
+        ("sweep", record),
+        "iam",
+    ]
 
 
 def test_the_terraform_teardown_sweeps_enis_of_its_state_functions(

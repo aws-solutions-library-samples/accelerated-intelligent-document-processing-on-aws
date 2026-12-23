@@ -104,6 +104,24 @@ OPEN_FINDINGS: Dict[CallSite, Tuple[str, str, int]] = {}
 #: with what stops it. A role whose call is sent after all is an open finding, not this.
 ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
     (
+        "components/edit-screen/SectionEditor.tsx::SectionEditor",
+        "protectReviewEdits",
+        ("Annotator", "Viewer"),
+    ): (
+        "Sent only from the Show real values view, which useProtectedValues offers only to a "
+        "caller holding PiiRevealer and Admin, Author or Reviewer, the groups the operation "
+        "admits; an Annotator or Viewer is never shown the toggle."
+    ),
+    (
+        "components/edit-screen/SectionEditor.tsx::SectionEditor",
+        "revealProtectedValues",
+        ("Annotator", "Viewer"),
+    ): (
+        "Sent only from the Show real values view, which useProtectedValues offers only to a "
+        "caller holding PiiRevealer and Admin, Author or Reviewer, the groups the operation "
+        "admits; an Annotator or Viewer is never shown the toggle."
+    ),
+    (
         "components/agent-chat/AgentChatLayout.tsx::AgentChatLayout",
         "listDiscoveryJobs",
         ("Viewer",),
@@ -558,6 +576,33 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
         "unsubscribeFeature",
         ("Author", "Reviewer", "Viewer"),
     ): ("Cancel is offered only to an Admin holding a simulated subscription."),
+    (
+        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
+        "getExtensionTerraformConfiguration",
+        ("Author", "Reviewer", "Viewer"),
+    ): (
+        "FeaturePage mounts the dialog only after an Admin action: the install prompt "
+        "and the update handler (Admin only, isAdmin from the groups prop) on a "
+        "Terraform host, or Uninstall, offered when isAdmin and the deployer is "
+        "terraform."
+    ),
+    (
+        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
+        "getExtensionTerraformRun",
+        ("Author", "Reviewer", "Viewer"),
+    ): (
+        "Read only inside the dialog, which FeaturePage mounts only after an Admin "
+        "action (install, update or Uninstall, each gated on isAdmin from the groups "
+        "prop)."
+    ),
+    (
+        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
+        "startExtensionTerraformRun",
+        ("Author", "Reviewer", "Viewer"),
+    ): (
+        "Sent only from the dialog's confirmation, and FeaturePage mounts the dialog "
+        "only after an Admin action (isAdmin from the groups prop)."
+    ),
     (
         "components/genaiidp-layout/GenAIIDPLayout.tsx::GenAIIDPLayout",
         "abortWorkflow",

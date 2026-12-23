@@ -51,7 +51,15 @@ MARKER_ATTRIBUTES = ("TestSetId", "SubmissionSource")
 
 
 def groups_from_claims(claims: Optional[Mapping[str, Any]]) -> list:
-    """``cognito:groups`` from verified claims, as a list whichever shape it has."""
+    """``cognito:groups`` from claims the host's API adapter already normalised.
+
+    A list, or one bare group name. A raw string from an authorizer (the REST
+    API's comma-joined form, the HTTP API's ``"[Admin Reviewer]"``) is read as
+    one group, so a caller holding such claims reads the groups with
+    ``idp_common.cognito_groups.groups_from_claim`` instead. This module is
+    vendored into resolvers with no ``idp_common`` installed, so it does not
+    import that parser.
+    """
     groups = (claims or {}).get("cognito:groups") or []
     if isinstance(groups, str):
         groups = [groups]

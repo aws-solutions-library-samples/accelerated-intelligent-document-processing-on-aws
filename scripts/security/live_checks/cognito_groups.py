@@ -55,17 +55,34 @@ def load_template(path: pathlib.Path | None = None) -> dict:
     return template
 
 
-def cognito_role_groups(template: dict | None = None) -> set[str]:
-    """Every `AWS::Cognito::UserPoolGroup` name the stack creates.
+def _is_capability(resource: dict) -> bool:
+    """A group marked `Metadata: idp:group-kind: capability` (PiiRevealer).
 
+    It grants a permission, not a role, the same rule
+    `scripts/sdlc/generate_api_rbac_manifest.py::cognito_group_names` applies.
+    """
+    return (resource.get("Metadata") or {}).get("idp:group-kind") == "capability"
+
+
+def _groups(template: dict, *, capability: bool | None) -> list[dict]:
+    return [
+        res
+        for res in template["Resources"].values()
+        if res.get("Type") == "AWS::Cognito::UserPoolGroup"
+        and (capability is None or _is_capability(res) == capability)
+    ]
+
+
+def cognito_role_groups(template: dict | None = None) -> set[str]:
+    """Every role `AWS::Cognito::UserPoolGroup` name the stack creates.
+
+    Capability groups are left out; `cognito_groups_ordered` returns every group.
     Ordered-by-precedence output is available from `cognito_role_groups_ordered`;
     use that where the order is user-visible.
     """
     template = template if template is not None else load_template()
     groups = {
-        res["Properties"]["GroupName"]
-        for res in template["Resources"].values()
-        if res.get("Type") == "AWS::Cognito::UserPoolGroup"
+        res["Properties"]["GroupName"] for res in _groups(template, capability=False)
     }
     if not groups:
         raise RuntimeError(
@@ -77,11 +94,22 @@ def cognito_role_groups(template: dict | None = None) -> set[str]:
 
 def cognito_role_groups_ordered(template: dict | None = None) -> list[str]:
     """The role groups in `Precedence` order, most privileged first."""
+    return _ordered(template, capability=False)
+
+
+def cognito_groups_ordered(template: dict | None = None) -> list[str]:
+    """Every group the stack creates, capability groups included, by `Precedence`.
+
+    For building a pool that matches the stack's, where every group must exist.
+    """
+    return _ordered(template, capability=None)
+
+
+def _ordered(template: dict | None, *, capability: bool | None) -> list[str]:
     template = template if template is not None else load_template()
     ranked = [
         (int(res["Properties"].get("Precedence", 99)), res["Properties"]["GroupName"])
-        for res in template["Resources"].values()
-        if res.get("Type") == "AWS::Cognito::UserPoolGroup"
+        for res in _groups(template, capability=capability)
     ]
     if not ranked:
         raise RuntimeError(
@@ -136,6 +164,6 @@ def external_idp_group_parameters(
     }
     return [
         (by_role[role], idp_group_name(role))
-        for role in cognito_role_groups_ordered(template)
+        for role in cognito_groups_ordered(template)
         if role in by_role
     ]

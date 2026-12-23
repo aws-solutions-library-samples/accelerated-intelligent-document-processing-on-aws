@@ -13,6 +13,219 @@ The GenAIIDP solution includes a built-in evaluation framework to assess the acc
 - Generate detailed evaluation reports using configurable methods and thresholds
 - Track and improve processing accuracy over time
 
+## What to expect
+
+Each point below is stated in full in the section it links to.
+
+- **A document is scored only against a baseline.** A document with no baseline is
+  recorded as `NO_BASELINE`. The quickest baseline is a processed document you have
+  reviewed and corrected in the Web UI and then promoted with **Use As Evaluation
+  Baseline** ([Setup and Usage](#setup-and-usage)).
+- **Evaluation is the last step of the workflow, and only a measurement.** An
+  evaluation that fails or times out is recorded as `FAILED` or `TIMED_OUT`, and the
+  document keeps its results
+  ([A failed evaluation does not discard the document](#a-failed-evaluation-does-not-discard-the-document)).
+- **Only two comparison methods call a model.** An `LLM`-method field calls a
+  Bedrock model and a `SEMANTIC`-method field calls a Bedrock embedding model; both
+  are metered under `Evaluation`. The report itself is built from the comparison
+  results with no model call ([How It Works](#how-it-works)).
+- **Most configuration mistakes are silent.** An `x-aws-idp-evaluation-method` value
+  that is not on the list (including lower-case `exact`) selects an inferred
+  comparator without saying so
+  ([Attribute-Specific Evaluation Methods](#attribute-specific-evaluation-methods)),
+  an incompatible method is logged once at `ERROR` and replaced
+  ([Method Compatibility Rules](#method-compatibility-rules)), and a threshold
+  written as a percentage (`50` where `0.5` was meant) makes the field score 0 on
+  every document
+  ([Understanding Threshold vs Match-Threshold](#understanding-threshold-vs-match-threshold)).
+- **`LLM` on a field inside a list is downgraded** to the field's deterministic type
+  default, because list matching would make roughly N² model calls per document
+  ([Do not use `LLM` on a field inside a list](#️-do-not-use-llm-on-a-field-inside-a-list)).
+- **A misclassified page drags down extraction scores**, because it was extracted
+  against the wrong schema. Fix classification first
+  ([Seeing which pages were misclassified](#seeing-which-pages-were-misclassified-web-ui)).
+- **No accuracy metric reaches CloudWatch.** Accuracy over time is queried from the
+  ReportingDatabase ([Metrics and Monitoring](#metrics-and-monitoring)).
+
+### Decisions to make
+
+- **How to build baselines**: from corrected processing results, or by hand in the
+  required directory structure
+  ([Method 1](#method-1-use-existing-processing-results-using-use-as-evaluation-baseline),
+  [Method 2](#method-2-create-baseline-data-manually)).
+- **Which comparison method each field uses**: match the method to the data, such as
+  `EXACT` for IDs, `FUZZY` for names and `SEMANTIC` for descriptions
+  ([Supported Methods and Their Characteristics](#supported-methods-and-their-characteristics),
+  [Semantic vs LLM Evaluation](#semantic-vs-llm-evaluation)).
+- **Which thresholds to set**: start from the defaults and raise a field's threshold
+  only where a near-match should count as wrong
+  ([Configuration Best Practices](#configuration-best-practices)).
+- **Which fields matter most**: weights make business-critical fields count for more
+  in the weighted score ([Field Weighting for Business Criticality](#field-weighting-for-business-criticality)).
+- **Whether to write an evaluation schema**: an auto-generated one suits exploration,
+  and an explicit one suits production
+  ([When to Use Auto-Generation](#when-to-use-auto-generation)).
+- **Whether evaluation runs at all**: `evaluation.enabled` switches it per
+  configuration without a redeployment
+  ([Runtime Configuration](#runtime-configuration), [Evaluation Strategy](#evaluation-strategy)).
+
+## How It Works
+
+1. **Baseline Data**
+   - Store validated baseline data in a dedicated S3 bucket
+   - Use an existing bucket or let the solution create one
+   - Can use outputs from another GenAIIDP stack to compare different patterns/prompts
+
+2. **Integrated Evaluation Step**
+   - Evaluation runs as the final step in the Step Functions workflow (after summarization)
+   - Executes **before** the workflow marks documents as COMPLETE, eliminating race conditions
+   - When `evaluation.enabled: true` in configuration, evaluates against baseline data if available
+   - When `evaluation.enabled: false` in configuration, the step executes, skips the
+     comparison, and records `EvaluationStatus=DISABLED` on the document — so a
+     document that was deliberately not scored is distinguishable from one whose
+     evaluation has not finished. A Test Studio run of such documents completes and
+     reports its cost and timing, with no accuracy figures and an explanation on the
+     results page in place of them. Note the status is written over by promoting a
+     document to an evaluation baseline, which uses the same attribute
+   - Writes a markdown report built directly from the comparison results. No model
+     is called to write the report. Model calls in evaluation come only from the
+     comparisons themselves: an `LLM`-method field calls a Bedrock model, and a
+     `SEMANTIC`-method field calls a Bedrock embedding model, once per distinct
+     value in the document. Both appear in the document's metering under the
+     `Evaluation` context; the Titan embedding models have no entry in
+     `config_library/pricing.yaml`, so their calls are counted but not priced
+
+3. **Evaluation Reports**
+   - Compare section classification accuracy
+   - Show each extracted field's expected and actual value, the comparison method,
+     its score and, where the method gives one, its reason
+   - Aggregate the field results into section and document metrics
+
+## Setup and Usage
+
+### Step 1: Creating Baseline Data
+
+Creating accurate baseline data is the foundation of the evaluation framework. There are two main approaches:
+
+### Method 1: Use Existing Processing Results (Using Use As Evaluation Baseline)
+
+1. Process documents through the GenAIIDP solution
+2. Review the output in the web UI
+3. Make any necessary corrections
+4. For documents with satisfactory results, choose **Use As Evaluation Baseline** in the document page's **More Actions** menu
+5. The system will asynchronously copy all processing results to the baseline bucket
+6. The document status will update to indicate baseline availability:
+   - BASELINE_COPYING: Copy operation in progress
+   - BASELINE_AVAILABLE: Document successfully copied to baseline
+   - BASELINE_ERROR: Error occurred during the copy operation
+
+### Method 2: Create Baseline Data Manually
+
+**Important:** Baselines must follow the correct directory structure:
+- Create a directory named after your document (e.g., `invoice.pdf/`)
+- Inside, create a `sections/1/` subdirectory
+- Place your `result.json` file in `sections/1/`
+- Upload the entire directory structure to the baseline bucket
+
+**Best Practices for Creating Baseline Files:**
+
+The easiest way to create accurate baseline files is to start with processed results:
+
+1. **Option A: Use Processed Results as Template**
+   - Process your document through the GenAIIDP solution first
+   - Download the results from the OutputBucket
+   - Locate the `sections/1/result.json` file in the output
+   - Find the `inference_result` section within that file
+   - Use this as your baseline template, making any necessary corrections
+   - The `inference_result` contains the extracted attributes in the correct format
+
+2. **Option B: Use the Solution UI**
+   - Process your document through the GenAIIDP solution
+   - In the Web UI, navigate to the processed document
+   - Choose **Edit Data** in a section row's **⋮** menu to review the extracted results
+   - Correct any errors directly in the UI
+   - Export or copy the corrected data to create your baseline
+   - This ensures your baseline matches the exact structure expected by the evaluation framework
+
+**Manual Steps:**
+
+1. Create the directory structure following the pattern: `<document-name>/sections/1/`
+2. Create a `result.json` file with extracted attributes in the correct format (using one of the methods above)
+3. Upload the complete directory structure to the baseline bucket
+
+**Example structure to upload:**
+```
+invoice.pdf/
+└── sections/
+    └── 1/
+        └── result.json
+```
+
+**Example result.json content:**
+```json
+{
+  "inference_result": {
+    "Invoice Number": "INV-2024-001",
+    "Invoice Date": "2024-01-15",
+    "Total Amount": "$1,250.00",
+    "Vendor Name": "Acme Corp"
+  }
+}
+```
+
+### Understanding the Baseline Structure
+
+All baselines must follow this directory structure in your S3 baseline bucket:
+
+```
+baseline-bucket/
+├── document1.pdf/
+│   └── sections/
+│       └── 1/
+│           └── result.json    # Baseline for document1.pdf
+├── document2.pdf/
+│   └── sections/
+│       └── 1/
+│           └── result.json    # Baseline for document2.pdf
+└── subfolder/
+    └── document3.pdf/
+        └── sections/
+            └── 1/
+                └── result.json  # Baseline for subfolder/document3.pdf
+```
+
+**Key Structure Rules:**
+- Directory name matches the document filename (e.g., `invoice.pdf/`)
+- Contains a `sections/1/` subdirectory
+- The `result.json` file contains the inference results in this format:
+
+```json
+{
+  "inference_result": {
+    "Invoice Number": "INV-2024-001",
+    "Invoice Date": "2024-01-15",
+    "Total Amount": "$1,250.00",
+    "Vendor Name": "Acme Corp"
+  }
+}
+```
+
+### Step 2: Viewing Evaluation Reports
+
+Once documents are processed with baselines:
+
+1. In the Web UI, select a document from the Documents list
+2. Choose **Reports › Evaluation Report** in the document page's action bar (it is
+   disabled, with the reason, when the document has no evaluation report)
+3. The report displays:
+   - Section classification accuracy
+   - Field-by-field comparison with visual indicators (✅/❌)
+   - Analysis of differences with detailed reasons
+   - Overall accuracy assessment with color-coded metrics (🟢 Excellent, 🟡 Good, 🟠 Fair, 🔴 Poor)
+   - Progress bar visualizations for match rates
+   - Comprehensive metrics and performance ratings
+   - Confidence scores (if assessment is enabled)
+
 ## Enhanced Reporting
 
 The evaluation framework runs on the pinned `stickler-eval` release
@@ -41,87 +254,6 @@ For complete documentation and examples, see [evaluation-enhanced-reporting.md](
 
 https://github.com/user-attachments/assets/0ff17f3e-1eb5-4883-9d6f-3d4e4e84cbea
 
-
-## Table of Contents
-
-- [Evaluation Framework](#evaluation-framework)
-  - [Enhanced Reporting](#enhanced-reporting)
-  - [Stickler Evaluation Engine](#stickler-evaluation-engine)
-    - [Architecture](#architecture)
-  - [How It Works](#how-it-works)
-  - [Dynamic Schema Generation](#dynamic-schema-generation)
-    - [How It Works](#how-it-works-1)
-    - [Comparator Inference Rules](#comparator-inference-rules)
-    - [Auto-Generated Schema Example](#auto-generated-schema-example)
-    - [Result Annotation](#result-annotation)
-    - [When to Use Auto-Generation](#when-to-use-auto-generation)
-    - [Logging and Monitoring](#logging-and-monitoring)
-    - [Implementation Details](#implementation-details)
-  - [Evaluation Methods](#evaluation-methods)
-    - [Supported Methods and Their Characteristics](#supported-methods-and-their-characteristics)
-    - [Threshold Display in Reports](#threshold-display-in-reports)
-  - [Field Weighting for Business Criticality](#field-weighting-for-business-criticality)
-    - [Configuration](#configuration)
-    - [Weighted Score Calculation](#weighted-score-calculation)
-    - [Benefits](#benefits)
-    - [Best Practices](#best-practices)
-  - [Type Coercion and Data Compatibility](#type-coercion-and-data-compatibility)
-    - [Automatic Type Conversion](#automatic-type-conversion)
-    - [When Type Coercion Happens](#when-type-coercion-happens)
-    - [Benefits](#benefits-1)
-    - [Limitations](#limitations)
-    - [Best Practices](#best-practices-1)
-  - [Assessment Confidence Integration](#assessment-confidence-integration)
-    - [Confidence Score Display](#confidence-score-display)
-    - [Enhanced Evaluation Reports](#enhanced-evaluation-reports)
-    - [Quality Analysis Benefits](#quality-analysis-benefits)
-    - [Backward Compatibility](#backward-compatibility)
-  - [Configuration](#configuration-1)
-    - [Stack Deployment Parameters](#stack-deployment-parameters)
-    - [Runtime Configuration](#runtime-configuration)
-    - [Attribute-Specific Evaluation Methods](#attribute-specific-evaluation-methods)
-    - [Simple Attributes](#simple-attributes)
-    - [Group Attributes](#group-attributes)
-    - [List Attributes](#list-attributes)
-    - [Understanding Threshold vs Match-Threshold](#understanding-threshold-vs-match-threshold)
-    - [Method Compatibility Rules](#method-compatibility-rules)
-  - [Attribute Processing and Evaluation](#attribute-processing-and-evaluation)
-    - [Group Attribute Processing](#group-attribute-processing)
-    - [List Attribute Processing](#list-attribute-processing)
-    - [Evaluation Reports for Nested Structures](#evaluation-reports-for-nested-structures)
-    - [Evaluation Metrics for Complex Documents](#evaluation-metrics-for-complex-documents)
-  - [Document Split Classification Metrics](#document-split-classification-metrics)
-    - [Seeing which pages were misclassified (Web UI)](#seeing-which-pages-were-misclassified-web-ui)
-    - [Overview](#overview)
-    - [Three Types of Accuracy](#three-types-of-accuracy)
-    - [Report Structure](#report-structure)
-    - [Data Structure Requirements](#data-structure-requirements)
-  - [Setup and Usage](#setup-and-usage)
-    - [Step 1: Creating Baseline Data](#step-1-creating-baseline-data)
-    - [Understanding the Baseline Structure](#understanding-the-baseline-structure)
-    - [Step 2: Viewing Evaluation Reports](#step-2-viewing-evaluation-reports)
-  - [Best Practices](#best-practices-2)
-    - [Baseline Management](#baseline-management)
-    - [Evaluation Strategy](#evaluation-strategy)
-    - [Configuration Best Practices](#configuration-best-practices)
-  - [Automatic Field Discovery](#automatic-field-discovery)
-  - [Semantic vs LLM Evaluation](#semantic-vs-llm-evaluation)
-  - [Metrics and Monitoring](#metrics-and-monitoring)
-  - [Aggregate Evaluation Analytics and Reporting](#aggregate-evaluation-analytics-and-reporting)
-    - [ReportingDatabase Overview](#reportingdatabase-overview)
-    - [Querying Evaluation Results](#querying-evaluation-results)
-    - [Analytics Notebook](#analytics-notebook)
-    - [Data Retention and Partitioning](#data-retention-and-partitioning)
-    - [Best Practices for Analytics](#best-practices-for-analytics)
-  - [Evaluation Engine](#evaluation-engine)
-    - [What Changed](#what-changed)
-    - [What Stayed the Same](#what-stayed-the-same)
-    - [Migration Checklist](#migration-checklist)
-    - [Stickler Version Information](#stickler-version-information)
-  - [Troubleshooting Evaluation Issues](#troubleshooting-evaluation-issues)
-
-
-
 ## Stickler Evaluation Engine
 
 The evaluation framework is powered by [Stickler](https://github.com/awslabs/stickler), AWS's open-source library for structured object comparison. Stickler provides:
@@ -131,7 +263,7 @@ The evaluation framework is powered by [Stickler](https://github.com/awslabs/sti
 - **Extensible Comparators**: Support for exact, fuzzy, numeric, semantic, and LLM-based comparison
 - **Native JSON Schema Support**: Direct use of JSON Schema with custom extensions
 
-The IDP solution installs Stickler from PyPI (`stickler-eval==1.1.0`, verified at import via `idp_common.evaluation.stickler_version`).
+Which Stickler release the solution installs, and how that is checked at import, is in [Stickler Version Information](#stickler-version-information).
 
 ### Architecture
 
@@ -197,38 +329,6 @@ The evaluation service stores confidence scores from extraction results alongsid
 - Field comparisons patching: Ensures `field_path` is populated for Stickler's ConfidenceCalculator
 
 **Purpose**: Enables downstream confidence calibration analysis (AUROC, ECE, Brier score) by providing both confidence values and correctness labels (matched/unmatched) as inputs to Stickler's `BulkStructuredModelEvaluator` in the aggregation Lambda.
-
-## How It Works
-
-1. **Baseline Data**
-   - Store validated baseline data in a dedicated S3 bucket
-   - Use an existing bucket or let the solution create one
-   - Can use outputs from another GenAIIDP stack to compare different patterns/prompts
-
-2. **Integrated Evaluation Step**
-   - Evaluation runs as the final step in the Step Functions workflow (after summarization)
-   - Executes **before** the workflow marks documents as COMPLETE, eliminating race conditions
-   - When `evaluation.enabled: true` in configuration, evaluates against baseline data if available
-   - When `evaluation.enabled: false` in configuration, the step executes, skips the
-     comparison, and records `EvaluationStatus=DISABLED` on the document — so a
-     document that was deliberately not scored is distinguishable from one whose
-     evaluation has not finished. A Test Studio run of such documents completes and
-     reports its cost and timing, with no accuracy figures and an explanation on the
-     results page in place of them. Note the status is written over by promoting a
-     document to an evaluation baseline, which uses the same attribute
-   - Writes a markdown report built directly from the comparison results. No model
-     is called to write the report. Model calls in evaluation come only from the
-     comparisons themselves: an `LLM`-method field calls a Bedrock model, and a
-     `SEMANTIC`-method field calls a Bedrock embedding model, once per distinct
-     value in the document. Both appear in the document's metering under the
-     `Evaluation` context; the Titan embedding models have no entry in
-     `config_library/pricing.yaml`, so their calls are counted but not priced
-
-3. **Evaluation Reports**
-   - Compare section classification accuracy
-   - Show each extracted field's expected and actual value, the comparison method,
-     its score and, where the method gives one, its reason
-   - Aggregate the field results into section and document metrics
 
 ## Dynamic Schema Generation
 
@@ -312,48 +412,54 @@ Changes panel.
 **Generated Schema:**
 ```json
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/schema#",
   "type": "object",
-  "x-aws-idp-document-type": "Invoice",
-  "x-aws-idp-evaluation-match-threshold": 0.8,
   "properties": {
     "invoice_number": {
-      "type": "string",
-      "x-aws-idp-evaluation-method": "FUZZY",
-      "x-aws-idp-evaluation-threshold": 0.85
+      "type": "string"
     },
     "amount": {
-      "type": "number",
-      "x-aws-idp-evaluation-method": "NUMERIC_EXACT",
-      "x-aws-idp-evaluation-threshold": 0.01
+      "type": "number"
     },
     "customer_address": {
       "type": "object",
       "properties": {
         "street": {
-          "type": "string",
-          "x-aws-idp-evaluation-method": "FUZZY"
+          "type": "string"
         },
         "city": {
-          "type": "string",
-          "x-aws-idp-evaluation-method": "FUZZY"
+          "type": "string"
         }
       }
     },
     "line_items": {
       "type": "array",
-      "x-aws-idp-evaluation-method": "HUNGARIAN",
       "items": {
         "type": "object",
         "properties": {
-          "description": {"type": "string"},
-          "price": {"type": "number"}
+          "description": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number"
+          }
         }
       }
     }
-  }
+  },
+  "$id": "autogenerated_invoice",
+  "x-aws-idp-document-type": "Invoice",
+  "x-aws-idp-evaluation-match-threshold": 0.8
 }
 ```
+
+The generator writes no evaluation method or threshold into the fields. The
+mapper sets `x-aws-stickler-infer-unspecified: true` at the schema root, so
+Stickler picks each field's comparator by the
+[Comparator Inference Rules](#comparator-inference-rules) above, and Hungarian
+matching pairs the rows of `line_items`. The generator also changes `integer` types
+to `number` and `null` types to `string`, and removes the `required` arrays genson
+writes.
 
 ### Result Annotation
 
@@ -389,8 +495,8 @@ This transparency ensures users can immediately identify which evaluations used 
 Auto-generation events are logged with WARNING level for visibility:
 
 ```
-WARNING: Auto-generated schema for document class 'Invoice' from expected data structure.
-For production use, please define an explicit configuration. Generated 8 properties.
+WARNING: Auto-generated schema for document class 'Invoice' using genson library.
+For production use, please define an explicit configuration. Generated 4 properties.
 ```
 
 ### Implementation Details
@@ -398,7 +504,7 @@ For production use, please define an explicit configuration. Generated 8 propert
 The dynamic schema generation uses:
 - **genson library**: Industry-standard, production-ready JSON Schema generator
 - **Automatic type detection**: Handles strings, numbers, booleans, nested objects, arrays
-- **Union type support**: Correctly handles mixed-type fields (e.g., `["string", "integer"]`)
+- **Union type support**: A field whose baseline values have more than one type keeps a type list. genson's `integer` is rewritten to `number` and `null` is dropped, so a list holding both numbers and text gets `["number", "string"]`
 - **Robust edge case handling**: Empty arrays, null values, deeply nested structures
 
 
@@ -674,6 +780,21 @@ It is not in the shipped file above, but every stored configuration holds its
 default, `medium`, so an evaluation on such a model sends `medium` unless you set
 another value under `llm_method`. A higher effort can cost more and take longer for
 each comparison. The shipped model, Nova 2 Lite, has no effort control.
+
+`semantic_method` sets the embedding model of every `SEMANTIC` field that does not
+name its own `model_id` in `x-aws-idp-evaluation-method-config`. It is not in the
+shipped file, and with nothing set each field keeps Stickler's default model. On the
+Configuration page it is the *SEMANTIC method* block of the Evaluation section.
+Set `model_id: LambdaHook` with a `model_lambda_hook_arn` to send the embedding
+requests to a hook instead of Bedrock (see
+[Embedding requests](lambda-hook-inference.md#embedding-requests)):
+
+```yaml
+evaluation:
+  semantic_method:
+    model_id: LambdaHook
+    model_lambda_hook_arn: arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-my-embeddings
+```
 
 A prompt you leave out uses the shipped one; an empty
 `system_prompt` or `task_prompt` is refused: every section whose class has an
@@ -1219,131 +1340,6 @@ For doc split metrics to be calculated, each section's result JSON must include:
 
 - Page indices are **0-based** and **may be non-sequential**
 - Missing or null fields are handled gracefully (treated as "Unknown" class or empty page list)
-
-## Setup and Usage
-
-### Step 1: Creating Baseline Data
-
-Creating accurate baseline data is the foundation of the evaluation framework. There are two main approaches:
-
-### Method 1: Use Existing Processing Results (Using Use As Evaluation Baseline)
-
-1. Process documents through the GenAIIDP solution
-2. Review the output in the web UI
-3. Make any necessary corrections
-4. For documents with satisfactory results, choose **Use As Evaluation Baseline** in the document page's **More Actions** menu
-5. The system will asynchronously copy all processing results to the baseline bucket
-6. The document status will update to indicate baseline availability:
-   - BASELINE_COPYING: Copy operation in progress
-   - BASELINE_AVAILABLE: Document successfully copied to baseline
-   - BASELINE_ERROR: Error occurred during the copy operation
-
-### Method 2: Create Baseline Data Manually
-
-**Important:** Baselines must follow the correct directory structure:
-- Create a directory named after your document (e.g., `invoice.pdf/`)
-- Inside, create a `sections/1/` subdirectory
-- Place your `result.json` file in `sections/1/`
-- Upload the entire directory structure to the baseline bucket
-
-**Best Practices for Creating Baseline Files:**
-
-The easiest way to create accurate baseline files is to start with processed results:
-
-1. **Option A: Use Processed Results as Template**
-   - Process your document through the GenAIIDP solution first
-   - Download the results from the OutputBucket
-   - Locate the `sections/1/result.json` file in the output
-   - Find the `inference_result` section within that file
-   - Use this as your baseline template, making any necessary corrections
-   - The `inference_result` contains the extracted attributes in the correct format
-
-2. **Option B: Use the Solution UI**
-   - Process your document through the GenAIIDP solution
-   - In the Web UI, navigate to the processed document
-   - Choose **Edit Data** in a section row's **⋮** menu to review the extracted results
-   - Correct any errors directly in the UI
-   - Export or copy the corrected data to create your baseline
-   - This ensures your baseline matches the exact structure expected by the evaluation framework
-
-**Manual Steps:**
-
-1. Create the directory structure following the pattern: `<document-name>/sections/1/`
-2. Create a `result.json` file with extracted attributes in the correct format (using one of the methods above)
-3. Upload the complete directory structure to the baseline bucket
-
-**Example structure to upload:**
-```
-invoice.pdf/
-└── sections/
-    └── 1/
-        └── result.json
-```
-
-**Example result.json content:**
-```json
-{
-  "inference_result": {
-    "Invoice Number": "INV-2024-001",
-    "Invoice Date": "2024-01-15",
-    "Total Amount": "$1,250.00",
-    "Vendor Name": "Acme Corp"
-  }
-}
-```
-
-### Understanding the Baseline Structure
-
-All baselines must follow this directory structure in your S3 baseline bucket:
-
-```
-baseline-bucket/
-├── document1.pdf/
-│   └── sections/
-│       └── 1/
-│           └── result.json    # Baseline for document1.pdf
-├── document2.pdf/
-│   └── sections/
-│       └── 1/
-│           └── result.json    # Baseline for document2.pdf
-└── subfolder/
-    └── document3.pdf/
-        └── sections/
-            └── 1/
-                └── result.json  # Baseline for subfolder/document3.pdf
-```
-
-**Key Structure Rules:**
-- Directory name matches the document filename (e.g., `invoice.pdf/`)
-- Contains a `sections/1/` subdirectory
-- The `result.json` file contains the inference results in this format:
-
-```json
-{
-  "inference_result": {
-    "Invoice Number": "INV-2024-001",
-    "Invoice Date": "2024-01-15",
-    "Total Amount": "$1,250.00",
-    "Vendor Name": "Acme Corp"
-  }
-}
-```
-
-### Step 2: Viewing Evaluation Reports
-
-Once documents are processed with baselines:
-
-1. In the Web UI, select a document from the Documents list
-2. Choose **Reports › Evaluation Report** in the document page's action bar (it is
-   disabled, with the reason, when the document has no evaluation report)
-3. The report displays:
-   - Section classification accuracy
-   - Field-by-field comparison with visual indicators (✅/❌)
-   - Analysis of differences with detailed reasons
-   - Overall accuracy assessment with color-coded metrics (🟢 Excellent, 🟡 Good, 🟠 Fair, 🔴 Poor)
-   - Progress bar visualizations for match rates
-   - Comprehensive metrics and performance ratings
-   - Confidence scores (if assessment is enabled)
 
 ## Best Practices
 

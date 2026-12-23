@@ -18,15 +18,15 @@ The primary cost drivers for the GenAI IDP Accelerator solution include:
 
 ### 1. Document Processing Services
 
-Both processing modes are present in every deployment, and the `use_bda`
+Both processing modes are present in every deployment, and the `use_aws_blueprints`
 configuration flag selects which one runs. Document-processing cost therefore
 follows the mode each document was processed under, not a deployment-time choice.
 
-#### BDA mode (`use_bda: true`)
+#### Blueprint mode (`use_aws_blueprints: true`)
 - **Bedrock Data Automation**: The main cost component in this mode, charged per document processed.
 - **Amazon Bedrock**: Used for summarization (if enabled) and the shared tail.
 
-#### Pipeline mode (`use_bda: false`, the default)
+#### Pipeline mode (`use_aws_blueprints: false`, the default)
 - **Amazon Textract**: Costs based on the number of pages processed, when the Textract OCR backend is used.
 - **Converted documents** (text, CSV, Excel and Word files): no per-page charge. The OCR step renders these pages itself with local libraries instead of calling an OCR service, so their `converted/document_conversion` metering row is priced at $0.00. What they cost is the Lambda compute that rendering uses, which is metered and priced with the rest of that function's work.
 - **Amazon Bedrock**: Costs based on the models used, input tokens processed, and output tokens generated — across classification, extraction, assessment and summarization. This is normally the largest line in this mode.
@@ -39,7 +39,7 @@ follows the mode each document was processed under, not a deployment-time choice
 
 ### 3. Processing Infrastructure
 
-- **AWS Lambda**: Costs based on request count, duration, and memory usage.
+- **AWS Lambda**: Costs based on request count, duration, and memory usage. Every function in the solution runs on arm64, so the default pricing uses the arm64 `us-east-1` list prices: $0.0000133334 per GB-second (`lambda/duration`) and $0.20 per million requests (`lambda/requests`).
 - **AWS Step Functions**: Costs based on state transitions for workflow orchestration.
 - **Amazon SQS**: Costs based on message count for document queue management.
 
@@ -84,7 +84,7 @@ as long as it is running.
    - Select processing options based on document requirements
 
 3. **Implement prompt caching**:
-   - The solution supports prompt caching, which bills a cached prompt prefix at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5) when it is read again within five minutes
+   - The solution supports prompt caching, which bills a cached prompt prefix at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6) when it is read again within five minutes
    - It can also cost more: a cached prefix that is not read again within that window is billed at about 25% more than with no cache point (on the prefix only, not the whole request), and a prefix below the model's minimum (1,024 tokens on Claude Sonnet 5) is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
    - Especially effective when using few-shot examples, as these can be cached across invocations
 
@@ -369,7 +369,9 @@ as means over the nineteen configurations of the grid
 ([§5.5](benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
 The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
 17 pages and 800 rows, both extraction modes) cost **$53.39** with the shipped
-default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5;
+default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5 (both priced
+at the `global.` rates; Opus 5.5's `us.` rates are 10% higher since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812));
 GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
 band is not modelled
 ([§5.1](benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). A

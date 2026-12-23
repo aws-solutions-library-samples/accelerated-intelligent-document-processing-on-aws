@@ -21,7 +21,18 @@ Parameters:
 
   pCustomerManagedEncryptionKeyArn:
     Type: String
-    Description: Enter the ARN of the customer managed key.
+    Description: >-
+      Enter the ARN of the customer managed key. Also encrypts this stack's log
+      groups.
+
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    Description: >-
+      Number of days to retain this stack's CloudWatch log groups. Forwarded from
+      the main stack's LogRetentionDays.
+    AllowedValues:
+      [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
 
   pVectorStoreType:
     Type: String
@@ -143,6 +154,18 @@ Parameters:
     Type: String
     Default: AMAZON_BEDROCK_TEXT_CHUNK
 
+  ImageRepositoryUri:
+    Type: String
+    Description: >-
+      The ECR repository the root stack's image bootstrap fills with this
+      release's function images (or the customer repository given as the root's
+      ExternalImageRepositoryUri). Every function pulls its image from it by
+      digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
+
   PermissionsBoundaryArn:
     Type: String
     Default: ""
@@ -153,6 +176,36 @@ Parameters:
       Leave blank if no Permissions Boundary is required.
     AllowedPattern: "^(|arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+)$"
     ConstraintDescription: Must be empty or a valid IAM policy ARN
+
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
 
 Metadata:
   cfn-lint:
@@ -234,6 +287,13 @@ Metadata:
         default: Text field name
 
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   IsCustomerManagedKey:
     Fn::Not:
       - Fn::Equals:
@@ -284,63 +344,61 @@ Resources:
   GetAdjustedStackNameFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/get_adjusted_stack_name
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-get-adjusted-stack-name>"
+      Architectures:
+        - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
-      InlineCode: |
-        import cfnresponse
-        import time
-        import os
-        import logging
-        
-        # Get logging level from environment variable with INFO as default
-        log_level = os.environ.get('LOG_LEVEL', 'INFO')
-        logger = logging.getLogger()
-        logger.setLevel(getattr(logging, log_level))
-        
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-            logger.info(event)  
-            properties = event['ResourceProperties']
-            output = properties.get('InputString', '').lower()
-            if properties.get('ExactS3VectorBucketName') == 'true':
-                # S3VectorBucketNameLowercase: the S3 Vectors handler's
-                # sanitize_bucket_name() changes a name only by collapsing "--"
-                # or by truncating one longer than 63 characters. A name with
-                # "--" becomes one no vector bucket can have ("_" is not
-                # allowed); one longer than 63 characters already is one. Either
-                # way the IAM grant built from it matches no bucket.
-                if '--' in output:
-                    output = 'not_derivable'
-            else:
-                output = output[:32]
-            responseData = {'OutputString': output}                                            
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
+      Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetAdjustedStackNameFunctionLogGroup}"
+                - !GetAtt GetAdjustedStackNameFunctionLogGroup.Arn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref GetAdjustedStackNameFunctionLogGroup
 
-  AdjustedStackName:
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  GetAdjustedStackNameFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  AdjustedStackNameG2:
     Type: Custom::GetLowercase
     Properties:
       ServiceToken: !GetAtt GetAdjustedStackNameFunction.Arn
@@ -355,7 +413,7 @@ Resources:
   # stack name with "--", or a standalone deploy whose name is too long), the
   # function returns a name no bucket can have, so that grant matches nothing
   # and the role can delete only the index named by pS3VectorIndexName.
-  S3VectorBucketNameLowercase:
+  S3VectorBucketNameLowercaseG2:
     Type: Custom::GetLowercase
     Condition: UseDefaultS3VectorBucketName
     Properties:
@@ -367,52 +425,61 @@ Resources:
   GetSeedUrlsFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/get_seed_urls
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-get-seed-urls>"
+      Architectures:
+        - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
-      InlineCode: |
-        import cfnresponse
-        import time
-        import os
-        import logging
-        
-        # Get logging level from environment variable with INFO as default
-        log_level = os.environ.get('LOG_LEVEL', 'INFO')
-        logger = logging.getLogger()
-        logger.setLevel(getattr(logging, log_level))
-        
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-          logger.info(event)
-          urls = event['ResourceProperties'].get('WebCrawlerURLs', '').split(',')
-          seedUrls = [{'Url': url.strip()} for url in urls]
-          responseData = {'SeedUrls': seedUrls}
-          cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
+      Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetSeedUrlsFunctionLogGroup}"
+                - !GetAtt GetSeedUrlsFunctionLogGroup.Arn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref GetSeedUrlsFunctionLogGroup
 
-  GetSeedUrls:
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  GetSeedUrlsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  GetSeedUrlsG2:
     Type: Custom::GetSeedUrls
     Properties:
       ServiceToken: !GetAtt GetSeedUrlsFunction.Arn
@@ -431,7 +498,7 @@ Resources:
               The s3vectors bucket statements are scoped to this account and
               Region with the bucket segment left as a wildcard (bucket/*): the
               handler sanitizes the bucket name it derives from the stack name, and
-              a template-side copy of that name (S3VectorBucketNameLowercase)
+              a template-side copy of that name (S3VectorBucketNameLowercaseG2)
               matches it only for stack names the parent stack produces, so
               narrowing the create grant to it would make Create fail for any other
               name. The index name is exact. ListIndexes, and DeleteIndex on any
@@ -453,8 +520,23 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+        # Lambda delivers an invocation's last log lines after the stack delete
+        # has removed this group; denying the create keeps it deleted (#1754).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${S3VectorManagerFunctionLogGroup}"
+                  - !GetAtt S3VectorManagerFunctionLogGroup.Arn
         - PolicyName: S3VectorsAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -466,8 +548,8 @@ Resources:
               # name always carries uppercase (e.g. IDP1-DOCUMENTKB-1LSEGJJKD4T8Y),
               # so the real bucket name never equals the template expression.
               # CloudFormation has no lowercase intrinsic, !GetAtt on
-              # S3VectorBucketAndIndex would be circular (this role backs the very
-              # Lambda that creates it), and S3VectorBucketNameLowercase matches
+              # S3VectorBucketAndIndexG2 would be circular (this role backs the very
+              # Lambda that creates it), and S3VectorBucketNameLowercaseG2 matches
               # the sanitized name only for the stack names the parent produces, so
               # account + Region is the tightest scope that cannot break Create.
               # tests/test_iam_scope.py ties this pattern to the handler's
@@ -491,7 +573,7 @@ Resources:
               # bucket's indexes and deletes each one before the bucket, because S3
               # Vectors refuses to delete a bucket that holds any index (one left
               # under an earlier pS3VectorIndexName, for example). The bucket is
-              # named exactly (see S3VectorBucketNameLowercase). Only granted for
+              # named exactly (see S3VectorBucketNameLowercaseG2). Only granted for
               # the stack-derived bucket name: a pS3VectorBucketName may name a
               # bucket that existed before the stack, whose other indexes are not
               # this stack's to delete.
@@ -503,13 +585,20 @@ Resources:
                     - s3vectors:ListIndexes
                     - s3vectors:DeleteIndex
                   Resource:
-                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercase.OutputString}"
-                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercase.OutputString}/index/*"
+                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercaseG2.OutputString}"
+                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercaseG2.OutputString}/index/*"
                 - !Ref AWS::NoValue
         - PolicyName: BedrockAgentAccess
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action:
                   - bedrock:CreateKnowledgeBase
@@ -538,36 +627,59 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: UseS3Vectors
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/s3_vectors_manager
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-s3-vectors-manager>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: handler.lambda_handler
       Role: !GetAtt S3VectorManagerRole.Arn
-      Runtime: python3.12
       Timeout: 600
       MemorySize: 512
-      CodeUri: ./src/s3_vectors_manager
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref S3VectorManagerFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  S3VectorManagerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseS3Vectors
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   # iam:PassRole for the one role the handler passes: the knowledge base's
   # service role, handed to Bedrock by CreateKnowledgeBase. A standalone policy
   # rather than a statement in S3VectorManagerRole, because naming the role there
   # would be circular: KnowledgeBaseServiceRole's policy names the vector index,
   # the index is created by S3VectorManagerFunction, and the function runs as
-  # S3VectorManagerRole. KnowledgeBaseS3VectorsCustom depends on this policy so
+  # S3VectorManagerRole. KnowledgeBaseS3VectorsCustomG2 depends on this policy so
   # the grant exists before the knowledge base is created and is removed only
   # after it is deleted.
   S3VectorManagerPassRolePolicy:
@@ -587,7 +699,7 @@ Resources:
               StringEquals:
                 iam:PassedToService: !Sub "bedrock.${AWS::URLSuffix}"
 
-  S3VectorBucketAndIndex:
+  S3VectorBucketAndIndexG2:
     Type: Custom::S3VectorBucketAndIndex
     Condition: UseS3Vectors
     Properties:
@@ -614,7 +726,7 @@ Resources:
     Type: AWS::OpenSearchServerless::Collection
     Condition: UseOpenSearchServerless
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: VECTORSEARCH
       Description: Bedrock Knowledge Base collection
     DependsOn: OSSEncryptionPolicy
@@ -623,12 +735,12 @@ Resources:
     Type: AWS::OpenSearchServerless::SecurityPolicy
     Condition: UseOpenSearchServerless
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: encryption
       Description: Encryption policy for Bedrock Knowledge Base collection
       Policy: !Sub
         - '{"Rules":[{"ResourceType":"collection","Resource":["collection/${CollName}"]}],"AWSOwnedKey":true}'
-        - CollName: !Sub "${AdjustedStackName.OutputString}"
+        - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
 
   OSSNetworkPolicy:
     Type: AWS::OpenSearchServerless::SecurityPolicy
@@ -636,14 +748,14 @@ Resources:
     DependsOn:
       - OSSEncryptionPolicy
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: network
       Policy: !Sub
         - '[{"Description": "Public access for Bedrock Knowledge Base collection",
           "Rules": [{"ResourceType": "dashboard", "Resource": ["collection/${CollName}"]},
           {"ResourceType": "collection", "Resource": ["collection/${CollName}"]}],
           "AllowFromPublic": true}]'
-        - CollName: !Sub "${AdjustedStackName.OutputString}"
+        - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
 
   OSSDataAccessPolicy:
     Type: AWS::OpenSearchServerless::AccessPolicy
@@ -651,7 +763,7 @@ Resources:
     DependsOn:
       - OSSNetworkPolicy
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: data
       Policy: !Sub
         - '[{"Rules": [{"Resource": ["collection/${CollName}"], "Permission":
@@ -660,7 +772,7 @@ Resources:
           "Permission": ["aoss:CreateIndex", "aoss:DescribeIndex", "aoss:ReadDocument",
           "aoss:WriteDocument", "aoss:UpdateIndex", "aoss:DeleteIndex"]}],
           "Principal": ["${ServiceRoleArn}"]}]'
-        - CollName: !Sub "${AdjustedStackName.OutputString}"
+        - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
           ServiceRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${KnowledgeBaseServiceRole}"
 
   OpenSearchLambdaExecutionRole:
@@ -672,6 +784,11 @@ Resources:
             reason: Specified permissions do not appy to specific resources
     Condition: UseOpenSearchServerless
     Properties:
+      ManagedPolicyArns:
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -683,10 +800,28 @@ Resources:
           - sts:AssumeRole
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+      # Lambda delivers an invocation's last log lines after the stack delete
+      # has removed this group; denying the create keeps it deleted (#1754).
+      - PolicyName: KeepLogGroupDeleted
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CreateOSSIndexLambdaFunctionLogGroup}"
+                - !GetAtt CreateOSSIndexLambdaFunctionLogGroup.Arn
       - PolicyName: OSSLambdaRoleDefaultPolicy # Reference: https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsx-ray.html
         PolicyDocument:
           Version: '2012-10-17'
           Statement:
+          # The custom-resource contract reads this stack's status (idp_common.cfn).
+          - Effect: Allow
+            Action:
+              - cloudformation:DescribeStacks
+              # Tells a rename from a removal in an update's cleanup.
+              - cloudformation:ListStackResources
+            Resource: !Ref AWS::StackId
           - Effect: Allow
             Action:
             - xray:PutTelemetryRecords
@@ -744,31 +879,55 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: UseOpenSearchServerless
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/opensearch_index_custom_resource
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-opensearch-index>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["oss_handler.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: oss_handler.lambda_handler
       MemorySize: 1024
       Role: !GetAtt OpenSearchLambdaExecutionRole.Arn
-      Runtime: python3.12
       Timeout: 840
-      CodeUri: ./src/opensearch_index_custom_resource
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           POWERTOOLS_SERVICE_NAME: InfraSetupLambda
           POWERTOOLS_METRICS_NAMESPACE: InfraSetupLambda-NameSpace
           POWERTOOLS_LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref CreateOSSIndexLambdaFunctionLogGroup
 
-  InvokeCreateOSSIndexLambdaFunction:
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  CreateOSSIndexLambdaFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseOpenSearchServerless
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  InvokeCreateOSSIndexLambdaFunctionG2:
     Type: Custom::InvokeCreateOSSIndexLambdaFunction
     Condition: UseOpenSearchServerless
     DependsOn:
@@ -777,7 +936,7 @@ Resources:
     Properties:
       ServiceToken: !GetAtt CreateOSSIndexLambdaFunction.Arn
       collection_endpoint: !GetAtt OSSCollection.CollectionEndpoint
-      data_access_policy_name: !Sub "${AdjustedStackName.OutputString}"
+      data_access_policy_name: !Sub "${AdjustedStackNameG2.OutputString}"
       index_name:
         Ref: pIndexName
       embedding_model_id:
@@ -853,7 +1012,7 @@ Resources:
                     - s3vectors:PutVectors
                     - s3vectors:GetVectors
                     - s3vectors:DeleteVectors
-                  Resource: !GetAtt S3VectorBucketAndIndex.IndexArn
+                  Resource: !GetAtt S3VectorBucketAndIndexG2.IndexArn
           - !Ref "AWS::NoValue"
         - !If
           - IsS3DataSource
@@ -868,7 +1027,7 @@ Resources:
                   Resource: !If
                     - UseS3Vectors
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}"
-                      - !GetAtt S3VectorBucketAndIndex.BucketArn
+                      - !GetAtt S3VectorBucketAndIndexG2.BucketArn
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}"
                 - Sid: S3GetObject
                   Effect: Allow
@@ -877,7 +1036,7 @@ Resources:
                   Resource: !If
                     - UseS3Vectors
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}/*"
-                      - !GetAtt S3VectorBucketAndIndex.BucketArn
+                      - !GetAtt S3VectorBucketAndIndexG2.BucketArn
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}/*"
           - !Ref "AWS::NoValue"
         - !If
@@ -903,7 +1062,7 @@ Resources:
     Type: AWS::Bedrock::KnowledgeBase
     Condition: UseOpenSearchServerless
     DependsOn:
-      - InvokeCreateOSSIndexLambdaFunction
+      - InvokeCreateOSSIndexLambdaFunctionG2
     Properties:
       Description: Bedrock Knowledge Base with OpenSearch Serverless
       KnowledgeBaseConfiguration:
@@ -927,7 +1086,7 @@ Resources:
           VectorIndexName:
             Ref: pIndexName
 
-  KnowledgeBaseS3VectorsCustom:
+  KnowledgeBaseS3VectorsCustomG2:
     Type: Custom::S3VectorsKnowledgeBase
     Condition: UseS3Vectors
     DependsOn: S3VectorManagerPassRolePolicy
@@ -938,7 +1097,7 @@ Resources:
       Description: "Bedrock Knowledge Base with S3 Vectors"
       RoleArn: !GetAtt KnowledgeBaseServiceRole.Arn
       EmbeddingModelArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${pEmbedModel}"
-      IndexArn: !GetAtt S3VectorBucketAndIndex.IndexArn
+      IndexArn: !GetAtt S3VectorBucketAndIndexG2.IndexArn
       Region: !Ref AWS::Region
       KmsKeyArn: !If [IsCustomerManagedKey, !Ref pCustomerManagedEncryptionKeyArn, !Ref "AWS::NoValue"]
 
@@ -950,7 +1109,7 @@ Resources:
       Type: String
       Value: !If
         - UseS3Vectors
-        - !GetAtt KnowledgeBaseS3VectorsCustom.KnowledgeBaseId
+        - !GetAtt KnowledgeBaseS3VectorsCustomG2.KnowledgeBaseId
         - !Ref KnowledgeBaseOpenSearchNative
       Description: Unified Knowledge Base ID for resource references
 
@@ -1017,7 +1176,7 @@ Resources:
               - Ref: AWS::NoValue
           SourceConfiguration:
             UrlConfiguration:
-              SeedUrls: !GetAtt GetSeedUrls.SeedUrls
+              SeedUrls: !GetAtt GetSeedUrlsG2.SeedUrls
       Description: Web Knowledge Base Data Source
       KnowledgeBaseId: !GetAtt KnowledgeBase.Value
       Name: !Sub "WebKBDataSource-${AWS::StackName}"
@@ -1055,7 +1214,7 @@ Resources:
     # Retain on delete: this role is only assumed by StartIngestionJobFunction
     # (also being deleted with the stack), so orphaning it is harmless. Retaining
     # decouples nested-stack delete from the deployer's iam:DeleteRole permission
-    # — see GitHub issue #315 for the failure mode this avoids.
+    # - see GitHub issue #315 for the failure mode this avoids.
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -1068,11 +1227,33 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+        # Lambda delivers an invocation's last log lines after the stack delete
+        # has removed this group; denying the create keeps it deleted (#1754).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StartIngestionJobFunctionLogGroup}"
+                  - !GetAtt StartIngestionJobFunctionLogGroup.Arn
         - PolicyDocument:
             Version: 2012-10-17
             Statement:
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action:
                   # Start, plus the stop/list/get verbs the Delete handler
@@ -1088,33 +1269,56 @@ Resources:
   StartIngestionJobFunction:
     Type: AWS::Lambda::Function
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/start_ingestion_job_custom_resource
+        recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
-      Handler: handler.lambda_handler
+      PackageType: Image
+      Code:
+        ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-start-ingestion-job>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Role: !GetAtt "StartIngestionJobFunctionRole.Arn"
-      Runtime: python3.12
       # 15 min: covers up to ~12 min polling for in-progress ingestion jobs
       # to reach a terminal state on Delete, plus headroom for cold start
       # and cfnresponse.
       Timeout: 900
       MemorySize: 128
-      Code: ./src/start_ingestion_job_custom_resource
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref StartIngestionJobFunctionLogGroup
 
-  StartWebIngestionJob:
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  StartIngestionJobFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  StartWebIngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsWebDataSource
     # DependsOn is the delete-order lever: CFN deletes in reverse, so this
@@ -1128,7 +1332,7 @@ Resources:
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
       dataSourceId: !GetAtt WebDataSource.DataSourceId
 
-  StartS3IngestionJob:
+  StartS3IngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsS3DataSource
     DependsOn:
@@ -1186,7 +1390,7 @@ Resources:
     # Retain on delete: this role is only assumed by EventBridge Scheduler;
     # once the Schedule resources are gone (CFN deletes them before this),
     # nothing trusts it. Retaining decouples nested-stack delete from the
-    # deployer's iam:DeleteRole permission — see GitHub issue #315.
+    # deployer's iam:DeleteRole permission - see GitHub issue #315.
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -1235,7 +1439,7 @@ Outputs:
     Condition: UseS3Vectors
     Value: !If
       - UseS3Vectors
-      - !GetAtt S3VectorBucketAndIndex.BucketArn
+      - !GetAtt S3VectorBucketAndIndexG2.BucketArn
       - ""
     Description: S3 Vector bucket ARN (S3 Vectors only)
   OpenSearchCollectionName:

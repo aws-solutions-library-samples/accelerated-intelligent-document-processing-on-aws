@@ -16,12 +16,14 @@ Large list fields (e.g. hundreds of transaction rows) are assessed in batches of
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
 from idp_common import bedrock, image, metrics, s3, utils
 from idp_common.assessment.degradation import (
+    AssessmentTimedOut,
     merge_assessment_issues_into_result,
     skip_section_no_confidence,
 )
@@ -847,7 +849,7 @@ class AssessmentService:
             try:
                 raw_ocr_data = s3.get_json_content(page.raw_text_uri)
                 if not isinstance(raw_ocr_data, dict) or "Blocks" not in raw_ocr_data:
-                    # Not a Textract-shaped response (BDA mode's raw output is
+                    # Not a Textract-shaped response (Blueprint mode's raw output is
                     # its own page JSON), so there is nothing to regenerate
                     # from; a header-only table would read as data supplied.
                     logger.warning(
@@ -1593,6 +1595,7 @@ class AssessmentService:
         document: Document,
         section_id: str,
         deadline_epoch: Optional[float] = None,
+        abandon_event: Optional[threading.Event] = None,
     ) -> Document:
         """
         Process a single section from a Document object to assess extraction confidence.
@@ -1600,6 +1603,15 @@ class AssessmentService:
         Args:
             document: Document object containing section to process
             section_id: ID of the section to process
+            deadline_epoch: Absolute epoch seconds by which the invocation ends;
+                bounds every model-call dispatch (see ``batching``).
+            abandon_event: Set by a caller that has stopped waiting for this call
+                (the Assessment Lambda's hard stop, #2568). When it is set the
+                section's extraction result is NOT rewritten, so a pass that
+                finishes after its caller has already recorded the section as
+                having no confidence cannot overwrite that record; the call
+                raises :class:`~idp_common.assessment.degradation.AssessmentTimedOut`
+                instead, which nobody is waiting to read.
 
         Returns:
             Document: Updated Document object with assessment results appended to extraction results
@@ -2112,7 +2124,13 @@ class AssessmentService:
             # with the degrade path, which writes its issue the same way.
             merge_assessment_issues_into_result(extraction_data, processing_issues)
 
-            # Write the updated result back to S3
+            # Write the updated result back to S3 — unless the caller has stopped
+            # waiting for this pass and recorded the section as degraded (#2568).
+            if abandon_event is not None and abandon_event.is_set():
+                raise AssessmentTimedOut(
+                    f"Assessment of section {section_id} finished after its caller "
+                    "had stopped waiting for it; its scores are not written."
+                )
             bucket, key = utils.parse_s3_uri(section.extraction_result_uri)
             s3.write_content(
                 extraction_data, bucket, key, content_type="application/json"

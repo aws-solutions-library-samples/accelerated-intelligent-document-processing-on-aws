@@ -502,6 +502,8 @@ def _deploy_terraform(
     allow_replace_retained: bool = False,
     tags: Optional[Dict[str, str]] = None,
     terraform_state: Optional[str] = None,
+    terraform_label: Optional[bool] = None,
+    allow_stale_extensions: bool = False,
 ) -> None:
     """`idp-cli deploy --terraform`. The work is in the SDK's
     `client.stack.deploy_terraform`; this resolves the default module the way
@@ -578,8 +580,26 @@ def _deploy_terraform(
             allow_replace_retained=allow_replace_retained,
             tags=tags,
             terraform_state=terraform_state or "local",
+            cfn_stack_label=terraform_label,
+            allow_stale_extensions=allow_stale_extensions,
         )
         console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
+        from .upgrade import print_lines, print_reapply_results
+
+        if result.host_value_lines:
+            console.print("[bold]Host values for extensions[/bold]")
+            print_lines(result.host_value_lines, console.print)
+        if result.extension_reapply is not None:
+            console.print(
+                "[bold]Re-applying extensions whose host values changed[/bold]"
+            )
+            if not print_reapply_results(
+                result.extension_reapply, stack_name, console.print
+            ):
+                sys.exit(1)
+        if result.extension_reapply_error:
+            console.print(f"[red]✗ {escape(result.extension_reapply_error)}[/red]")
+            sys.exit(1)
         outputs = result.outputs
         if outputs:
             console.print("[bold]Important Outputs:[/bold]")
@@ -817,15 +837,16 @@ def _parse_tags(tags: Optional[str]) -> Dict[str, str]:
 
 
 def _print_unsent_classes(classes) -> None:
-    """Name the classes a BDA sync did not send, because none of their fields can
-    be represented in a blueprint (issue #1755). Prints nothing when there are none."""
+    """Name the classes a blueprint sync did not send, because none of their fields
+    can be represented in a blueprint (issue #1755). Prints nothing when there are none.
+    Worded for either blueprint service, since the result does not say which."""
     classes = list(classes or [])
     if not classes:
         return
     console.print(
-        f"[yellow]⚠ {len(classes)} class(es) not sent to BDA: none of their fields "
-        f"can be represented in a BDA blueprint, and BDA rejects a blueprint with "
-        f"no fields[/yellow]"
+        f"[yellow]⚠ {len(classes)} class(es) not sent to the blueprint service: "
+        f"none of their fields can be represented in a blueprint, and a blueprint "
+        f"with no fields is rejected[/yellow]"
     )
     for cls_name in classes:
         console.print(f"    • {cls_name}")
@@ -844,14 +865,14 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
     if not arns:
         return
     console.print(
-        f"  [yellow]⚠ {len(arns)} blueprint(s) were removed from the BDA project but "
+        f"  [yellow]⚠ {len(arns)} blueprint(s) were removed from the blueprint project but "
         f"could not be deleted, so they remain in the account:[/yellow]"
     )
     for arn in arns:
         console.print(f"    • {arn}")
     console.print(
         "  [yellow]They are removed by the orphaned-blueprint cleanup: run "
-        "`idp-cli config-sync-bda --stack-name <stack> --direction cleanup-orphaned` "
+        "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
         "cleanup is account-wide and deletes every prefixed blueprint the profile "
         "does not account for, so pass the same --config-profile.[/yellow]"
@@ -859,7 +880,7 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
 
 
 @click.group()
-@click.version_option(version="0.6.19.dev1")
+@click.version_option(version="0.7.1.dev1")
 def cli():
     """
     IDP CLI - Batch document processing for IDP Accelerator
@@ -933,6 +954,15 @@ def cli():
     help="Path to local config file or S3 URI (e.g., ./config.yaml or s3://bucket/config.yaml)",
 )
 @click.option("--parameters", help="Additional parameters as key=value,key2=value2")
+@click.option(
+    "--ecr-repository",
+    help=(
+        "An existing ECR repository in the stack's Region that holds this release's "
+        "images, filled with 'idp-cli publish --ecr-repository'. Sets "
+        "ExternalImageRepositoryUri: the stack creates no repository of its own and "
+        "checks that every image is there. Pass an empty value to switch back."
+    ),
+)
 @click.option(
     "--tags",
     help=(
@@ -1062,6 +1092,19 @@ def cli():
     ),
 )
 @click.option(
+    "--terraform-label/--terraform-no-label",
+    "terraform_label",
+    default=None,
+    help=(
+        "Whether the Terraform deployment creates its read-only CloudFormation "
+        "label stack (used with --terraform). --terraform-no-label creates none, "
+        "so the deployment makes no CloudFormation call, for an account that "
+        "denies cloudformation: actions; idp-cli and the SDK then cannot address "
+        "it by --stack-name. Without either, a later deploy keeps the choice the "
+        "directory's main.tf records (a new deployment gets the label)"
+    ),
+)
+@click.option(
     "--terraform-state",
     type=click.Choice(["local", "s3"], case_sensitive=False),
     default=None,
@@ -1071,6 +1114,16 @@ def cli():
         "encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
         "created if missing and kept on delete, locked with the DynamoDB table "
         "idp-tf-lock-<stack-name>; a directory with a local state is refused"
+    ),
+)
+@click.option(
+    "--allow-stale-extensions",
+    is_flag=True,
+    help=(
+        "Update even when an installed extension that reads a host value the "
+        "update changes cannot be applied again afterwards. The extensions and "
+        "values left stale are printed. Without it such an update is refused "
+        "and nothing is changed"
     ),
 )
 def deploy(
@@ -1084,6 +1137,7 @@ def deploy(
     enable_hitl: str,
     custom_config: Optional[str],
     parameters: Optional[str],
+    ecr_repository: Optional[str],
     tags: Optional[str],
     wait: bool,
     no_rollback: bool,
@@ -1105,6 +1159,8 @@ def deploy(
     terraform_assume_role_arn: Optional[str],
     terraform_allow_replace_retained: bool,
     terraform_state: Optional[str],
+    terraform_label: Optional[bool],
+    allow_stale_extensions: bool,
 ):
     """
     Deploy or update IDP stack from command line
@@ -1195,6 +1251,7 @@ def deploy(
             "--no-rollback": no_rollback,
             "--log-level": log_level,
             "--max-concurrent": max_concurrent != 100,
+            "--ecr-repository": ecr_repository is not None,
         }
         _deploy_terraform(
             stack_name=stack_name,
@@ -1214,11 +1271,19 @@ def deploy(
             # keeps the deployment's tags.
             tags=_parse_tags(tags) or None,
             terraform_state=terraform_state,
+            terraform_label=terraform_label,
+            allow_stale_extensions=allow_stale_extensions,
         )
         return
     if terraform_module_version:
         console.print(
             "[red]✗ Error: --terraform-module-version is used with --terraform.[/red]"
+        )
+        sys.exit(1)
+    if terraform_label is not None:
+        console.print(
+            "[red]✗ Error: --terraform-label/--terraform-no-label is used with "
+            "--terraform; a CloudFormation deployment is a stack.[/red]"
         )
         sys.exit(1)
     if terraform_state:
@@ -1266,6 +1331,15 @@ def deploy(
 
         # `--region`, else boto3's Region, else `AWS_REGION`; refuses when none.
         region = _resolve_region(region)
+
+        if ecr_repository is not None:
+            # Checked before any build: the stack would otherwise refuse it only
+            # after a publish and an upload.
+            try:
+                IDPClient(region=region).stack.validate_ecr_repository(ecr_repository)
+            except ValueError as error:
+                console.print(f"[red]✗ Error: {error}[/red]")
+                sys.exit(1)
 
         # Handle deployment from local code
         template_path = None
@@ -1475,6 +1549,8 @@ def deploy(
 
         # Check if stack exists
         stack_exists = client.stack.exists()
+        upgrade_plan = None
+        host_value_plan = None
 
         if stack_exists:
             # Stack exists - updating (all parameters are optional)
@@ -1483,6 +1559,54 @@ def deploy(
             )
             if admin_email:
                 console.print(f"Admin Email: {admin_email}")
+            # Refuse here what the update would refuse later (an importer of an
+            # export this release changes, a function still carrying the upgrade
+            # shim, a release older than the supported one), and say what the
+            # update will do to the previous release's functions.
+            from .upgrade import preflight as _upgrade_preflight
+
+            upgrade_plan = _upgrade_preflight(
+                client, stack_name, template_path, template_url, console.print
+            )
+            if upgrade_plan is not None and not upgrade_plan.ok:
+                console.print(
+                    "[red]✗ The update was not submitted; nothing was changed.[/red]"
+                )
+                sys.exit(1)
+            # Name the installed extensions that read a host value this update
+            # changes, and refuse when one cannot be applied again afterwards.
+            from .upgrade import host_value_preflight as _host_value_preflight
+
+            # The values this deploy submits, apart from the custom configuration
+            # and the image repository, which change no host value.
+            submitted = {
+                key: value
+                for key, value in (
+                    ("AdminEmail", admin_email),
+                    (
+                        "MaxConcurrentWorkflows",
+                        str(max_concurrent) if max_concurrent != 100 else None,
+                    ),
+                    ("LogLevel", log_level),
+                )
+                if value is not None
+            }
+            submitted.update(parse_parameters(parameters))
+            host_value_plan, proceed = _host_value_preflight(
+                client,
+                stack_name,
+                template_path,
+                template_url,
+                console.print,
+                parameters=submitted,
+                allow_stale=allow_stale_extensions,
+                will_reapply=wait,
+            )
+            if not proceed:
+                console.print(
+                    "[red]✗ The update was not submitted; nothing was changed.[/red]"
+                )
+                sys.exit(1)
         else:
             # New stack - require admin_email unless --headless (headless template
             # strips Cognito and has no AdminEmail parameter, so the value is
@@ -1564,7 +1688,32 @@ def deploy(
                 wait=wait,
                 no_rollback=no_rollback,
                 role_arn=role_arn,
+                ecr_repository=ecr_repository,
             )
+
+        # An upgrade that finished (or rolled back) leaves no function carrying the
+        # upgrade shim unless the neutraliser's undo failed; say which.
+        if (
+            stack_exists
+            and wait
+            and upgrade_plan is not None
+            and upgrade_plan.is_upgrade
+        ):
+            from .upgrade import after_update as _upgrade_after_update
+
+            _upgrade_after_update(client, stack_name, console.print)
+
+        # Apply again every extension that reads a host value the update changed,
+        # with the template it runs now, so that it stops holding the old value.
+        reapplied_ok = True
+        if stack_exists and wait and result.success and host_value_plan is not None:
+            from .upgrade import reapply_after_update as _reapply_after_update
+
+            reapplied_ok = _reapply_after_update(
+                client, stack_name, host_value_plan, console.print
+            )
+            for line in host_value_plan.stale_lines():
+                console.print(f"[yellow]⚠ Still stale: {escape(line)}[/yellow]")
 
         # Show results
         # Success if operation completed successfully OR was successfully initiated
@@ -1613,6 +1762,8 @@ def deploy(
                     f"  [cyan]idp-cli deploy --stack-name {stack_name} --wait[/cyan]"
                 )
                 console.print()
+            if not reapplied_ok:
+                sys.exit(1)
         else:
             _display_deployment_failure(client, stack_name, result)
             sys.exit(1)
@@ -2926,7 +3077,7 @@ def reprocess(
     optional step out: its existing output is kept.
 
     Not every step exists in both processing modes: 'assessment' is a Pipeline
-    mode step, and in BDA mode 'classification' and 'extraction' mean the
+    mode step, and in Blueprint mode 'classification' and 'extraction' mean the
     beginning.
 
     Document ID Format: Use the S3 key format (e.g., "batch-id/document.pdf")
@@ -3155,7 +3306,7 @@ def rerun_inference(
 
 
 def _mode_name(mode: str) -> str:
-    return "BDA mode" if mode == run_steps.BDA else "Pipeline mode"
+    return "Blueprint mode" if mode == run_steps.BDA else "Pipeline mode"
 
 
 def _print_cleared_and_kept(
@@ -6052,11 +6203,22 @@ def config_create(
         "path. Useful for pre-migrating a saved older config file before import."
     ),
 )
+@click.option(
+    "--region",
+    default=None,
+    help=(
+        "Region of the stack the config is for. When given, a model ID whose "
+        "cross-Region inference-profile prefix that Region cannot call (an eu. "
+        "profile for us-east-1) fails validation. config-upload checks this "
+        "against the stack's Region on its own."
+    ),
+)
 def config_validate(
     config_file: str,
     show_merged: bool,
     strict: bool,
     emit_migrated: Optional[str],
+    region: Optional[str],
 ):
     """
     Validate a configuration file against system defaults
@@ -6077,6 +6239,9 @@ def config_validate(
 
       # Strict mode - fail if unknown/deprecated fields are present
       idp-cli config-validate --config-file ./config.yaml --strict
+
+      # Also refuse model IDs a us-east-1 stack cannot call
+      idp-cli config-validate --config-file ./config.yaml --region us-east-1
     """
     try:
         import yaml
@@ -6091,7 +6256,10 @@ def config_validate(
         console.print()
 
         result = client.config.validate(
-            config_file=config_file, pattern="pattern-2", show_merged=show_merged
+            config_file=config_file,
+            pattern="pattern-2",
+            show_merged=show_merged,
+            region=region,
         )
         if not result.document_loaded:
             # A file that is not YAML, or cannot be read, or an installation that
@@ -6167,7 +6335,7 @@ def config_validate(
             console.print("[red]✗ Validation failed[/red]")
             console.print()
             for error in result.errors:
-                console.print(f"  [red]• {error}[/red]")
+                console.print(f"  [red]• {escape(error)}[/red]")
             # The unread-key findings belong on this branch too, not only on the
             # passing one. They are the likely explanation for the error above rather
             # than a separate observation: a key at the wrong depth is accepted in
@@ -6429,7 +6597,7 @@ def config_upload(
 
         if not result.success:
             console.print(
-                f"[red]✗ Failed to upload configuration: {result.error}[/red]"
+                f"[red]✗ Failed to upload configuration: {escape(str(result.error))}[/red]"
             )
             # Printed on a refusal too: an unread key is often why a value the
             # author set did not take, and the finding names the field it was meant
@@ -6603,7 +6771,7 @@ def config_activate(
     Sets the specified configuration profile as the active one.
     All new document processing will use this configuration.
 
-    If the configuration has use_bda enabled, it will automatically sync
+    If the configuration has use_aws_blueprints enabled, it will automatically sync
     to BDA before activation (matching UI behavior).
 
     Examples:
@@ -6646,12 +6814,12 @@ def config_activate(
         if result.bda_synced:
             if result.bda_classes_failed > 0:
                 console.print(
-                    f"[yellow]⚠ BDA sync partial: {result.bda_classes_synced} succeeded, "
+                    f"[yellow]⚠ Blueprint sync partial: {result.bda_classes_synced} succeeded, "
                     f"{result.bda_classes_failed} failed[/yellow]"
                 )
             else:
                 console.print(
-                    f"[green]✓ Successfully synced {result.bda_classes_synced} classes to BDA[/green]"
+                    f"[green]✓ Successfully synced {result.bda_classes_synced} classes to the blueprint project[/green]"
                 )
             _print_unsent_classes(result.bda_unsent_classes)
         _print_orphaned_blueprints(result.bda_orphaned_blueprint_arns)
@@ -6977,7 +7145,7 @@ def config_delete(
         sys.exit(1)
 
 
-@cli.command(name="config-sync-bda")
+@cli.command(name="config-sync-blueprints")
 @click.option(
     "--stack-name",
     required=True,
@@ -7016,7 +7184,7 @@ def config_delete(
     ),
 )
 @click.option("--region", help="AWS region (optional)")
-def config_sync_bda(
+def config_sync_blueprints(
     stack_name: str,
     direction: str,
     mode: str,
@@ -7025,15 +7193,20 @@ def config_sync_bda(
     region: Optional[str],
 ):
     """
-    Synchronize IDP document classes with BDA blueprints
+    Synchronize IDP document classes with the profile's blueprints
 
     Performs bidirectional or one-way synchronization between the IDP
-    configuration's document classes and BDA (Bedrock Data Automation) blueprints.
+    configuration's document classes and the blueprints of its Blueprint mode
+    project, on the service the profile's blueprint_service selects: Amazon
+    Bedrock Data Automation (default) or Amazon Textract Insights. A profile
+    with no linked project, or linked to a project on the other service, gets a
+    new project on the selected service. config-sync-bda is this command's
+    former name and still works.
 
-    Sync directions:
+    Sync directions ("bda" names the blueprint service, whichever it is):
       bidirectional:    Full two-way sync (default)
-      bda-to-idp:       Import BDA blueprints into IDP config
-      idp-to-bda:       Push IDP classes to BDA blueprints
+      bda-to-idp:       Import the project's blueprints into IDP config
+      idp-to-bda:       Push IDP classes to the project's blueprints
       cleanup-orphaned: Delete orphaned blueprints (see below)
 
     Sync modes:
@@ -7056,19 +7229,19 @@ def config_sync_bda(
     Examples:
 
       # Bidirectional sync (default)
-      idp-cli config-sync-bda --stack-name my-stack
+      idp-cli config-sync-blueprints --stack-name my-stack
 
       # Import BDA blueprints to IDP
-      idp-cli config-sync-bda --stack-name my-stack --direction bda-to-idp
+      idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp
 
       # Push IDP to BDA (merge mode)
-      idp-cli config-sync-bda --stack-name my-stack --direction idp-to-bda --mode merge
+      idp-cli config-sync-blueprints --stack-name my-stack --direction idp-to-bda --mode merge
 
       # Sync specific config profile
-      idp-cli config-sync-bda --stack-name my-stack --config-profile v2
+      idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 
       # Delete blueprints a previous sync left orphaned
-      idp-cli config-sync-bda --stack-name my-stack --direction cleanup-orphaned \\
+      idp-cli config-sync-blueprints --stack-name my-stack --direction cleanup-orphaned \\
           --config-profile v2
     """
     try:
@@ -7114,7 +7287,9 @@ def config_sync_bda(
                     console.print("[yellow]Cleanup cancelled[/yellow]")
                     sys.exit(1)
         else:
-            console.print(f"[bold blue]BDA Sync for stack: {stack_name}[/bold blue]")
+            console.print(
+                f"[bold blue]Blueprint sync for stack: {stack_name}[/bold blue]"
+            )
             console.print(f"Direction: {direction}")
             console.print(f"Mode: {mode}")
             if config_version:
@@ -7129,7 +7304,7 @@ def config_sync_bda(
             else "[cyan]Synchronizing with BDA...[/cyan]"
         )
         with console.status(status_message):
-            result = client.config.sync_bda(
+            result = client.config.sync_blueprints(
                 direction=sdk_direction,
                 mode=mode,
                 config_version=config_version,
@@ -7156,7 +7331,7 @@ def config_sync_bda(
             return
 
         if result.success:
-            console.print("[green]✓ BDA sync completed successfully[/green]")
+            console.print("[green]✓ Blueprint sync completed successfully[/green]")
             console.print(f"  Classes synced: {result.classes_synced}")
             if result.processed_classes:
                 for cls_name in result.processed_classes:
@@ -7165,7 +7340,7 @@ def config_sync_bda(
             _print_unsent_classes(result.unsent_classes)
             _print_orphaned_blueprints(result.orphaned_blueprint_arns)
         else:
-            console.print("[yellow]⚠ BDA sync completed with issues[/yellow]")
+            console.print("[yellow]⚠ Blueprint sync completed with issues[/yellow]")
             console.print(f"  Classes synced: {result.classes_synced}")
             console.print(f"  Classes failed: {result.classes_failed}")
             if result.error:
@@ -7178,6 +7353,19 @@ def config_sync_bda(
         logger.error(f"Error syncing BDA: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {e}[/red]")
         sys.exit(1)
+
+
+#: ``config-sync-blueprints`` under its name from before Blueprint mode served two
+#: services. The same options and behaviour; listed in the help as deprecated.
+cli.add_command(
+    click.Command(
+        name="config-sync-bda",
+        params=config_sync_blueprints.params,
+        callback=config_sync_blueprints.callback,
+        help="DEPRECATED: use 'config-sync-blueprints', which this runs.",
+        short_help="DEPRECATED: use 'config-sync-blueprints'",
+    )
+)
 
 
 @cli.command(name="discover")
@@ -8040,7 +8228,8 @@ def multi_discover(
         # and the PyPI name is a third-party squat. Point at the local install.
         console.print(
             "[red]Error: idp-sdk is required. Install it from the local checkout "
-            "with 'make setup' (or: pip install -e lib/idp_sdk).[/red]"
+            "with 'make setup' (or: pip install -e lib/idp_common_pkg -e lib/idp_sdk, "
+            "both on one command).[/red]"
         )
         console.print(f"[red]Underlying import error: {exc}[/red]")
         sys.exit(1)
@@ -8283,6 +8472,102 @@ def multi_discover(
         "upload it beside the templates"
     ),
 )
+@click.option(
+    "--ecr-repository",
+    default=None,
+    metavar="URI",
+    help=(
+        "After the publish, push every image it built to this ECR repository "
+        "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), "
+        "byte-preserving, skipping blobs already there. Refused before anything is "
+        "built when the templates declare no image in the digest form"
+    ),
+)
+@click.option(
+    "--python-index-url",
+    default=None,
+    metavar="URL",
+    help="Python package index for every pip/uv the publish runs, the image build "
+    "included (default: UV_INDEX_URL, PIP_INDEX_URL, PyPI)",
+)
+@click.option(
+    "--python-extra-index-url",
+    multiple=True,
+    metavar="URL",
+    help="Extra Python index; repeatable (default: UV_EXTRA_INDEX_URL, "
+    "PIP_EXTRA_INDEX_URL)",
+)
+@click.option(
+    "--npm-registry",
+    default=None,
+    metavar="URL",
+    help="npm registry for every npm ci (default: npm_config_registry, "
+    "NPM_CONFIG_REGISTRY)",
+)
+@click.option(
+    "--node-mirror",
+    default=None,
+    metavar="URL",
+    help="Node.js download mirror for scripts/setup_node.sh (default: NODE_MIRROR, "
+    "N_NODE_MIRROR, NVM_NODEJS_ORG_MIRROR)",
+)
+@click.option(
+    "--maven-mirror-url",
+    default=None,
+    metavar="URL",
+    help="Maven repository mirror for the DMN engine build (default: MAVEN_MIRROR_URL)",
+)
+@click.option(
+    "--lambda-python-base-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda Python base image (default: "
+    "IDP_LAMBDA_PYTHON_BASE_IMAGE, then images/base-images.lock.json)",
+)
+@click.option(
+    "--lambda-java-base-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda java21 base image (default: "
+    "IDP_LAMBDA_JAVA_BASE_IMAGE, then the lock file)",
+)
+@click.option(
+    "--maven-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Maven image (default: IDP_MAVEN_IMAGE, then the lock file)",
+)
+@click.option(
+    "--lambda-adapter-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda Web Adapter image (default: "
+    "IDP_LAMBDA_ADAPTER_IMAGE, then the lock file)",
+)
+@click.option(
+    "--buildkit-image",
+    default=None,
+    metavar="REF",
+    help="BuildKit image for the idp-publish builder (default: BUILDKIT_IMAGE, then "
+    "the lock file)",
+)
+@click.option(
+    "--registry-mirror",
+    multiple=True,
+    metavar="PREFIX=REPLACEMENT",
+    help="Rewrite every image reference starting with PREFIX, keeping its digest; "
+    "repeatable (default: IDP_REGISTRY_MIRRORS, comma-separated)",
+)
+@click.option(
+    "--remote-arm64-builder",
+    type=click.Choice(["auto", "always", "never"]),
+    default=None,
+    help="Where an image whose build steps need native arm64 is built when this "
+    "host cannot run them: auto builds it in an AWS CodeBuild arm64 build in this "
+    "account, always does so even on an arm64 host, never refuses (default: "
+    "IDP_REMOTE_ARM64_BUILDER, then auto). IDP_SKIP_DOCKERFILE_IMAGES=1 leaves "
+    "those images out instead",
+)
 def publish(
     source_dir: str,
     bucket_basename: Optional[str],
@@ -8297,12 +8582,26 @@ def publish(
     verbose: bool,
     lint: bool,
     terraform: bool,
+    ecr_repository: Optional[str],
+    python_index_url: Optional[str],
+    python_extra_index_url: tuple,
+    npm_registry: Optional[str],
+    node_mirror: Optional[str],
+    maven_mirror_url: Optional[str],
+    lambda_python_base_image: Optional[str],
+    lambda_java_base_image: Optional[str],
+    maven_image: Optional[str],
+    lambda_adapter_image: Optional[str],
+    buildkit_image: Optional[str],
+    registry_mirror: tuple,
+    remote_arm64_builder: Optional[str],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
 
-    This command is the CLI equivalent of publish.py. It builds all Lambda
-    functions, Lambda layers, SAM templates, packages the UI, and uploads
+    This command is the CLI equivalent of publish.py. It builds every Lambda
+    function's container image and uploads the image layout, builds the SAM
+    templates with the image digests stamped in, packages the UI, and uploads
     everything to S3. Optionally generates a headless template variant.
 
     Examples:
@@ -8327,6 +8626,16 @@ def publish(
 
       # Also publish the Terraform module
       idp-cli publish --source-dir . --region us-east-1 --terraform
+
+      # Also push the images to your own ECR repository
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --ecr-repository 123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images
+
+      # Build through mirrors (each flag also defaults from its environment variable)
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --python-index-url https://pypi.example.com/simple \\
+        --npm-registry https://npm.example.com/ \\
+        --registry-mirror public.ecr.aws=registry.example.com/ecr-public
     """
     try:
         client = IDPClient(region=region)
@@ -8344,11 +8653,53 @@ def publish(
             verbose=verbose,
             lint=lint,
             terraform=terraform,
+            ecr_repository=ecr_repository,
+            python_index_url=python_index_url,
+            python_extra_index_url=list(python_extra_index_url) or None,
+            npm_registry=npm_registry,
+            node_mirror=node_mirror,
+            maven_mirror_url=maven_mirror_url,
+            lambda_python_base_image=lambda_python_base_image,
+            lambda_java_base_image=lambda_java_base_image,
+            maven_image=maven_image,
+            lambda_adapter_image=lambda_adapter_image,
+            buildkit_image=buildkit_image,
+            registry_mirrors=list(registry_mirror) or None,
+            remote_arm64_builder=remote_arm64_builder,
         )
 
         if not result.success:
+            push_failed = (result.error or "").startswith("Pushing images to")
+            if push_failed and result.template_url:
+                # Only the image push failed; everything else was published.
+                console.print()
+                client.publish.print_deployment_urls(
+                    template_url=result.template_url,
+                    region=region,
+                    headless_template_url=result.headless_template_url,
+                    govcloud_template_url=result.govcloud_template_url,
+                    terraform_module_url=result.terraform_module_url,
+                    terraform_pointer_url=result.terraform_pointer_url,
+                    terraform_variant_modules=result.terraform_variant_modules,
+                )
             console.print(f"[red]✗ Publish failed: {result.error}[/red]")
             sys.exit(1)
+
+        if result.image_push:
+            push = result.image_push
+            console.print(
+                f"[green]✓ {push.verified} images verified in "
+                f"{push.repository_uri}[/green] ({push.images_put} new, "
+                f"{push.images_present + push.images_tagged} already present; "
+                f"{push.blobs_uploaded} of {push.blobs_total} blobs uploaded, "
+                f"{push.bytes_uploaded / 1e6:.1f} MB, {push.seconds:.0f} s)"
+            )
+            if push.untagged:
+                console.print(
+                    f"[yellow]⚠ {len(push.untagged)} images have no content tag, "
+                    "so a lifecycle rule expiring untagged images could remove "
+                    "them[/yellow]"
+                )
 
         # Print deployment URLs
         console.print()
@@ -8498,6 +8849,9 @@ def test_result(
             wait=wait,
             timeout=timeout,
             poll_interval=10,
+            # Only the saved file carries the captured configuration; the
+            # summary printed below does not use it.
+            include_config=bool(output_dir),
         )
 
         # Save to file if output-dir specified
@@ -8991,6 +9345,15 @@ def abort_test_run(
     "--augment", is_flag=True, help="Apply image augmentation to generated docs"
 )
 @click.option("--model-id", help="Bedrock model id override for authoring/generation")
+@click.option(
+    "--model-lambda-hook-arn",
+    help=(
+        "Send every schema-authoring and catalog-matching model call to this "
+        "Lambda function (name must start with GENAIIDP-) instead of Bedrock. "
+        "Implies --model-id LambdaHook. The synthetic test set is skipped, because "
+        "the document generator calls Bedrock directly"
+    ),
+)
 @click.option("--region", help="AWS region (optional)")
 def bootstrap(
     prompt,
@@ -9003,6 +9366,7 @@ def bootstrap(
     threshold,
     augment,
     model_id,
+    model_lambda_hook_arn,
     region,
 ):
     """Bootstrap a config (and test set) from a prompt
@@ -9043,17 +9407,21 @@ def bootstrap(
         # rather than in the constant.
         progress.print(f"[yellow]{escape(synthesis_engine.INSTALL_HINT)}[/yellow]")
 
-    request = bootstrap_mod.BootstrapRequest(
-        prompt=prompt,
-        class_name=class_name,
-        field_hints=list(field_hint),
-        config_version=config_version,
-        target_version=target_version,
-        doc_count=count,
-        quality_threshold=threshold,
-        augment=augment,
-        model_id=model_id,
-    )
+    try:
+        request = bootstrap_mod.BootstrapRequest(
+            prompt=prompt,
+            class_name=class_name,
+            field_hints=list(field_hint),
+            config_version=config_version,
+            target_version=target_version,
+            doc_count=count,
+            quality_threshold=threshold,
+            augment=augment,
+            model_id=model_id,
+            model_lambda_hook_arn=model_lambda_hook_arn,
+        )
+    except ValueError as e:
+        raise click.BadParameter(str(e), param_hint="--model-id") from e
 
     def _status(pct, msg):
         progress.print(f"  [{pct:3.0f}%] {msg}")
@@ -9128,6 +9496,11 @@ def bootstrap(
 from .tenancy import tenancy as _tenancy_group  # noqa: E402
 
 cli.add_command(_tenancy_group)
+
+# `idp-cli upgrade ...`, likewise.
+from .upgrade import upgrade as _upgrade_group  # noqa: E402
+
+cli.add_command(_upgrade_group)
 
 # `idp-cli mcp credentials ...`, likewise.
 from .mcp import mcp as _mcp_group  # noqa: E402

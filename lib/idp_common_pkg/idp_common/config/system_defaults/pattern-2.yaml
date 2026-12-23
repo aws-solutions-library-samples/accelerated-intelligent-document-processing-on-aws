@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 
 # =============================================================================
-# PIPELINE MODE SYSTEM DEFAULTS (Bedrock LLM-Based Processing, `use_bda: false`)
+# PIPELINE MODE SYSTEM DEFAULTS (Bedrock LLM-Based Processing, `use_aws_blueprints: false`)
 # =============================================================================
 # Pipeline mode uses Amazon Bedrock foundation models for all processing:
 #   - OCR: AWS Textract
@@ -15,7 +15,15 @@
 # =============================================================================
 
 # BDA not used - step-by-step pipeline
-use_bda: false
+use_aws_blueprints: false
+
+# The service Blueprint mode runs on when use_aws_blueprints is true:
+#   bedrock-data-automation - Amazon Bedrock Data Automation (default)
+#   textract-insights       - Amazon Textract Insights
+# Chosen when the profile is synced (Sync blueprints / idp-cli
+# config-sync-blueprints); each document then runs on the service its linked
+# project belongs to.
+blueprint_service: bedrock-data-automation
 
 _inherits: base.yaml
 

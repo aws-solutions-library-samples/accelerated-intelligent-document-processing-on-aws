@@ -277,7 +277,7 @@ name, `combined` or `split_then_classify`.
   settings, model block) and **Section classification**
   (`split_then_classify.section_classification`: method, *pages per section* with its `k`,
   prompts, model block).
-- **Advanced — known document shape** (`document_shape`), collapsed: *Section splitting*
+- **Advanced - known document shape** (`document_shape`), collapsed: *Section splitting*
   (`sectionSplitting`: `llm_determined`, `disabled` or `page`) and *Pages to
   classify* (`maxPagesForClassification`), which appears only for *One section*
   — the label for `sectionSplitting: disabled`.

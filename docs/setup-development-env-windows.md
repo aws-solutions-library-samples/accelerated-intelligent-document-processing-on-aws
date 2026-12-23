@@ -47,9 +47,10 @@ This guide establishes a native Windows development environment for the GenAI ID
    - Download from: https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html
    - Verify: `sam --version`
 
-6. **Docker Desktop** (optional, for local Lambda testing)
+6. **Docker Desktop** with the WSL 2 backend (includes buildx)
    - Download from: https://www.docker.com/products/docker-desktop/
-   - Required only if you want to test Lambda functions locally with `sam local invoke`
+   - Required by `idp-cli publish`, which checks for a running Docker daemon and buildx
+     before it starts
 
 ## Step 1: Clone the Repository
 

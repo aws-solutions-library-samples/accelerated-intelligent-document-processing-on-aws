@@ -85,6 +85,15 @@ participants:
   agent-analysis:
     name: Agent Analysis (Analytics agent)
     docs: docs/agent-analysis.md
+  custom-resource-contract:
+    name: Custom-resource handler contract (idp_common.cfn)
+    docs: lib/idp_common_pkg/idp_common/cfn/README.md
+  host-upgrade:
+    name: Host update pre-flight and extension re-apply (idp_sdk host_value_drift)
+    docs: docs/feature-platform-developer-guide.md
+  extension-terraform-runner:
+    name: Extension Terraform runner (a Terraform host's in-account installs)
+    docs: docs/feature-platform.md
 
 contracts:
   registry-lookup: >-
@@ -320,8 +329,10 @@ edges:
     docs:
       - docs/extensions/pii-anonymizer.md#enabling-it--the-config-pairing-wizard
     ux_gap: >-
-      No story or flow opens the anonymizer's Config Pairing wizard; the extension's
-      pages are not part of the story catalogue or the MR UX flows.
+      No story or flow pairs profiles through the anonymizer's Config Pairing wizard.
+      set-up-placeholder-processing opens the wizard only for its Tokenize and restore
+      mode, which builds one profile and no pair, and the MR UX flows do not cover the
+      extension's pages.
 
   health-review-uses-discovery:
     between: [sample-health-insurance-review, discovery, configuration]
@@ -352,10 +363,11 @@ edges:
     between: [pii-anonymizer, profile-scoping]
     summary: >-
       The anonymizer's feature API gates the PII mapping on the caller's
-      allowedConfigVersions, read from the host's users table with the host's rule:
-      the Cognito sub first, through its pointer item, then the email, normalised the
-      same way, and failing closed. It is one of the readers of that row that must
-      agree, or a pointer can widen a scope rather than only tighten it. It reads
+      allowedConfigVersions, read from the host's users table by the host's own
+      lookup (idp_common.config_scope.find_scope_row): the Cognito sub first, through
+      its pointer item, then every email row, chosen by rank, and failing closed. It
+      restates the claim and matching rules, which must agree with the host's, or a
+      pointer can widen a scope rather than only tighten it. It reads
       the host's tenant isolation mode and grant source at run time from the
       parameters the host publishes, so that a change to either applies without
       redeploying the extension.
@@ -364,6 +376,8 @@ edges:
         detail: the users-table scope row and its SUB# pointer item
       - kind: shared-rule
         detail: how a reader resolves and normalises allowedConfigVersions
+      - kind: library-import
+        detail: idp_common.config_scope (find_scope_row)
       - kind: host-parameter
         detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
     sides:
@@ -375,6 +389,8 @@ edges:
         - src/lambda/user_management/index.py
         - src/lambda/chat_with_document_processor/index.py
         - src/lambda/chat_stream_processor/vendored/chat_with_document_processor.py
+    sites:
+      - import:pii-anonymizer:idp_common.config_scope
     docs:
       - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
       - docs/extensions/pii-anonymizer.md#rbac--how-access-works
@@ -450,6 +466,52 @@ edges:
     tests:
       - scripts/tests/test_scope_lookup_fail_closed.py
 
+  value-protection:
+    between: [review-queues, pii-anonymizer]
+    summary: >-
+      The section editor's "Show real values" view and the value-protection
+      resolver call the provider a profile names in its value_protection section
+      (the PII tokenizer), through a grant on functions tagged idp:feature-id, to
+      reveal tokens and to turn a reviewer's edits back into tokens. The tokenizer
+      also sets a page's review_image_uri to the tokenized page image it writes in
+      text-only mode, and the review screens, thumbnails, page text editor, page
+      grouping boards and document export show that image in place of ImageUri,
+      which the pipeline and its models go on reading.
+    contract:
+      - kind: iam-grant
+        detail: lambda:InvokeFunction on functions tagged idp:feature-id
+      - kind: host-api
+        detail: the reveal and tokenize actions and their responses
+      - kind: shared-record
+        detail: review_image_uri on a document page, stored as ReviewImageUri on the tracking record
+    sides:
+      review-queues:
+        - nested/api-resolvers/src/lambda/value_protection_resolver/**
+        - src/ui/src/components/edit-screen/protected-values.tsx
+        - src/ui/src/components/common/page-image-uri.ts
+        - src/ui/src/components/common/PageImageViewer.tsx
+        - src/ui/src/hooks/use-page-thumbnails.ts
+        - src/ui/src/components/document-panel/document-export.ts
+        - lib/idp_common_pkg/idp_common/dynamodb/service.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/review.py
+        - feature-platform/pii-anonymizer/tokenizer/handler.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/masking.py
+    sites:
+      - grant:nested/api-resolvers/template.yaml:ValueProtectionResolverFunction:lambda:InvokeFunction
+    docs:
+      - docs/extensions/pii-anonymizer.md#reviewing-with-real-values
+      - docs/extensions/pii-anonymizer.md#page-images
+    tests:
+      - nested/api-resolvers/src/lambda/value_protection_resolver/test_index.py
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_review.py
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_service.py
+      - lib/idp_common_pkg/tests/unit/dynamodb/test_page_list_storage.py
+      - src/ui/src/components/common/__tests__/page-image-uri.test.ts
+    stories:
+      - see-real-values
+
   pipeline-hooks:
     between: [processing-pipeline, pii-anonymizer, sample-health-insurance-review]
     summary: >-
@@ -467,11 +529,14 @@ edges:
       pii-anonymizer:
         - feature-platform/pii-anonymizer/feature.yaml
         - feature-platform/pii-anonymizer/hook/**
+        - feature-platform/pii-anonymizer/tokenizer/**
       sample-health-insurance-review:
         - feature-platform/sample-health-insurance-review/feature.yaml
     sites:
       - grant:patterns/unified/template.yaml:PipelineHooksDispatcherFunctionRole:lambda:InvokeFunction
       - hook:pii-anonymizer:preprocessing
+      - hook:pii-anonymizer:postOcr
+      - hook:pii-anonymizer:postprocessing
       - hook:sample-health-insurance-review:postRuleValidation
     docs:
       - docs/feature-platform-developer-guide.md#optional-pipeline-hooks
@@ -500,21 +565,101 @@ edges:
     tests:
       - scripts/tests/test_decision_model_invoke_grants.py
 
-  release-check-installs-decider:
-    between: [release-checks, decision-model-decider]
+  extension-runner-refuses-out-of-pattern-names:
+    between: [extension-terraform-runner, decision-model-decider, idp-data-generator]
     summary: >-
-      The decision-model window check installs the decider from its extension
-      directory and reads the stack it creates by name.
+      The extension Terraform runner's task role creates resources only under
+      <host>-feature-* names. The decider names its function by DeciderFunctionName
+      (GENAIIDP-decider) and the generator names a log group under /aws/lambda/, so
+      the runner refuses to install either up front rather than failing part way.
+    contract:
+      - kind: naming-convention
+        detail: the <MainStackName>-feature-* names the task role may create, against
+          the explicit names in each extension's template (RUNNER_CANNOT_CREATE)
+    sides:
+      extension-terraform-runner:
+        - feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+        - feature-platform/main-stack-extensions/template.yaml
+      decision-model-decider:
+        - feature-platform/decision-model-decider/template.yaml
+      idp-data-generator:
+        - feature-platform/idp-data-generator/template.yaml
+    sites:
+      - mention:feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py:decision-model-decider
+      - mention:feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py:idp-data-generator
+    docs:
+      - docs/feature-platform.md#extensions-on-a-terraform-host
+    tests:
+      - scripts/tests/test_extension_runner_names.py
+      - feature-platform/main-stack-extensions/tests/test_extension_terraform.py
+
+  release-check-installs-decider:
+    between: [release-checks, decision-model-decider, docs-by-status]
+    summary: >-
+      Release and scheduled CI scripts install an extension and read the stack it
+      creates by name. The decision-model window check installs the decider from
+      its extension directory. The weekly CloudFormation upgrade run installs the
+      newest release's sample extension (docs-by-status), updates it to the
+      build's and calls its counts API; the weekly Terraform no-CloudFormation run
+      deploys, updates and destroys it as a Terraform module and through the
+      extension Terraform runner; and the build names its extension stack when
+      deciding whether the upgrade run's IAM pre-stack may go.
     contract:
       - kind: tooling
         detail: the extension directory and the <stack>-feature-decision-model-decider stack name
+      - kind: tooling
+        detail: the docs-by-status featureId, its <stack>-feature-docs-by-status stack name and its GET /counts API
     sides:
       release-checks:
         - scripts/sdlc/decision_model_window_check.py
+        - scripts/sdlc/cfn_upgrade_test.py
+        - scripts/sdlc/terraform_no_cloudformation_test.py
+        - scripts/sdlc/codebuild_deployment.py
       decision-model-decider:
         - feature-platform/decision-model-decider/**
+      docs-by-status:
+        - feature-platform/sample-feature/**
     sites:
       - mention:scripts/sdlc/decision_model_window_check.py:decision-model-decider
+      - mention:scripts/sdlc/cfn_upgrade_test.py:docs-by-status
+      - mention:scripts/sdlc/terraform_no_cloudformation_test.py:docs-by-status
+      - mention:scripts/sdlc/codebuild_deployment.py:docs-by-status
+    tests:
+      - scripts/sdlc/tests/test_cfn_upgrade_test.py
+      - scripts/sdlc/tests/test_terraform_no_cloudformation_test.py
+
+  release-check-installs-pii-anonymizer:
+    between: [release-checks, pii-anonymizer]
+    summary: >-
+      The PII tokenize live check installs the extension from its directory, reads
+      the stack it creates by name and that stack's tokenizer, restricted-bucket
+      and installed-version outputs, builds a tokenize profile with the hook
+      entries and tokenizer args the extension documents, and reads restored
+      results at the restricted bucket's key layout.
+    contract:
+      - kind: tooling
+        detail: >-
+          the extension directory, the <stack>-feature-pii-anonymizer stack name,
+          its PiiTokenizerFunctionArn, RestrictedBucketName and InstalledVersion
+          outputs, the RestrictedBucket and RestrictedBucketAccessLogs logical ids
+      - kind: shared-record
+        detail: >-
+          the tokenize profile's hook entries and tokenizer args, and the
+          detokenized/<document>/sections/<section>/result.json key layout
+    sides:
+      release-checks:
+        - scripts/pii_tokenize_live_check.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/template.yaml
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/settings.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+        - feature-platform/pii-anonymizer/feature.yaml
+    docs:
+      - docs/extensions/pii-anonymizer.md#setting-up-a-profile
+    tests:
+      - scripts/tests/test_pii_tokenize_live_check.py
+    sites:
+      - mention:scripts/pii_tokenize_live_check.py:pii-anonymizer
 
   scaffold-renames-template-id:
     between: [feature-sdk, my-feature]
@@ -739,3 +884,89 @@ edges:
     tests:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
       - lib/idp_common_pkg/tests/unit/test_submission_provenance.py
+
+  features-answer-custom-resources-under-the-contract:
+    between: [custom-resource-contract, confbench-testset, decision-model-decider, docs-by-status, idp-data-generator, my-feature, pii-anonymizer, sample-health-insurance-review]
+    summary: >-
+      Every feature stack's custom-resource handlers (the ui-deployer that registers
+      the feature, and the data generator's and decider's build and runtime
+      handlers) answer CloudFormation through the host library's custom-resource
+      contract, which decides from the stack's status what a Delete may remove. A
+      change to the contract's table, its companion record or its testing helpers
+      changes what every feature stack does when it is updated, rolled back or
+      deleted.
+    contract:
+      - kind: library-import
+        detail: idp_common.cfn.custom_resource (run, answer_delete) and idp_common.cfn.testing
+    sides:
+      custom-resource-contract:
+        - lib/idp_common_pkg/idp_common/cfn/**
+      confbench-testset:
+        - feature-platform/confbench-testset/ui-deployer/**
+      decision-model-decider:
+        - feature-platform/decision-model-decider/ui-deployer/**
+      my-feature:
+        - feature-platform/feature-template/ui-deployer/**
+      idp-data-generator:
+        - feature-platform/idp-data-generator/ui-deployer/**
+        - feature-platform/idp-data-generator/agentcore_runtime_lambda/**
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/ui-deployer/**
+      docs-by-status:
+        - feature-platform/sample-feature/ui-deployer/**
+      sample-health-insurance-review:
+        - feature-platform/sample-health-insurance-review/ui-deployer/**
+    sites:
+      - import:confbench-testset:idp_common.cfn
+      - import:decision-model-decider:idp_common.cfn
+      - import:docs-by-status:idp_common.cfn
+      - import:idp-data-generator:idp_common.cfn
+      - import:my-feature:idp_common.cfn
+      - import:pii-anonymizer:idp_common.cfn
+      - import:sample-health-insurance-review:idp_common.cfn
+    docs:
+      - lib/idp_common_pkg/idp_common/cfn/README.md
+    tests:
+      - lib/idp_common_pkg/tests/unit/cfn/test_custom_resource.py
+      - scripts/tests/test_feature_ui_deployer_contract.py
+      - scripts/tests/test_custom_resource_contract.py
+
+  host-upgrade-reapplies-extensions:
+    between: [host-upgrade, feature-sdk, custom-resource-contract]
+    summary: >-
+      Before a host update idp-cli names the installed extensions that read a host
+      value the update changes, and after it applies each one again with the
+      template its stack runs now. It reads what each extension's registration
+      recorded (hostValues, stackRegion and artifact.deployer), which the
+      extension's
+      RegisterFeature custom resource sends through idp_common.cfn.registration and
+      the host's register_feature function stores; the web UI's update link reads
+      hostValues through listInstalledFeatures. The re-apply pins every host-value
+      reference to its parameter's current version by rewriting the exact spelling
+      the host-value contract requires, so a reference written any other way is
+      neither found nor resolved again.
+    contract:
+      - kind: shared-record
+        detail: the hostValues, stackRegion and artifact fields of an InstalledFeatures
+          row, written at registration and read by the pre-flight, the re-apply and
+          listInstalledFeatures
+      - kind: naming-convention
+        detail: "{{resolve:ssm:/idp/${MainStackName}/<Name>}}, which host_values
+          validates and pin_versions rewrites to ...<Name>:<version>}}"
+    sides:
+      host-upgrade:
+        - lib/idp_sdk/idp_sdk/_core/host_value_drift.py
+        - lib/idp_sdk/idp_sdk/operations/upgrade.py
+        - lib/idp_sdk/idp_sdk/operations/stack.py
+        - feature-platform/main-stack-extensions/lambdas/list_installed_features/index.py
+      feature-sdk:
+        - lib/idp_feature_sdk/idp_feature_sdk/host_values.py
+      custom-resource-contract:
+        - lib/idp_common_pkg/idp_common/cfn/registration.py
+        - feature-platform/main-stack-extensions/lambdas/register_feature/index.py
+    docs:
+      - docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value
+    tests:
+      - lib/idp_sdk/tests/unit/test_host_value_drift.py
+      - lib/idp_sdk/tests/unit/test_upgrade_host_values.py
+      - lib/idp_feature_sdk/tests/test_host_values.py

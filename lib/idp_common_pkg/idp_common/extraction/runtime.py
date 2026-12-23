@@ -90,7 +90,18 @@ def _list_valued_fields(data_format: type[BaseModel]) -> set[str]:
 # truncated if ANY of its shards was. Both are listed here because the additive
 # branch below does ``dict(mv)`` and then sums the inner items — which raises on
 # a bool and produces nonsense on a rate.
-_NON_ADDITIVE_METERING_KEYS = frozenset({"_table_parsing_stats", "_output_truncated"})
+#
+# The three shard-merge markers (``_shard_scalar_conflicts``,
+# ``_shard_dropped_rows`` and ``_shard_process_trace``) are written once, by the
+# merge, and popped by the service. They are lists and a dict of lists, so the
+# additive branch would raise on them too; if one ever reaches an accumulation
+# the value already held is kept (the trace) or the lists are joined.
+_SHARD_MERGE_MARKER_KEYS = frozenset(
+    {"_shard_scalar_conflicts", "_shard_dropped_rows", "_shard_process_trace"}
+)
+_NON_ADDITIVE_METERING_KEYS = (
+    frozenset({"_table_parsing_stats", "_output_truncated"}) | _SHARD_MERGE_MARKER_KEYS
+)
 
 
 def _merge_table_parsing_stats(
@@ -162,6 +173,12 @@ def _accumulate_metering(
                 )
             elif mk == "_output_truncated":
                 merged_metering[mk] = bool(merged_metering.get(mk)) or bool(mv)
+            elif mk in _SHARD_MERGE_MARKER_KEYS:
+                held = merged_metering.get(mk)
+                if isinstance(held, list) and isinstance(mv, list):
+                    merged_metering[mk] = held + mv
+                elif held is None:
+                    merged_metering[mk] = mv
             continue
         if mk not in merged_metering:
             merged_metering[mk] = dict(mv)
@@ -170,16 +187,13 @@ def _accumulate_metering(
                 merged_metering[mk][tk] = (merged_metering[mk].get(tk) or 0) + (tv or 0)
 
 
-def _is_phantom_row(item: Any) -> bool:
-    """True if a list item is a phantom row carrying no real data.
+def _is_sparse_row(item: Any) -> bool:
+    """True if ``item`` is a row object with 3+ fields and fewer than 2 values.
 
-    A model (or OCR gap-recovery) sometimes appends rows that have at most one
-    populated field — e.g. a lone sequential ``RowID`` with every other column
-    null — when "continuing" a table past its real end. A genuine tabular row
-    populates several columns, so a multi-field row object with fewer than two
-    non-empty values is an artifact and is dropped on merge. Only applies to
-    dict items with >= 3 declared fields, so sparse 1-2 field row schemas (and
-    scalar list elements) are never affected.
+    Sparse is not the same as phantom. A real row can be sparse: a daily report
+    row whose date was read and whose three measurements were not legible is a
+    row with one value, and the date is data (#2800). Only
+    :func:`_phantom_row_indices` decides that a sparse row is an artifact.
     """
     if not isinstance(item, dict) or len(item) < 3:
         return False
@@ -187,21 +201,99 @@ def _is_phantom_row(item: Any) -> bool:
     return non_empty < 2
 
 
+def _is_dense_row(item: Any) -> bool:
+    """A row object with 3+ fields of which at least 2 hold a value."""
+    return isinstance(item, dict) and len(item) >= 3 and not _is_sparse_row(item)
+
+
+def _as_row_index(value: Any) -> int | None:
+    """``value`` as a non-negative integer row index, or None if it is not one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _continues_row_index(row: dict, previous: Any) -> bool:
+    """True if ``row`` holds nothing but the next value of a counter in ``previous``.
+
+    A row with no value at all qualifies (it carries nothing). A row with one value
+    qualifies only when that value is an integer exactly one above the same field
+    of the row before it, which is the shape a model produces when it keeps
+    numbering past a table's last row.
+    """
+    populated = [
+        (k, v) for k, v in row.items() if v not in (None, "") and str(v).strip()
+    ]
+    if not populated:
+        return True
+    if len(populated) != 1 or not isinstance(previous, dict):
+        return False
+    key, value = populated[0]
+    current, before = _as_row_index(value), _as_row_index(previous.get(key))
+    return current is not None and before is not None and current == before + 1
+
+
+def _phantom_row_indices(rows: Any) -> list[int]:
+    """Indices of the phantom rows in ONE shard's list, judged over the whole list.
+
+    A phantom is a made-up continuation row: when a model "continues" a table
+    past its real end it appends rows that hold only the next sequential row id,
+    every other column null. A row is dropped as one only when all of these hold:
+
+    - it is sparse (:func:`_is_sparse_row`);
+    - it is in the run of sparse rows at the **end** of this shard's list, which
+      is where a continuation appears;
+    - a dense row precedes that run in the same list, so there is a table for the
+      row to continue, and a list whose rows are all sparse is left whole: that is
+      the table's real shape, not a continuation of it;
+    - the row's one value, if it has one, is an integer one above the same field
+      of the row before it (:func:`_continues_row_index`).
+
+    A sparse row anywhere else is kept, and so is a one-row list. Judging the list
+    rather than the row is what keeps real one-value rows (#2800): the previous
+    per-row rule dropped every row with fewer than two values, and a shard that
+    read only the dates of a table lost all of them.
+
+    Both the merge and :func:`_prune_phantom_rows_from_assessment` call this on
+    the same shard list, which is what keeps a shard's assessment index-aligned
+    with its merged data.
+    """
+    if not isinstance(rows, list) or not rows:
+        return []
+    start = len(rows)
+    while start > 0 and _is_sparse_row(rows[start - 1]):
+        start -= 1
+    if start == len(rows) or start == 0 or not _is_dense_row(rows[start - 1]):
+        return []
+    phantoms: list[int] = []
+    for i in range(start, len(rows)):
+        if not _continues_row_index(rows[i], rows[i - 1]):
+            # The run stops being a continuation here; nothing after it is
+            # dropped either, so a real row is never skipped over.
+            break
+        phantoms.append(i)
+    return phantoms
+
+
 def _prune_phantom_rows_from_assessment(
     extracted_fields: dict[str, Any], assessment: dict[str, Any]
 ) -> None:
     """Drop assessment rows whose DATA row is a phantom, keeping index alignment.
 
-    The merge drops phantom data rows (:func:`_is_phantom_row`) from each list
-    field, so ``merged_data[field][i]`` skips them. The per-shard assessment is
-    concatenated in the same order but is NOT phantom-filtered, so without this a
-    phantom row sitting *mid-list* would shift every following assessment row by
-    one relative to the merged data — misattributing confidence AND (now that
-    grounding is done per-shard and reused via ``skip_grounded``) the bounding
-    box. Pruning the shard's assessment in lockstep here — using the SAME phantom
-    predicate on the SAME data rows — means the persisted assessment lines up with
-    the phantom-filtered merged data exactly. Mutates ``assessment`` in place;
-    a no-op when the assessment list length doesn't match the data (defensive).
+    The merge drops phantom data rows (:func:`_phantom_row_indices`) from each
+    list field, so ``merged_data[field][i]`` skips them. The per-shard assessment
+    is concatenated in the same order but is NOT phantom-filtered, so without this
+    the assessment would carry one row more than the merged data per phantom,
+    misattributing confidence AND (now that grounding is done per-shard and reused
+    via ``skip_grounded``) the bounding box of every row after it. Pruning the
+    shard's assessment in lockstep here — using the SAME predicate on the SAME
+    data list — means the persisted assessment lines up with the filtered merged
+    data exactly. Mutates ``assessment`` in place; a no-op when the assessment
+    list length doesn't match the data (defensive).
     """
     if not assessment:
         return
@@ -213,9 +305,66 @@ def _prune_phantom_rows_from_assessment(
             # Not index-aligned (e.g. reconcile hasn't run for this field) — the
             # merge/reconcile will realign by length, so don't risk a mis-prune.
             continue
-        keep = [i for i, row in enumerate(data_val) if not _is_phantom_row(row)]
-        if len(keep) != len(data_val):
-            assessment[field] = [assessed[i] for i in keep]
+        drop = set(_phantom_row_indices(data_val))
+        if drop:
+            assessment[field] = [a for i, a in enumerate(assessed) if i not in drop]
+
+
+def _merge_value(
+    kept: Any, incoming: Any, path: str, conflicts: list[dict[str, Any]]
+) -> Any:
+    """Merge one shard's value for ``path`` into the value merged so far.
+
+    The rule is the scalar rule applied at every depth, so a nested object is
+    merged leaf by leaf rather than kept whole (#2803):
+
+    - a null on either side never displaces a value: the first non-null wins;
+    - two objects merge key by key, recursively;
+    - two lists inside an object are concatenated in shard (page) order, the
+      same rule a top-level list field gets;
+    - two different non-null leaves keep the earlier shard's value and record a
+      conflict naming the leaf's dotted path. The earlier shard is the one that
+      covers the earlier pages, and a section's value of record (a policy
+      number, a well name) is normally stated where the section starts; a later
+      page that restates it differently is the exception worth reporting rather
+      than the value to trust. Either way the discarded value is in the conflict
+      record, so nothing is lost silently.
+
+    ``incoming`` is never mutated and nothing it holds is shared with the result.
+    """
+    if incoming is None:
+        return kept
+    if kept is None:
+        return _copy_json(incoming)
+    if isinstance(kept, dict) and isinstance(incoming, dict):
+        out = dict(kept)
+        for key, value in incoming.items():
+            out[key] = _merge_value(kept.get(key), value, f"{path}.{key}", conflicts)
+        return out
+    if isinstance(kept, list) and isinstance(incoming, list):
+        return kept + _copy_json(incoming)
+    if kept != incoming:
+        conflicts.append({"field": path, "kept": kept, "discarded": incoming})
+    return kept
+
+
+def _copy_json(value: Any) -> Any:
+    """A deep copy of a JSON-shaped value (dicts, lists and scalars)."""
+    if isinstance(value, dict):
+        return {k: _copy_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_json(v) for v in value]
+    return value
+
+
+def _shard_page_range(response: Any) -> tuple[Any, Any]:
+    """The ``(page_start, page_end)`` the scheduler attached to a shard response."""
+    page_range = (
+        response.get("_shard_page_range") if isinstance(response, dict) else None
+    )
+    if isinstance(page_range, (list, tuple)) and len(page_range) == 2:
+        return page_range[0], page_range[1]
+    return None, None
 
 
 def _merge_shard_results(
@@ -226,15 +375,22 @@ def _merge_shard_results(
 
     - **List fields** (by the schema's field types) are concatenated in shard
       order; a shard that returns the field as ``None`` contributes nothing.
-      Phantom rows (multi-column row objects with <2 populated fields, e.g. a
-      hallucinated trailing ``RowID``-only row) are dropped — see
-      :func:`_is_phantom_row`.
-    - **Scalar fields** take the FIRST non-null value across shards; a later,
-      *different* non-null value is recorded as a conflict (first value wins).
+      Phantom rows are dropped (:func:`_phantom_row_indices`: only a trailing
+      row that continues a row counter past a dense row), and every drop is
+      recorded in ``merged_metering["_shard_dropped_rows"]`` with the field, the
+      shard and its pages, and the count.
+    - **Every other field** merges by :func:`_merge_value`: the first non-null
+      value wins, objects merge leaf by leaf, and two different non-null leaves
+      keep the first and are recorded as a conflict under the leaf's dotted path.
+    - ``merged_metering["_shard_process_trace"]`` records how many shards ran and
+      their page ranges, which is what the processing report's flow reads
+      (#2801). The scheduler adds the runtime and its parallelism.
 
     List membership is decided by ``data_format`` field types (not the runtime
     value) so an optional ``list | None`` returned as ``None`` by one shard and
     a list by another merges correctly rather than crashing.
+
+    Shards must arrive in page order; both callers ensure it.
 
     Returns ``(merged_dict, merged_metering, conflicts)``.
     """
@@ -242,9 +398,13 @@ def _merge_shard_results(
     merged_dict: dict[str, Any] = {}
     merged_metering: dict[str, Any] = {}
     conflicts: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    page_ranges: list[dict[str, Any]] = []
 
-    for result_data, result_response in results:
+    for shard_index, (result_data, result_response) in enumerate(results):
         result_dict = result_data.model_dump(mode="json")
+        page_start, page_end = _shard_page_range(result_response)
+        page_ranges.append({"page_start": page_start, "page_end": page_end})
         for key, value in result_dict.items():
             is_list_field = key in list_fields or isinstance(value, list)
             if is_list_field:
@@ -252,24 +412,114 @@ def _merge_shard_results(
                 if not isinstance(existing, list):
                     merged_dict[key] = []
                 if isinstance(value, list):
-                    merged_dict[key].extend(v for v in value if not _is_phantom_row(v))
-            elif value is not None:
-                if key not in merged_dict or merged_dict[key] is None:
-                    merged_dict[key] = value
-                elif merged_dict[key] != value:
-                    conflicts.append(
-                        {"field": key, "kept": merged_dict[key], "discarded": value}
+                    drop = set(_phantom_row_indices(value))
+                    merged_dict[key].extend(
+                        v for i, v in enumerate(value) if i not in drop
                     )
+                    if drop:
+                        dropped.append(
+                            {
+                                "field": key,
+                                "shard": shard_index,
+                                "page_start": page_start,
+                                "page_end": page_end,
+                                "count": len(drop),
+                                # The rows themselves, so a dropped value is
+                                # still recoverable from the section metadata.
+                                "rows": [value[i] for i in sorted(drop)],
+                            }
+                        )
             else:
-                merged_dict.setdefault(key, None)
+                merged_dict[key] = _merge_value(
+                    merged_dict.get(key), value, key, conflicts
+                )
         _accumulate_metering(merged_metering, result_response.get("metering", {}))
 
+    if dropped:
+        logger.info(
+            "Shard merge dropped %d phantom list row(s): %s",
+            sum(d["count"] for d in dropped),
+            # Field, shard, pages and count only: the rows hold document content,
+            # which belongs in the section metadata, not in the log.
+            [{k: v for k, v in d.items() if k != "rows"} for d in dropped],
+        )
+        merged_metering["_shard_dropped_rows"] = dropped
+    if results:
+        merged_metering["_shard_process_trace"] = {
+            "num_shards": len(results),
+            "page_ranges": page_ranges,
+        }
+
     return merged_dict, merged_metering, conflicts
+
+
+def _merge_assessed(
+    kept_data: Any, kept_assessment: Any, data: Any, assessment: Any
+) -> tuple[Any, Any]:
+    """Merge one shard's ``(data, assessment)`` pair the way :func:`_merge_value`
+    merges the data, so each leaf's assessment comes from the shard whose value
+    the merged data holds.
+
+    Returns ``(merged_data, merged_assessment)``. The data half exists only to
+    decide which shard's value won at each leaf; the caller keeps the assessment.
+
+    - The shard whose non-null value is kept supplies the assessment of that
+      leaf. When no shard has a value, the first shard to assess it does, which
+      is the rule this collation used for every non-list field before (#2803).
+    - Two objects recurse key by key.
+    - Two lists inside an object are concatenated, as the data is, but only while
+      each assessment list is index-aligned with its data list. Otherwise the
+      assessment merged so far is kept, so the rows it covers stay aligned and
+      the rows after it carry no confidence entry at all, rather than a
+      misaligned list scoring the wrong rows. Nothing fills them in later:
+      ``reconcile_assessment_to_data`` pads only top-level list fields and does
+      not look inside an object.
+    """
+    if data is None:
+        if kept_data is None:
+            # No shard has a value yet: the first shard to assess it supplies it.
+            return None, (
+                kept_assessment if kept_assessment is not None else assessment
+            )
+        return kept_data, kept_assessment
+    if kept_data is None:
+        return _copy_json(data), assessment
+    if isinstance(kept_data, dict) and isinstance(data, dict):
+        kept_a = kept_assessment if isinstance(kept_assessment, dict) else {}
+        new_a = assessment if isinstance(assessment, dict) else {}
+        if not kept_a and not new_a:
+            return _merge_value(kept_data, data, "", []), kept_assessment
+        out_data = dict(kept_data)
+        out_a = dict(kept_a)
+        for key in list(dict.fromkeys([*data, *new_a])):
+            merged_d, merged_a = _merge_assessed(
+                kept_data.get(key), kept_a.get(key), data.get(key), new_a.get(key)
+            )
+            out_data[key] = merged_d
+            if merged_a is None:
+                out_a.pop(key, None)
+            else:
+                out_a[key] = merged_a
+        return out_data, out_a
+    if isinstance(kept_data, list) and isinstance(data, list):
+        aligned = (
+            isinstance(kept_assessment, list)
+            and len(kept_assessment) == len(kept_data)
+            and isinstance(assessment, list)
+            and len(assessment) == len(data)
+        )
+        merged_list = kept_data + data
+        if aligned:
+            return merged_list, kept_assessment + assessment
+        return merged_list, kept_assessment
+    # Two non-null values: the data keeps the first (a conflict), so does this.
+    return kept_data, kept_assessment
 
 
 def merge_assessment_dicts(
     shard_assessments: list[dict[str, Any]],
     list_fields: set[str],
+    shard_data: list[dict[str, Any] | None] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Collate per-shard assessment dicts into one section-level assessment.
 
@@ -280,9 +530,13 @@ def merge_assessment_dicts(
       assessment arrays concatenated in page order — the same order the data
       list items are concatenated — so ``explainability_info[0]["Transactions"][i]``
       lines up with ``inference_result["Transactions"][i]``.
-    - **Scalar/group fields** take the FIRST shard that assessed them (a field
-      lives on one page, so only one shard meaningfully assesses it; later shards
-      that left it null contribute nothing).
+    - **Scalar/group fields**, when ``shard_data`` is given (one extracted-fields
+      dict per assessment, in the same order), take each leaf's assessment from
+      the shard whose value the merged data kept (:func:`_merge_assessed`). A
+      nested object is merged leaf by leaf, so its leaves can come from
+      different shards, and the assessment has to follow them.
+    - Without ``shard_data`` a scalar/group field takes the FIRST shard that
+      assessed it.
 
     ``shard_assessments`` must already be ordered by ``page_start`` (the caller
     sorts). Each element is the ``{"assessment": {...}, "alerts": [...],
@@ -291,23 +545,46 @@ def merge_assessment_dicts(
     """
     merged_assessment: dict[str, Any] = {}
     merged_alerts: list[dict[str, Any]] = []
+    merged_data: dict[str, Any] = {}
 
-    for shard in shard_assessments:
+    for index, shard in enumerate(shard_assessments):
         assessment = shard.get("assessment") or {}
         merged_alerts.extend(shard.get("alerts") or [])
-        for key, value in assessment.items():
+        data = shard_data[index] if shard_data is not None else None
+        data = data if isinstance(data, dict) else None
+        # Every field this shard assessed, then (data-guided only) every field it
+        # holds a value for without assessing it: the data merge keeps that value,
+        # so the assessment of an earlier shard's null must not stay attached to it.
+        keys = list(assessment)
+        if data is not None:
+            keys += [k for k in data if k not in assessment]
+        for key in keys:
+            value = assessment.get(key)
             is_list_field = key in list_fields or isinstance(value, list)
+            if data is not None and isinstance(data.get(key), list):
+                is_list_field = True
             if is_list_field:
+                if key not in assessment:
+                    continue
                 existing = merged_assessment.get(key)
                 if not isinstance(existing, list):
                     merged_assessment[key] = []
                 if isinstance(value, list):
                     merged_assessment[key].extend(value)
-            else:
-                # Scalar/group: first shard to assess it wins (a populated
-                # assessment for a field only one shard saw).
-                if key not in merged_assessment:
-                    merged_assessment[key] = value
+            elif data is not None:
+                merged_data[key], merged = _merge_assessed(
+                    merged_data.get(key),
+                    merged_assessment.get(key),
+                    data.get(key),
+                    value,
+                )
+                if merged is None:
+                    merged_assessment.pop(key, None)
+                else:
+                    merged_assessment[key] = merged
+            elif key not in merged_assessment:
+                # Scalar/group: first shard to assess it wins.
+                merged_assessment[key] = value
 
     return merged_assessment, merged_alerts
 
@@ -399,6 +676,19 @@ def shard_result_key(
     return f"{prefix}shard_{page_start}_{page_end}.json"
 
 
+def failed_attempts_key(
+    execution_arn: str, section_id: str, page_start: int, page_end: int
+) -> str:
+    """S3 key of the usage ledger for one shard's failed attempts (#2544).
+
+    Beside :func:`shard_result_key` under the same prefix, so the cleanup that
+    lists that prefix removes it too, and named so it can never be read as a
+    shard result.
+    """
+    prefix = shard_results_prefix(execution_arn, section_id)
+    return f"{prefix}failed_attempts_{page_start}_{page_end}.json"
+
+
 class NoopShardPersistence:
     """No-op persistence (used by standalone/notebook runs with no S3)."""
 
@@ -409,6 +699,16 @@ class NoopShardPersistence:
         self, section_id: str, page_start: int, page_end: int, result: dict
     ) -> None:
         return None
+
+    def record_failed_attempt(
+        self, section_id: str, page_start: int, page_end: int, metering: dict
+    ) -> None:
+        return None
+
+    def load_failed_attempts(
+        self, section_id: str, page_start: int, page_end: int
+    ) -> list[dict]:
+        return []
 
 
 class S3ShardPersistence:
@@ -467,6 +767,136 @@ class S3ShardPersistence:
             logger.info("Saved shard result to s3://%s/%s", self.bucket, key)
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to save shard result: %s", e)
+
+    def _read_failed_attempts(
+        self, section_id: str, page_start: int, page_end: int
+    ) -> list[dict] | None:
+        """The ledger's attempts; ``[]`` when there is none; ``None`` when unreadable."""
+        key = failed_attempts_key(self.execution_arn, section_id, page_start, page_end)
+        try:
+            resp = self.s3.get_object(Bucket=self.bucket, Key=key)
+            data = json.loads(resp["Body"].read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001 - classified below
+            code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+            if type(e).__name__ == "NoSuchKey" or code in ("NoSuchKey", "404"):
+                return []
+            logger.warning(
+                "Could not read the failed-attempt usage at s3://%s/%s: %s",
+                self.bucket,
+                key,
+                e,
+            )
+            return None
+        attempts = data.get("attempts") if isinstance(data, dict) else None
+        return [a for a in attempts or [] if isinstance(a, dict)]
+
+    def load_failed_attempts(
+        self, section_id: str, page_start: int, page_end: int
+    ) -> list[dict]:
+        """The usage recorded for this shard's earlier failed attempts, or ``[]``."""
+        return self._read_failed_attempts(section_id, page_start, page_end) or []
+
+    def record_failed_attempt(
+        self, section_id: str, page_start: int, page_end: int, metering: dict
+    ) -> None:
+        """Append one failed attempt's usage to this shard's ledger.
+
+        Read-modify-write of one object: a shard's attempts run one at a time (the
+        Step Functions retry, or the next in-process retry of the section), so no
+        two writers race on it. Best effort, like :meth:`save`: losing the ledger
+        loses the record of the spend, never the extraction.
+        """
+        import time
+
+        key = failed_attempts_key(self.execution_arn, section_id, page_start, page_end)
+        attempts = self._read_failed_attempts(section_id, page_start, page_end)
+        if attempts is None:
+            # Writing now would replace the attempts already recorded with this one.
+            logger.warning(
+                "Not recording failed-attempt usage for shard pages %d-%d: the "
+                "existing record could not be read, and overwriting it would lose it",
+                page_start,
+                page_end,
+            )
+            return
+        attempts.append(
+            {
+                "metering": metering,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+        )
+        try:
+            self.s3.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=json.dumps({"attempts": attempts}, default=str).encode("utf-8"),
+                ContentType="application/json",
+            )
+            logger.info(
+                "Recorded failed-attempt usage for shard pages %d-%d at s3://%s/%s",
+                page_start,
+                page_end,
+                self.bucket,
+                key,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to record failed-attempt usage: %s", e)
+
+
+# --------------------------------------------------------------------------- #
+# Usage of failed shard attempts (#2544)
+# --------------------------------------------------------------------------- #
+def _record_failed_attempt_usage(
+    persistence: Any,
+    section_id: str,
+    page_start: int,
+    page_end: int,
+    error: BaseException,
+) -> None:
+    """Record the usage ``error`` carries, if any, in this shard's ledger."""
+    from idp_common.utils.metering import failure_metering
+
+    record = getattr(persistence, "record_failed_attempt", None)
+    if record is None:
+        return
+    metering = failure_metering(error)
+    if not metering:
+        return
+    try:
+        record(section_id, page_start, page_end, metering)
+    except Exception as e:  # noqa: BLE001 - must never mask the shard's own error
+        logger.warning("Could not record failed-attempt usage: %s", e)
+
+
+def _add_failed_attempt_usage(
+    response: dict[str, Any],
+    persistence: Any,
+    section_id: str,
+    page_start: int,
+    page_end: int,
+) -> None:
+    """Add every recorded failed attempt's usage to ``response["metering"]``."""
+    load = getattr(persistence, "load_failed_attempts", None)
+    if load is None:
+        return
+    try:
+        attempts = load(section_id, page_start, page_end)
+    except Exception as e:  # noqa: BLE001 - a missing record costs metering only
+        logger.warning("Could not load failed-attempt usage: %s", e)
+        return
+    if not attempts:
+        return
+    metering = response.setdefault("metering", {})
+    for attempt in attempts:
+        spent = attempt.get("metering")
+        if isinstance(spent, dict):
+            _accumulate_metering(metering, spent)
+    logger.info(
+        "Added the usage of %d failed earlier attempt(s) to shard pages %d-%d",
+        len(attempts),
+        page_start,
+        page_end,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -610,27 +1040,43 @@ async def extract_one_shard(
                 "callable). Callers in idp_common pass agentic_idp.default_shard_runner; "
                 "tests inject a fake. This keeps runtime.py strands-free."
             )
-        data, response = await shard_runner(
-            shard_index=shard_index,
-            total_shards=total_shards,
-            payload=payload,
-            model_id=model_id,
-            data_format=data_format,
-            config=config,
-            context=context,
-            max_retries=max_retries,
-            connect_timeout=connect_timeout,
-            read_timeout=read_timeout,
-            max_tokens=max_tokens,
-            checkpoint_callback=checkpoint_callback,
-            custom_instruction=custom_instruction,
-            # Opaque to this module (strands-free): the in-loop full-schema check
-            # the in-process path has always had. Without it a shard had ONLY the
-            # Pydantic guard, and once scalar leaves became nullable (#782) a shard
-            # returning nulls had no self-correction round at all.
-            schema_validator=schema_validator,
-        )
+        try:
+            data, response = await shard_runner(
+                shard_index=shard_index,
+                total_shards=total_shards,
+                payload=payload,
+                model_id=model_id,
+                data_format=data_format,
+                config=config,
+                context=context,
+                max_retries=max_retries,
+                connect_timeout=connect_timeout,
+                read_timeout=read_timeout,
+                max_tokens=max_tokens,
+                checkpoint_callback=checkpoint_callback,
+                custom_instruction=custom_instruction,
+                # Opaque to this module (strands-free): the in-loop full-schema
+                # check the in-process path has always had. Without it a shard had
+                # ONLY the Pydantic guard, and once scalar leaves became nullable
+                # (#782) a shard returning nulls had no self-correction round.
+                schema_validator=schema_validator,
+            )
+        except Exception as e:
+            # #2544: the attempt failed after the model had answered some of its
+            # calls, and that usage rides on the exception (#1923). A failed step
+            # returns no output, so it is recorded here, under this shard, and the
+            # attempt that completes the shard adds it to the shard's metering.
+            _record_failed_attempt_usage(
+                persistence, section_id, page_start, page_end, e
+            )
+            raise
         extracted_fields = data.model_dump(mode="json")
+        # Earlier failed attempts of this shard, folded in once, here, where the
+        # agent actually ran: a resumed or skipped shard reuses persisted metering
+        # that already holds them.
+        _add_failed_attempt_usage(
+            response, persistence, section_id, page_start, page_end
+        )
 
         # B5 — Persist the EXTRACTION checkpoint before assessment runs, flagged
         # ``assessment_pending`` so a crash during the (potentially slow) assessment
@@ -688,6 +1134,11 @@ async def extract_one_shard(
             "_integrated_field_assessment", None
         )
         if inline:
+            # The same lockstep prune the separate-mode assess runner applies:
+            # the merge drops this shard's phantom data rows, so their inline
+            # assessment rows must go too or every later row shifts by one.
+            if isinstance(inline, dict) and isinstance(extracted_fields, dict):
+                _prune_phantom_rows_from_assessment(extracted_fields, inline)
             shard_assessment = {
                 "assessment": inline,
                 "alerts": [],
@@ -747,7 +1198,10 @@ def merge_shard_dicts(
     ordered = sorted(shard_dicts, key=lambda d: d.get("page_start", 0))
     tuples = []
     for d in ordered:
-        response: dict[str, Any] = {"metering": d.get("metering", {})}
+        response: dict[str, Any] = {
+            "metering": d.get("metering", {}),
+            "_shard_page_range": [d.get("page_start", 0), d.get("page_end", 0)],
+        }
         if d.get("assessment") is not None:
             response["_shard_assessment"] = {
                 "assessment": d.get("assessment"),
@@ -875,13 +1329,70 @@ class InProcessRuntime(ExtractionRuntime):
                     assess_runner=assess_runner,
                     schema_validator=schema_validator,
                 )
+                # The merge records each shard's pages in its trace and in any
+                # dropped-row record; the response carries them to it. Not in
+                # metering, which is persisted and summed.
+                response["_shard_page_range"] = [
+                    payload["page_start"],
+                    payload["page_end"],
+                ]
                 # Re-hydrate into a model instance for the shared merge helper.
                 return data_format(**fields), response
 
-        results = await asyncio.gather(
-            *[_run_one(i, p) for i, p in enumerate(shard_payloads)]
+        results = await _gather_shards(
+            [_run_one(i, p) for i, p in enumerate(shard_payloads)]
         )
-        return _finalize_merge(results, data_format)
+        return _finalize_merge(
+            results,
+            data_format,
+            trace={"runtime": self.name, "max_parallelism": self.max_parallelism},
+        )
+
+
+async def _gather_shards(coroutines: list[Awaitable[Any]]) -> list[Any]:
+    """Run the shards concurrently and return their results in shard order.
+
+    A failure that a retry cannot fix ends the section at once: the shards still
+    running are cancelled and that error is raised, as a plain ``gather`` did, so
+    the section is classified by it (a content-filter block fails only this section,
+    an input overflow is not retried) and no sibling keeps spending on a section
+    that has already failed.
+
+    A transient failure — a throttle that outlasted the ladder, or the agent stopped
+    by the Lambda deadline — lets the shards still running finish first (#2544).
+    With a plain ``gather`` they were cancelled, and recorded neither their result
+    nor the usage of their own failed attempt; one deadline is shared by every
+    shard, so a deadline stop reaches all of them at about the same moment. A shard
+    that finishes is persisted, so the Step Functions retry skips it. The first
+    transient failure in time is then raised, unless a later shard failed in a way
+    a retry cannot fix, in which case that one is.
+    """
+    from idp_common.utils.transient_errors import is_transient_error
+
+    tasks = [asyncio.ensure_future(c) for c in coroutines]
+    pending = set(tasks)
+    first_transient: BaseException | None = None
+    try:
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_EXCEPTION
+            )
+            for task in done:
+                if task.cancelled():
+                    continue
+                error = task.exception()
+                if error is None:
+                    continue
+                if not is_transient_error(error):
+                    raise error
+                if first_transient is None:
+                    first_transient = error
+    finally:
+        for task in pending:
+            task.cancel()
+    if first_transient is not None:
+        raise first_transient
+    return [task.result() for task in tasks]
 
 
 def collate_shard_assessments(
@@ -913,13 +1424,31 @@ def collate_shard_assessments(
     """
     list_fields = _list_valued_fields(data_format)
     shard_assessments: list[dict[str, Any]] = []
+    # Every shard's extracted fields and assessment, in page order, including the
+    # shards with no assessment: an unassessed shard can still hold the value the
+    # data merge kept for a scalar or nested-object leaf, and the collation has
+    # to know that so it does not attach another shard's assessment to it.
+    guided: list[tuple[Any, dict[str, Any]]] = []
     unassessed_rows = 0
-    for data, resp in results:
+    for position, (data, resp) in enumerate(results):
         sa = resp.get("_shard_assessment") if isinstance(resp, dict) else None
         if sa is not None:
             shard_assessments.append(sa)
+            order = (sa.get("page_start", 0) or 0, position)
+            guided.append((order, {"shard": sa, "data": _shard_fields(data)}))
             continue
         unassessed_rows += _shard_list_row_count(data)
+        page_start, _ = _shard_page_range(resp)
+        order = (page_start or 0, position)
+        guided.append(
+            (
+                order,
+                {
+                    "shard": {"assessment": {}, "alerts": []},
+                    "data": _shard_fields(data),
+                },
+            )
+        )
     if not shard_assessments:
         return None
     if unassessed_rows:
@@ -934,8 +1463,109 @@ def collate_shard_assessments(
             unassessed_rows,
         )
         return None
-    shard_assessments.sort(key=lambda s: s.get("page_start", 0))
-    return merge_assessment_dicts(shard_assessments, list_fields)
+    guided.sort(key=lambda entry: entry[0])
+    misaligned = _misaligned_list_fields([entry for _order, entry in guided])
+    if misaligned:
+        logger.warning(
+            "Discarding the per-shard confidence assessment: a shard before the "
+            "last one has a different number of assessment rows than data rows "
+            "for %s, or keeps rows of it with no assessment list while a later "
+            "shard has one (for example a shard persisted under an earlier "
+            "phantom-row rule, or one whose assessment skipped the field), so "
+            "every later row would be scored with another row's confidence. The "
+            "standalone Assessment step will score the section instead.",
+            sorted(misaligned),
+        )
+        return None
+    return merge_assessment_dicts(
+        [entry["shard"] for _order, entry in guided],
+        list_fields,
+        shard_data=[entry["data"] for _order, entry in guided],
+    )
+
+
+def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:
+    """Top-level list fields whose assessment would shift rows after the merge.
+
+    ``entries`` are page-ordered ``{"shard": <assessment dict>, "data": <fields>}``.
+    The collation concatenates each shard's assessment list for a field and the
+    merge concatenates each shard's kept data rows (its rows less its phantoms),
+    so confidence row ``i`` belongs to data row ``i`` only while every shard
+    before the last contributes exactly as many assessment rows as data rows. A
+    mismatch in the last shard only lengthens or shortens the tail, which
+    reconciliation truncates or pads. Before it, a field is misaligned when a
+    shard:
+
+    - has an assessment list of a different length from its kept rows,
+      including a non-empty list for a field it holds no rows of; or
+    - keeps rows of the field but has no assessment list for it at all (the
+      key is missing, null or not a list) while a later shard has a non-empty
+      one, whose rows would then land on this shard's data.
+
+    A field no later shard has confidence rows for is unscored after the gap
+    rather than misplaced, so it is not refused.
+
+    Only fields that some shard returns as a non-empty list are judged. A
+    scalar or object field whose confidence a model returned wrapped in a list
+    is not a row-aligned list, so it must not discard the collation of the
+    fields that are; and a list field no shard returned rows for (missing, null
+    or ``[]`` everywhere) merges to an empty list, which reconciliation
+    truncates any confidence rows to, so nothing shifts.
+    """
+    per_field: dict[str, list[tuple[int, Any]]] = {}
+    shards: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for entry in entries:
+        data = entry.get("data")
+        data = data if isinstance(data, dict) else {}
+        assessment = (entry.get("shard") or {}).get("assessment") or {}
+        assessment = assessment if isinstance(assessment, dict) else {}
+        shards.append((data, assessment))
+        for field in data:
+            # A non-empty data list: an empty one in every shard merges to [],
+            # which reconciliation truncates any confidence rows to.
+            if isinstance(data.get(field), list) and data[field]:
+                per_field.setdefault(field, [])
+    for data, assessment in shards:
+        for field, column in per_field.items():
+            rows = data.get(field)
+            rows = rows if isinstance(rows, list) else []
+            kept = len(rows) - len(_phantom_row_indices(rows))
+            column.append((kept, assessment.get(field)))
+    misaligned: set[str] = set()
+    for field, column in per_field.items():
+        # Shards that contribute nothing to this field at all occupy no index,
+        # so the "last" shard is the last one that contributes either side.
+        column = [
+            (kept, assessed)
+            for kept, assessed in column
+            if kept or (isinstance(assessed, list) and assessed)
+        ]
+        for position, (kept, assessed) in enumerate(column[:-1]):
+            if isinstance(assessed, list):
+                if len(assessed) != kept:
+                    misaligned.add(field)
+                continue
+            later_rows = any(
+                isinstance(later, list) and later
+                for _kept, later in column[position + 1 :]
+            )
+            if later_rows:
+                misaligned.add(field)
+    return misaligned
+
+
+def _shard_fields(data: Any) -> dict[str, Any] | None:
+    """A shard's extracted fields as a JSON-shaped dict (None if unavailable)."""
+    if isinstance(data, dict):
+        return data
+    dump = getattr(data, "model_dump", None)
+    if callable(dump):
+        try:
+            dumped = dump(mode="json")
+        except Exception:  # noqa: BLE001 - collation falls back to first-assessed
+            return None
+        return dumped if isinstance(dumped, dict) else None
+    return None
 
 
 def _shard_list_row_count(data: Any) -> int:
@@ -982,13 +1612,18 @@ def _aggregate_shard_split_stats(
 def _finalize_merge(
     results: list[tuple[BaseModel, dict[str, Any]]],
     data_format: type[BaseModel],
+    trace: dict[str, Any] | None = None,
 ) -> tuple[BaseModel, dict[str, Any]]:
     """Merge collected shard results and build the merged response envelope.
 
     Shared by InProcessRuntime and the SFN merge state so the merged-response
     shape (including the ``_shard_scalar_conflicts`` marker) is identical.
+    ``trace`` holds what the scheduler knows about the run (its name and
+    parallelism) and is added to the merge's ``_shard_process_trace``.
     """
     merged_dict, merged_metering, conflicts = merge_shard_results(results, data_format)
+    if trace and isinstance(merged_metering.get("_shard_process_trace"), dict):
+        merged_metering["_shard_process_trace"].update(trace)
     merged_result = data_format(**merged_dict)
 
     total_items = sum(len(v) for v in merged_dict.values() if isinstance(v, list))

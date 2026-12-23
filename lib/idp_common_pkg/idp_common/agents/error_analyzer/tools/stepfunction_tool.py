@@ -186,7 +186,7 @@ def _get_execution_data(execution_arn: str) -> Dict[str, Any]:
     Pages are followed **backwards from the failure** rather than to the beginning of
     the history. One page is enough to contain the failure event, but the failing
     state's ``StateEntered`` is the earlier of the two and can sit outside it: the
-    unified workflow has dozens of states, and at five to seven events per task
+    unified workflow has many dozens of states, and at five to seven events per task
     invocation one run's history passes 100 events comfortably. For a document of more
     sections than `CheckSectionCount` admits inline a section's own steps are not in it:
     the section loop then runs

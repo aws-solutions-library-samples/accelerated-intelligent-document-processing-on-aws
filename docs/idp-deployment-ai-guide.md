@@ -86,8 +86,9 @@ After the user answers, continue with:
   CI/CD pipelines or when you want to reuse the same build across multiple stacks.
   Also supports a custom bucket with `--bucket-basename <name>`.
 
-Neither option requires Docker on your workstation — AWS CodeBuild handles all
-container image builds in the cloud for both options.
+Both options build every Lambda container image and the web UI on your workstation,
+so both need Docker with the buildx plugin and Node.js 26+ there (see Build tools
+required below). The deployed stack builds nothing.
 
 Reply **one-step** or **two-step**. If you are unsure, reply **one-step**."
 
@@ -108,21 +109,26 @@ warning BEFORE proceeding to the deploy step:
 
 "⚠️ **KMS Key Policy Prerequisite**
 
-Your KMS key policy must already allow CodeBuild to `kms:Decrypt` **before** the IDP
-stack is deployed. The stack creates CodeBuild roles in the main stack AND nested stacks
-(e.g. multi-doc-discovery), so use a wildcard condition rather than specific role ARNs.
+The stack grants `kms:Decrypt` on this key, through their IAM policies, to the roles
+of the functions that read the published artifacts at deployment (the image
+bootstrap, the Web UI deployer and the configuration copy function). That works only
+if your KMS key policy lets IAM policies in this account grant use of the key, which
+the default key policy statement (`Enable IAM User Permissions`) does. Check that
+**before** the IDP stack is deployed.
 
-Add this statement to your KMS key policy now (replace `<PARTITION>` with `aws`, `aws-us-gov`, or `aws-cn` as appropriate):
+If your key policy does not delegate to IAM, add this statement to it now (replace
+`<PARTITION>` with `aws`, `aws-us-gov`, or `aws-cn` as appropriate, and `<STACK_NAME>`
+with the stack name you will deploy; the stack's roles are named `<STACK_NAME>-...`):
 ```json
 {
-  \"Sid\": \"Allow IDP CodeBuild roles to decrypt artifacts\",
+  \"Sid\": \"Allow IDP stack roles to decrypt artifacts\",
   \"Effect\": \"Allow\",
   \"Principal\": {\"AWS\": \"arn:<PARTITION>:iam::<ACCOUNT_ID>:root\"},
   \"Action\": [\"kms:Decrypt\", \"kms:DescribeKey\", \"kms:GenerateDataKey\"],
   \"Resource\": \"*\",
   \"Condition\": {
     \"StringLike\": {
-      \"aws:PrincipalArn\": \"arn:<PARTITION>:iam::<ACCOUNT_ID>:role/*CodeBuild*\"
+      \"aws:PrincipalArn\": \"arn:<PARTITION>:iam::<ACCOUNT_ID>:role/<STACK_NAME>-*\"
     }
   }
 }
@@ -204,10 +210,12 @@ conversation.  You can also read them directly if you prefer a traditional guide
 - Python 3.12+ with `boto3` (`python --version`)
 - Node.js 26+ (`node --version`) — required by `idp-cli publish`
 - SAM CLI (`sam --version`)
+- Docker with a running daemon and the buildx plugin (`docker info`, `docker buildx version`) — required by `idp-cli publish`, which also creates a docker-container builder named `idp-publish` and requires BuildKit 0.13 or later in it
 
-> **Docker is NOT required on your workstation.** `idp-cli publish` uploads source
-> templates and assets to S3; AWS CodeBuild builds the Lambda container images in the
-> cloud during the subsequent stack deployment. You do not need a local Docker daemon.
+> `make check-build-tools` reports the build toolchain `idp-cli publish` needs (Docker, buildx, Node.js, npm, uv), with the
+> install command for the host. Deploying an already-published template needs no
+> Docker or Node: the publish built the container images, and
+> the stack deployment builds nothing.
 
 #### Install the IDP CLI
 ```bash
@@ -261,7 +269,7 @@ idp-cli publish \
   --region <REGION>
 ```
 
-The command builds SAM templates, Lambda layers, and container images, then uploads
+The command builds the SAM templates, every Lambda container image (arm64) and the web UI, then uploads
 everything to `s3://idp-<ACCOUNT_ID>-<REGION>/idp/`.  When complete it prints:
 
 ```
@@ -343,8 +351,8 @@ If the user replies **vpce**, set `S3PresignedUrlViaVpcEndpoint=true` in the
 to `false`).
 
 > **Ask about the S3 artifacts bucket AFTER resolving the VPC**, not before. If the
-> user provides their own KMS-encrypted bucket, its key policy must allow CodeBuild
-> roles to `kms:Decrypt` (see Q1c in the System Prompt). The test VPC below only
+> user provides their own KMS-encrypted bucket, its key policy must let the stack's
+> roles use the key for `kms:Decrypt` (see Q1c in the System Prompt). The test VPC below only
 > provisions networking, so use Q1c's normal auto/custom bucket flow.
 
 ---
@@ -534,14 +542,14 @@ parameters.
 | `ModuleNotFoundError: No module named 'boto3'` | System Python used instead of venv | `make setup-venv && source .venv/bin/activate` |
 | `npm error engine Unsupported engine` | Node.js < 26 | `brew install node@26 && export PATH="/opt/homebrew/opt/node@26/bin:$PATH"` |
 | `Stack fails with conflicting DNS domain` | VPC endpoint already exists | Re-run `deploy-vpc-endpoints.py` — it auto-detects and sets `Create*=false` |
-| `AccessDenied: kms:Decrypt` in CodeBuild (cause 1) | `ArtifactsBucketKmsKeyArn` not passed in `--parameters` at deploy time | Redeploy with `ArtifactsBucketKmsKeyArn=<arn>` appended to `--parameters` |
-| `AccessDenied: kms:Decrypt` in CodeBuild (cause 2) | KMS key policy does not allow CodeBuild roles to decrypt | Add a `*CodeBuild*` principal condition to the KMS key policy **before** deploying (see Q1c in System Prompt for the JSON) |
+| `AccessDenied: kms:Decrypt` at `ImageBootstrap`, `WebUIDeployment` or `UpdateDefaultConfigG2` (cause 1) | `ArtifactsBucketKmsKeyArn` not passed in `--parameters` at deploy time | Redeploy with `ArtifactsBucketKmsKeyArn=<arn>` appended to `--parameters` |
+| `AccessDenied: kms:Decrypt` at `ImageBootstrap`, `WebUIDeployment` or `UpdateDefaultConfigG2` (cause 2) | KMS key policy neither delegates to IAM nor allows the stack's roles | Add a `<STACK_NAME>-*` role principal condition to the KMS key policy **before** deploying (see Q1c in System Prompt for the JSON) |
 | **Config page stuck "Loading configuration..."** | VpcCidr not in endpoint SG (old deployment) | Re-run `deploy-vpc-endpoints.py` — will add VPC CIDR ingress rule |
 | **"Input bucket not configured"** | Same root cause as above | Same fix |
 | UI unreachable in PRIVATE mode | execute-api endpoint private DNS disabled, or client SG blocked | Confirm the execute-api VPC endpoint has `PrivateDnsEnabled: true` and its SG allows 443 from your client |
 | `Login hangs on cognito-idp.amazonaws.com` | No NAT Gateway for Cognito internet access | Add NAT GW in a public subnet; private subnets route `0.0.0.0/0 → NAT GW` |
 | `"PrivateLink access is disabled for the user pool that has ManagedLogin configured"` | A `cognito-idp` VPC endpoint exists but the User Pool has a domain (Hosted UI / Managed Login) | Delete the `cognito-idp` VPC endpoint — Cognito must route through NAT. `deploy-vpc-endpoints.py` no longer creates Cognito endpoints by default |
-| UI assets return 404 | UI not built with `VITE_UI_BASE_PATH=/api/` | CodeBuild sets this automatically when `WebUIHosting=APIGateway`; asset URLs in `index.html` must start with `/api/` |
+| UI assets return 403 or 404 (blank page) | Page opened at a URL its relative asset URLs do not resolve from | Open `/api/` or `/api/index.html`; `GET /api` redirects to `/api/index.html` |
 | `Output 'LambdaVpcSecurityGroupId' not found` | Stack was not deployed in VPC/private mode | Redeploy stack with `WebUIHosting=APIGateway,ApiGatewayVisibility=PRIVATE,DeployInVPC=true` |
 | **S3 upload timeout (`NS_Net_Timeout POST` to `*.vpce.amazonaws.com`)** | Browser can't reach S3 VPCE (corporate network lacks DNS/routing) | Set `S3PresignedUrlViaVpcEndpoint=false` (default) so uploads use global S3 via NAT instead of VPCE |
 | **Parameter value ends with `\` (e.g. `subnet-abc\`)** | Backslash line-continuation used inside `--parameters` string | Reformat `--parameters` value as a **single unbroken line** — no `\` inside the quotes |

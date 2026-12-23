@@ -1,0 +1,10 @@
+# Runtime dependencies of the PII tokenizer hook (tokenize-and-restore mode).
+# boto3 is provided by the Lambda base image. No idp_common: this function's
+# image carries only this directory and these requirements.
+#
+# regex: per-call timeouts, so a catastrophically backtracking custom pattern
+# raises instead of holding the function until it is killed.
+regex>=2024.11.6
+# Page-image masking. Same security floor and wheel-tag reasoning as
+# ../hook/requirements.txt.
+pillow>=13.0.0

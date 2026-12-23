@@ -43,6 +43,11 @@ from idp_common.chat_session_owner import (
     holds_session_row,
     record_data_results,
 )
+from idp_common.config.hook_only import (
+    HookOnlyFeatureRefused,
+    HookOnlyPolicyUnconfirmed,
+    refuse_if_active_profile_is_hook_only,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Import Bedrock error handling
@@ -185,6 +190,55 @@ def _enforce_agent_chat_groups(event):
     ):
         logger.warning("Rejecting Quick Start: caller is not an Admin")
         raise PermissionError("Unauthorized: Quick Start requires the Admin group")
+
+
+def _refuse_if_hook_only(method):
+    """Raise ``HookOnlyFeatureRefused`` while the active profile is hook-only.
+
+    Quick Start and the companion chat call Bedrock through Strands agents, and
+    those calls cannot go through a LambdaHook, so a hook-only profile
+    (``model_routing.require_lambda_hook``) turns both off. Not an authorization
+    check, so it is kept apart from ``_enforce_agent_chat_groups`` and runs after
+    it: a caller who may not use Agent Chat at all is told that first.
+
+    The streaming route calls this before the response is committed and answers
+    409 with the message (503 for ``HookOnlyPolicyUnconfirmed``, whose message
+    says to retry). ``_handle_turn`` calls it before any agent is built and
+    answers with the message as the turn's reply, which is how the REST path,
+    whose resolver has already returned, shows it.
+    """
+    feature = "quick_start" if method == "quick_start" else "agent_companion_chat"
+    refuse_if_active_profile_is_hook_only(feature)
+
+
+def _answer_hook_only_refusal(event, caller_sub, message, status=409):
+    """Deliver a hook-only refusal as the turn's reply, with no agent built.
+
+    Sent to the stream sink when one is installed, and stored as the assistant
+    reply so the polling UI (``getChatMessages``) shows it. On the REST path the
+    resolver has stored the user message already (``persistUserMessage`` false).
+    ``status`` is 503 for ``HookOnlyPolicyUnconfirmed``, whose message says to
+    retry: the profile could not be read, rather than being hook-only.
+    """
+    session_id = event.get("sessionId")
+    method = event.get("method", "chat")
+    if session_id and _active_sink is not None:
+        _active_sink(
+            session_id=str(session_id),
+            content=message,
+            method="assistant_error",
+            is_processing=False,
+            tool_metadata=None,
+        )
+    _persist_chat_turn(
+        session_id,
+        caller_sub,
+        "quick_start" if method == "quick_start" else "chat",
+        event.get("prompt", ""),
+        message,
+        persist_user_message=event.get("persistUserMessage", True),
+    )
+    return {"statusCode": status, "body": message}
 
 
 def _owner_sub(event):
@@ -1325,6 +1379,17 @@ def _handle_turn(event, context):
     owner_sub = _owner_sub(event)
     caller_sub = event.get("callerSub", "") if owner_sub else ""
     _enforce_session_owner(event, event.get("sessionId"), owner_sub, caller_sub)
+    # A hook-only active profile turns Quick Start and the companion chat off.
+    # Before any agent is built, so no model is called.
+    try:
+        _refuse_if_hook_only(event.get("method", "chat"))
+    except HookOnlyFeatureRefused as refused:
+        return _answer_hook_only_refusal(
+            event,
+            caller_sub,
+            str(refused),
+            503 if isinstance(refused, HookOnlyPolicyUnconfirmed) else 409,
+        )
 
     try:
         # Use cached boto3 session for warm Lambda containers (significant performance improvement)

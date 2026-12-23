@@ -1,5 +1,5 @@
 {
-  "Comment": "Unified IDP Document Processing Workflow. CheckRunPlan starts the run at the step its run plan names (a run without a plan runs every step), and CheckProcessingMode routes between BDA and the step-by-step pipeline on the use_bda flag. Both modes share policy rule validation, review routing (RoutingStep), summarization and evaluation. TimeoutSeconds (WorkflowExecutionTimeoutSeconds) bounds a stalled execution, which otherwise runs for up to one year while holding a concurrency slot (#757).",
+  "Comment": "Unified IDP Document Processing Workflow. CheckRunPlan starts the run at the step its run plan names (a run without a plan runs every step), and CheckProcessingMode routes between Blueprint mode (Bedrock Data Automation or Textract Insights) and the step-by-step pipeline on the use_aws_blueprints flag. Both modes share policy rule validation, review routing (RoutingStep), summarization and evaluation. TimeoutSeconds (WorkflowExecutionTimeoutSeconds) bounds a stalled execution, which otherwise runs for up to one year while holding a concurrency slot (#757).",
   "StartAt": "CheckRunPlan",
   "TimeoutSeconds": ${WorkflowExecutionTimeoutSeconds},
   "States": {
@@ -188,6 +188,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -212,7 +220,7 @@
       "Type": "Fail",
       "Comment": "Deliberately a STATIC Cause, unlike PostStepHookFailed/PostExtractionHookFailed which interpolate the dispatcher message via CausePath. Two reasons. (1) This state is reached by a States.ALL catcher - the broadest in the file - so the caught error output is not necessarily a Lambda function error and a missing $.HookResults.preprocessing.error.Cause would surface as States.Runtime, masking the real failure with a JSONPath error. (2) preprocessing holds exactly ONE flat hook, so unlike the post-step lists there is no ambiguity about WHICH hook failed - the config names it. The dispatcher's own message is still in the execution history on the TaskFailed event immediately before this state.",
       "Error": "PreprocessingHookFailed",
-      "Cause": "A preprocessing hook failed (e.g. a PII-redaction hook with onError:fail). The execution is stopped rather than continuing to process the un-preprocessed original. For the hook error itself, read the TaskFailed event for PreprocessingHook in this execution's history - this Fail state's Cause replaces the original error on the ExecutionFailed event."
+      "Cause": "A preprocessing hook failed (e.g. a PII-redaction hook with onError:fail), or the hook configuration could not be read after its retries, on any stack, with or without a hook registered. The execution is stopped rather than continuing to process the un-preprocessed original. For the hook error itself, read the TaskFailed event for PreprocessingHook in this execution's history - this Fail state's Cause replaces the original error on the ExecutionFailed event."
     },
     "CheckPreprocessingHalt": {
       "Type": "Choice",
@@ -243,7 +251,7 @@
     },
     "CheckProcessingMode": {
       "Type": "Choice",
-      "Comment": "Route to BDA or step-by-step pipeline based on use_bda flag in document config",
+      "Comment": "Route to Blueprint mode (an AWS managed blueprint service) or the step-by-step pipeline, on the Blueprint mode flag the queue processor sets from the document config. It reads the flag under its earlier wire name, use_bda, which the queue processor writes beside use_aws_blueprints, so an execution started by the previous queue processor during a stack update routes correctly; the pattern stack updates before the main stack replaces the queue processor.",
       "Choices": [
         {
           "Variable": "$.document.use_bda",
@@ -333,11 +341,75 @@
       "Catch": [
         {
           "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": "$.callback_error",
+          "Next": "DescribeDataAutomationTimeoutStep"
+        },
+        {
+          "ErrorEquals": [
             "States.ALL"
           ],
           "Next": "WorkflowFailed"
         }
       ]
+    },
+    "DescribeDataAutomationTimeoutStep": {
+      "Type": "Task",
+      "Comment": "The wait for the Blueprint-mode job's result ended. Invokes the invoke function's callback_timed_out branch, which reads the job's status from its service and fails with BlueprintJobTimedOut naming the job and the service's error, so the step error says why instead of an empty States.Timeout.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${InvokeBDALambdaArn}",
+        "Payload": {
+          "callback_timed_out": true,
+          "callback_timeout_seconds": ${BDACallbackTimeoutSeconds},
+          "execution_arn.$": "$$.Execution.Id",
+          "working_bucket": "${WorkingBucket}",
+          "BDAProjectArn.$": "$.document.bda_project_arn",
+          "document.$": "$.document"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "ThrottlingException",
+            "ServiceUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Sandbox.Timedout",
+            "Lambda.Unknown"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "WorkflowFailed"
+        }
+      ],
+      "Next": "WorkflowFailed"
     },
     "BDA_AssembleDocumentStep": {
       "Type": "Task",
@@ -499,6 +571,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -513,14 +593,90 @@
             "States.ALL"
           ],
           "ResultPath": "$.HookResults.postOcr.error",
-          "Next": "ClassificationStep"
+          "Next": "PostOcrHookPolicyStep"
         }
       ],
       "Next": "ApplyPostOcrHookDocument"
     },
+    "PostOcrHookPolicyStep": {
+      "Type": "Task",
+      "Comment": "Reached only from PostOcrHook's States.ALL catcher: the postOcr dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postOcr declares onError: fail. The result lands where PostOcrHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostOcrHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to ClassificationStep, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+        "Payload": {
+          "hookPoint": "postOcr",
+          "executionArn.$": "$$.Execution.Id",
+          "executionInput.$": "$$.Execution.Input",
+          "document.$": "$.OCRResult.document",
+          "policyCheck": true,
+          "dispatchError.$": "$.HookResults.postOcr.error"
+        }
+      },
+      "ResultPath": "$.HookResults.postOcr",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.HookResults.postOcr.policyError",
+          "Next": "PostStepHookUnconfirmedFailed"
+        }
+      ],
+      "Next": "CheckPostOcrHookPolicy"
+    },
+    "CheckPostOcrHookPolicy": {
+      "Type": "Choice",
+      "Comment": "Continue only on an explicit answer that no hook at postOcr declares onError: fail, through ApplyPostOcrHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postOcr.Payload.failClosed",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postOcr.Payload.failClosed",
+              "BooleanEquals": false
+            }
+          ],
+          "Next": "ApplyPostOcrHookDocument"
+        }
+      ],
+      "Default": "PostStepHookUnconfirmedFailed"
+    },
     "ApplyPostOcrHookDocument": {
       "Type": "Pass",
-      "Comment": "Copy the (possibly hook-modified) document into $.OCRResult.document, which ClassificationStep reads. No-op copy when no hook modified it. On a dispatcher/hook error the Catch above routes straight to ClassificationStep, bypassing this state, so $.OCRResult keeps its pre-hook value with no restore logic needed.",
+      "Comment": "Copy the (possibly hook-modified) document into $.OCRResult.document, which ClassificationStep reads. No-op copy when no hook modified it. On a dispatcher/hook error the Catch above routes to the policy check, which echoes the pre-hook document under the same path when no hook at this point gates, so this copy leaves $.OCRResult at its pre-hook value.",
       "InputPath": "$.HookResults.postOcr.Payload.document",
       "ResultPath": "$.OCRResult.document",
       "Next": "ClassificationStep"
@@ -605,6 +761,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -619,14 +783,90 @@
             "States.ALL"
           ],
           "ResultPath": "$.HookResults.postClassification.error",
-          "Next": "SelectAllSections"
+          "Next": "PostClassificationHookPolicyStep"
         }
       ],
       "Next": "ApplyPostClassificationHookDocument"
     },
+    "PostClassificationHookPolicyStep": {
+      "Type": "Task",
+      "Comment": "Reached only from PostClassificationHook's States.ALL catcher: the postClassification dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postClassification declares onError: fail. The result lands where PostClassificationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostClassificationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to SelectAllSections, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+        "Payload": {
+          "hookPoint": "postClassification",
+          "executionArn.$": "$$.Execution.Id",
+          "executionInput.$": "$$.Execution.Input",
+          "document.$": "$.ClassificationResult.document",
+          "policyCheck": true,
+          "dispatchError.$": "$.HookResults.postClassification.error"
+        }
+      },
+      "ResultPath": "$.HookResults.postClassification",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.HookResults.postClassification.policyError",
+          "Next": "PostStepHookUnconfirmedFailed"
+        }
+      ],
+      "Next": "CheckPostClassificationHookPolicy"
+    },
+    "CheckPostClassificationHookPolicy": {
+      "Type": "Choice",
+      "Comment": "Continue only on an explicit answer that no hook at postClassification declares onError: fail, through ApplyPostClassificationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postClassification.Payload.failClosed",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postClassification.Payload.failClosed",
+              "BooleanEquals": false
+            }
+          ],
+          "Next": "ApplyPostClassificationHookDocument"
+        }
+      ],
+      "Default": "PostStepHookUnconfirmedFailed"
+    },
     "ApplyPostClassificationHookDocument": {
       "Type": "Pass",
-      "Comment": "Copy the (possibly hook-modified) document into $.ClassificationResult.document. This is the most powerful mutation point: SelectAllSections takes the section ids ProcessSections iterates from ITS sections list, and Pipeline_AssembleDocumentStep rebuilds the final document from it \u2014 so section adds/removes/relabels made here propagate through the whole rest of the pipeline. No-op copy when no hook modified it; the Catch above bypasses this state on error.",
+      "Comment": "Copy the (possibly hook-modified) document into $.ClassificationResult.document. This is the most powerful mutation point: SelectAllSections takes the section ids ProcessSections iterates from ITS sections list, and Pipeline_AssembleDocumentStep rebuilds the final document from it \u2014 so section adds/removes/relabels made here propagate through the whole rest of the pipeline. No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
       "InputPath": "$.HookResults.postClassification.Payload.document",
       "ResultPath": "$.ClassificationResult.document",
       "Next": "SelectAllSections"
@@ -985,6 +1225,14 @@
                 "IntervalSeconds": 2,
                 "MaxAttempts": 3,
                 "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "HookConfigUnreadable"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
               }
             ],
             "Catch": [
@@ -999,14 +1247,91 @@
                   "States.ALL"
                 ],
                 "ResultPath": "$.HookResults.error",
-                "Next": "CheckAssessmentSkipped"
+                "Next": "PostExtractionHookPolicyStep"
               }
             ],
             "Next": "ApplyPostExtractionHookDocument"
           },
+          "PostExtractionHookPolicyStep": {
+            "Type": "Task",
+            "Comment": "Reached only from PostExtractionHook's States.ALL catcher: the postExtraction dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postExtraction declares onError: fail. The result lands where PostExtractionHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostExtractionHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckAssessmentSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+            "Resource": "arn:${Partition}:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+              "Payload": {
+                "hookPoint": "postExtraction",
+                "executionArn.$": "$$.Execution.Id",
+                "executionInput.$": "$$.Execution.Input",
+                "document.$": "$.document",
+                "section.$": "$",
+                "policyCheck": true,
+                "dispatchError.$": "$.HookResults.error"
+              }
+            },
+            "ResultPath": "$.HookResults",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "HookConfigUnreadable"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.HookResults.policyError",
+                "Next": "PostExtractionHookUnconfirmedFailed"
+              }
+            ],
+            "Next": "CheckPostExtractionHookPolicy"
+          },
+          "CheckPostExtractionHookPolicy": {
+            "Type": "Choice",
+            "Comment": "Continue only on an explicit answer that no hook at postExtraction declares onError: fail, through ApplyPostExtractionHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+            "Choices": [
+              {
+                "And": [
+                  {
+                    "Variable": "$.HookResults.Payload.failClosed",
+                    "IsPresent": true
+                  },
+                  {
+                    "Variable": "$.HookResults.Payload.failClosed",
+                    "BooleanEquals": false
+                  }
+                ],
+                "Next": "ApplyPostExtractionHookDocument"
+              }
+            ],
+            "Default": "PostExtractionHookUnconfirmedFailed"
+          },
           "ApplyPostExtractionHookDocument": {
             "Type": "Pass",
-            "Comment": "Copy the (possibly hook-modified) document into $.document, which AssessmentStep reads (unless the run plan skips assessment, see CheckAssessmentSkipped). NOTE this runs INSIDE the section Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; the Catch above bypasses this state on error.",
+            "Comment": "Copy the (possibly hook-modified) document into $.document, which AssessmentStep reads (unless the run plan skips assessment, see CheckAssessmentSkipped). NOTE this runs INSIDE the section Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
             "InputPath": "$.HookResults.Payload.document",
             "ResultPath": "$.document",
             "Next": "CheckAssessmentSkipped"
@@ -1052,7 +1377,73 @@
                 "BackoffRate": 2
               },
               {
-                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task. Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other, and neither is fixed by trying again.",
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the section needs more confidence work than the function has time for (#917). Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other. NOT retried at all here (MaxAttempts 0), unlike the one retry the other Lambda tasks allow: assessment persists nothing until its pass completes, so a second attempt repeats the first one's whole run and its model calls and ends the same way (#2568). The Catch below takes all three codes to RecordAssessmentTimeoutStep, which keeps the extraction. The retrier is kept, rather than the codes dropped, so the decision not to retry is written where a reader of the Retry list looks for it.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 0,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Catch": [
+              {
+                "Comment": "A Lambda timeout or crash must not fail a document whose extraction succeeded and was saved (#2568). These are exactly the codes the retrier above declines to retry. The handler's own two bounds (the dispatch guard in idp_common.assessment.batching, and the hard stop in the Assessment function that stops waiting on the pass before the function's own timeout) mean a timeout should not reach here; this is what still keeps the document when one does. ResultPath files the error beside the state input, so $.document and $.section_id survive for the next state. Every other error keeps failing the section as before.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "ResultPath": "$.AssessmentTimeoutError",
+                "Next": "RecordAssessmentTimeoutStep"
+              }
+            ],
+            "Next": "SectionComplete"
+          },
+          "RecordAssessmentTimeoutStep": {
+            "Type": "Task",
+            "Comment": "Reached only from AssessmentStep's Catch. Runs the Assessment function with assessment_timed_out set, which makes no model call: it records the error-severity assessment_failed_confidence_unavailable issue on the section (the #901 degrade, with a remedy naming the time limit), marks the section's extraction result as having no confidence scores, and returns the section document in the shape AssessmentStep returns, so the section completes with its extraction. A section whose extraction result already holds confidence scores (the timed-out invocation wrote them before it was killed) takes the handler's ordinary skip instead. No Catch of its own: if recording fails after its retries the section fails, as it did before, rather than completing with no trace of why it has no confidence.",
+            "Resource": "${AssessmentFunctionArn}",
+            "Parameters": {
+              "execution_arn.$": "$$.Execution.Id",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id",
+              "execution_input.$": "$$.Execution.Input",
+              "assessment_timed_out": true,
+              "timeout_error.$": "$.AssessmentTimeoutError"
+            },
+            "ResultPath": "$",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "This branch does no model work, so a timeout here is an S3 or DynamoDB stall: one retry, then the section fails (#917's ceiling).",
                 "ErrorEquals": [
                   "States.Timeout",
                   "Lambda.Unknown",
@@ -1096,6 +1487,12 @@
             "Comment": "CausePath rather than a static Cause, for the reason spelled out on PostStepHookFailed: the static string replaced the dispatcher message that names the failing hook. Reached only by a HookFatalError catcher, so $.Cause is always present.",
             "Error": "HookFatalError",
             "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. The section fails, and with it the document execution - which is what onError:fail asks for.', $.Cause)"
+          },
+          "PostExtractionHookUnconfirmedFailed": {
+            "Type": "Fail",
+            "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. Where the errors are, except at postSummarization (whose catchers keep the document clean): when the policy check answered, the hook's caught error is in the point's HookResults entry as dispatchError; when the policy check itself failed, the hook's caught error is in that entry's error field and the policy check's in its policyError field. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
+            "Error": "HookFailClosed",
+            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. The caught errors are in the execution history, on the TaskFailed events of the hook state and, if it failed, its policy check; except at postSummarization they are also in that point's HookResults entry, as dispatchError when the policy check answered, or as error (the hook's) and policyError (the policy check's) when it did not."
           }
         }
       },
@@ -1429,6 +1826,14 @@
                 "IntervalSeconds": 2,
                 "MaxAttempts": 3,
                 "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "HookConfigUnreadable"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
               }
             ],
             "Catch": [
@@ -1443,14 +1848,91 @@
                   "States.ALL"
                 ],
                 "ResultPath": "$.HookResults.error",
-                "Next": "CheckChildAssessmentSkipped"
+                "Next": "PostChildExtractionHookPolicyStep"
               }
             ],
             "Next": "ApplyChildPostExtractionHookDocument"
           },
+          "PostChildExtractionHookPolicyStep": {
+            "Type": "Task",
+            "Comment": "Reached only from PostChildExtractionHook's States.ALL catcher: the postExtraction dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postExtraction declares onError: fail. The result lands where PostChildExtractionHook's own result would, with the inbound document echoed, so the forward route passes through ApplyChildPostExtractionHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckChildAssessmentSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+            "Resource": "arn:${Partition}:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+              "Payload": {
+                "hookPoint": "postExtraction",
+                "executionArn.$": "$$.Execution.Input.execution_arn",
+                "executionInput.$": "$$.Execution.Input.execution_input",
+                "document.$": "$.document",
+                "section.$": "$",
+                "policyCheck": true,
+                "dispatchError.$": "$.HookResults.error"
+              }
+            },
+            "ResultPath": "$.HookResults",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "ErrorEquals": [
+                  "HookConfigUnreadable"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "ResultPath": "$.HookResults.policyError",
+                "Next": "PostChildExtractionHookUnconfirmedFailed"
+              }
+            ],
+            "Next": "CheckChildPostExtractionHookPolicy"
+          },
+          "CheckChildPostExtractionHookPolicy": {
+            "Type": "Choice",
+            "Comment": "Continue only on an explicit answer that no hook at postExtraction declares onError: fail, through ApplyChildPostExtractionHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+            "Choices": [
+              {
+                "And": [
+                  {
+                    "Variable": "$.HookResults.Payload.failClosed",
+                    "IsPresent": true
+                  },
+                  {
+                    "Variable": "$.HookResults.Payload.failClosed",
+                    "BooleanEquals": false
+                  }
+                ],
+                "Next": "ApplyChildPostExtractionHookDocument"
+              }
+            ],
+            "Default": "PostChildExtractionHookUnconfirmedFailed"
+          },
           "ApplyChildPostExtractionHookDocument": {
             "Type": "Pass",
-            "Comment": "Copy the (possibly hook-modified) document into $.document, which ChildAssessmentStep reads (unless the run plan skips assessment, see CheckChildAssessmentSkipped). NOTE this runs INSIDE the section Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; the Catch above bypasses this state on error.",
+            "Comment": "Copy the (possibly hook-modified) document into $.document, which ChildAssessmentStep reads (unless the run plan skips assessment, see CheckChildAssessmentSkipped). NOTE this runs INSIDE the section Map, so the document here is a SECTION document: Pipeline_AssembleDocumentStep rebuilds the final document from the ClassificationResult base and takes only the section each Map result is about, and its metering, so section-scoped mutations propagate but top-level/page-level ones made here do not (use postClassification or postRuleValidation for those). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
             "InputPath": "$.HookResults.Payload.document",
             "ResultPath": "$.document",
             "Next": "CheckChildAssessmentSkipped"
@@ -1496,7 +1978,73 @@
                 "BackoffRate": 2
               },
               {
-                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task. Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other, and neither is fixed by trying again.",
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the section needs more confidence work than the function has time for (#917). Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other. NOT retried at all here (MaxAttempts 0), unlike the one retry the other Lambda tasks allow: assessment persists nothing until its pass completes, so a second attempt repeats the first one's whole run and its model calls and ends the same way (#2568). The Catch below takes all three codes to ChildRecordAssessmentTimeoutStep, which keeps the extraction. The retrier is kept, rather than the codes dropped, so the decision not to retry is written where a reader of the Retry list looks for it.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 0,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Catch": [
+              {
+                "Comment": "A Lambda timeout or crash must not fail a document whose extraction succeeded and was saved (#2568). These are exactly the codes the retrier above declines to retry. The handler's own two bounds (the dispatch guard in idp_common.assessment.batching, and the hard stop in the Assessment function that stops waiting on the pass before the function's own timeout) mean a timeout should not reach here; this is what still keeps the document when one does. ResultPath files the error beside the state input, so $.document and $.section_id survive for the next state. Every other error keeps failing the section as before.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "ResultPath": "$.AssessmentTimeoutError",
+                "Next": "ChildRecordAssessmentTimeoutStep"
+              }
+            ],
+            "Next": "ChildSectionComplete"
+          },
+          "ChildRecordAssessmentTimeoutStep": {
+            "Type": "Task",
+            "Comment": "Reached only from ChildAssessmentStep's Catch. Runs the Assessment function with assessment_timed_out set, which makes no model call: it records the error-severity assessment_failed_confidence_unavailable issue on the section (the #901 degrade, with a remedy naming the time limit), marks the section's extraction result as having no confidence scores, and returns the section document in the shape ChildAssessmentStep returns, so the section completes with its extraction. A section whose extraction result already holds confidence scores (the timed-out invocation wrote them before it was killed) takes the handler's ordinary skip instead. No Catch of its own: if recording fails after its retries the section fails, as it did before, rather than completing with no trace of why it has no confidence.",
+            "Resource": "${AssessmentFunctionArn}",
+            "Parameters": {
+              "execution_arn.$": "$$.Execution.Input.execution_arn",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id",
+              "execution_input.$": "$$.Execution.Input.execution_input",
+              "assessment_timed_out": true,
+              "timeout_error.$": "$.AssessmentTimeoutError"
+            },
+            "ResultPath": "$",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "This branch does no model work, so a timeout here is an S3 or DynamoDB stall: one retry, then the section fails (#917's ceiling).",
                 "ErrorEquals": [
                   "States.Timeout",
                   "Lambda.Unknown",
@@ -1540,6 +2088,12 @@
             "Comment": "CausePath rather than a static Cause, for the reason spelled out on PostStepHookFailed: the static string replaced the dispatcher message that names the failing hook. Reached only by a HookFatalError catcher, so $.Cause is always present.",
             "Error": "HookFatalError",
             "CausePath": "States.Format('{} || onError:fail aborted the section rather than assessing and merging it as though the hook had succeeded. The section fails, and with it the document execution - which is what onError:fail asks for.', $.Cause)"
+          },
+          "PostChildExtractionHookUnconfirmedFailed": {
+            "Type": "Fail",
+            "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. Where the errors are, except at postSummarization (whose catchers keep the document clean): when the policy check answered, the hook's caught error is in the point's HookResults entry as dispatchError; when the policy check itself failed, the hook's caught error is in that entry's error field and the policy check's in its policyError field. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
+            "Error": "HookFailClosed",
+            "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the section, and with it the execution, was failed rather than continued as though the hook had succeeded. The caught errors are in the execution history, on the TaskFailed events of the hook state and, if it failed, its policy check; except at postSummarization they are also in that point's HookResults entry, as dispatchError when the policy check answered, or as error (the hook's) and policyError (the policy check's) when it did not."
           }
         }
       },
@@ -2070,6 +2624,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -2084,14 +2646,90 @@
             "States.ALL"
           ],
           "ResultPath": "$.HookResults.postRuleValidation.error",
-          "Next": "RoutingStep"
+          "Next": "PostRuleValidationHookPolicyStep"
         }
       ],
       "Next": "ApplyPostRuleValidationHookDocument"
     },
+    "PostRuleValidationHookPolicyStep": {
+      "Type": "Task",
+      "Comment": "Reached only from PostRuleValidationHook's States.ALL catcher: the postRuleValidation dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postRuleValidation declares onError: fail. The result lands where PostRuleValidationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostRuleValidationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to RoutingStep, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+        "Payload": {
+          "hookPoint": "postRuleValidation",
+          "executionArn.$": "$$.Execution.Id",
+          "executionInput.$": "$$.Execution.Input",
+          "document.$": "$.RuleValidationOrchestrationResult.document",
+          "policyCheck": true,
+          "dispatchError.$": "$.HookResults.postRuleValidation.error"
+        }
+      },
+      "ResultPath": "$.HookResults.postRuleValidation",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.HookResults.postRuleValidation.policyError",
+          "Next": "PostStepHookUnconfirmedFailed"
+        }
+      ],
+      "Next": "CheckPostRuleValidationHookPolicy"
+    },
+    "CheckPostRuleValidationHookPolicy": {
+      "Type": "Choice",
+      "Comment": "Continue only on an explicit answer that no hook at postRuleValidation declares onError: fail, through ApplyPostRuleValidationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postRuleValidation.Payload.failClosed",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postRuleValidation.Payload.failClosed",
+              "BooleanEquals": false
+            }
+          ],
+          "Next": "ApplyPostRuleValidationHookDocument"
+        }
+      ],
+      "Default": "PostStepHookUnconfirmedFailed"
+    },
     "ApplyPostRuleValidationHookDocument": {
       "Type": "Pass",
-      "Comment": "Copy the (possibly hook-modified) document into $.RuleValidationOrchestrationResult.document, which RoutingStep reads. This is the last whole-document mutation point (the Map fan-out is done, so mutations here reach review routing, summarization, evaluation, and the final workflow output). No-op copy when no hook modified it; the Catch above bypasses this state on error.",
+      "Comment": "Copy the (possibly hook-modified) document into $.RuleValidationOrchestrationResult.document, which RoutingStep reads. This is the last whole-document mutation point (the Map fan-out is done, so mutations here reach review routing, summarization, evaluation, and the final workflow output). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
       "InputPath": "$.HookResults.postRuleValidation.Payload.document",
       "ResultPath": "$.RuleValidationOrchestrationResult.document",
       "Next": "RoutingStep"
@@ -2302,6 +2940,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -2316,14 +2962,89 @@
             "States.ALL"
           ],
           "ResultPath": null,
-          "Next": "CheckEvaluationSkipped"
+          "Next": "PostSummarizationHookPolicyStep"
         }
       ],
       "Next": "ApplyPostSummarizationHookDocument"
     },
+    "PostSummarizationHookPolicyStep": {
+      "Type": "Task",
+      "Comment": "Reached only from PostSummarizationHook's States.ALL catcher: the postSummarization dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postSummarization declares onError: fail. The result lands where PostSummarizationHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostSummarizationHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to CheckEvaluationSkipped, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. At this point $ IS the document, so neither the hook state's catcher nor this step files the caught error anywhere ($ must stay the unmodified document); it is on the hook state's TaskFailed event in the execution history. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+        "Payload": {
+          "hookPoint": "postSummarization",
+          "executionArn.$": "$$.Execution.Id",
+          "executionInput.$": "$$.Execution.Input",
+          "document.$": "$",
+          "policyCheck": true
+        }
+      },
+      "ResultPath": "$.PostSummarizationHookOut",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": null,
+          "Next": "PostStepHookUnconfirmedFailed"
+        }
+      ],
+      "Next": "CheckPostSummarizationHookPolicy"
+    },
+    "CheckPostSummarizationHookPolicy": {
+      "Type": "Choice",
+      "Comment": "Continue only on an explicit answer that no hook at postSummarization declares onError: fail, through ApplyPostSummarizationHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.PostSummarizationHookOut.Payload.failClosed",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.PostSummarizationHookOut.Payload.failClosed",
+              "BooleanEquals": false
+            }
+          ],
+          "Next": "ApplyPostSummarizationHookDocument"
+        }
+      ],
+      "Default": "PostStepHookUnconfirmedFailed"
+    },
     "ApplyPostSummarizationHookDocument": {
       "Type": "Pass",
-      "Comment": "Replace $ with the (possibly hook-modified) document, which EvaluationStep reads and which becomes the workflow's final output. This also drops the temporary PostSummarizationHookOut key, so the final output shape is byte-identical to before this feature. On a dispatcher/hook error the Catch above keeps ResultPath null and routes past this state, so $ remains the unmodified document.",
+      "Comment": "Replace $ with the (possibly hook-modified) document, which EvaluationStep reads and which becomes the workflow's final output. This also drops the temporary PostSummarizationHookOut key, so the final output shape is byte-identical to before this feature. On a dispatcher/hook error the Catch above routes to the policy check, which echoes the unmodified document under the same path when no hook gates, so this state still drops the temporary key and $ is the unmodified document.",
       "InputPath": "$.PostSummarizationHookOut.Payload.document",
       "ResultPath": "$",
       "Next": "CheckEvaluationSkipped"
@@ -2482,7 +3203,7 @@
     },
     "PostprocessingHook": {
       "Type": "Task",
-      "Comment": "Standalone postprocessing extension point \u2014 runs LAST, after evaluation and before the terminal state, on the SHARED tail so it fires in both processing modes (mirroring how PreprocessingHook runs before the processing-mode choice). Dispatches to the single generic hook (arn + args) in the config's postprocessing section. A mutation here is the last word on the document: WorkflowComplete's output is what the workflow tracker loads, so it reaches the persisted tracking row, the reporting/Athena rows, and the UI. NOTE: unlike PreprocessingHook, a dispatcher/hook error is caught to the normal terminal state \u2014 by this point every expensive step has succeeded and the output objects are written, so a delivery-integration error must not discard a good document. A hook that needs to gate sets onError:fail, which the dispatcher raises as HookFatalError - caught by the FIRST Catch entry below, ahead of States.ALL, and routed to PostStepHookFailed. Until #919 that entry did not exist, so States.ALL swallowed the fail policy and this comment's claim was false.",
+      "Comment": "Standalone postprocessing extension point \u2014 runs LAST, after evaluation and before the terminal state, on the SHARED tail so it fires in both processing modes (mirroring how PreprocessingHook runs before the processing-mode choice). Dispatches to the single generic hook (arn + args) in the config's postprocessing section. A mutation here is the last word on the document: WorkflowComplete's output is what the workflow tracker loads, so it reaches the persisted tracking row, the reporting/Athena rows, and the UI. NOTE: unlike PreprocessingHook, a dispatcher/hook error reaches the policy step, which fails the document when the postprocessing hook declares onError: fail, or when that check itself cannot complete after its retries, and otherwise continues to the normal terminal state \u2014 by this point every expensive step has succeeded and the output objects are written, so a delivery-integration error must not discard a good document. A hook that needs to gate sets onError:fail, which the dispatcher raises as HookFatalError - caught by the FIRST Catch entry below, ahead of States.ALL, and routed to PostStepHookFailed. Until #919 that entry did not exist, so States.ALL swallowed the fail policy and this comment's claim was false.",
       "Resource": "arn:${Partition}:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
@@ -2513,6 +3234,14 @@
           "IntervalSeconds": 2,
           "MaxAttempts": 3,
           "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
         }
       ],
       "Catch": [
@@ -2526,15 +3255,91 @@
           "ErrorEquals": [
             "States.ALL"
           ],
-          "ResultPath": null,
-          "Next": "WorkflowComplete"
+          "ResultPath": "$.HookResults.postprocessing.error",
+          "Next": "PostprocessingHookPolicyStep"
         }
       ],
       "Next": "ApplyPostprocessingHookDocument"
     },
+    "PostprocessingHookPolicyStep": {
+      "Type": "Task",
+      "Comment": "Reached only from PostprocessingHook's States.ALL catcher: the postprocessing dispatch did not complete, so nothing says whether its hooks ran. Asks the dispatcher (policyCheck: true, a configuration read and no hook invocation) whether any hook at postprocessing declares onError: fail. The result lands where PostprocessingHook's own result would, with the inbound document echoed, so the forward route passes through ApplyPostprocessingHookDocument exactly as a hook run that changed nothing. Before this state the catcher routed straight to WorkflowComplete, which let a dispatcher timeout or an unreadable configuration skip an onError: fail gate. Its retries are at least the hook state's: exhausting them fails the document, while exhausting the hook state's only leads here.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${PipelineHooksDispatcherLambdaArn}",
+        "Payload": {
+          "hookPoint": "postprocessing",
+          "executionArn.$": "$$.Execution.Id",
+          "executionInput.$": "$$.Execution.Input",
+          "document.$": "$.document",
+          "policyCheck": true,
+          "dispatchError.$": "$.HookResults.postprocessing.error"
+        }
+      },
+      "ResultPath": "$.HookResults.postprocessing",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "HookConfigUnreadable"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.HookResults.postprocessing.policyError",
+          "Next": "PostStepHookUnconfirmedFailed"
+        }
+      ],
+      "Next": "CheckPostprocessingHookPolicy"
+    },
+    "CheckPostprocessingHookPolicy": {
+      "Type": "Choice",
+      "Comment": "Continue only on an explicit answer that no hook at postprocessing declares onError: fail, through ApplyPostprocessingHookDocument with the unmodified document, which is the documented fail-open behaviour for a hook that does not gate. Any other answer, including one with no failClosed, fails the run: an unknown is not 'no gate'.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postprocessing.Payload.failClosed",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postprocessing.Payload.failClosed",
+              "BooleanEquals": false
+            }
+          ],
+          "Next": "ApplyPostprocessingHookDocument"
+        }
+      ],
+      "Default": "PostStepHookUnconfirmedFailed"
+    },
     "ApplyPostprocessingHookDocument": {
       "Type": "Pass",
-      "Comment": "Rebuild $ as { document: <possibly hook-modified document> }, which becomes the workflow's final output. Parameters + ResultPath $ (rather than InputPath) is deliberate: it both unwraps the dispatcher result AND drops the temporary $.HookResults key, so the final output shape stays byte-identical to before this feature \u2014 the workflow tracker and the EventBridge post-processing hook read $.document, and the output is subject to Step Functions' 256KB limit. On a dispatcher/hook error the Catch above keeps ResultPath null and routes past this state, so $ remains the unmodified { document: ... }.",
+      "Comment": "Rebuild $ as { document: <possibly hook-modified document> }, which becomes the workflow's final output. Parameters + ResultPath $ (rather than InputPath) is deliberate: it both unwraps the dispatcher result AND drops the temporary $.HookResults key, so the final output shape stays byte-identical to before this feature \u2014 the workflow tracker and the EventBridge post-processing hook read $.document, and the output is subject to Step Functions' 256KB limit. On a dispatcher/hook error the Catch above routes to the policy check, which echoes the unmodified document under the same path when no hook gates, so $ is still rebuilt as the unmodified { document: ... }.",
       "Parameters": {
         "document.$": "$.HookResults.postprocessing.Payload.document"
       },
@@ -2549,7 +3354,13 @@
       "Type": "Fail",
       "Comment": "CausePath, not a static Cause: a Fail state's Error/Cause REPLACE the original error in executionFailedEventDetails, so a static string discards the dispatcher's own message - which is the only place the failing hook's featureId and hook point appear - exactly when an operator needs it (the tracking row and the UI show a bare FAILED). The dispatcher message is interpolated FIRST so a truncated read of the cause still names the hook. Safe here because the ONLY catchers routing to this state match HookFatalError, a Lambda function error, whose error output always carries Cause; a States.ALL catcher pointed here would widen that to errors whose shape is not guaranteed and a missing $.Cause would surface as States.Runtime, masking the real failure. patterns/unified/tests/test_workflow_hook_fatal_catch.py asserts that invariant.",
       "Error": "HookFatalError",
-      "CausePath": "States.Format('{} || onError:fail aborted the document rather than continuing as though the hook had succeeded. Every hook state lists HookFatalError BEFORE its States.ALL catcher: ASL takes the FIRST matching catcher, and States.ALL - which deliberately routes FORWARD so that a non-gating hook fault cannot discard an otherwise-good document - matches this error too. Reordering those two entries silently restores the fail-open behaviour of issue #919.', $.Cause)"
+      "CausePath": "States.Format('{} || onError:fail aborted the document rather than continuing as though the hook had succeeded. Every hook state lists HookFatalError BEFORE its States.ALL catcher: ASL takes the FIRST matching catcher, and States.ALL - which goes to the policy step for that point, so that a fault in a hook that only observes does not discard an otherwise-good document - matches this error too, so reordering the two would report this failure as HookFailClosed instead.', $.Cause)"
+    },
+    "PostStepHookUnconfirmedFailed": {
+      "Type": "Fail",
+      "Comment": "Reached when a post-step hook dispatch did not complete (the dispatcher timed out, crashed, or could not read its configuration) and the policy check found a hook at that point declaring onError: fail, or when the policy check itself could not answer. Nothing says whether the gate ran, so the document must not continue as though it had passed: a PII tokenizer at postOcr that did not run would otherwise send untokenized text to every model. Where the errors are, except at postSummarization (whose catchers keep the document clean): when the policy check answered, the hook's caught error is in the point's HookResults entry as dispatchError; when the policy check itself failed, the hook's caught error is in that entry's error field and the policy check's in its policyError field. Static Cause on purpose: the catchers and the Choice feeding this state carry different input shapes, so no single CausePath resolves for all of them.",
+      "Error": "HookFailClosed",
+      "Cause": "A pipeline hook dispatch did not complete and a hook at that point declares onError: fail (or the hook configuration could not be read), so the document was failed rather than continued as though the hook had succeeded. The caught errors are in the execution history, on the TaskFailed events of the hook state and, if it failed, its policy check; except at postSummarization they are also in that point's HookResults entry, as dispatchError when the policy check answered, or as error (the hook's) and policyError (the policy check's) when it did not."
     },
     "WorkflowFailed": {
       "Type": "Fail",

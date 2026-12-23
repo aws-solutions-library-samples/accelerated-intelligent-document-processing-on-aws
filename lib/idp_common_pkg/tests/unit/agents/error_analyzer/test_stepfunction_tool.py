@@ -1055,14 +1055,15 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
        pattern is one of the sites it covers.
     2. **States nest, and `Next` resolves within its own state map.** A Map's
        `ItemProcessor.States` and a Parallel's `Branches[].States` each hold a separate
-       namespace, so a top-level-only walk misses every state inside a Map, and a
-       *global* name lookup reports `ExtractionShardMapFailed` missing because it
-       exists only inside `ProcessSections`' iterator.
+       namespace, so a top-level-only walk misses every state inside a Map, and a *global* name
+       lookup reports `ExtractionShardMapFailed` missing because it exists only inside
+       `ProcessSections`' iterator.
 
     What the measurement then shows is that the population is keyed on the catch's
-    **target being a `Fail` state**, not on the breadth of its `ErrorEquals`: only two
-    of them route via `States.ALL`, and the rest match narrowly. A catch whose target
-    is a `Task` or `Pass` state is a recovery path — the execution
+    **target being a `Fail` state**, not on the breadth of its `ErrorEquals`: some of
+    them route via `States.ALL` and the rest match narrowly, which the test below
+    asserts as a strict inequality rather than a figure. A catch
+    whose target is a `Task` or `Pass` state is a recovery path — the execution
     continues, no `ExecutionFailed` follows, and there is nothing to misattribute.
     """
 
@@ -1141,15 +1142,23 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
 
         What the pinned number counts, since the section loop became a size-routed
         pair (#2498): the top-level hooks and `InvokeDataAutomationStep`;
-        `ExtractionShardMap` and `PostExtractionHook` inside the INLINE
-        `ProcessSections`, and their copies `ChildExtractionShardMap` and
-        `PostChildExtractionHook` inside `ProcessSectionsDistributed`; and the two
+        the policy steps of the post-step hook points; `ExtractionShardMap`,
+        `PostExtractionHook` and `PostExtractionHookPolicyStep` inside the INLINE
+        `ProcessSections`, and their copies `ChildExtractionShardMap`,
+        `PostChildExtractionHook` and `PostChildExtractionHookPolicyStep` inside
+        `ProcessSectionsDistributed`; and the two
         DISTRIBUTED section Maps themselves, each caught onto its own `Fail` state.
         The INLINE section Maps carry no catch.
         """
         catches = self._catches()
         to_fail = sorted({c["state"] for c in catches if c["target_type"] == "Fail"})
-        assert len(to_fail) == 13, (
+        # The original nine states, one policy step per post-step hook point (whose
+        # catch fails the run when the policy cannot be read; their failure is the
+        # last TaskFailed in the history, so `failing_state` attributes it to the
+        # policy step, or, on the Choice route, to the hook state whose dispatch
+        # faulted), and the section-Map states the docstring lists, including the
+        # distributed copy of the postExtraction policy step.
+        assert len(to_fail) == 21, (
             "the set of states whose caught failure ends the execution changed; "
             f"if that is intended, update this count. Currently: {to_fail}"
         )

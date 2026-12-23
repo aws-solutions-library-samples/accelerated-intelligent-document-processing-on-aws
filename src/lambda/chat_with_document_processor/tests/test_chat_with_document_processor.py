@@ -2460,3 +2460,396 @@ class TestDefaultSystemPrompt:
         with patch.object(index, "get_config", return_value=config):
             settings = index._resolve_chat_settings("v1")
         assert settings["system_prompt"] == "Answer from the attached transcript."
+
+
+#: A hook function name of the shape the shared client accepts.
+_HOOK_ARN = "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-chat-hook"
+
+
+class _FakeHookClient:
+    """``default_client`` for a hook turn: records each request, answers once.
+
+    ``invoke_chat_lambda_hook`` (the real one, from ``idp_common.chat_models``)
+    calls ``invoke_model`` with ``LambdaHook`` and reads the reply back with
+    ``extract_text_from_response``; the shared client's own hook path is driven in
+    ``lib/idp_common_pkg/tests/unit/test_lambda_hook_zero_direct_calls.py``.
+    """
+
+    def __init__(self, reply: str = "The total is 42.") -> None:
+        self.calls: list[dict] = []
+        self._reply = reply
+
+    def invoke_model(self, **kwargs):
+        self.calls.append(kwargs)
+        return {
+            "response": {
+                "output": {
+                    "message": {"role": "assistant", "content": [{"text": self._reply}]}
+                }
+            },
+            "metering": {},
+        }
+
+    @staticmethod
+    def extract_text_from_response(response):
+        content = response["response"]["output"]["message"]["content"]
+        return "".join(item.get("text", "") for item in content)
+
+
+def _hook_profile(**chat):
+    return {
+        "chat": {
+            "enabled": True,
+            "model": "LambdaHook",
+            "model_lambda_hook_arn": _HOOK_ARN,
+            "system_prompt": "Answer from the document.",
+            "temperature": "0.2",
+            "top_p": "0.3",
+            "top_k": "7",
+            "max_tokens": "",
+            **chat,
+        }
+    }
+
+
+class TestProcessorLambdaHook:
+    """With ``chat.model: LambdaHook`` a turn goes to the hook and never to Bedrock.
+
+    The profile is resolved by the real ``_resolve_chat_settings`` from the
+    configuration ``get_config`` returns, and the hook call is the real
+    ``invoke_chat_lambda_hook``. Bedrock is a mock that fails the test if either
+    of its routes is reached. Both delivery paths are driven: the streaming route's
+    sink, and the REST path that stores the reply for ``getChatMessages`` to poll.
+    """
+
+    def _turn(
+        self, config, *, model_id="", messages_table=None, offered=None, config_error=None
+    ):
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {
+                "PK": "doc#uploads/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "default",
+                "Pages": [
+                    {"Id": 1, "TextUri": "s3://output-bucket/uploads/x.pdf/pages/1.txt"},
+                ],
+            }
+        }
+        dyn_resource = _dynamodb_resource(_answer_document_rows_only(tracking_table))
+        if messages_table is not None:
+            by_name = dyn_resource.Table.side_effect
+            dyn_resource.Table.side_effect = lambda name: (
+                messages_table if name == "chat-messages" else by_name(name)
+            )
+        s3 = MagicMock()
+        s3.get_object.return_value = {
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.return_value = {
+            "stream": iter(_make_stream_events(["from ", "bedrock"]))
+        }
+        responses_stream = MagicMock(return_value=iter(["from mantle"]))
+        hook = _FakeHookClient()
+        publishes: list[dict] = []
+        if messages_table is None:
+            _install_capture_sink(index, publishes)
+        else:
+            index.set_sink(None)
+        with (
+            patch.object(index, "_s3", s3),
+            patch.object(index, "_dynamodb", dyn_resource),
+            patch.object(
+                index,
+                "_CHAT_MESSAGES_TABLE",
+                "chat-messages" if messages_table is not None else "",
+            ),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(
+                index, "get_config", return_value=config, side_effect=config_error
+            ),
+            patch.object(
+                index,
+                "load_offered_chat_models",
+                return_value=offered
+                if offered is not None
+                else ["LambdaHook", "us.amazon.nova-pro-v1:0"],
+            ),
+            patch.object(
+                sys.modules["idp_common.bedrock"],
+                "stream_responses_api",
+                responses_stream,
+            ),
+            patch.object(sys.modules["idp_common.bedrock.client"], "default_client", hook),
+        ):
+            result = index.handler(
+                {
+                    "sessionId": "s-1",
+                    "turnId": "t-1",
+                    "prompt": "what is the total?",
+                    "s3Uri": "uploads/x.pdf",
+                    "modelId": model_id,
+                    "identity": _VERIFIED_IDENTITY,
+                },
+                MagicMock(aws_request_id="req-1"),
+            )
+        return result, publishes, hook, bedrock, responses_stream
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "requested",
+        ["", "LambdaHook", "us.amazon.nova-pro-v1:0", "openai.gpt-5.5", "qwen.unoffered"],
+    )
+    def test_a_turn_reaches_the_hook_whatever_model_the_request_names(self, requested):
+        result, publishes, hook, bedrock, responses_stream = self._turn(
+            _hook_profile(), model_id=requested
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert len(hook.calls) == 1
+        assert hook.calls[0]["model_lambda_hook_arn"] == _HOOK_ARN
+        assert hook.calls[0]["model_id"] == "LambdaHook"
+        assert hook.calls[0]["context"] == "ChatWithDocument"
+        bedrock.converse_stream.assert_not_called()
+        responses_stream.assert_not_called()
+
+    @pytest.mark.unit
+    def test_the_reply_arrives_whole_on_the_streaming_path(self):
+        result, publishes, _hook, _bedrock, _ = self._turn(_hook_profile())
+
+        methods = [p["method"] for p in publishes]
+        assert "assistant_stream" not in methods
+        assert methods[-1] == "assistant_final"
+        final = publishes[-1]
+        assert final["content"] == "The total is 42."
+        assert final["modelId"] == "LambdaHook"
+        assert final["isProcessing"] is False
+        calling = [p for p in publishes if p["status"] == "CALLING_MODEL"]
+        assert calling and "Lambda function" in calling[0]["content"]
+
+    @pytest.mark.unit
+    def test_the_reply_is_stored_for_the_polling_path(self):
+        messages = MagicMock()
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            _hook_profile(), messages_table=messages
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert len(hook.calls) == 1
+        bedrock.converse_stream.assert_not_called()
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        assert stored[1]["content"] == "The total is 42."
+
+    @pytest.mark.unit
+    def test_the_hook_receives_the_profiles_prompt_and_parameters(self):
+        _result, _publishes, hook, _bedrock, _ = self._turn(_hook_profile())
+
+        call = hook.calls[0]
+        assert call["system_prompt"] == "Answer from the document."
+        assert len(call["content"]) == 1
+        assert "FULL DOC TEXT" in call["content"][0]["text"]
+        assert call["content"][0]["text"].endswith(
+            "The user's question is: what is the total?"
+        )
+        assert call["temperature"] == 0.2
+        assert call["top_p"] == 0.3
+        assert call["top_k"] == 7.0
+        # No cap configured: the payload carries no maxTokens and the hook decides.
+        assert call["max_tokens"] is None
+
+    @pytest.mark.unit
+    def test_a_configured_cap_reaches_the_hook(self):
+        _result, _publishes, hook, _bedrock, _ = self._turn(
+            _hook_profile(max_tokens="512")
+        )
+
+        assert hook.calls[0]["max_tokens"] == 512
+
+    @pytest.mark.unit
+    def test_a_hook_with_no_function_is_refused_and_nothing_is_called(self):
+        messages = MagicMock()
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            _hook_profile(model_lambda_hook_arn=""), messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "hook_not_configured"}
+        assert hook.calls == []
+        bedrock.converse_stream.assert_not_called()
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert "chat.model_lambda_hook_arn" in stored[1]["content"]
+
+    @pytest.mark.unit
+    def test_a_profile_on_bedrock_refuses_a_request_naming_the_hook(self):
+        config = {"chat": {"model": "us.amazon.nova-pro-v1:0"}}
+
+        result, publishes, hook, bedrock, _ = self._turn(config, model_id="LambdaHook")
+
+        assert result == {"ok": False, "reason": "model_not_offered"}
+        assert hook.calls == []
+        bedrock.converse_stream.assert_not_called()
+        assert publishes[-1]["method"] == "assistant_error"
+
+    @pytest.mark.unit
+    def test_the_refusal_is_stored_for_the_polling_path(self):
+        messages = MagicMock()
+        config = {"chat": {"model": "us.amazon.nova-pro-v1:0"}}
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            config, model_id="LambdaHook", messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "model_not_offered"}
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        assert stored[1]["content"] == "That model is not offered for document chat."
+
+    @pytest.mark.unit
+    def test_a_profile_on_bedrock_still_streams_from_bedrock(self):
+        config = {"chat": {"model": "us.amazon.nova-pro-v1:0"}}
+
+        result, publishes, hook, bedrock, _ = self._turn(config)
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert hook.calls == []
+        assert (
+            bedrock.converse_stream.call_args.kwargs["modelId"]
+            == "us.amazon.nova-pro-v1:0"
+        )
+        assert publishes[-1]["content"] == "from bedrock"
+
+    @pytest.mark.unit
+    def test_a_raw_configuration_without_a_chat_model_uses_its_summarization_hook(
+        self,
+    ):
+        """Only a raw dict reaches this branch: the real loader merges the shipped
+        defaults, so a stored profile always carries a ``chat.model``."""
+        config = {
+            "summarization": {
+                "model": "LambdaHook",
+                "model_lambda_hook_arn": _HOOK_ARN,
+            }
+        }
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            config, model_id="us.amazon.nova-pro-v1:0"
+        )
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        assert hook.calls[0]["model_lambda_hook_arn"] == _HOOK_ARN
+        bedrock.converse_stream.assert_not_called()
+
+
+class TestProcessorChatDisabled:
+    """``chat.enabled: false`` refuses the turn before any model or hook is called."""
+
+    _turn = TestProcessorLambdaHook._turn
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("enabled", [False, "false", "False", "off"])
+    def test_a_disabled_profile_refuses_on_the_streaming_path(self, enabled):
+        config = {"chat": {"enabled": enabled, "model": "us.amazon.nova-pro-v1:0"}}
+
+        result, publishes, hook, bedrock, _ = self._turn(config)
+
+        assert result == {"ok": False, "reason": "chat_disabled"}
+        assert publishes[-1]["method"] == "assistant_error"
+        assert publishes[-1]["content"] == (
+            "Chat with Document is turned off in this document's configuration "
+            "profile."
+        )
+        bedrock.converse_stream.assert_not_called()
+        assert hook.calls == []
+
+    @pytest.mark.unit
+    def test_a_disabled_profile_refuses_on_the_polling_path(self):
+        messages = MagicMock()
+        config = _hook_profile(enabled=False)
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            config, messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "chat_disabled"}
+        assert hook.calls == []
+        bedrock.converse_stream.assert_not_called()
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        assert "turned off" in stored[1]["content"]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("chat", [{}, {"enabled": True}, {"enabled": None}])
+    def test_chat_stays_on_unless_the_profile_turns_it_off(self, chat):
+        config = {"chat": {**chat, "model": "us.amazon.nova-pro-v1:0"}}
+
+        result, _publishes, _hook, bedrock, _ = self._turn(config)
+
+        assert result == {"ok": True, "turnId": "t-1"}
+        bedrock.converse_stream.assert_called_once()
+
+    @pytest.mark.unit
+    def test_an_unreadable_profile_refuses_rather_than_using_the_defaults(self):
+        """The defaults would say chat is on and on Bedrock, which is the answer a
+        profile with chat off, or on a hook, is there to override."""
+        result, publishes, hook, bedrock, responses_stream = self._turn(
+            None, config_error=RuntimeError("config table unreachable")
+        )
+
+        assert result["ok"] is False
+        assert "Request ID: req-1" in result["error"]
+        assert publishes[-1]["method"] == "assistant_error"
+        bedrock.converse_stream.assert_not_called()
+        responses_stream.assert_not_called()
+        assert hook.calls == []
+
+
+class TestProcessorProfileNotFound:
+    """A document whose profile was deleted since gets a refusal that says so."""
+
+    _turn = TestProcessorLambdaHook._turn
+
+    @pytest.mark.unit
+    def test_a_deleted_profile_is_named_on_both_paths(self):
+        messages = MagicMock()
+        # The text ConfigurationReader.get_config raises for a missing profile
+        # (lib/idp_common_pkg/idp_common/config/__init__.py).
+        missing = ValueError("Configuration not found for version: default")
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            None, config_error=missing, messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "profile_not_found"}
+        assert hook.calls == []
+        bedrock.converse_stream.assert_not_called()
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert "no longer exists" in stored[1]["content"]
+
+        result, publishes, *_ = self._turn(None, config_error=missing)
+        assert publishes[-1]["method"] == "assistant_error"
+        assert '"default" no longer exists' in publishes[-1]["content"]
+
+    @pytest.mark.unit
+    def test_another_value_error_is_still_an_unexpected_failure(self):
+        result, publishes, hook, bedrock, _ = self._turn(
+            None, config_error=ValueError("bad configuration body")
+        )
+
+        assert result["ok"] is False
+        assert "Request ID: req-1" in result["error"]
+        bedrock.converse_stream.assert_not_called()
+
+    @pytest.mark.unit
+    def test_the_prefix_is_the_readers_own_wording(self):
+        import index
+
+        source = (
+            Path(__file__).resolve().parents[4]
+            / "lib/idp_common_pkg/idp_common/config/__init__.py"
+        ).read_text()
+        assert f'f"{index._PROFILE_NOT_FOUND_PREFIX}: {{version}}"' in source

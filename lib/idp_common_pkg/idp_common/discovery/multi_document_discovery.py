@@ -188,6 +188,9 @@ class MultiDocumentDiscovery:
             bedrock_client=self.bedrock_client,
             model_id=self.embedding_model_id,
             max_concurrent=self.max_concurrent_embeddings,
+            # Read when embedding_model_id is LambdaHook; the reflection report
+            # reads the same field when analysis_model_id is.
+            model_lambda_hook_arn=self.config.get("model_lambda_hook_arn"),
         )
         self.clustering_service = ClusteringService(
             min_cluster_size=self.min_cluster_size,
@@ -200,6 +203,7 @@ class MultiDocumentDiscovery:
             max_workers=self.max_concurrent_clusters,
             system_prompt=self.config.get("system_prompt"),
             region=self.region,
+            model_lambda_hook_arn=self.config.get("model_lambda_hook_arn"),
         )
 
     # ---- Step 1: List Documents ----

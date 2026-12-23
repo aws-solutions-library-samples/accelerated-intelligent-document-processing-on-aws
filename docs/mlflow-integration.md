@@ -136,7 +136,7 @@ Short key-value strings logged as MLflow params. These are filterable in the MLf
 | `summarization.model` | `us.amazon.nova-pro-v1:0` | Summarization model ID |
 | `evaluation.model` | `us.amazon.nova-2-lite-v1:0` | Evaluation model ID |
 | `ocr.backend` | `textract` | OCR backend |
-| `use_bda` | `False` | BDA mode flag |
+| `use_aws_blueprints` | `False` | Blueprint mode flag (read from `use_bda` in an earlier configuration) |
 
 Only parameters that exist in the configuration are logged — missing values are omitted, not set to empty strings. The exception is the two `classification.modality.*` flags, which log `infer` when unset, because an unset flag is a setting rather than an absent one. The classification parameter names are the same under either strategy, so runs can be compared on one axis; `classification.strategy` says which call they describe.
 
@@ -197,7 +197,7 @@ summarization.top_k             = "5.0"
 summarization.enabled           = "True"
 evaluation.model                = "us.amazon.nova-2-lite-v1:0"
 ocr.backend                     = "textract"
-use_bda                         = "False"
+use_aws_blueprints              = "False"
 
 ── Metrics (35+) ────────────────────────────────────
 overall_accuracy                = 0.92
@@ -229,7 +229,7 @@ When `EnableMLflow` is `true`, the following resources are created in the unifie
 | `MLflowLoggerFunction` | `AWS::Serverless::Function` | Lambda function (container image, arm64, 512MB, 5min timeout) that logs to MLflow |
 | `MLflowLoggerFunctionLogGroup` | `AWS::Logs::LogGroup` | CloudWatch log group for the Lambda function |
 
-The Lambda function is built as a Docker container image using `Dockerfile.optimized` with the `sagemaker-mlflow` Python package and `git` installed (required by MLflow for artifact logging).
+The function's container image is built when the solution is published, like every other function's, from `patterns/unified/src/mlflow_logger_function/` and the `sagemaker-mlflow` package its `requirements.txt` names. The image has no `git` binary; it sets `GIT_PYTHON_REFRESH=quiet`, and MLflow logs runs without one.
 
 Additionally, the `TestResultsResolverFunction` in the API-resolvers nested stack (`nested/api-resolvers/`, logical id `APIRESOLVERSTACK`) receives:
 - `MLFLOW_LOGGER_FUNCTION_ARN` environment variable (conditional)
@@ -245,7 +245,7 @@ The MLflow Logger Lambda has the following permissions:
 |------------|----------|---------|
 | `sagemaker-mlflow:*` | `*` | Full access to SageMaker MLflow APIs |
 | `kms:GenerateDataKey`, `kms:Decrypt` | Customer managed key | Encryption for CloudWatch logs |
-| `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | Log group | CloudWatch logging |
+| `logs:CreateLogStream`, `logs:PutLogEvents`; `logs:CreateLogGroup` denied on the function's own log group | Log group | CloudWatch logging, without recreating a deleted log group with no retention or key |
 | `s3:PutObject`, `s3:PutObjectAcl` | `sagemaker-<region>-<account>/mlflow-artifacts/*` | MLflow artifact storage in the SageMaker-managed S3 bucket |
 
 ## Configuration
@@ -272,4 +272,4 @@ To change which MLflow tracking server is used, update the `MlflowTrackingURI` s
 | MLflow Logger Lambda errors | Invalid tracking server ARN or permissions | Check CloudWatch logs at `/<stack-name>/lambda/MLflowLoggerFunction` |
 | Missing config params in MLflow | Config not found in DynamoDB for the test run | Verify the test run has a metadata record with `Config` in the tracking table |
 | Partial metrics logged | Some metric values are non-numeric (null, string) | Non-numeric values are skipped during flattening — this is expected behavior |
-| `sagemaker-mlflow` import error | Container image build issue | Verify `requirements.txt` includes `sagemaker-mlflow` and the Docker build completed successfully |
+| `sagemaker-mlflow` import error | The published image lacks the package | Verify `patterns/unified/src/mlflow_logger_function/requirements.txt` includes `sagemaker-mlflow`, then publish and update the stack again |

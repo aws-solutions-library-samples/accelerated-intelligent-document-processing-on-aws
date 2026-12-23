@@ -27,7 +27,12 @@ creates. Everything is derived from the templates at test time:
   ``lambda:InvokeFunction`` for functions tagged ``idp:api-resolver=true``, and
   every resolver is asserted to carry that tag. That is how the roles whose grants
   are written as name or tag patterns (the pipeline's ``GENAIIDP-*`` decision-model
-  and prompt hooks, the pipeline-hook dispatcher) are kept off the resolvers.
+  and prompt hooks, the pipeline-hook dispatcher) are kept off the resolvers. A
+  Deny that leaves logical ids out (``StringNotEquals`` on the logical-id tag) is
+  credited with denying every resolver but those, and an unconditioned ``Deny``
+  naming a resolver removes it from what the role reaches; the upgrade neutraliser
+  uses both, so that it reaches the old copy of the one resolver it must probe and
+  no live resolver.
 
 Templates outside the deployment (``scripts/sdlc/cfn``, the CI and test stacks) are
 not read, and nothing here constrains a principal the deployment does not create.
@@ -389,7 +394,21 @@ def _holder_statements(template: str) -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
-def _denies_resolvers(statements: List[Dict[str, Any]], template: str) -> bool:
+#: The one key a resolver Deny may carve functions out of itself by. CloudFormation
+#: puts it on every function it creates, so naming a logical id here leaves exactly
+#: that function of the role's own tree (which its Allow already bounds) undenied.
+LOGICAL_ID_TAG = "aws:ResourceTag/aws:cloudformation:logical-id"
+
+
+def _resolver_deny(
+    statements: List[Dict[str, Any]], template: str
+) -> Optional[Set[str]]:
+    """The logical ids a role's tag-conditioned resolver Deny leaves out, or ``None``
+    when the role holds no such Deny.
+
+    A Deny counts only when its conditions are the resolver tag and, optionally, a
+    ``StringNotEquals`` on the logical-id tag. Any other condition narrows it in a way
+    this module does not model, so it is not credited with denying anything."""
     for stmt in statements:
         if stmt.get("Effect") != "Deny":
             continue
@@ -399,18 +418,62 @@ def _denies_resolvers(statements: List[Dict[str, Any]], template: str) -> bool:
             _function_glob(_name_pattern(template, r))
             for r in role_grants._as_list(stmt.get("Resource") or [])
         ]
-        condition = (stmt.get("Condition") or {}).get("StringEquals") or {}
-        if (
-            "*" in globs
-            and condition.get(f"aws:ResourceTag/{RESOLVER_TAG}") == RESOLVER_TAG_VALUE
+        conditions = stmt.get("Condition") or {}
+        equals = conditions.get("StringEquals") or {}
+        not_equals = conditions.get("StringNotEquals") or {}
+        if set(conditions) - {"StringEquals", "StringNotEquals"}:
+            continue
+        if set(equals) != {f"aws:ResourceTag/{RESOLVER_TAG}"}:
+            continue
+        if set(not_equals) - {LOGICAL_ID_TAG}:
+            continue
+        if "*" in globs and equals[f"aws:ResourceTag/{RESOLVER_TAG}"] == (
+            RESOLVER_TAG_VALUE
         ):
-            return True
-    return False
+            return set(role_grants._as_list(not_equals.get(LOGICAL_ID_TAG) or []))
+    return None
+
+
+def _denied_by_name(
+    statements: List[Dict[str, Any]], template: str, names: Dict[Resolver, str]
+) -> Set[Resolver]:
+    """The resolvers an unconditioned ``Deny`` names.
+
+    Unlike an Allow, a Deny is credited only where its name matches the resolver's
+    deployed name exactly under this deployment's own stack name: a pattern that
+    could match under some other stack name protects nothing here. Only the
+    unqualified function ARN counts: ``function:<name>:*`` matches a version or
+    alias and not an invocation of the function itself, so a Deny naming only that
+    form denies nothing an unqualified invoke reaches."""
+    denied: Set[Resolver] = set()
+    for stmt in statements:
+        if stmt.get("Effect") != "Deny" or stmt.get("Condition"):
+            continue
+        if not any(_invokes(a) for a in role_grants._as_list(stmt["Action"])):
+            continue
+        for resource in role_grants._as_list(stmt.get("Resource") or []):
+            rendered = _name_pattern(template, resource)
+            if ":" in rendered.split("function:")[-1]:
+                continue
+            glob = _function_glob(rendered)
+            if glob is None:
+                continue
+            regex = "".join(
+                ".*" if c == "*" else "." if c == "?" else re.escape(c) for c in glob
+            )
+            denied |= {r for r, name in names.items() if re.fullmatch(regex, name)}
+    return denied
 
 
 @functools.lru_cache(maxsize=1)
 def grants() -> Dict[Resolver, Dict[str, Any]]:
-    """``{holder: {"globs", "unconditioned", "reaches": {resolver}, "denied"}}``."""
+    """``{holder: {"globs", "unconditioned", "reaches", "denied", "exempt",
+    "name_denied", "effective"}}``.
+
+    ``reaches`` is what the role's Allow statements match by name; ``effective`` is
+    what is left of it after the role's resolver Deny (all of it when there is no
+    Deny, only the logical ids the Deny leaves out when there is) and after any
+    unconditioned Deny that names a resolver (``name_denied``)."""
     names = {r: _name_of_function(*r) for r in resolvers()}
     out: Dict[Resolver, Dict[str, Any]] = {}
     for template in _templates():
@@ -432,11 +495,20 @@ def grants() -> Dict[Resolver, Dict[str, Any]]:
             reaches = {
                 r for r, name in names.items() if any(_matches(g, name) for g in globs)
             }
+            exempt = _resolver_deny(statements, template)
+            effective = (
+                reaches if exempt is None else {r for r in reaches if r[1] in exempt}
+            )
+            name_denied = _denied_by_name(statements, template, names)
+            effective = effective - name_denied
             out[(template, holder)] = {
                 "globs": globs,
                 "unconditioned": unconditioned,
                 "reaches": reaches,
-                "denied": _denies_resolvers(statements, template),
+                "denied": exempt is not None,
+                "exempt": exempt or set(),
+                "name_denied": name_denied,
+                "effective": effective,
             }
     return out
 
@@ -477,12 +549,12 @@ def test_every_resolver_carries_the_resolver_tag():
 def test_only_the_listed_roles_can_invoke_a_resolver():
     unexpected = {}
     for holder, grant in grants().items():
-        if grant["denied"] or not grant["reaches"]:
+        if not grant["effective"]:
             continue
         expected = RESOLVER_INVOKERS.get(holder, {}).get("reaches", set())
         if expected == "*":
             continue
-        extra = grant["reaches"] - expected
+        extra = grant["effective"] - expected
         if extra:
             unexpected[f"{holder[0]}:{holder[1]}"] = {
                 "reaches": sorted(f"{t}:{lid}" for t, lid in extra),
@@ -505,10 +577,9 @@ def test_each_listed_invoker_still_reaches_exactly_what_it_is_listed_for(holder)
     assert grant is not None, f"{holder} holds no lambda:InvokeFunction grant any more"
     expected = RESOLVER_INVOKERS[holder]["reaches"]
     expected = set(resolvers()) if expected == "*" else expected
-    assert not grant["denied"], holder
-    assert grant["reaches"] == expected, (
-        sorted(grant["reaches"] - expected),
-        sorted(expected - grant["reaches"]),
+    assert grant["effective"] == expected, (
+        sorted(grant["effective"] - expected),
+        sorted(expected - grant["effective"]),
     )
 
 
@@ -540,7 +611,8 @@ def test_no_role_holds_an_invoke_grant_on_every_function_of_the_stack():
 
 def test_the_pattern_grants_are_denied_the_resolvers():
     """The checks above treat a role holding the tag-conditioned Deny as reaching no
-    resolver. Pin which roles that is, so the Deny cannot quietly go missing from one
+    resolver but those its Deny leaves out by logical id. Pin which roles hold it,
+    so the Deny cannot quietly go missing from one
     of them while its pattern grant stays, and so the derivation is not vacuous."""
     denied = {f"{t}:{h}" for (t, h), g in grants().items() if g["denied"]}
     patterned = {
@@ -565,3 +637,153 @@ def test_the_name_model_matches_the_way_a_wildcard_would():
     assert _matches(name, name)
     assert not _matches(_name_of_function(NESTED, "UploadResolverFunction"), name)
     assert not _matches(f"{STACK}-*-CopyToBaseline*", name)
+
+
+NEUTRALISER_TYPE = "Custom::IdpUpgradeNeutraliser"
+
+
+def _getatt_logical_id(node: Any, where: str) -> str:
+    assert isinstance(node, dict) and "Fn::GetAtt" in node, (
+        f"{where}: expected an Fn::GetAtt, found {node!r}; teach _neutralisers this shape"
+    )
+    ref = node["Fn::GetAtt"]
+    return ref.split(".")[0] if isinstance(ref, str) else ref[0]
+
+
+def _neutralisers() -> List[Tuple[str, str, Set[Resolver]]]:
+    """``(template, grant holder, {resolver targets})`` for every neutraliser.
+
+    A target is ``<nested-stack path>/<logical id>`` (no path for the template's own
+    stack); one whose function is an API resolver in this release is a resolver
+    target. That is a stand-in for "its previous-release copy may carry the resolver
+    tag", which is what the neutraliser's probe runs into; a function tagged in an old
+    build and no longer a resolver would be missed, and none exists."""
+    resolver_set = set(resolvers())
+    found = []
+    for template in _templates():
+        for logical_id, body in _resources(template).items():
+            if body.get("Type") != NEUTRALISER_TYPE:
+                continue
+            props = body.get("Properties") or {}
+            where = f"{template}:{logical_id}"
+            holder = _getatt_logical_id(
+                props.get("ServiceToken"), f"{where} ServiceToken"
+            )
+            # The grant belongs to the function (SAM ``Policies``) or to the role
+            # its ``Role`` names.
+            role = (_resources(template)[holder].get("Properties") or {}).get("Role")
+            if role is not None:
+                holder = _getatt_logical_id(role, f"{template}:{holder} Role")
+            hits: Set[Resolver] = set()
+            for entry in props.get("Targets") or []:
+                path, _, target = str(entry).rpartition("/")
+                # A nested stack only an older release had (ALBHOSTINGSTACK) holds
+                # no resolver of this release; a deeper path is one this module
+                # cannot follow, so it fails rather than being skipped.
+                assert "/" not in path, (
+                    f"{where}: target {entry} names a nested-stack path this module "
+                    "cannot resolve"
+                )
+                source = _nested_sources().get(path) if path else template
+                if source and (source, target) in resolver_set:
+                    hits.add((source, target))
+            found.append((template, holder, hits))
+    return found
+
+
+SOURCE_RELEASES = "scripts/upgrade_source_releases.json"
+
+
+def _old_copies_denied_by_name(
+    template: str, holder: str, targets: Set[Resolver]
+) -> List[str]:
+    """Previous-release names of ``targets`` that one of ``holder``'s name Denies
+    matches. The probe needs the old copy invocable, and a name Deny broad enough to
+    reach it (a glob, or a rename back to the old name) would refuse the probe while
+    every check on the current copy still passed. The old names are the ones each
+    supported release's template gave the function, from the release snapshot."""
+    if not targets:
+        return []
+    assert template == PARENT, (
+        f"{template}: a feature stack's resolver target has no release snapshot here; "
+        "teach this check where its previous-release names are recorded"
+    )
+    releases = json.loads((REPO / SOURCE_RELEASES).read_text())["releases"]
+    old: Set[str] = set()
+    for record in releases.values():
+        functions = record.get("backingFunctions") or {}
+        for _, logical_id in targets:
+            function = functions.get(logical_id) or {}
+            # Only a zip copy is an old copy the neutraliser probes; an image copy
+            # (every one from 0.7.0) is the current function, updated in place.
+            if function.get("package", "Zip") != "Zip":
+                continue
+            name = function.get("functionName")
+            if name:
+                name = name.replace("${AWS::StackName}", STACK)
+                old.add(name.replace("${StackName}", STACK))
+    assert old, f"non-vacuity: {SOURCE_RELEASES} names no old copy of {targets}"
+    statements = _holder_statements(template).get(holder) or []
+    hits = []
+    for stmt in statements:
+        if stmt.get("Effect") != "Deny" or stmt.get("Condition"):
+            continue
+        if not any(_invokes(a) for a in role_grants._as_list(stmt["Action"])):
+            continue
+        for resource in role_grants._as_list(stmt.get("Resource") or []):
+            glob = _function_glob(_name_pattern(template, resource))
+            if glob is None:
+                continue
+            regex = "".join(
+                ".*" if c == "*" else "." if c == "?" else re.escape(c) for c in glob
+            )
+            hits += [f"{name} (by {glob})" for name in old if re.fullmatch(regex, name)]
+    return sorted(hits)
+
+
+def test_a_neutraliser_can_probe_the_old_copy_of_each_resolver_target():
+    """The upgrade neutraliser invokes every previous-release function it shims, and
+    its role carries the resolver Deny. A target that is also a resolver must be left
+    out of that Deny by logical id, or the probe is refused and the upgrade of a stack
+    whose old copy carries the tag rolls back. The Deny must leave out nothing else,
+    and the current copy, which shares the logical id, must be denied by name, so the
+    carve-out reaches only the old copy and no live resolver.
+
+    The carve-out exists for stacks deployed from development builds made after the
+    credential manager was tagged and before it became an image; no release's copy
+    carries the tag. When no such stack remains, drop the carve-out and the name
+    Deny together, and this test with them; issue #2783 tracks that."""
+    found = _neutralisers()
+    assert any(t == PARENT for t, _, _ in found), found
+    problems: Dict[str, Dict[str, List[str]]] = {}
+    for template, holder, targets in found:
+        grant = grants().get((template, holder))
+        assert grant is not None, f"{template}:{holder} holds no invoke grant"
+        assert grant["denied"], f"{template}:{holder} lost its resolver Deny"
+        wanted = {logical_id for _, logical_id in targets}
+        mine = problems.setdefault(f"{template}:{holder}", {})
+        if wanted - grant["exempt"]:
+            mine["resolver targets not left out of the Deny"] = sorted(
+                wanted - grant["exempt"]
+            )
+        if grant["exempt"] - wanted:
+            mine["left out of the Deny but not a resolver target"] = sorted(
+                grant["exempt"] - wanted
+            )
+        if targets - grant["name_denied"]:
+            mine["current copies not denied by name"] = sorted(
+                f"{t}:{lid}" for t, lid in targets - grant["name_denied"]
+            )
+        denied_old = _old_copies_denied_by_name(template, holder, targets)
+        if denied_old:
+            mine["previous-release copies a name Deny covers"] = denied_old
+        if grant["effective"]:
+            mine["live resolvers it can invoke"] = sorted(
+                f"{t}:{lid}" for t, lid in grant["effective"]
+            )
+        if not mine:
+            del problems[f"{template}:{holder}"]
+    assert not problems, json.dumps(problems, indent=2)
+    assert (PARENT, "McpCredentialManagerFunction") in next(
+        hits for t, _, hits in found if t == PARENT
+    ), "non-vacuity: the credential manager is the resolver target this covers"

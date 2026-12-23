@@ -10,7 +10,7 @@ links it. Otherwise the profile is deleted and the project is left in place. A
 delete that fails is reported as a warning, never as deleted.
 
 The handler runs against the real ``ConfigurationManager`` and the real
-``BdaBlueprintService.delete_project`` on moto's DynamoDB; only the BDA client is
+``BlueprintService.delete_project`` on moto's DynamoDB; only the BDA client is
 stubbed, because moto does not implement Bedrock Data Automation.
 """
 
@@ -24,7 +24,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from idp_common.bda import bda_blueprint_service
+from idp_common.blueprints import service as bda_blueprint_service
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.constants import CONFIG_TYPE_CONFIG
 from idp_common.config.models import IDPConfig
@@ -71,12 +71,17 @@ def _delete(version):
 
 @pytest.fixture
 def bda_client(monkeypatch):
-    """The BDA client every BdaBlueprintService built during the test uses."""
+    """The BDA client every BlueprintService built during the test uses."""
     client = MagicMock()
 
     class _Creator:
+        backend = "bedrock-data-automation"
+
         def __init__(self, *args, **kwargs):
             self.bedrock_client = client
+
+        def delete_project(self, project_arn):
+            client.delete_data_automation_project(projectArn=project_arn)
 
     monkeypatch.setattr(bda_blueprint_service, "BDABlueprintCreator", _Creator)
     return client

@@ -367,7 +367,7 @@ shows up as a missing field in the UI, not as a schema error.
   the sibling `textConfidence.json` and `rawText.json`, and the writer omits a
   location equal to the derived one, so the uncapped inline list does not grow
   for those pages and rows written before the attributes existed read the same
-  way. They are stored only when they cannot be derived: BDA mode's raw
+  way. They are stored only when they cannot be derived: Blueprint mode's raw
   `result.json` beside `parsedResult.json`, or a confidence location replaced
   after OCR. RawTextUri is also omitted when it equals TextUri. RawTextUri is
   read by the Python services only and is not on the API `Page` type; the web UI
@@ -382,8 +382,25 @@ shows up as a missing field in the UI, not as a schema error.
   gzip-compressed and base64-encoded into a string. If even that does not fit,
   each page's `ClassReason` is shortened from the middle to the largest cap in
   `_CLASS_REASON_STORAGE_CAPS` that fits, and keeps the `… [N bytes elided] …`
-  marker in its text; nothing else on a page changes. A **Sections** list that
-  alone approaches the limit still fails the write. `update_document` removes the
+  marker in its text; nothing else on a page changes. The per-section writes
+  (`update_document_section`) grow **Sections** after the page list was sized, so
+  an item can reach the limit with no single write too large. When DynamoDB
+  refuses a write for the item's size, the service makes room in the page list
+  and makes the write once more: a write that carries the page list is rebuilt
+  with the list sized against what the item actually holds beside it (one
+  consistent read), and any other write — a section, or the workflow tracker's
+  status for a failed run — first re-stores the stored list smaller, leaving the
+  refused write's bytes and the reserve free. `update_document_status` makes room
+  the same way. The re-store is conditional on the stored list being the one
+  read: a compressed list must be unchanged, and an inline list must hold as many
+  pages, so a concurrent write of an inline list with the same page count is not
+  detected. It never drops a page; only reasons are
+  shortened, as above. A second refusal raises. A **Sections** list whose
+  entries alone, without their alert lists (below), approach the limit still
+  fails the write, and the workflow tracker then writes the terminal status and
+  completion time alone (through
+  `update_document_status`, which makes room as above), so the document does not
+  read as running. `update_document` removes the
   form it did not write. An item carries both only if a writer from before this
   form existed rewrote **Pages**, and then readers take **Pages**, the newer copy.
   Run items (`create_document_run`) are stored the same way. `get_document`,
@@ -392,10 +409,40 @@ shows up as a missing field in the UI, not as a schema error.
   `idp_common.stored_pages.expand_stored_pages`, which returns it with the list
   in **Pages** (and the item unchanged when it was stored inline), or through
   `expand_stored_item`, which also expands the review history (below). The
-  `listDocumentsByDateRange` resolver, which has no `idp_common` layer, carries a
+  `listDocumentsByDateRange` resolver, whose image has no `idp_common`, carries a
   verbatim copy of the module, checked by
   `tests/unit/test_stored_pages_vendored.py`
-- **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri
+- **Sections**: List of section objects with Id, PageIds, Class, OutputJSONUri.
+  Entries written one at a time by `update_document_section` are held to the
+  document-wide budgets for their stored lists
+  (`_MAX_STORED_ALERTS_PER_DOCUMENT`, `_MAX_STORED_MISSING_REQUIRED_PER_DOCUMENT`)
+  as well as the per-section caps (`_MAX_STORED_ALERTS_PER_SECTION`,
+  `_MAX_STORED_MISSING_REQUIRED_PER_SECTION`). With the per-section caps alone a
+  long document's sections held many times the budgets between them and filled
+  the item. A section carrying confidence alerts or missing required fields costs
+  one consistent read of the stored **Sections** before its write (the read the
+  placement by `Id` makes already serves). The read is projected to **Sections**
+  but billed, like any `GetItem`, by the size of the whole item, so on an item
+  near the limit it costs about 100 read units. The section is written with the
+  lowest-confidence alerts and the first missing required fields the budgets
+  leave after the entries every other stored section holds (none when they are
+  spent), with its true counts in `ConfidenceThresholdAlertsTotal` and
+  `MissingRequiredFieldsTotal`, the same shape any capped write leaves. The row
+  reader restores both totals on the `Section` (`confidence_alert_total`,
+  `missing_required_total`), and every writer stores the larger of the list's
+  length and that total, so a load followed by a write keeps them. Assigning a
+  new list to the section discards its total (`Section.__setattr__`), because a
+  step that rebuilds the list has the complete one. A section
+  carrying neither is written without a read. The sections written first are
+  served first; the other sections are not rewritten, because a sibling Map
+  iteration may be writing them, and the next whole-document write fair-shares
+  the budgets across every section again. Until then a section held to none
+  shows no stored entries, only its `...Total`. Concurrent section writes can read the
+  same remaining budget, so the stored total can exceed it by what they write
+  between them; when DynamoDB refuses a section for the item's size, the section
+  is held again from the consistent read made there before any room is made in
+  the page list, and if the held section is refused too, room is made in the page
+  list as above.
 - **HITLReviewHistory**: The review history: one entry per finished section
   review, Skip All Reviews and superseded review, oldest first, appended with
   `list_append` so concurrent reviewers cannot lose an entry. Every writer

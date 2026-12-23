@@ -282,4 +282,4 @@ extraction, confidence assessment and rule validation skip them. See
   measured.
 - **Fix a document's sections by hand:**
   [re-grouping pages](../web-ui.md#re-grouping-a-processed-documents-pages) in the Web UI.
-- **Use BDA mode instead:** [classification in BDA mode](../classification.md#bda-mode-use_bda-true).
+- **Use Blueprint mode instead:** [classification in Blueprint mode](../classification.md#blueprint-mode-use_aws_blueprints-true).

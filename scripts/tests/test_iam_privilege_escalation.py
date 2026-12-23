@@ -48,10 +48,13 @@ Two known seams, both shared with the sibling gate in
 from __future__ import annotations
 
 import ast
+import copy
 import fnmatch
 import itertools
+import json
 import os
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
@@ -125,6 +128,14 @@ DEPLOYMENT_ROLE_TEMPLATES: dict[str, str] = {
         "account. Authorized project runners create and remove the temporary "
         "test stack's IAM roles and policies. Product runtime roles cannot "
         "assume it."
+    ),
+    "scripts/test_pool/baseline.yml": (
+        "Baseline of a developer's personal test-account pool, deployed by "
+        "scripts/test_pool/create_accounts.py into a disposable account. Its CI "
+        "deploy role is assumed only by that developer's own principal to deploy "
+        "and delete whole IDP stacks, and its Action:* document is the harness's "
+        "shared permissions boundary, which bounds roles rather than granting "
+        "anything. No product template references it."
     ),
 }
 
@@ -394,6 +405,39 @@ def _template_paths(root: Path | None = None) -> list[Path]:
     return [path for path, _ in _templates(root)]
 
 
+#: Runtime roles, ``<template>#<logical id>``, whose function is to create the IAM
+#: roles of what they install, exempted one resource at a time (never the
+#: template), and only while the premise :func:`_boundary_capped_problems` computes
+#: holds: every statement granting a permission write is confined to roles named
+#: ``<MainStackName>-feature-*`` and to roles carrying the extension role boundary,
+#: the role itself denies removing a boundary, and the boundary it falls back to
+#: denies every permission write. So a role the runner creates holds no more than
+#: the boundary, and none can grant permissions on.
+RUNTIME_ROLE_EXEMPT: dict[str, str] = {
+    "feature-platform/main-stack-extensions/template.yaml#ExtensionTerraformRunnerTaskRole": (
+        "The extension Terraform runner's ECS task role (Terraform host, "
+        "EnableExtensionTerraformRunner=true). It applies an extension's published, "
+        "checksum-verified Terraform module, which creates the extension's IAM roles, "
+        "so it must create and attach their policies; started only through the "
+        "Admin-only startExtensionTerraformRun. Every role it creates must carry the "
+        "extension role boundary, which denies IAM permission writes."
+    ),
+}
+
+#: The boundary the runner falls back to without a host boundary.
+EXTENSION_ROLE_BOUNDARY = "ExtensionRoleBoundaryPolicy"
+
+
+def _without_exempt_resources(rel: str, doc: Any) -> Any:
+    names = [k.split("#", 1)[1] for k in RUNTIME_ROLE_EXEMPT if k.startswith(f"{rel}#")]
+    if not names or not isinstance(doc, dict):
+        return doc
+    resources = {
+        k: v for k, v in (doc.get("Resources") or {}).items() if k not in names
+    }
+    return {**doc, "Resources": resources}
+
+
 def _scan(root: Path | None = None) -> dict[str, list[str]]:
     """``{relative path: offending actions}`` for every non-exempt template."""
     root = root or REPO_ROOT
@@ -402,7 +446,7 @@ def _scan(root: Path | None = None) -> dict[str, list[str]]:
         rel = str(path.relative_to(root))
         if rel in DEPLOYMENT_ROLE_TEMPLATES:
             continue
-        offending = _offending_actions(doc)
+        offending = _offending_actions(_without_exempt_resources(rel, doc))
         if offending:
             problems[rel] = offending
     return problems
@@ -541,6 +585,26 @@ def _logs_calls_in_gateway_manager() -> tuple[set[str], list[str]]:
     return calls, problems
 
 
+def _gateway_manager_reads_stack_status() -> bool:
+    """Whether the handler hands a destroy callback to custom_resource.run."""
+    tree = ast.parse(
+        (REPO_ROOT / "src/lambda/agentcore_gateway_manager/index.py").read_text()
+    )
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "run"
+        ):
+            for keyword in node.keywords:
+                if keyword.arg == "destroy" and not (
+                    isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
+                ):
+                    return True
+    return False
+
+
 # Retained without having been shown necessary: no call on the handler's code
 # path needs iam:GetRole, and nothing passes a KMS key. Pinned so they cannot
 # grow, not because they were derived.
@@ -584,16 +648,25 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     # SAM adds its own grants to a generated role for DeadLetterQueue, Tracing,
     # VpcConfig, Events and others, so only the properties the function has
     # today are accepted; a new one has to be judged here before it ships.
+    # The packaging keys (an image's PackageType, ImageUri, Architectures and
+    # ImageConfig) add no grant to the generated role.
+    # VpcConfig (issue 2572, every function in the VPC with DeployInVPC=true): SAM
+    # adds AWSLambdaVPCAccessExecutionRole, whose grants beyond the logs actions of
+    # the AWSLambdaBasicExecutionRole SAM always adds are the EC2 network-interface
+    # actions Lambda needs to attach the function. It grants no AgentCore or logs
+    # delivery action, so the comparison below is unaffected.
     assert set(properties) <= {
-        "CodeUri",
+        "Architectures",
         "Environment",
-        "Handler",
+        "ImageConfig",
+        "ImageUri",
         "LoggingConfig",
         "MemorySize",
+        "PackageType",
         "PermissionsBoundary",
         "Policies",
-        "Runtime",
         "Timeout",
+        "VpcConfig",
     }, sorted(properties)
 
     shapes = []
@@ -607,13 +680,33 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
 
     # Anything else naming the function or its role (an attached policy, a
     # SAM Connector) can grant what the function's own properties do not show.
-    # The custom resource it serves is the one expected reference.
+    # The custom resource it serves is the one expected reference. The upgrade
+    # neutraliser names it in three generated lists, as a previous release's
+    # function to shim (its Targets, and its role's logical-id tag condition) and
+    # as a resource to wait for (OrderAfter); those three are read without the
+    # name, and everything else in both resources is still searched.
+    def _without_neutraliser_lists(name: str, body: Any) -> Any:
+        body = copy.deepcopy(body)
+        if name == "UpgradeNeutraliser":
+            body.get("Properties", {}).pop("Targets", None)
+            body.get("Properties", {}).pop("OrderAfter", None)
+        if name == "UpgradeNeutraliserFunction":
+            for policy in body.get("Properties", {}).get("Policies") or []:
+                for statement in policy.get("Statement") or []:
+                    equals = (statement.get("Condition") or {}).get("StringEquals")
+                    if isinstance(equals, dict):
+                        equals.pop(
+                            "aws:ResourceTag/aws:cloudformation:logical-id", None
+                        )
+        return body
+
     attached = sorted(
         name
         for name, body in resources.items()
-        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGateway")
+        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGatewayG2")
         and isinstance(body, dict)
-        and "AgentCoreGatewayManagerFunction" in repr(body)
+        and "AgentCoreGatewayManagerFunction"
+        in repr(_without_neutraliser_lists(name, body))
     )
     assert not attached, f"resources that reference the manager or its role: {attached}"
 
@@ -641,7 +734,24 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
                 f"path; got {statement.get('Resource')!r}"
             )
 
+        if {"cloudformation:DescribeStacks", "cloudformation:ListStackResources"} & set(
+            _actions(statement)
+        ):
+            assert statement.get("Resource") in (
+                {"Ref": "AWS::StackId"},
+                {"Fn::Ref": "AWS::StackId"},
+                {"!Ref": "AWS::StackId"},
+            ), f"the stack-status read must stay on the stack itself: {statement}"
+
+    # The custom-resource contract (idp_common.cfn.custom_resource) reads the stack's
+    # status before a Delete that has a destroy or remove_created callback to run.
     expected = {"bedrock-agentcore:*"} | logs_calls | _GATEWAY_MANAGER_RETAINED
+    # Every handler reads its status (a failed Create or Update during a rollback is
+    # answered by it); a destroy callback under the default, rename-aware cleanup also
+    # reads the stack's resource list.
+    expected.add("cloudformation:DescribeStacks")
+    if _gateway_manager_reads_stack_status():
+        expected.add("cloudformation:ListStackResources")
     assert granted == expected, (
         "AgentCoreGatewayManagerFunction's grants no longer match what "
         "src/lambda/agentcore_gateway_manager/index.py calls. Extra: "
@@ -1600,3 +1710,284 @@ def test_exemptions_are_not_stale() -> None:
         f"permission-mutation action: {unnecessary}. Remove the exemption so the "
         f"rule protects them."
     )
+
+
+def _sub_text(value: Any) -> str:
+    """The text of a ``!Sub`` (or a plain string), for resource patterns."""
+    if isinstance(value, dict) and "Fn::Sub" in value:
+        inner = value["Fn::Sub"]
+        return inner if isinstance(inner, str) else str(inner[0])
+    return value if isinstance(value, str) else repr(value)
+
+
+_FEATURE_IAM = re.compile(
+    r"^arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:(role|policy)/"
+    r"\$\{MainStackName\}-feature-\*$"
+)
+
+
+#: The permission writes IAM can condition on the role's boundary
+#: (``iam:PermissionsBoundary``): a member grants them only under the extension
+#: role boundary. The other writes it grants (trust and description, managed
+#: policies) are confined to ``<MainStackName>-feature-*`` resources.
+_BOUNDARY_KEYED_WRITES = frozenset(
+    {
+        "iam:createrole",
+        "iam:putrolepolicy",
+        "iam:deleterolepolicy",
+        "iam:putrolepermissionsboundary",
+        "iam:attachrolepolicy",
+        "iam:detachrolepolicy",
+    }
+)
+_BOUNDARY_CONDITION_VALUE = {
+    "Fn::If": [
+        "HasPermissionsBoundary",
+        {"Ref": "PermissionsBoundaryArn"},
+        {"Ref": EXTENSION_ROLE_BOUNDARY},
+    ]
+}
+
+
+def _denies(role: Any, action: str) -> bool:
+    return any(
+        not _may_allow(s)
+        and s.get("Resource") == "*"
+        and any(_iam_pattern_matches(p, action) for p in _actions(s))
+        for s in _statements(role)
+    )
+
+
+#: Actions a run could use to reach a resource it did not create, beyond the
+#: permission writes: handing a role to a service, and tagging a resource so the
+#: tag-conditioned writes apply to it.
+_REACH_ACTIONS = ("iam:passrole", "iam:tagrole", "iam:tagpolicy")
+_RUNNER_TAG_KEYS = (
+    "aws:ResourceTag/idp:extension-runner",
+    "iam:ResourceTag/idp:extension-runner",
+    "aws:RequestTag/idp:extension-runner",
+)
+
+
+def _names_the_host(value: Any) -> bool:
+    return json.dumps(value).replace("Fn::Ref", "Ref") == json.dumps(
+        {"Ref": "MainStackName"}
+    )
+
+
+def _denies_cloudformation_made(role: Any) -> list[str]:
+    """Which of the two Denies of a resource CloudFormation made is missing: of
+    every write and tag on one (``aws:ResourceTag``), and of passing one
+    (``iam:ResourceTag``, the key PassRole evaluates)."""
+    missing = []
+    found_write = found_pass = False
+    for s in _statements(role):
+        if _may_allow(s):
+            continue
+        null = (s.get("Condition") or {}).get("Null") or {}
+        if (
+            null.get("aws:ResourceTag/aws:cloudformation:stack-id") == "false"
+            and s.get("Resource") == "*"
+            and "NotAction" in s
+            and not any(
+                _excluded_by(item, name)
+                for item in (s.get("NotAction") or [])
+                for name in ("iam:tagrole", "iam:putrolepolicy", "lambda:tagresource")
+            )
+        ):
+            found_write = True
+        if null.get("iam:ResourceTag/aws:cloudformation:stack-id") == "false" and any(
+            _iam_pattern_matches(p, "iam:passrole") for p in _actions(s)
+        ):
+            found_pass = True
+    if not found_write:
+        missing.append("no Deny of writes and tags on CloudFormation-made resources")
+    if not found_pass:
+        missing.append("no Deny of passing a CloudFormation-made role")
+    return missing
+
+
+def _boundary_capped_problems(member: str) -> list[str]:
+    """Why ``member`` (``<template>#<logical id>``) does not satisfy the premise of
+    ``RUNTIME_ROLE_EXEMPT``; empty when it does."""
+    rel, logical_id = member.split("#", 1)
+    doc = _load_text((REPO_ROOT / rel).read_text())
+    resources = doc.get("Resources") or {}
+    role = resources.get(logical_id)
+    if not isinstance(role, dict):
+        return [f"{member} does not exist"]
+    problems: list[str] = []
+    names = _mutation_names() + list(_REACH_ACTIONS)
+    for statement in _statements(role):
+        if not _may_allow(statement):
+            continue
+        granted = sorted(
+            {
+                n
+                for p in _actions(statement)
+                for n in names
+                if _iam_pattern_matches(p, n)
+            }
+        )
+        if not granted:
+            continue
+        resource = statement.get("Resource")
+        for pattern in resource if isinstance(resource, list) else [resource]:
+            if not _FEATURE_IAM.match(_sub_text(pattern)):
+                problems.append(
+                    f"{granted} on {pattern!r}, not <MainStackName>-feature-*"
+                )
+        equals = (statement.get("Condition") or {}).get("StringEquals") or {}
+        tags = {k: equals[k] for k in _RUNNER_TAG_KEYS if k in equals}
+        if not tags or not all(_names_the_host(v) for v in tags.values()):
+            problems.append(
+                f"{granted} without an idp:extension-runner tag condition naming "
+                "MainStackName, so a run could reach a role another install made"
+            )
+        if (
+            "iam:passrole" in granted
+            and "iam:ResourceTag/idp:extension-runner" not in tags
+        ):
+            problems.append(
+                "iam:PassRole is not conditioned on iam:ResourceTag, the key PassRole "
+                "evaluates"
+            )
+        keyed = [n for n in granted if n in _BOUNDARY_KEYED_WRITES]
+        boundary = equals.get("iam:PermissionsBoundary")
+        if keyed and json.dumps(boundary).replace("Fn::Ref", "Ref") != json.dumps(
+            _BOUNDARY_CONDITION_VALUE
+        ):
+            problems.append(f"{keyed} without the extension role boundary condition")
+    if not _denies(role, "iam:deleterolepermissionsboundary"):
+        problems.append("no Deny of iam:DeleteRolePermissionsBoundary on '*'")
+    if not _denies(role, "sts:assumerole"):
+        problems.append(
+            "no Deny of sts:AssumeRole on '*' (a changed trust would hand it a role)"
+        )
+    problems.extend(_denies_cloudformation_made(role))
+    fallback = resources.get(EXTENSION_ROLE_BOUNDARY)
+    if not isinstance(fallback, dict):
+        problems.append(f"no {EXTENSION_ROLE_BOUNDARY} in {rel}")
+    else:
+        if _offending_actions(fallback):
+            problems.append(
+                f"{EXTENSION_ROLE_BOUNDARY} allows {_offending_actions(fallback)}, so a "
+                "role under it could grant permissions on"
+            )
+        for statement in _statements(fallback):
+            if _may_allow(statement) and any(
+                _iam_pattern_matches(p, "iam:passrole") for p in _actions(statement)
+            ):
+                equals = (statement.get("Condition") or {}).get("StringEquals") or {}
+                if not _names_the_host(
+                    equals.get("iam:ResourceTag/idp:extension-runner")
+                ):
+                    problems.append(
+                        f"{EXTENSION_ROLE_BOUNDARY} passes roles without the "
+                        "iam:ResourceTag/idp:extension-runner condition"
+                    )
+    return problems
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("member", sorted(RUNTIME_ROLE_EXEMPT))
+def test_an_exempt_runtime_role_is_capped_by_the_extension_role_boundary(member):
+    """The computed premise of ``RUNTIME_ROLE_EXEMPT``, member by member."""
+    assert not _boundary_capped_problems(member)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("member", sorted(RUNTIME_ROLE_EXEMPT))
+def test_an_exempt_runtime_role_still_needs_its_exemption(member):
+    """Non-vacuity: a member that grants no permission write shields nothing and
+    is removed instead (it would pre-exempt whatever next took the name)."""
+    rel, logical_id = member.split("#", 1)
+    doc = _load_text((REPO_ROOT / rel).read_text())
+    assert _offending_actions((doc.get("Resources") or {}).get(logical_id)), (
+        f"{member} hides nothing; remove it from RUNTIME_ROLE_EXEMPT"
+    )
+
+
+@pytest.mark.unit
+def test_the_premise_check_refuses_an_unbounded_role():
+    """The premise check can fail: a role granting CreateRole with no boundary
+    condition, on any role, is refused."""
+    unbounded = {
+        "Resources": {
+            "R": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "Policies": [
+                        {
+                            "PolicyDocument": {
+                                "Statement": [
+                                    {
+                                        "Effect": "Allow",
+                                        "Action": "iam:CreateRole",
+                                        "Resource": "*",
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            }
+        }
+    }
+    role = unbounded["Resources"]["R"]
+    assert _offending_actions(role) == ["iam:CreateRole"]
+
+
+_RUNNER_TEMPLATE = "feature-platform/main-stack-extensions/template.yaml"
+_RUNNER_MEMBER = f"{_RUNNER_TEMPLATE}#ExtensionTerraformRunnerTaskRole"
+_PASS_CONDITION = (
+    '                    "iam:ResourceTag/idp:extension-runner": !Ref MainStackName\n'
+    "                    iam:PassedToService:\n"
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        # PassRole on extension roles with no tag condition: any role of an
+        # extension installed another way could be handed to a new function.
+        (_PASS_CONDITION, "                    iam:PassedToService:\n"),
+        # A tag condition naming some other value than the host.
+        (
+            '                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName\n'
+            "              # What can grant a role permissions",
+            '                    "aws:RequestTag/idp:extension-runner": other-host\n'
+            "              # What can grant a role permissions",
+        ),
+        # No Deny of reaching what CloudFormation made.
+        (
+            "                    \"aws:ResourceTag/aws:cloudformation:stack-id\": 'false'\n",
+            "                    \"aws:ResourceTag/aws:cloudformation:stack-idx\": 'false'\n",
+        ),
+        # The fallback boundary passing roles with no tag condition.
+        (
+            "            Action: iam:PassRole\n"
+            "            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'\n"
+            "            Condition:\n"
+            "              StringEquals:\n"
+            '                "iam:ResourceTag/idp:extension-runner": !Ref MainStackName\n',
+            "            Action: iam:PassRole\n"
+            "            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'\n",
+        ),
+    ],
+)
+def test_the_premise_check_refuses_each_way_of_reaching_a_foreign_role(
+    tmp_path, monkeypatch, old, new
+):
+    """Each mutation opens a route to a role a run did not create; the premise
+    check must refuse every one (and accepts the template as it is)."""
+    text = (REPO_ROOT / _RUNNER_TEMPLATE).read_text()
+    assert text.count(old) == 1, old
+    target = tmp_path / _RUNNER_TEMPLATE
+    target.parent.mkdir(parents=True)
+    target.write_text(text)
+    monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
+    assert not _boundary_capped_problems(_RUNNER_MEMBER)
+    target.write_text(text.replace(old, new))
+    assert _boundary_capped_problems(_RUNNER_MEMBER)

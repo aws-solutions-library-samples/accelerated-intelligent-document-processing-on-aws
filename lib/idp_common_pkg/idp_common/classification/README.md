@@ -233,9 +233,44 @@ given `fallback_class`.
 
 A packet call's reply that is not JSON — combined, or the splitting call at packet
 granularity — is re-prompted once on the same loop: the request is re-sent with a
-line asking for the JSON only, whatever the validation settings. A second reply that
-is not JSON fails the window with an error naming the document and saying the reply
-could not be parsed, so a one-window document fails with it. A reply cut off at
+line asking for the JSON only, whatever the validation settings. A reply that is JSON
+but not an object holding a `segments` array (a bare array, a string, a number, an
+object carrying other keys), or
+whose every segment `_parse_model_segments` rejected (not an object, a required key
+missing, unreadable, reversed or infinite ordinals, a `type` that is not a string, or no page of
+the document covered), raises `UnusableSegments` and is re-prompted on the same budget, with a line naming
+the required keys (no `type` for the splitting call) and the number of pages shown
+(#2695). The budget is one re-prompt per window for either slip, so a second reply
+that is not JSON, or whose segments are all unusable, fails the window with an error
+naming the document, and a one-window document fails with it. The warning for a
+segment missing a key names the missing keys and the key names the segment carried,
+cut to 40 characters and at most 20 of them; values are never logged, because a
+reply can quote document text. The same bound (`utils.LOGGED_REPLY_TEXT_CHARS` and
+`utils.LOGGED_REPLY_VALUES`, applied by `utils.logged_reply_value` and
+`utils.logged_reply_values`) applies to every value a classification log line takes
+from a reply: a class name in the packet path's parse and validation warnings and in
+the page path's parse, unknown-class, invalid-class, fallback and result lines, and in
+the split-then-classify labeling call's re-prompt and fallback lines; a
+segment's page ordinals; and a confidence, a candidate class name and a candidate
+list in `parse_confidence`, `parse_blueprint_confidence`, `parse_candidates` and
+`confidence_from_candidates`. A list or object there is logged by its type only. The
+page path's parse line names the reply's keys and its class, never the other values,
+so a `classification_reason` is not logged; the class itself, and a stored
+`validation_error`, are kept whole. A segment with unreadable ordinals is logged with
+their types rather than their values.
+`_parse_model_segments` walks a segment's range only over the ordinals that can
+resolve (1 to the number of pages the window showed), so its cost follows the
+document's size rather than the numbers in the reply; a range reaching past the
+window still covers the pages inside it. A reply holding JSON the decoder refuses
+although it is well formed (an integer longer than `sys.get_int_max_str_digits()`,
+4,300 digits by default, or nesting deeper than the recursion limit) raises
+`UnusableSegments` and gets the same re-prompt, metered, unless the reply was cut off
+at `max_tokens`, which fails the window as any cut-off reply does.
+The splitting call drops a `type` that is not a string and keeps the range. An unfenced
+bare array reaches this check as an object without `segments` (the JSON extractor
+returns its first element), and is re-prompted the same way. A reply whose `segments`
+value is empty or falsy (`[]`, `{}`, `null`, `0`, `""`), and an empty object, are not
+re-prompted. A reply cut off at
 `max_tokens` is not re-prompted, because the re-prompt would be cut off too: the
 window fails with an error saying so. A reply to a class re-prompt that cannot be
 used (not JSON, no segments, or no usable segment) keeps the answer already
@@ -368,7 +403,11 @@ labelled it, which is how a run's fallback rate is read back.
 
 Model calls go through `BedrockClient.generate_embedding`, whose `usage` argument
 returns the `x-amzn-bedrock-input-token-count` header, and are metered under
-`SectionClassification/bedrock/<model>`. A failed call fails its section; one the
+`SectionClassification/bedrock/<model>`. With `embeddings.model: LambdaHook` each
+call is an `embed` request to `embeddings.model_lambda_hook_arn`
+(`idp_common.bedrock.lambda_hook_protocol`), metered under
+`SectionClassification/lambda_hook/<function>` from the reply's `usage`, and the
+reference cache keys the hook's vectors by its ARN. A failed call fails its section; one the
 client still raises as transient after its own retries reaches the section pool's
 transient handling, so the step is retried, and the LLM is not called instead. Reference vectors are cached
 for the process (`REFERENCE_CACHE_SIZE`, least recently used out) keyed on the
@@ -1033,10 +1072,10 @@ A grouping that is malformed, or names a page the document does not have, raises
 fails the document, because classifying it instead would regroup every section. The
 harvest in the test-set resolver then writes back only the targeted section, and only
 when the run's result for it has the corrected class and the same page indices; the
-BDA branch never runs this step, so under `use_bda: true` the job fails instead. The
+BDA branch never runs this step, so under `use_aws_blueprints: true` the job fails instead. The
 same holds for `document-class`: the harvest writes the run's result only when every
 section it would write came back as the forced class, so a whole-document re-extract
-under `use_bda: true` that comes back classified otherwise fails with nothing written.
+under `use_aws_blueprints: true` that comes back classified otherwise fails with nothing written.
 
 ## Enforcing a Valid Class Vocabulary (Validation + Retry)
 
@@ -1166,7 +1205,10 @@ else the short-circuits still read nothing.
 packet call is never sent when no page has text and images are off, because every
 page would be the placeholder `[No text content for page N]`. `_packet_text_verdict`
 decides what happens instead, for the combined call and for the split-then-classify
-splitting call alike. With `ocr.backend: none`, or when any page's text could not be
+splitting call alike. It reads every page's text to decide, and returns that text, so
+the packet call, the splitting call and section classification send it rather than
+reading each page again. A page whose read failed is therefore not retried by those
+calls: they send its `[Error loading page N content]` placeholder. With `ocr.backend: none`, or when any page's text could not be
 read (no `parsed_text_uri`, or the read failed), the document fails, with a message
 naming the cause. Otherwise a real OCR backend read every page and found nothing,
 which is what a blank fax looks like: `_blank_packet_document` gives each page the
