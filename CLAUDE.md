@@ -685,8 +685,8 @@ probe the template rule `DeployInVPCRequiresParams` must refuse. That evaluates
 what `validate` cannot, because `validate` sees every variable as unknown: `count`
 and `for_each`, parameter-keyed mapping lookups, conversions of concrete values,
 variable validations and the template's rules. A real `terraform plan` is not
-possible offline, because the module's `aws_caller_identity` and
-`aws_secretsmanager_random_password` data sources call AWS even under
+possible offline, because the module's `aws_caller_identity` data source
+calls AWS even under
 `-refresh=false` and every `skip_*` provider setting. A mock plan skips the real
 provider's own plan logic, the mocks report each variant's own partition (the
 `govcloud` variant plans in `aws-us-gov`), and the plan runs with no credentials

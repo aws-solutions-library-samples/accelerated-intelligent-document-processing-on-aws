@@ -378,8 +378,10 @@ def test_the_override_pins_every_provider_exactly() -> None:
 
 def _versions_tf_ranges() -> dict[str, SpecifierSet]:
     """``{provider source: range}`` from the generated ``versions.tf`` template,
-    and from the ``awscc`` block a module generated in a comparison mode declares
-    (``static_files.AWSCC_BLOCK``), which the binary tests still plan."""
+    from the ``awscc`` block a module generated in a comparison mode declares
+    (``static_files.AWSCC_BLOCK``), which the binary tests still plan, and from
+    the ``random`` block of a module that generates a secret's value
+    (``static_files.RANDOM_BLOCK``)."""
     text = STATIC_FILES.read_text()
     block = "\n".join(
         text[
@@ -387,7 +389,7 @@ def _versions_tf_ranges() -> dict[str, SpecifierSet]:
                 '"""\n', text.index(f"{name} = ") + 20
             )
         ]
-        for name in ("VERSIONS_TF", "AWSCC_BLOCK")
+        for name in ("VERSIONS_TF", "AWSCC_BLOCK", "RANDOM_BLOCK")
     )
     # Line by line rather than one pattern spanning lines: each version line
     # belongs to the source line before it, with only comments between.
