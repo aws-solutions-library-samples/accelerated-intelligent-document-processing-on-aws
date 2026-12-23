@@ -33,8 +33,8 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `review_results.py` | Review results, pure functions: `record_result` (appends one `ReviewResultEntry` to an item's `recorded_results`, capped at `MAX_REVIEW_RESULTS`), `results_of` and `latest_and_earlier`, `legacy_result` (an item finished before review results existed), `resolve_reason` (checks a reason against a queue's list for the result) and the carry rules `carried_results` and `carried_for_manual_send`. See [Review results](#review-results) |
 | `keys.py` | Table key layout and the sealed list cursors (`encode_cursor` / `decode_cursor` over `idp_common.page_tokens`) |
 | `store.py` | `ReviewStore`: every read and write of `HITLTable`, all conditional on the item `Version`. `delete_draft` removes one section's draft record |
-| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers |
-| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
+| `caller_scope.py` | `review_identity_from_claims`: the review caller from verified claims, with their profile scope resolved from the email and sub **as issued**, plus the lowercased address the rest of the service uses. Shared by the review queue and bulk review resolvers. `user_scope_lookup`: another user's profile scope, which `ReviewQueueService` checks when an item is assigned |
+| `annotators.py` | Who the Annotators are: the Cognito `Annotator` group's members (`annotator_emails`, behind `listAnnotators`) and one user's groups, stored address and `sub` (`cognito_user_lookup`, `is_annotator`), used by both assignment paths. Only Annotators are assigned work; Reviewers claim it |
 | `queue_defs.py` | `QueueDefinition` and `QueueDefStore`: the system-wide queues (`PK=QDEF`, `SK=Q#<id>`), each with an `enabled` switch and a reason list for each review result (`reasons_for`, with `ReasonEntry`), cached for 30 s; the Default queue is seeded, enabled, whenever it is missing, and a stored Default is never overwritten |
 | `directory.py` | `QueueDirectory`: which queues exist and who may work them (Admins and Reviewers every queue; Annotators only those whose `eligible_annotators` names them, so an empty list means no Annotators), failing closed |
 | `reasons.py` | `build_reasons`: why a document is held (its sections' `confidence_threshold_alerts` and `missing_required_fields`, and in Blueprint mode a blueprint confidence under `hitl.confidence_threshold`); reads no S3. `count_confidence_reasons`: the alert count routing reads |
@@ -781,7 +781,15 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
 - Work reaches an Annotator two ways. They **claim** an item from one of their
   queues (`claimReviewItem`, `claimNextReviewItem`), or an Admin assigns it with
   `reassignReviewItem` (and unassigns it with `forceReleaseReviewItem`). Either way
-  the Annotator must be in the `Annotator` group and on the queue's list.
+  the Annotator must be in the `Annotator` group and on the queue's list, and their
+  `allowedConfigVersions` must admit the item's profile. For an assignment the
+  service reads the assignee's scope through `caller_scope.user_scope_lookup`, which
+  ends in the same fail-closed `config_scope.resolve_allowed_config_versions` their
+  own calls do, and refuses with `ASSIGNEE_NOT_ELIGIBLE` when the scope does not
+  admit the item or cannot be read. The check runs when the item is assigned: an
+  item assigned before the assignee's scope was narrowed stays assigned to them,
+  their own calls refuse it, and an Admin unassigns it with
+  `forceReleaseReviewItem`.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with

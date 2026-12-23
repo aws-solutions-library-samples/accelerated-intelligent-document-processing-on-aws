@@ -13216,6 +13216,7 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
         "ecr_images_pushed_at_least": len(images),
     }
     _ECR_PROBE_REPOSITORIES[stack_name] = uri
+    _ECR_PROBE_DEPLOY_ROLES[stack_name] = deploy_role_arn
     print(
         f"📦 published {template_url} with its images in {uri} "
         f"({prep.details['ecr_publish_minutes']} min)"
@@ -13225,6 +13226,12 @@ def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
 #: The repository URI each ECR probe stack was deployed with, for its validator,
 #: which is called with the stack name only.
 _ECR_PROBE_REPOSITORIES: dict[str, str] = {}
+#: The deploy role each ECR probe stack was prepared with. The validator reads
+#: the stack's functions as that role: the build role's Lambda grant covers only
+#: functions named ``idp-*``, and the stack also has functions named
+#: ``GENAIIDP-<stack>-*`` (MultiDocPrepare), so ``lambda:GetFunction`` on those is
+#: denied to it.
+_ECR_PROBE_DEPLOY_ROLES: dict[str, str] = {}
 
 
 def image_uri_repository(image_uri: str) -> str:
@@ -13286,8 +13293,22 @@ def validate_external_image_repository(stack_name):
             "success": False,
             "error": "no ECR repository was prepared for this stack",
         }
+    role = _ECR_PROBE_DEPLOY_ROLES.get(stack_name)
+    if not role:
+        return {
+            "success": False,
+            "error": "no deploy role was recorded for this stack's ECR probe",
+        }
     cfn = boto3.client("cloudformation")
-    lam = boto3.client("lambda")
+    # As the deploy role, like the probe's preparation and cleanup: see
+    # _ECR_PROBE_DEPLOY_ROLES for why the build role cannot read these functions.
+    try:
+        lam = _role_boto_session(role, f"{stack_name}-ecrval").client("lambda")
+    except Exception as e:  # noqa: BLE001 - the stack deployed; validation failed
+        return {
+            "success": False,
+            "error": f"could not assume the deploy role to read the functions: {e}",
+        }
     if _stack_resource_id(cfn, stack_name, "ImageRepository"):
         return {
             "success": False,
@@ -13617,8 +13638,10 @@ def _test_vpc_params(environ: dict | None = None):
     Returns the dict of VPC params a requires_vpc probe must pass, populated
     from the pipeline-stack env vars (IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS
     / IDP_TEST_LAMBDA_SG_ID / IDP_TEST_APIGW_VPCE_ID). Returns None when the
-    core ids are absent (CreateTestVpc=false), signalling the caller to SKIP the
-    probe rather than fail it. Subnet lists are passed verbatim as comma-joined
+    core ids are absent (CreateTestVpc=false). A requires_vpc probe then SKIPS
+    itself; the weekly Terraform VPC and no-CloudFormation runs, which exist to
+    deploy into it, refuse instead.
+    Subnet lists are passed verbatim as comma-joined
     values — idp-cli's --parameters parser splits only on commas followed by a
     `key=`, so an embedded subnet list survives.
     """
@@ -15972,6 +15995,27 @@ def terraform_no_cloudformation_timeout_shortfall(codebuild=None) -> str | None:
     )
 
 
+#: Why a no-CloudFormation run cannot start without the persistent test VPC.
+TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT = (
+    "the no-CloudFormation run deploys its host into the persistent test VPC, "
+    "which is not configured (IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS / "
+    "IDP_TEST_LAMBDA_SG_ID / IDP_TEST_APIGW_VPCE_ID); deploy the CI account's "
+    "codepipeline stack with CreateTestVpc=true (scripts/sdlc/cfn/codepipeline-s3.yml)"
+)
+
+
+def terraform_no_cloudformation_vpc_shortfall(
+    environ: dict | None = None,
+) -> str | None:
+    """Why this build has no test VPC for a no-CloudFormation run, or None;
+    checked before publish, as the timeout is, so a build without one stops in
+    seconds. run_terraform_no_cloudformation checks again before it creates
+    anything."""
+    if _test_vpc_params(environ) is None:
+        return TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT
+    return None
+
+
 def terraform_no_cloudformation_driver_command(
     stack_name,
     admin_email,
@@ -15982,12 +16026,15 @@ def terraform_no_cloudformation_driver_command(
     account,
     role_arn,
     boundary_arn,
+    vpc_params=None,
 ):
     """The no-CloudFormation driver's argv. The denied sessions are assumed from
     the run's TFDeployRole (``--deploy-role-arn``), so the deny applies on top of
     exactly the identity a Terraform nightly deploys with; the destroy's providers
-    assume the same role without it. The boundary is the deploy's one parameter,
-    as on the upgrade run."""
+    assume the same role without it. The boundary is a deploy parameter, as on the
+    upgrade run, followed by ``vpc_params`` (:func:`_test_vpc_params`) when given."""
+    pairs = [f"PermissionsBoundaryArn={boundary_arn}"]
+    pairs += [f"{key}={value}" for key, value in (vpc_params or {}).items()]
     return [
         sys.executable,
         "scripts/sdlc/terraform_no_cloudformation_test.py",
@@ -16010,7 +16057,7 @@ def terraform_no_cloudformation_driver_command(
         "--expected-account",
         account,
         "--parameters",
-        f"PermissionsBoundaryArn={boundary_arn}",
+        ",".join(pairs),
     ]
 
 
@@ -16028,6 +16075,18 @@ def run_terraform_no_cloudformation(
     iam_created = False
     try:
         print("🚫 Terraform no-CloudFormation run: this build's module")
+        # The host goes into the persistent test VPC, so the extension Terraform
+        # runner's Fargate task runs in its private subnets and reaches ECR and the
+        # other AWS APIs through the VPC's NAT gateway. Outside a VPC the runner
+        # uses the account's default VPC with a public IP, and the CI account's
+        # VPC Block Public Access (block-ingress) drops the replies to traffic
+        # through an internet gateway, so the task cannot pull its image; NAT
+        # traffic is what that mode allows. Refused before anything is created
+        # when the test VPC is not configured, rather than deployed where the
+        # runner phases cannot pass.
+        vpc_params = _test_vpc_params()
+        if vpc_params is None:
+            return False, summary + f"❌ {TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT}"
         # The driver deploys the host with the extension Terraform runner on.
         role_arn, boundary_arn = create_iam_resources(
             stack_name,
@@ -16050,6 +16109,7 @@ def run_terraform_no_cloudformation(
             account,
             role_arn,
             boundary_arn,
+            vpc_params=vpc_params,
         )
         deadline, timeout = terraform_migration_budget(
             time.monotonic() - started if started is not None else 0,
@@ -16728,8 +16788,63 @@ def cleanup_stale_terraform_migrations(
     return [_sweep_finding(f)[0] for f in findings] if findings else []
 
 
+#: Set to an affirmative value to run this script outside CodeBuild on purpose.
+LOCAL_RUN_OVERRIDE_VARIABLE = "IDP_SDLC_ALLOW_LOCAL"
+#: The CodeBuild variable that marks a run as the CI build itself.
+CODEBUILD_BUILD_ID_VARIABLE = "CODEBUILD_BUILD_ID"
+_AFFIRMATIVE = ("1", "true", "yes", "y", "on")
+USAGE = f"""usage: python3 scripts/sdlc/codebuild_deployment.py
+
+The CI integration-test build, run by the pipeline's CodeBuild project. It takes no
+arguments; what it runs is chosen by environment variables and ci_run_options.json.
+
+Its first step sweeps the account for resources it judges leaked by earlier CI
+runs, and deletes them: stacks, buckets (emptied first), IAM roles and policies,
+KMS keys and log groups. Run anywhere but the CI build, that deletes resources
+in whatever account the current credentials reach.
+
+It therefore refuses to start unless {CODEBUILD_BUILD_ID_VARIABLE} is set (CodeBuild
+sets it) or {LOCAL_RUN_OVERRIDE_VARIABLE}=1 is given for a deliberate run in an
+account made for it, such as a leased test-pool account.
+To run one stack test against a live stack, use scripts/sdlc/run_stacktest.py.
+"""
+
+
+def local_run_refusal(argv=None, environ=None):
+    """``(exit code, text)`` when this run must stop before it touches AWS, or
+    None to go ahead. Any argument stops it, ``-h``/``--help`` with exit 0 and
+    anything else with exit 2, because the script takes none; with no argument,
+    a run outside CodeBuild without the override stops with exit 2."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    env = os.environ if environ is None else environ
+    if args:
+        if args[0] in ("-h", "--help"):
+            return 0, USAGE
+        return 2, f"unknown argument {args[0]!r}\n\n{USAGE}"
+    if str(env.get(CODEBUILD_BUILD_ID_VARIABLE, "")).strip():
+        return None
+    if str(env.get(LOCAL_RUN_OVERRIDE_VARIABLE, "")).strip().lower() in _AFFIRMATIVE:
+        print(
+            f"⚠️ {LOCAL_RUN_OVERRIDE_VARIABLE} is set: running outside CodeBuild, "
+            "and the startup sweeps will delete resources in this account",
+            file=sys.stderr,
+        )
+        return None
+    return 2, (
+        f"refusing to run outside CodeBuild ({CODEBUILD_BUILD_ID_VARIABLE} is not "
+        f"set)\n\n{USAGE}"
+    )
+
+
 def main():
     """Main execution function"""
+    # Before anything else, and before any AWS client exists: the startup sweeps
+    # delete resources in whatever account the credentials reach.
+    refusal = local_run_refusal()
+    if refusal is not None:
+        code, text = refusal
+        print(text, file=sys.stdout if code == 0 else sys.stderr)
+        sys.exit(code)
     # Before anything else prints: everything after this line is also written to
     # a local transcript, which is what the end-of-build failure analysis reads
     # instead of racing CloudWatch for its own output.
@@ -16818,6 +16933,7 @@ def main():
             refusal = (
                 terraform_no_cloudformation_unsupported_reason()
                 or terraform_no_cloudformation_timeout_shortfall()
+                or terraform_no_cloudformation_vpc_shortfall()
             )
             if refusal:
                 raise ValueError(refusal)
