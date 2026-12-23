@@ -41,6 +41,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -2512,6 +2513,69 @@ def plan_adopting(
     )
 
 
+def plan_through_cycles(
+    runner: "TerraformRunner",
+    directory: Path,
+    manifest: Dict[str, Any],
+    imports: List[Any],
+    plan_file: str,
+    operation: str,
+) -> Tuple[List[Any], List[str]]:
+    """:func:`plan_adopting`, rewriting the recorded dependencies when the plan is
+    refused with ``Error: Cycle``. Returns ``(imports, rewrites)``: the imports
+    the saved plan performs, and one line per rewrite that ran.
+
+    A cycle on an update first gets the boundary rewrite
+    (:func:`rewrite_boundary_dependencies`); when the plan still cycles, or that
+    rewrite found nothing, the second one (``clear_declared``), each followed by
+    a new plan. A cycle on a first deploy, one neither rewrite changes, and one
+    left after both are refused. The caller puts the state back when this raises
+    (:class:`StateBeforePlan`)."""
+    rewrites: List[str] = []
+    cycled, imports = plan_adopting(runner, directory, manifest, imports, plan_file)
+    if not cycled:
+        return imports, rewrites
+    if operation != "UPDATE":
+        raise IDPStackError(
+            "`terraform plan` was refused with Error: Cycle on a first deploy, "
+            "which has no recorded dependency to rewrite; see docs/terraform.md"
+        )
+    for clear_declared in (False, True):
+        removed = rewrite_boundary_dependencies(
+            runner, directory, clear_declared=clear_declared
+        )
+        if not removed:
+            continue
+        which = "second" if clear_declared else "first"
+        rewrites.append(
+            f"{which} rewrite: removed {removed} recorded "
+            + (
+                "dependencies of resources the module still declares"
+                if clear_declared
+                else "dependencies on resources the module no longer declares"
+            )
+        )
+        logger.warning(
+            "The plan was refused with Error: Cycle; planning again after the %s "
+            "rewrite of the recorded dependencies",
+            which,
+        )
+        # Terraform reports a cycle before it reads any import, so a vanished
+        # adopted object first shows up on this plan.
+        cycled, imports = plan_adopting(runner, directory, manifest, imports, plan_file)
+        if not cycled:
+            return imports, rewrites
+    if not rewrites:
+        raise IDPStackError(
+            "`terraform plan` was refused with Error: Cycle, and no recorded "
+            "dependency was found to rewrite; see docs/terraform.md"
+        )
+    raise IDPStackError(
+        "`terraform plan` was refused with Error: Cycle again after the recorded "
+        "dependencies were rewritten; see docs/terraform.md"
+    )
+
+
 def refuse_incomplete_adoption(
     plan: Dict[str, Any], imports: List[Any], directory: Path
 ) -> None:
@@ -2624,30 +2688,76 @@ def planned_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
     return sorted(out)
 
 
-def check_role_policies_converged(runner: "TerraformRunner", directory: Path) -> None:
-    """After an apply that crossed :data:`ROLE_POLICY_RENAME_VERSION`, plan again
-    and warn if a role's inline policy is still to be created.
+def only_role_policy_creations(plan: Dict[str, Any]) -> List[str]:
+    """The ``aws_iam_role_policy`` addresses ``plan`` creates, when creating them is
+    all it does; ``[]`` when it changes anything else (or nothing).
 
-    Warns only: nothing is applied. Any failure of the follow-up plan (Terraform
-    exiting non-zero, the binary failing to start, unreadable plan output) is
-    reported as a warning too, never raised, because the apply it follows has
-    already succeeded.
+    Every other resource change must be a ``no-op`` or a ``read``, and each
+    policy change a plain ``create``: a replacement destroys an object too, which
+    is what removed the policy in the first place."""
+    creations: List[str] = []
+    for change in plan.get("resource_changes") or []:
+        actions = (change.get("change") or {}).get("actions") or []
+        if actions in (["no-op"], ["read"]):
+            continue
+        if change.get("type") == "aws_iam_role_policy" and actions == ["create"]:
+            creations.append(change.get("address") or "")
+            continue
+        return []
+    return sorted(creations)
+
+
+def check_role_policies_converged(
+    runner: "TerraformRunner", directory: Path
+) -> List[str]:
+    """After an apply that crossed :data:`ROLE_POLICY_RENAME_VERSION`, plan again,
+    and apply that plan when all it does is create inline IAM policies. Returns the
+    addresses it created.
+
+    The upgrade's apply can delete an inline policy that the same apply had just
+    written (a replaced old address held the same policy name), and the plan made
+    straight after it then creates it again. A plan that only creates
+    ``aws_iam_role_policy`` resources (:func:`only_role_policy_creations`) is
+    applied as saved, then planned once more to confirm none is left to create. A
+    plan that changes anything else is not applied: it warns, naming the policies
+    and the remedy (deploy again). Any failure (Terraform exiting non-zero, the
+    binary failing to start, unreadable plan output) is a warning, never raised,
+    because the apply it follows has already succeeded.
     """
     remedy_dir = Path(directory)
-    try:
+
+    def plan_once() -> Dict[str, Any]:
         runner.plan(PLAN_FILE)
-        missing = planned_role_policy_creations(runner.show_plan(PLAN_FILE))
+        return runner.show_plan(PLAN_FILE)
+
+    created: List[str] = []
+    try:
+        plan = plan_once()
+        missing = planned_role_policy_creations(plan)
+        restorable = only_role_policy_creations(plan)
+        if missing and restorable == missing:
+            logger.warning(
+                "The apply finished, but a plan made straight after it creates %d "
+                "inline IAM policy(ies) the apply removed (an upgrade from a module "
+                "before 0.6.16 can delete a policy the same apply wrote). That plan "
+                "creates nothing else, so it is applied now:\n%s",
+                len(missing),
+                "\n".join(f"  - {a}" for a in missing),
+            )
+            runner.apply_plan(PLAN_FILE)
+            created = missing
+            missing = planned_role_policy_creations(plan_once())
     except Exception as e:  # the apply has already succeeded; never raise
         logger.warning(
             "This deploy upgraded from a module before 0.6.16, which can leave a "
             "role without one of its inline policies, but the follow-up plan that "
-            "checks for that failed: %s. Run `terraform plan` in %s; if it shows "
-            "an aws_iam_role_policy to create, run the same `idp-cli deploy "
-            "--terraform` again.",
+            "checks for that (or its apply) failed: %s. Run `terraform plan` in %s; "
+            "if it shows an aws_iam_role_policy to create, run the same `idp-cli "
+            "deploy --terraform` again.",
             e,
             remedy_dir,
         )
-        return
+        return created
     finally:
         try:
             (remedy_dir / PLAN_FILE).unlink(missing_ok=True)
@@ -2658,20 +2768,28 @@ def check_role_policies_converged(runner: "TerraformRunner", directory: Path) ->
                 remedy_dir / PLAN_FILE,
                 e,
             )
+    if created and not missing:
+        logger.info(
+            "Created the %d inline IAM policy(ies) again; a plan now creates none",
+            len(created),
+        )
     if not missing:
-        return
+        return created
     logger.warning(
         "The apply finished, but a plan made straight after it would still create "
         "%d inline IAM policy(ies):\n%s\nAn upgrade from a module before 0.6.16 "
         "can finish with a role missing one of its inline policies, and the role "
-        "stays without that permission until the next apply. Run the same "
-        "`idp-cli deploy --terraform` again (or `terraform apply` in %s) to "
-        "create them, then `terraform plan` there to confirm nothing is left to "
-        "create.",
+        "stays without that permission until the next apply. %s Run the same "
+        "`idp-cli deploy --terraform` again (or `terraform apply` in %s) to create "
+        "them, then `terraform plan` there to confirm nothing is left to create.",
         len(missing),
         "\n".join(f"  - {a}" for a in missing),
+        "This deploy applied them once already, and the plan still creates them."
+        if created
+        else "That plan changes other resources too, so it was not applied.",
         remedy_dir,
     )
+    return created
 
 
 # ---------------------------------------------------------------------------
@@ -3004,14 +3122,40 @@ LOCAL_STATE_FILE = "terraform.tfstate"
 _BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 
 
-def check_terraform_state(value: Optional[str]) -> str:
-    """``value`` normalised; ``None`` is :data:`STATE_LOCAL`."""
-    choice = (value or STATE_LOCAL).strip().lower()
+def check_terraform_state(value: Optional[str]) -> Optional[str]:
+    """``value`` normalised; ``None`` stays ``None`` (:func:`default_terraform_state`
+    decides it per directory)."""
+    if value is None:
+        return None
+    choice = value.strip().lower()
     if choice not in STATE_CHOICES:
         raise IDPConfigurationError(
             f"terraform_state must be one of {', '.join(STATE_CHOICES)}, not {value!r}"
         )
     return choice
+
+
+#: What makes a directory one an earlier deploy (or its owner) has already used:
+#: a deploy without ``terraform_state`` keeps such a directory's backend.
+_DIRECTORY_IN_USE = ("main.tf", LOCAL_STATE_FILE, BACKEND_FILE, ".terraform")
+
+
+def default_terraform_state(directory: Path) -> str:
+    """The backend a deploy without ``terraform_state`` uses for ``directory``.
+
+    :data:`STATE_S3` for a new directory (none of ``main.tf``, ``terraform.tfstate``,
+    ``backend.tf`` or ``.terraform/`` in it) and for one whose ``backend.tf``
+    idp-cli wrote. :data:`STATE_LOCAL` for any other directory, which keeps the
+    backend it has: a local ``terraform.tfstate`` stays local until a deploy with
+    ``terraform_state="s3"`` moves it (:func:`migrate_local_state`), and a backend
+    its owner wrote is left alone."""
+    directory = Path(directory)
+    backend_tf = directory / BACKEND_FILE
+    if backend_tf.is_file() and ROOT_MARKER in backend_tf.read_text():
+        return STATE_S3
+    if any((directory / name).exists() for name in _DIRECTORY_IN_USE):
+        return STATE_LOCAL
+    return STATE_S3
 
 
 def state_bucket_name(account: str, region: str, stack_name: str) -> str:
@@ -3112,15 +3256,17 @@ def _error_code(e: Exception) -> str:
     return str(getattr(e, "response", {}).get("Error", {}).get("Code", ""))
 
 
-def check_backend_switch(directory: Path, terraform_state: str) -> None:
-    """Refuse a change of backend this increment cannot carry out.
+def check_backend_switch(directory: Path, terraform_state: str) -> bool:
+    """Refuse a change of backend a deploy cannot carry out; return whether this
+    deploy moves a local state into S3 (:func:`migrate_local_state`).
 
-    Moving a local state into S3 (or back) is ``terraform init
-    -migrate-state``, which idp-cli does not run yet: with ``-input=false``
-    init refuses, and a deploy that wrote a new backend over an existing local
-    state would plan every resource as new. Also refuses to overwrite a
-    ``backend.tf`` idp-cli did not write.
+    ``terraform_state="s3"`` on a directory holding a local ``terraform.tfstate``
+    and no backend of its owner's is that move. Refused: a switch from a
+    ``backend.tf`` idp-cli wrote back to a local state, overwriting a
+    ``backend.tf`` idp-cli did not write, and a move out of a backend ``terraform
+    init`` recorded for the directory (one its owner configured elsewhere).
     """
+    directory = Path(directory)
     backend_tf = directory / BACKEND_FILE
     managed = backend_tf.is_file() and ROOT_MARKER in backend_tf.read_text()
     if terraform_state == STATE_LOCAL:
@@ -3130,20 +3276,30 @@ def check_backend_switch(directory: Path, terraform_state: str) -> None:
                 "pass --terraform-state s3 (terraform_state='s3') to deploy it. "
                 "Moving the state back to a local file is not supported."
             )
-        return
+        return False
     if backend_tf.exists() and not managed:
         raise IDPConfigurationError(
             f"{backend_tf} exists and was not written by idp-cli; refusing to "
             "overwrite it. Remove it, or deploy without --terraform-state s3 to "
             "keep the backend it configures."
         )
-    if not managed and (directory / LOCAL_STATE_FILE).exists():
+    if managed or not (directory / LOCAL_STATE_FILE).exists():
+        return False
+    recorded = initialised_backend_type(directory)
+    if recorded not in (None, "local"):
         raise IDPConfigurationError(
-            f"{directory} already has a local state ({LOCAL_STATE_FILE}). Moving "
-            "an existing local state into S3 is not supported yet; deploy this "
-            "directory without --terraform-state s3, or run `terraform init "
-            "-migrate-state` yourself after writing a backend."
+            f"{directory} holds a local {LOCAL_STATE_FILE}, but `terraform init` "
+            f"recorded a {recorded} backend for it (configured outside "
+            f"{BACKEND_FILE}); refusing to move a state whose backend is not "
+            "known. Remove that backend block, or deploy without --terraform-state "
+            "s3."
         )
+    if not (directory / "main.tf").is_file():
+        raise IDPConfigurationError(
+            f"{directory} holds a local {LOCAL_STATE_FILE} but no main.tf; move the "
+            "state from the directory it was deployed from."
+        )
+    return True
 
 
 def ensure_state_backend(
@@ -3418,6 +3574,175 @@ def write_backend_tf(directory: Path, backend: Dict[str, Any]) -> None:
     (directory / BACKEND_FILE).write_text(render_backend_tf(backend))
 
 
+#: Where ``idp-cli terraform rewrite-dependencies`` and the move of a local state
+#: into S3 (:func:`migrate_local_state`) backs up the state, under the user's home
+#: directory: never inside the root configuration, which is typically a git
+#: repository, while the state holds the module's secret values.
+STATE_BACKUP_DIR = Path(".idp-cli") / "terraform-backups"
+
+
+def state_backup_directory(directory: Path) -> Path:
+    """The per-user directory the state of the root configuration in
+    ``directory`` is backed up to: its name, made safe for a path, and a hash of
+    its absolute path, so two roots with the same name do not share one."""
+    resolved = str(Path(directory).resolve())
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(resolved).name).strip("._") or "root"
+    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+    return Path.home() / STATE_BACKUP_DIR / f"{name}-{digest}"
+
+
+def private_directory(path: Path) -> None:
+    """Create ``path`` and any missing parent, each readable by its owner only."""
+    missing = []
+    for candidate in (path, *path.parents):
+        if candidate.exists():
+            break
+        missing.append(candidate)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for created in (*missing, path):
+        os.chmod(created, 0o700)
+
+
+def migrate_local_state(
+    runner: "TerraformRunner", directory: Path, backend: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Move the local ``terraform.tfstate`` in ``directory`` into ``backend``.
+
+    Run before the deploy writes anything for the new module, so the
+    configuration ``init`` reads is the one the state was applied with. Refuses
+    when the bucket already holds a state at the key (``backend["state_exists"]``):
+    copying would overwrite it. Then it writes the local state to a backup file
+    readable by its owner only, outside the directory
+    (``~/.idp-cli/terraform-backups/``), writes ``backend.tf``, runs ``terraform
+    init -migrate-state -force-copy``, and compares ``terraform state list`` with
+    the addresses the local state held. Only when they match is the local
+    ``terraform.tfstate`` (and ``terraform.tfstate.backup``) moved into the backup
+    directory, so the directory keeps no copy of the state's values. On any
+    failure the directory is put back as it was (``backend.tf`` removed, the
+    backend ``init`` recorded restored) and the local state is left in place.
+
+    Returns ``{"addresses": n, "backup": path}``.
+    """
+    directory = Path(directory)
+    if backend.get("state_exists"):
+        raise IDPConfigurationError(
+            f"s3://{backend['bucket']}/{backend['key']} already holds a state, and "
+            f"{directory} holds a local {LOCAL_STATE_FILE}; refusing to copy one "
+            "over the other. Deploy from the directory whose state is the "
+            "deployment's, or remove the one that is not (keep a copy) first."
+        )
+    local = directory / LOCAL_STATE_FILE
+    try:
+        local_state = json.loads(local.read_text())
+    except (OSError, ValueError) as e:
+        raise IDPConfigurationError(f"cannot read {local}: {e}") from e
+    expected = {
+        f"{_state_resource_address(r)}{_instance_suffix(i)}"
+        for r in local_state.get("resources") or []
+        if r.get("mode") != "data"
+        for i in r.get("instances") or [{}]
+    }
+    folder = state_backup_directory(directory)
+    private_directory(folder)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    backup = folder / f"idp-migrate-local-state-{stamp}.tfstate"
+    write_private(backup, local.read_text())
+    recorded_path = directory / ".terraform" / LOCAL_STATE_FILE
+    recorded = recorded_path.read_text() if recorded_path.is_file() else None
+    try:
+        write_backend_tf(directory, backend)
+        runner.check_version()
+        runner.run("init", "-input=false", "-migrate-state", "-force-copy")
+        found = {
+            a
+            for a in runner.state_list()
+            if not a.startswith("data.") and ".data." not in a
+        }
+        if found != expected:
+            missing = sorted(expected - found)
+            extra = sorted(found - expected)
+            raise IDPStackError(
+                "the state in S3 after `terraform init -migrate-state` does not "
+                f"hold the addresses the local state held ({len(missing)} missing, "
+                f"{len(extra)} extra; first: {(missing or extra)[:3]})"
+            )
+    except BaseException:
+        (directory / BACKEND_FILE).unlink(missing_ok=True)
+        if recorded is None:
+            recorded_path.unlink(missing_ok=True)
+        else:
+            recorded_path.write_text(recorded)
+        logger.error(
+            "Moving the local state into S3 failed; %s is unchanged and %s was "
+            "removed again. A copy of the state is in %s. If s3://%s/%s now holds "
+            "an object, delete it before trying again.",
+            local,
+            directory / BACKEND_FILE,
+            backup,
+            backend["bucket"],
+            backend["key"],
+        )
+        raise
+    for name in (LOCAL_STATE_FILE, f"{LOCAL_STATE_FILE}.backup"):
+        path = directory / name
+        if path.exists():
+            target = folder / f"{name}-{stamp}"
+            shutil.move(str(path), str(target))
+            os.chmod(target, 0o600)
+    backend["state_exists"] = True
+    logger.warning(
+        "Moved the local state (%d resource instances) into s3://%s/%s. The local "
+        "%s was moved to %s, readable by you only; delete it once you no longer "
+        "need it.",
+        len(expected),
+        backend["bucket"],
+        backend["key"],
+        LOCAL_STATE_FILE,
+        folder,
+    )
+    return {"addresses": len(expected), "backup": str(backup)}
+
+
+def _instance_suffix(instance: Dict[str, Any]) -> str:
+    """The ``[key]`` ``terraform state list`` prints after an instance's address."""
+    if "index_key" not in instance:
+        return ""
+    key = instance["index_key"]
+    if isinstance(key, str):
+        return f"[{json.dumps(key, ensure_ascii=False)}]"
+    return f"[{key}]"
+
+
+#: The human-readable plan a plan-only deploy writes (``terraform show``).
+PLAN_TEXT_FILE = "idp-cli-plan.txt"
+
+
+def plan_summary(plan: Dict[str, Any]) -> Dict[str, int]:
+    """Counts of ``plan``'s resource changes by kind: ``create``, ``update``,
+    ``delete``, ``replace`` (a delete and a create of one address), ``import``
+    and ``forget`` (a ``removed`` block's). A ``no-op`` or ``read`` is not
+    counted unless it imports."""
+    counts = {
+        k: 0 for k in ("create", "update", "delete", "replace", "import", "forget")
+    }
+    for change in plan.get("resource_changes") or []:
+        body = change.get("change") or {}
+        actions = body.get("actions") or []
+        if body.get("importing"):
+            counts["import"] += 1
+        if "delete" in actions and "create" in actions:
+            counts["replace"] += 1
+        elif actions == ["create"]:
+            counts["create"] += 1
+        elif actions == ["update"]:
+            counts["update"] += 1
+        elif actions == ["delete"]:
+            counts["delete"] += 1
+        elif actions == ["forget"]:
+            counts["forget"] += 1
+    return counts
+
+
 #: What ``terraform state list`` (and OpenTofu's) prints when no state exists yet.
 NO_STATE_MESSAGE = "No state file was found"
 
@@ -3652,6 +3977,21 @@ class TerraformRunner:
 # order among themselves. On the 0.6.17 deployment's live state the first kind
 # alone left cycles through forgotten custom resources and renamed sleeps; with
 # both, none was left.
+#
+# A state written by 0.6.15 or 0.6.16 still cycles after that rewrite: its
+# records tie resources the module keeps to each other in layouts later releases
+# changed (inline policy names in 0.6.16, nested-stack moves in 0.6.17,
+# index-keyed policy attachments and the IAM wait resources in 0.6.18), and the
+# loop closes through the create-before-destroy replacements of the functions,
+# the wait resources and the nested modules. When the plan reports a cycle after
+# the first rewrite, a second one (``clear_declared``) removes every recorded
+# dependency of each resource the module still declares or a ``moved`` block
+# names, and plans again. Those resources are then ordered by the configuration
+# alone, which is what a deployment created from this module has; only the
+# destroys of replaced old objects lose the order their old records gave them.
+# Removed resources keep their records, so their deletes still come before the
+# destroy of what they depended on. It runs only for a plan Terraform has refused
+# twice, and the state is put back if the deploy stops before its apply.
 # ---------------------------------------------------------------------------
 
 _DECLARED_BLOCK = re.compile(r'^(resource|data) "([^"]+)" "([^"]+)"', re.MULTILINE)
@@ -3659,6 +3999,10 @@ _MODULE_CALL = re.compile(r'^module "([^"]+)" \{(.*?)^\}', re.MULTILINE | re.DOT
 _MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.MULTILINE)
 _REMOVED_BLOCK = re.compile(
     r"^removed \{\s*\n\s*from\s*=\s*([A-Za-z0-9_.\-]+)", re.MULTILINE
+)
+_MOVED_BLOCK = re.compile(
+    r"^moved \{\s*\n\s*from\s*=\s*([A-Za-z0-9_.\-]+(?:\[[^\]\n]*\])?)",
+    re.MULTILINE,
 )
 #: The resource types whose destroy changes nothing outside the state.
 INERT_REMOVAL_TYPES = frozenset(("time_sleep", "terraform_data"))
@@ -3698,8 +4042,17 @@ def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
     directory ``terraform init`` installed it in (:func:`installed_modules`).
     ``None`` when a module call is neither: what that module declares is then
     unknown, and the rewrite must not guess."""
+    found = configuration_blocks(directory)
+    return (found[0], found[1]) if found is not None else None
+
+
+def configuration_blocks(directory: Path) -> Optional[Tuple[set, set, set]]:
+    """:func:`configuration_addresses` plus a third set: every address a
+    ``moved`` block moves a resource from, without instance keys. ``None`` in
+    the same case."""
     declared: set = set()
     forgotten: set = set()
+    moved: set = set()
     installed = installed_modules(directory)
 
     def walk(folder: Path, prefix: str, depth: int, key: str = "") -> bool:
@@ -3713,6 +4066,8 @@ def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
                 )
             for address in _REMOVED_BLOCK.findall(text):
                 forgotten.add(prefix + strip_instance_keys(address))
+            for address in _MOVED_BLOCK.findall(text):
+                moved.add(prefix + strip_instance_keys(address))
             for name, body in _MODULE_CALL.findall(text):
                 source = _MODULE_SOURCE.search(body)
                 child_key = f"{key}.{name}" if key else name
@@ -3728,7 +4083,7 @@ def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
                     return False
         return True
 
-    return (declared, forgotten) if walk(Path(directory), "", 0) else None
+    return (declared, forgotten, moved) if walk(Path(directory), "", 0) else None
 
 
 def declared_resource_addresses(directory: Path) -> Optional[set]:
@@ -3744,15 +4099,26 @@ def _state_resource_address(resource: Dict[str, Any]) -> str:
 
 
 def strip_boundary_dependencies(
-    state: Dict[str, Any], declared: set, forgotten: Iterable[str] = ()
+    state: Dict[str, Any],
+    declared: set,
+    forgotten: Iterable[str] = (),
+    *,
+    moved: Iterable[str] = (),
+    clear_declared: bool = False,
 ) -> int:
     """Rewrite ``state`` in place as the section comment above describes. Returns
-    how many recorded dependencies were removed."""
+    how many recorded dependencies were removed.
+
+    With ``clear_declared`` (the second rewrite), a resource the configuration
+    declares, or one at an address a ``moved`` block moves it from (``moved``),
+    loses every recorded dependency rather than only those on resources it no
+    longer declares; removed resources are treated as in the first rewrite."""
     forgotten = set(forgotten)
+    kept = set(declared) | set(moved) if clear_declared else set(declared)
     removed = 0
     for resource in state.get("resources") or []:
         address = strip_instance_keys(_state_resource_address(resource))
-        if address in declared:
+        if address in kept:
             keep_kind = True
         elif resource.get("type") in INERT_REMOVAL_TYPES or address in forgotten:
             keep_kind = False
@@ -3760,21 +4126,27 @@ def strip_boundary_dependencies(
             continue
         for instance in resource.get("instances") or []:
             deps = instance.get("dependencies") or []
-            keep = [
-                d for d in deps if (strip_instance_keys(d) in declared) == keep_kind
-            ]
+            if clear_declared and keep_kind:
+                keep: List[Any] = []
+            else:
+                keep = [
+                    d for d in deps if (strip_instance_keys(d) in declared) == keep_kind
+                ]
             if len(keep) != len(deps):
                 removed += len(deps) - len(keep)
                 instance["dependencies"] = keep
     return removed
 
 
-def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) -> int:
+def rewrite_boundary_dependencies(
+    runner: "TerraformRunner", directory: Path, *, clear_declared: bool = False
+) -> int:
     """Pull the state, strip the records :func:`strip_boundary_dependencies`
     removes, and push it back when anything changed. Returns how many were
     removed; 0, with nothing pushed, when there is no state, nothing to remove, or
-    the configuration names a module this cannot read (which is logged)."""
-    found = configuration_addresses(directory)
+    the configuration names a module this cannot read (which is logged).
+    ``clear_declared`` is the second rewrite (see the section comment)."""
+    found = configuration_blocks(directory)
     if found is None:
         logger.info(
             "Not rewriting the recorded dependencies: the configuration in %s calls "
@@ -3784,23 +4156,33 @@ def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) ->
             directory,
         )
         return 0
-    declared, forgotten = found
+    declared, forgotten, moved = found
     if not declared:
         return 0
     state = runner.state_pull()
     if not state.get("resources"):
         return 0
-    removed = strip_boundary_dependencies(state, declared, forgotten)
+    removed = strip_boundary_dependencies(
+        state, declared, forgotten, moved=moved, clear_declared=clear_declared
+    )
     if not removed:
         return 0
     state["serial"] = int(state.get("serial") or 0) + 1
     _push_private_state(runner, state)
-    logger.info(
-        "Removed %d recorded dependencies between resources the module still "
-        "declares and resources it no longer declares, so the plan orders those "
-        "deletes without a cycle",
-        removed,
-    )
+    if clear_declared:
+        logger.warning(
+            "Removed %d recorded dependencies of resources the module still "
+            "declares, so they are ordered by the configuration alone (the second "
+            "rewrite for a state written before 0.6.17)",
+            removed,
+        )
+    else:
+        logger.info(
+            "Removed %d recorded dependencies between resources the module still "
+            "declares and resources it no longer declares, so the plan orders those "
+            "deletes without a cycle",
+            removed,
+        )
     return removed
 
 

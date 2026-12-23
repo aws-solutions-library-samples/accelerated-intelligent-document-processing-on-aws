@@ -504,13 +504,19 @@ def _deploy_terraform(
     terraform_state: Optional[str] = None,
     terraform_label: Optional[bool] = None,
     allow_stale_extensions: bool = False,
-) -> None:
+    plan_only: bool = False,
+) -> bool:
     """`idp-cli deploy --terraform`. The work is in the SDK's
     `client.stack.deploy_terraform`; this resolves the default module the way
     the CloudFormation deploy resolves its default template, and prints.
 
     `--headless` / `--govcloud` select that variant's latest module (its own
-    pointer, `idp-terraform-<variant>-latest.json`) instead of the standard one."""
+    pointer, `idp-terraform-<variant>-latest.json`) instead of the standard one.
+
+    With `plan_only` it plans and stops (`idp-cli deploy --terraform
+    --terraform-plan-only`, and `idp-cli upgrade check --terraform-dir`), and
+    returns False when the plan was refused instead of exiting, so the caller
+    decides. Otherwise it returns True or exits 1."""
     from idp_sdk import default_terraform_pointer_url
 
     if unsupported:
@@ -565,7 +571,8 @@ def _deploy_terraform(
         )
         client = IDPClient(stack_name=stack_name, region=region)
         console.print(
-            f"[bold blue]Deploying {stack_name} with {terraform_bin}[/bold blue]"
+            f"[bold blue]{'Planning' if plan_only else 'Deploying'} {stack_name} "
+            f"with {terraform_bin}[/bold blue]"
         )
         result = client.stack.deploy_terraform(
             stack_name=stack_name,
@@ -579,12 +586,19 @@ def _deploy_terraform(
             assume_role_arn=assume_role_arn,
             allow_replace_retained=allow_replace_retained,
             tags=tags,
-            terraform_state=terraform_state or "local",
+            terraform_state=terraform_state,
             cfn_stack_label=terraform_label,
             allow_stale_extensions=allow_stale_extensions,
+            plan_only=plan_only,
         )
-        console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
         from .upgrade import print_lines, print_reapply_results
+
+        if plan_only:
+            _print_terraform_plan(result)
+            return True
+        console.print(f"\n[green]✓ Terraform {result.operation} complete![/green]\n")
+        for note in result.notes:
+            console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
 
         if result.host_value_lines:
             console.print("[bold]Host values for extensions[/bold]")
@@ -614,7 +628,31 @@ def _deploy_terraform(
     except Exception as e:
         logger.error(f"Error deploying with Terraform: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {e}[/red]")
+        if plan_only:
+            return False
         sys.exit(1)
+    return True
+
+
+def _print_terraform_plan(result: Any) -> None:
+    """Print a plan-only deploy's result."""
+    from .upgrade import print_lines
+
+    counts = result.plan_summary or {}
+    shown = (
+        ", ".join(f"{counts[k]} to {k}" for k in counts if counts[k]) or "no changes"
+    )
+    console.print(
+        f"\n[green]✓ Terraform plan ({escape(str(result.planned_operation))}): "
+        f"{escape(shown)}. Nothing was applied.[/green]"
+    )
+    if result.plan_file:
+        console.print(f"  The plan is in {escape(result.plan_file)}")
+    for note in result.notes:
+        console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
+    if result.host_value_lines:
+        console.print("[bold]Host values for extensions[/bold]")
+        print_lines(result.host_value_lines, console.print)
 
 
 _KMS_KEY_TYPES = ("AWS::KMS::Key", "aws_kms_key", "awscc_kms_key")
@@ -1110,10 +1148,21 @@ def cli():
     default=None,
     help=(
         "Where Terraform keeps the deployment's state (used with --terraform). "
-        "local (the default): terraform.tfstate in --terraform-dir. s3: an "
-        "encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
+        "s3: an encrypted, versioned bucket idp-tf-<stack-name>-<account>-<region>, "
         "created if missing and kept on delete, locked with the DynamoDB table "
-        "idp-tf-lock-<stack-name>; a directory with a local state is refused"
+        "idp-tf-lock-<stack-name>; a directory with a local terraform.tfstate has "
+        "that state moved into it first. local: terraform.tfstate in "
+        "--terraform-dir. Without it, a new directory gets s3 and an existing one "
+        "keeps the backend it has"
+    ),
+)
+@click.option(
+    "--terraform-plan-only",
+    is_flag=True,
+    help=(
+        "Make and check the plan, write it to idp-cli-plan.txt in --terraform-dir, "
+        "and stop: nothing is applied and the state is put back as it was (used "
+        "with --terraform)"
     ),
 )
 @click.option(
@@ -1160,6 +1209,7 @@ def deploy(
     terraform_allow_replace_retained: bool,
     terraform_state: Optional[str],
     terraform_label: Optional[bool],
+    terraform_plan_only: bool,
     allow_stale_extensions: bool,
 ):
     """
@@ -1273,8 +1323,16 @@ def deploy(
             terraform_state=terraform_state,
             terraform_label=terraform_label,
             allow_stale_extensions=allow_stale_extensions,
+            plan_only=terraform_plan_only,
         )
         return
+    if terraform_plan_only:
+        console.print(
+            "[red]✗ Error: --terraform-plan-only is used with --terraform; for a "
+            "CloudFormation stack, `idp-cli upgrade check --template-url` creates a "
+            "change set without executing it.[/red]"
+        )
+        sys.exit(1)
     if terraform_module_version:
         console.print(
             "[red]✗ Error: --terraform-module-version is used with --terraform.[/red]"
@@ -9498,8 +9556,10 @@ from .tenancy import tenancy as _tenancy_group  # noqa: E402
 cli.add_command(_tenancy_group)
 
 # `idp-cli upgrade ...`, likewise.
+from .upgrade import configure as _configure_upgrade  # noqa: E402
 from .upgrade import upgrade as _upgrade_group  # noqa: E402
 
+_configure_upgrade(_deploy_terraform)
 cli.add_command(_upgrade_group)
 
 # `idp-cli mcp credentials ...`, likewise.

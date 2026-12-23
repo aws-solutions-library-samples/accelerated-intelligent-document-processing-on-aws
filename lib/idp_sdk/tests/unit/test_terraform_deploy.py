@@ -1274,6 +1274,15 @@ class _LocalInit(_Calls):
         return super().__call__(cmd, **kwargs)
 
 
+@pytest.fixture(autouse=True)
+def _local_state_by_default(monkeypatch):
+    """These tests are about everything but where the state is kept: a directory
+    without ``terraform_state`` keeps a local state here, as it did before S3
+    became the default for a new directory. test_terraform_state_backend.py tests
+    that default (``tf.default_terraform_state``)."""
+    monkeypatch.setattr(tf, "default_terraform_state", lambda directory: tf.STATE_LOCAL)
+
+
 @pytest.fixture
 def no_cfn_stack(monkeypatch):
     from idp_sdk.operations.stack import StackOperation
@@ -2757,7 +2766,8 @@ class _Shows(_Calls):
 
 class TestRolePolicyConvergence:
     """An upgrade from before 0.6.16 can finish without a role's inline policy
-    (#2259); the deploy plans again and says so, and applies nothing more."""
+    (#2259, #2861); the deploy plans again, applies that plan when all it does is
+    create inline policies, and otherwise says so and applies nothing more."""
 
     MISSING = "module.idp.module.patternstack.aws_iam_role_policy.sm_role_policy15"
     PLAN_FILE_CMD = ["plan", "-input=false", f"-out={tf.PLAN_FILE}"]
@@ -2790,11 +2800,41 @@ class TestRolePolicyConvergence:
     def _policy(self, address, *actions):
         return {**_change(address, *actions), "type": "aws_iam_role_policy"}
 
-    def test_a_missing_policy_after_skipping_0_6_16_is_reported(
+    def test_a_missing_policy_after_skipping_0_6_16_is_created_again(
         self, monkeypatch, tmp_path, no_cfn_stack, caplog
     ):
         self._install(tmp_path, "0.6.15")
-        calls = _Shows([self._plan(), self._plan(self._policy(self.MISSING, "create"))])
+        missing = self._plan(self._policy(self.MISSING, "create"))
+        calls = _Shows([self._plan(), missing, self._plan()])
+        result = self._deploy(monkeypatch, tmp_path, calls)
+        assert result.success
+        assert calls.cmds.count(self.APPLY) == 2
+        show = ["show", "-json", tf.PLAN_FILE]
+        assert calls.cmds[-6:] == [
+            self.APPLY,
+            self.PLAN_FILE_CMD,
+            show,
+            self.APPLY,
+            self.PLAN_FILE_CMD,
+            show,
+        ]
+        assert self.MISSING in caplog.text
+        assert "so it is applied now" in caplog.text
+        assert "would still create" not in caplog.text
+        assert any("inline IAM policy" in n for n in result.notes)
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_a_follow_up_plan_that_changes_more_is_reported_not_applied(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        other = {
+            **_change("module.idp.aws_iam_role.r", "update"),
+            "type": "aws_iam_role",
+        }
+        calls = _Shows(
+            [self._plan(), self._plan(self._policy(self.MISSING, "create"), other)]
+        )
         result = self._deploy(monkeypatch, tmp_path, calls)
         assert result.success
         assert calls.cmds.count(self.APPLY) == 1
@@ -2804,8 +2844,31 @@ class TestRolePolicyConvergence:
             ["show", "-json", tf.PLAN_FILE],
         ]
         assert self.MISSING in caplog.text
+        assert "changes other resources too, so it was not applied" in caplog.text
         assert "idp-cli deploy --terraform` again" in caplog.text
-        assert not (tmp_path / tf.PLAN_FILE).exists()
+        assert not result.notes
+
+    def test_a_policy_still_missing_after_the_second_apply_is_reported(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        self._install(tmp_path, "0.6.15")
+        missing = self._plan(self._policy(self.MISSING, "create"))
+        calls = _Shows([self._plan(), missing, missing])
+        assert self._deploy(monkeypatch, tmp_path, calls).success
+        assert calls.cmds.count(self.APPLY) == 2
+        assert "applied them once already" in caplog.text
+
+    def test_a_replaced_policy_is_never_applied_automatically(self):
+        replace = self._plan(self._policy(self.MISSING, "delete", "create"))
+        assert tf.only_role_policy_creations(replace) == []
+        assert tf.only_role_policy_creations(
+            self._plan(
+                self._policy(self.MISSING, "create"),
+                {**_change("module.idp.x.y", "no-op"), "type": "x"},
+                {**_change("module.idp.data.z.w", "read"), "type": "z"},
+            )
+        ) == [self.MISSING]
+        assert tf.only_role_policy_creations(self._plan()) == []
 
     def test_a_converged_upgrade_warns_nothing(
         self, monkeypatch, tmp_path, no_cfn_stack, caplog
@@ -4394,6 +4457,7 @@ class TestNoCloudFormationCallWithTheLabelOff:
     def test_label_on_still_reads_the_label_before_and_after(
         self, monkeypatch, tmp_path
     ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
         result, calls = self._deploy(monkeypatch, tmp_path, stack=self.LABEL)
         assert calls == [
             ("describe_stacks", {"StackName": "tfidp"}),
@@ -4414,6 +4478,7 @@ class TestNoCloudFormationCallWithTheLabelOff:
         creation-fixed values the deploy is held to, so it is read before the
         apply. After the apply it is gone, so it is not read again."""
         TestLabelSwitch()._write(tmp_path)
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
         assert not tf.label_disabled_in(tmp_path / "main.tf")
         label = {
             **self.LABEL,
@@ -4530,6 +4595,18 @@ class _CyclingPlan(_LocalInit):
         return super().__call__(cmd, **kwargs)
 
 
+class _CyclingTwice(_CyclingPlan):
+    """``_CyclingPlan`` whose first two plans (each streamed, then captured) are
+    refused with ``first_plan``."""
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:2] == ["plan"] and 2 <= self.plans < 4:
+            self.plans += 1
+            self.cmds.append(cmd[1:])
+            return subprocess.CompletedProcess(cmd, 1, self.first_plan, "")
+        return super().__call__(cmd, **kwargs)
+
+
 class _NoStateYet(_LocalInit):
     """``_LocalInit`` in a backend holding no state, where ``terraform state
     list`` and ``state pull`` exit 1 with "No state file was found!"."""
@@ -4616,6 +4693,73 @@ class TestBoundaryRewriteAtDeploy:
         push = cmds.index(["state", "push"])
         assert plans[1] < push < plans[2]
         assert cmds[-1][:1] == ["apply"]
+
+    def test_a_cycle_left_after_the_first_rewrite_gets_the_second(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """A state written by 0.6.15 or 0.6.16 (#2860): the plan still cycles
+        after the first rewrite, so every record of the declared function is
+        removed, and the plan is made once more."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        state = json.loads(json.dumps(self.STATE))
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_lambda_function",
+                "name": "f",
+                "instances": [],
+            }
+        )
+        state["resources"][0]["instances"][0]["dependencies"] = [
+            "module.idp.time_sleep.gone",
+            "module.idp.aws_lambda_function.f",
+        ]
+        calls = _CyclingTwice(
+            tmp_path,
+            {
+                SHOW_PLAN: json.dumps({"resource_changes": []}),
+                "state pull": json.dumps(state),
+                "state list": "",
+            },
+            self.CYCLE,
+        )
+        cmds = self._deploy(monkeypatch, tmp_path, state, calls=calls)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        pushes = [i for i, c in enumerate(cmds) if c[:2] == ["state", "push"]]
+        # Refused, first rewrite, refused again, second rewrite, planned.
+        assert len(plans) == 5 and len(pushes) == 2
+        assert plans[1] < pushes[0] < plans[2] < plans[3] < pushes[1] < plans[4]
+        assert cmds[-1][:1] == ["apply"]
+        # The fake's `state pull` answers the original state each time, so the
+        # counts are not cumulative; the order and the kinds are what count.
+        first, second = self.result.notes
+        assert first.startswith("first rewrite: removed 1 recorded dependencies on")
+        assert second.startswith("second rewrite: removed 2 recorded dependencies of")
+
+    def test_a_cycle_left_after_both_rewrites_is_refused_and_put_back(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+
+        class Always(_LocalInit):
+            def __call__(inner, cmd, **kwargs):
+                if cmd[1:2] == ["plan"]:
+                    inner.cmds.append(cmd[1:])
+                    return subprocess.CompletedProcess(cmd, 1, self.CYCLE, "")
+                return super().__call__(cmd, **kwargs)
+
+        calls = Always(
+            tmp_path,
+            {
+                SHOW_PLAN: json.dumps({"resource_changes": []}),
+                "state pull": json.dumps(self.STATE),
+                "state list": "",
+            },
+        )
+        with pytest.raises(IDPStackError, match="again after the recorded"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, calls=calls)
+        assert not any(c[:1] == ["apply"] for c in calls.cmds)
 
     def test_a_plan_that_does_not_cycle_rewrites_nothing(
         self, monkeypatch, tmp_path, no_cfn_stack
@@ -4744,3 +4888,130 @@ class TestRetriedUpgradeKeepsTheRolePolicyCheck(
         )
         # The deploy's plan, then the follow-up plan of the 0.6.16 check.
         assert len([c for c in calls.cmds if c[:1] == ["plan"]]) == 2
+
+
+class TestPlanOnly:
+    """``deploy_terraform(plan_only=True)`` (``--terraform-plan-only``, and
+    ``idp-cli upgrade check --terraform-dir``) plans, runs every guard, writes the
+    plan as text, puts the state back and applies nothing (#2853)."""
+
+    PLAN = {
+        "resource_changes": [
+            _change("module.idp.aws_lambda_function.f", "create", "delete"),
+            _change("module.idp.aws_iam_role.r", "update"),
+            _change("module.idp.aws_iam_role.n", "create"),
+            _change("module.idp.time_sleep.gone", "delete"),
+            _change("module.idp.x.y", "no-op"),
+            {
+                "address": "module.idp.aws_s3_bucket.b",
+                "change": {"actions": ["no-op"], "importing": {"id": "b"}},
+            },
+        ]
+    }
+
+    def _deploy(self, monkeypatch, tmp_path, calls, data=None, **kwargs):
+        data = data or _module_zip()
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+            plan_only=True,
+            **kwargs,
+        )
+
+    def test_nothing_is_applied_and_the_plan_is_written(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        calls = _LocalInit(
+            tmp_path,
+            {
+                SHOW_PLAN: json.dumps(self.PLAN),
+                f"show -no-color {tf.PLAN_FILE}": "Plan: 1 to add\n",
+            },
+        )
+        result = self._deploy(monkeypatch, tmp_path, calls)
+        assert result.operation == "PLAN" and result.planned_operation == "CREATE"
+        assert result.plan_summary == {
+            "create": 1,
+            "update": 1,
+            "delete": 1,
+            "replace": 1,
+            "import": 1,
+            "forget": 0,
+        }
+        assert not any(c[:1] == ["apply"] for c in calls.cmds)
+        text = tmp_path / tf.PLAN_TEXT_FILE
+        assert result.plan_file == str(text)
+        assert text.read_text() == "Plan: 1 to add\n"
+        assert text.stat().st_mode & 0o077 == 0
+        assert not (tmp_path / tf.PLAN_FILE).exists()
+
+    def test_the_state_a_cycle_rewrote_is_put_back(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """The rewrite pushed a state; a plan-only run pushes the one it found
+        back, at a higher serial, so the deployment is as it was."""
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        state = TestBoundaryRewriteAtDeploy.STATE
+        calls = _StatefulCalls({SHOW_PLAN: json.dumps(self.PLAN)}, state)
+        cycle = TestBoundaryRewriteAtDeploy.CYCLE
+        plans = []
+
+        def run(cmd, **kwargs):
+            if cmd[1:2] == ["init"]:
+                _LocalInit(tmp_path)(cmd, **kwargs)
+            if cmd[1:2] == ["plan"]:
+                plans.append(cmd)
+                calls.cmds.append(cmd[1:])
+                if len(plans) <= 2:
+                    return subprocess.CompletedProcess(cmd, 1, cycle, "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return calls(cmd, **kwargs)
+
+        result = self._deploy(
+            monkeypatch, tmp_path, run, data=TestBoundaryRewriteAtDeploy._zip()
+        )
+        pushes = [c for c in calls.cmds if c[:2] == ["state", "push"]]
+        assert len(pushes) == 2
+        assert tf._without_serial(calls.state) == tf._without_serial(state)
+        assert calls.state["serial"] > state["serial"]
+        assert any(n.startswith("first rewrite") for n in result.notes)
+        assert any("put back" in n for n in result.notes)
+        assert not any(c[:1] == ["apply"] for c in calls.cmds)
+
+    def test_a_refused_plan_is_raised_with_the_plan_written(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        refused = {
+            "resource_changes": [
+                _change("module.idp.aws_dynamodb_table.tracking_table", "delete")
+            ]
+        }
+        calls = _LocalInit(
+            tmp_path,
+            {
+                SHOW_PLAN: json.dumps(refused),
+                f"show -no-color {tf.PLAN_FILE}": "Plan: 0 to add, 1 to destroy\n",
+            },
+        )
+        monkeypatch.setattr(
+            tf,
+            "fetch_url",
+            lambda url, s3_factory=None: _module_zip(
+                {**MANIFEST, "statefulAddresses": ["aws_dynamodb_table.tracking_table"]}
+            ),
+        )
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        with pytest.raises(IDPStackError, match="tracking_table"):
+            IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+                admin_email="a@example.com",
+                module_url=MODULE_URL,
+                terraform_dir=str(tmp_path),
+                plan_only=True,
+            )
+        assert (tmp_path / tf.PLAN_TEXT_FILE).is_file()
+        assert not any(c[:1] == ["apply"] for c in calls.cmds)

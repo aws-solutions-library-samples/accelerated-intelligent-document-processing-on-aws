@@ -125,6 +125,64 @@ def test_no_recorded_dependency_crosses_the_boundary():
     assert tf.strip_boundary_dependencies(state, DECLARED) == 0
 
 
+def test_the_second_rewrite_clears_every_record_of_a_declared_resource():
+    """Records between two resources the module still declares stay after the
+    first rewrite; the second removes them, and leaves removed resources'
+    records as the first rewrite does (#2860)."""
+    state = _state()
+    assert tf.strip_boundary_dependencies(state, DECLARED) == 3
+    assert tf.strip_boundary_dependencies(state, DECLARED, clear_declared=True) == 1
+    deps = {r["name"]: r["instances"][0]["dependencies"] for r in state["resources"]}
+    assert deps == {
+        "p": [],
+        "f": [],
+        # A removed resource keeps what the first rewrite left it.
+        "gone": ["module.idp.aws_iam_role.gone_role"],
+        "gone_role": [],
+    }
+
+
+def test_the_second_rewrite_counts_a_moved_resource_as_kept():
+    """A resource at an address a moved block moves it from is kept, under its
+    new address: the second rewrite clears its records; the first leaves it
+    alone, as a removed resource that acts."""
+    state = {
+        "resources": [
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_iam_role_policy",
+                "name": "old_name",
+                "instances": [
+                    {"index_key": 0, "dependencies": ["module.idp.aws_iam_role.r"]}
+                ],
+            }
+        ]
+    }
+    declared = {"module.idp.aws_iam_role.r"}
+    moved = {"module.idp.aws_iam_role_policy.old_name"}
+    assert tf.strip_boundary_dependencies(state, declared, moved=moved) == 0
+    assert (
+        tf.strip_boundary_dependencies(
+            state, declared, moved=moved, clear_declared=True
+        )
+        == 1
+    )
+    assert state["resources"][0]["instances"][0]["dependencies"] == []
+
+
+def test_moved_blocks_are_read(tmp_path):
+    _write(tmp_path / "main.tf", 'module "idp" {\n  source = "./.idp-module"\n}\n')
+    _write(
+        tmp_path / ".idp-module" / "moved.tf",
+        'moved {\n  from = aws_iam_role_policy_attachment.a["0"]\n'
+        "  to   = aws_iam_role_policy_attachment.b\n}\n",
+    )
+    found = tf.configuration_blocks(tmp_path)
+    assert found is not None
+    assert found[2] == {"module.idp.aws_iam_role_policy_attachment.a"}
+
+
 class FakeRunner:
     def __init__(self, state):
         self.state = state
@@ -299,13 +357,13 @@ def test_installed_modules_without_a_record_is_empty(tmp_path):
 
 
 class TestRewriteDependenciesOperation:
-    def _run(self, monkeypatch, root, state, apply):
+    def _run(self, monkeypatch, root, state, apply, **kwargs):
         from idp_sdk import IDPClient
 
         runner = FakeRunner(state)
         monkeypatch.setattr(tf, "TerraformRunner", lambda binary, directory: runner)
         result = IDPClient(region="us-west-2").terraform.rewrite_dependencies(
-            str(root), apply=apply
+            str(root), apply=apply, **kwargs
         )
         return result, runner
 
@@ -376,13 +434,13 @@ class TestRewriteDependenciesOperation:
 
     def test_the_configuration_is_read_once(self, monkeypatch, tmp_path):
         calls = []
-        real = tf.configuration_addresses
+        real = tf.configuration_blocks
 
         def counted(directory):
             calls.append(directory)
             return real(directory)
 
-        monkeypatch.setattr(tf, "configuration_addresses", counted)
+        monkeypatch.setattr(tf, "configuration_blocks", counted)
         result, _ = self._run(monkeypatch, _installed_root(tmp_path), _state(), True)
         assert result.ok and result.applied
         assert len(calls) == 1
@@ -404,8 +462,39 @@ class TestRewriteDependenciesOperation:
         tf.strip_boundary_dependencies(state, DECLARED)
         result, runner = self._run(monkeypatch, _installed_root(tmp_path), state, True)
         assert result.ok and not result.applied and not result.changes
-        assert any("another cause" in n for n in result.notes)
+        assert any("--clear-declared" in n for n in result.notes)
         assert runner.pushed is None
+
+    def test_the_second_rewrite_clears_the_declared_resources_records(
+        self, monkeypatch, tmp_path
+    ):
+        state = _state()
+        tf.strip_boundary_dependencies(state, DECLARED)
+        result, runner = self._run(
+            monkeypatch, _installed_root(tmp_path), state, True, clear_declared=True
+        )
+        assert result.ok and result.applied
+        assert result.details["removedDependencies"] == 1
+        assert "of resources the configuration declares" in result.changes[0]
+        deps = {
+            r["name"]: r["instances"][0]["dependencies"]
+            for r in runner.pushed["resources"]
+        }
+        assert deps["p"] == [] and deps["gone"] == ["module.idp.aws_iam_role.gone_role"]
+        assert not any("--clear-declared" in n for n in result.notes)
+
+    def test_nothing_for_the_second_rewrite_says_the_cycle_has_another_cause(
+        self, monkeypatch, tmp_path
+    ):
+        state = _state()
+        tf.strip_boundary_dependencies(
+            state, DECLARED | {"module.idp.time_sleep.gone"}, clear_declared=True
+        )
+        result, _ = self._run(
+            monkeypatch, _installed_root(tmp_path), state, True, clear_declared=True
+        )
+        assert result.ok and not result.applied
+        assert any("another cause" in n for n in result.notes)
 
     def test_an_uninstalled_remote_module_is_refused(self, monkeypatch, tmp_path):
         root = _root(tmp_path, module_source="https://example.com/idp.zip")

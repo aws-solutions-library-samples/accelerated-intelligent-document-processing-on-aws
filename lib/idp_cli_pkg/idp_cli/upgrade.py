@@ -21,6 +21,15 @@ from rich.markup import escape
 
 console = Console()
 
+#: ``idp_cli.cli._deploy_terraform``, set by :func:`configure` when the CLI is
+#: assembled; ``upgrade check --terraform-dir`` runs it with ``plan_only=True``.
+_TERRAFORM_DEPLOY: Optional[Callable[..., bool]] = None
+
+
+def configure(deploy_terraform: Callable[..., bool]) -> None:
+    global _TERRAFORM_DEPLOY
+    _TERRAFORM_DEPLOY = deploy_terraform
+
 
 def _client(stack_name: str, region: Optional[str]):
     from idp_sdk import IDPClient
@@ -240,12 +249,44 @@ def upgrade():
     type=click.Path(exists=True, dir_okay=False),
     help="The template the update will deploy (local file)",
 )
+@click.option(
+    "--terraform-dir",
+    type=click.Path(file_okay=False),
+    help="For a Terraform deployment: the directory it is deployed from. The "
+    "check then plans the update with `idp-cli deploy --terraform "
+    "--terraform-plan-only` and applies nothing",
+)
+@click.option(
+    "--terraform-module-url",
+    help="The Terraform module zip the update will deploy (with --terraform-dir; "
+    "default: the latest published module for the Region)",
+)
+@click.option(
+    "--terraform-module-version",
+    help="A published Terraform module version (X.Y.Z) the update will deploy "
+    "(with --terraform-dir)",
+)
+@click.option(
+    "--terraform-bin",
+    default="terraform",
+    show_default=True,
+    help="Terraform binary: terraform, tofu, or a path (with --terraform-dir)",
+)
+@click.option(
+    "--terraform-assume-role-arn",
+    help="The IAM role the deployment's providers assume (with --terraform-dir)",
+)
 @allow_stale_option
 @region_option
 def check(
     stack_name: str,
     template_url: Optional[str],
     template_path: Optional[str],
+    terraform_dir: Optional[str],
+    terraform_module_url: Optional[str],
+    terraform_module_version: Optional[str],
+    terraform_bin: str,
+    terraform_assume_role_arn: Optional[str],
     allow_stale_extensions: bool,
     region: Optional[str],
 ):
@@ -258,12 +299,54 @@ def check(
     Without a template only the stack-side checks run: its state, its release, any
     function still carrying the upgrade shim, and any installed extension already
     holding a host value other than the one the stack publishes now.
+
+    A Terraform deployment is checked with --terraform-dir: the update is planned
+    against its state, with every guard `idp-cli deploy --terraform` applies
+    (stateful and retained resources, the awscc adoption, dependency cycles,
+    extensions' host values), the plan is written to idp-cli-plan.txt there, and
+    nothing is applied. Without it, a Terraform deployment's label stack is
+    refused, since the CloudFormation checks would read nothing of it.
     """
+    if terraform_dir:
+        if template_url or template_path:
+            console.print(
+                "[red]✗ --terraform-dir checks a Terraform deployment; "
+                "--template-url and --template-path are for a CloudFormation stack. "
+                "Pass --terraform-module-url for the module instead.[/red]"
+            )
+            sys.exit(1)
+        if _TERRAFORM_DEPLOY is None:
+            raise RuntimeError("idp_cli.upgrade used before idp_cli.cli configured it")
+        ok = _TERRAFORM_DEPLOY(
+            stack_name=stack_name,
+            admin_email=None,
+            parameters=None,
+            region=region,
+            module_url=terraform_module_url,
+            module_version=terraform_module_version,
+            terraform_dir=terraform_dir,
+            terraform_bin=terraform_bin,
+            unsupported=[],
+            assume_role_arn=terraform_assume_role_arn,
+            allow_stale_extensions=allow_stale_extensions,
+            plan_only=True,
+        )
+        if not ok:
+            sys.exit(1)
+        console.print("[green]✓ Nothing refuses this update.[/green]")
+        return
+    if any((terraform_module_url, terraform_module_version, terraform_assume_role_arn)):
+        console.print(
+            "[red]✗ The --terraform-* options are used with --terraform-dir.[/red]"
+        )
+        sys.exit(1)
     client = _client(stack_name, region)
     plan = client.upgrade.check(
         stack_name=stack_name, template_path=template_path, template_url=template_url
     )
     print_plan(plan, console.print)
+    if getattr(plan, "terraform", False):
+        sys.exit(1)
     ok = plan.ok
     if template_path or template_url:
         _, proceed = host_value_preflight(
