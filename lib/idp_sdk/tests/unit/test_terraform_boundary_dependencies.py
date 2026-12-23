@@ -8,9 +8,22 @@ scripts/tests/test_terraform_stale_dependency_cycle.py."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
+import pytest
+
 from idp_sdk._core import terraform_deploy as tf
+
+
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    """Keep the state backup an apply writes under the user's home directory out
+    of the real one."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
 
 
 def _write(path: Path, text: str) -> None:
@@ -229,3 +242,291 @@ def test_a_remote_module_is_logged_and_left_alone(tmp_path, caplog):
         assert tf.rewrite_boundary_dependencies(runner, root) == 0
     assert runner.pushed is None
     assert "Not rewriting the recorded dependencies" in caplog.text
+
+
+def _installed_root(tmp_path: Path) -> Path:
+    """A root that calls the module from a remote source, as a root configuration
+    of its own does, with the module where `terraform init` installed it."""
+    _write(
+        tmp_path / "main.tf",
+        'module "idp" {\n  source = "s3::https://s3-us-east-1.amazonaws.com/b/idp.zip"\n}\n',
+    )
+    installed = tmp_path / ".terraform" / "modules" / "idp"
+    _write(
+        installed / "main.tf",
+        'resource "aws_lambda_function" "f" {\n}\n'
+        'module "workflowsstack" {\n  source = "./modules/workflowsstack"\n}\n',
+    )
+    _write(
+        installed / "modules" / "workflowsstack" / "main.tf",
+        'resource "aws_lambda_permission" "p" {\n}\n',
+    )
+    _write(
+        tmp_path / ".terraform" / "modules" / "modules.json",
+        json.dumps(
+            {
+                "Modules": [
+                    {"Key": "", "Source": "", "Dir": "."},
+                    {
+                        "Key": "idp",
+                        "Source": "s3::https://s3-us-east-1.amazonaws.com/b/idp.zip",
+                        "Dir": ".terraform/modules/idp",
+                    },
+                    {
+                        "Key": "idp.workflowsstack",
+                        "Source": "./modules/workflowsstack",
+                        "Dir": ".terraform/modules/idp/modules/workflowsstack",
+                    },
+                ]
+            }
+        ),
+    )
+    return tmp_path
+
+
+def test_declared_addresses_follow_a_remote_module_terraform_init_installed(tmp_path):
+    assert tf.declared_resource_addresses(_installed_root(tmp_path)) == DECLARED
+
+
+def test_rewrite_follows_a_remote_module_terraform_init_installed(tmp_path):
+    runner = FakeRunner(_state())
+    assert tf.rewrite_boundary_dependencies(runner, _installed_root(tmp_path)) == 3
+    assert runner.pushed["serial"] == 8
+
+
+def test_installed_modules_without_a_record_is_empty(tmp_path):
+    assert tf.installed_modules(tmp_path) == {}
+
+
+class TestRewriteDependenciesOperation:
+    def _run(self, monkeypatch, root, state, apply):
+        from idp_sdk import IDPClient
+
+        runner = FakeRunner(state)
+        monkeypatch.setattr(tf, "TerraformRunner", lambda binary, directory: runner)
+        result = IDPClient(region="us-west-2").terraform.rewrite_dependencies(
+            str(root), apply=apply
+        )
+        return result, runner
+
+    def test_a_dry_run_reports_and_pushes_nothing(self, monkeypatch, tmp_path):
+        result, runner = self._run(
+            monkeypatch, _installed_root(tmp_path), _state(), False
+        )
+        assert result.ok and not result.applied
+        assert result.details["removedDependencies"] == 3
+        assert result.changes == [
+            "remove 3 recorded dependencies on resources the configuration no "
+            "longer declares"
+        ]
+        assert runner.pushed is None
+
+    def test_apply_pushes_the_rewritten_state(self, monkeypatch, tmp_path):
+        result, runner = self._run(
+            monkeypatch, _installed_root(tmp_path), _state(), True
+        )
+        assert result.ok and result.applied
+        assert runner.pushed["serial"] == 8
+
+    def test_apply_backs_up_the_pulled_state_first(self, monkeypatch, tmp_path):
+        root = _installed_root(tmp_path / "root")
+        home = Path(os.environ["HOME"])
+        result, runner = self._run(monkeypatch, root, _state(), True)
+        assert result.backup_path
+        backup = Path(result.backup_path)
+        assert backup.is_absolute()
+        # Outside the root configuration, which is typically a git repository.
+        assert root not in backup.parents
+        assert backup.parent.parent == home / ".idp-cli" / "terraform-backups"
+        assert backup.parent.name.startswith("root-")
+        for folder in (home / ".idp-cli", backup.parent.parent, backup.parent):
+            assert folder.stat().st_mode & 0o777 == 0o700, folder
+        assert backup.name.startswith("idp-rewrite-dependencies-backup-")
+        assert backup.name.endswith(".tfstate")
+        assert backup.stat().st_mode & 0o777 == 0o600
+        # The state as it was pulled, not the rewritten one that was pushed.
+        assert json.loads(backup.read_text()) == _state()
+        assert runner.pushed != _state()
+        assert any(str(backup) in step for step in result.back_out)
+
+    def test_a_dry_run_writes_no_backup(self, monkeypatch, tmp_path):
+        root = _installed_root(tmp_path / "root")
+        home = Path(os.environ["HOME"])
+        result, _ = self._run(monkeypatch, root, _state(), False)
+        assert result.backup_path is None
+        assert not list(root.rglob("idp-rewrite-dependencies-backup-*"))
+        assert not (home / ".idp-cli").exists()
+
+    def test_roots_with_the_same_name_get_their_own_backup_directory(self, tmp_path):
+        from idp_sdk.operations.terraform import state_backup_directory
+
+        one = state_backup_directory(tmp_path / "a" / "infra")
+        two = state_backup_directory(tmp_path / "b" / "infra")
+        assert one != two
+        assert one.name.startswith("infra-") and two.name.startswith("infra-")
+
+    def test_one_record_is_one_dependency(self, monkeypatch, tmp_path):
+        state = _state()
+        del state["resources"][1:]
+        result, _ = self._run(monkeypatch, _installed_root(tmp_path), state, False)
+        assert result.changes == [
+            "remove 1 recorded dependency on resources the configuration no "
+            "longer declares"
+        ]
+
+    def test_the_configuration_is_read_once(self, monkeypatch, tmp_path):
+        calls = []
+        real = tf.configuration_addresses
+
+        def counted(directory):
+            calls.append(directory)
+            return real(directory)
+
+        monkeypatch.setattr(tf, "configuration_addresses", counted)
+        result, _ = self._run(monkeypatch, _installed_root(tmp_path), _state(), True)
+        assert result.ok and result.applied
+        assert len(calls) == 1
+
+    def test_a_directory_with_no_configuration_is_refused(self, monkeypatch, tmp_path):
+        """The repository root, the parent of the real root, a typo: nothing is
+        declared there, and "nothing to rewrite" would send the user looking for
+        another cause of a cycle this never examined."""
+        result, runner = self._run(monkeypatch, tmp_path, _state(), True)
+        assert not result.ok and not result.applied
+        assert str(tmp_path.resolve()) in result.findings[0]
+        assert "terraform plan" in result.findings[0]
+        assert runner.pushed is None
+
+    def test_nothing_to_rewrite_says_the_cycle_has_another_cause(
+        self, monkeypatch, tmp_path
+    ):
+        state = _state()
+        tf.strip_boundary_dependencies(state, DECLARED)
+        result, runner = self._run(monkeypatch, _installed_root(tmp_path), state, True)
+        assert result.ok and not result.applied and not result.changes
+        assert any("another cause" in n for n in result.notes)
+        assert runner.pushed is None
+
+    def test_an_uninstalled_remote_module_is_refused(self, monkeypatch, tmp_path):
+        root = _root(tmp_path, module_source="https://example.com/idp.zip")
+        result, runner = self._run(monkeypatch, root, _state(), True)
+        assert not result.ok
+        assert "terraform init" in result.findings[0]
+        assert runner.pushed is None
+
+
+# --- The rewrite waits for adopt-awscc --apply --------------------------------
+
+ADOPTING_MANIFEST = {
+    "adoptions": [
+        {
+            "from": "awscc_sqs_queue.queue",
+            "to": [{"address": "aws_sqs_queue.queue", "importId": "{queue_url}"}],
+        }
+    ]
+}
+
+
+def _awscc(module: str, rtype: str, name: str, attributes=None) -> dict:
+    return {
+        "module": module,
+        "mode": "managed",
+        "type": rtype,
+        "name": name,
+        "instances": [{"attributes": attributes or {}, "dependencies": []}],
+    }
+
+
+def _with_manifest(root: Path) -> Path:
+    _write(
+        root / ".terraform" / "modules" / "idp" / tf.MANIFEST_NAME,
+        json.dumps(ADOPTING_MANIFEST),
+    )
+    return root
+
+
+class TestRewriteWaitsForTheAwsccAdoption:
+    _run = TestRewriteDependenciesOperation._run
+
+    def test_an_adoption_not_yet_made_is_refused(self, monkeypatch, tmp_path):
+        root = _with_manifest(_installed_root(tmp_path))
+        state = _state()
+        state["resources"].append(
+            _awscc(
+                "module.idp",
+                "awscc_sqs_queue",
+                "queue",
+                {"queue_url": "https://sqs/q"},
+            )
+        )
+        result, runner = self._run(monkeypatch, root, state, True)
+        assert not result.ok and not result.applied
+        assert "module.idp.awscc_sqs_queue.queue" in result.findings[0]
+        assert "adopt-awscc" in result.findings[0]
+        assert "--apply" in result.findings[0]
+        assert runner.pushed is None
+        assert result.backup_path is None
+
+    def test_a_dry_run_is_refused_the_same_way(self, monkeypatch, tmp_path):
+        root = _with_manifest(_installed_root(tmp_path))
+        state = _state()
+        state["resources"].append(
+            _awscc("module.idp", "awscc_sqs_queue", "queue", {"queue_url": "u"})
+        )
+        result, _ = self._run(monkeypatch, root, state, False)
+        assert not result.ok
+
+    def test_awscc_the_module_does_not_adopt_is_rewritten(self, monkeypatch, tmp_path):
+        """After adopt-awscc --apply the state can still hold awscc resources the
+        module has dropped; the plan destroys those, which the rewrite is for."""
+        root = _with_manifest(_installed_root(tmp_path))
+        state = _state()
+        state["resources"].append(
+            _awscc("module.idp", "awscc_lambda_version", "dropped")
+        )
+        result, runner = self._run(monkeypatch, root, state, True)
+        assert result.ok and result.applied, result.findings
+        assert runner.pushed is not None
+
+    def test_without_a_manifest_undeclared_awscc_is_refused(
+        self, monkeypatch, tmp_path
+    ):
+        root = _installed_root(tmp_path)
+        state = _state()
+        state["resources"].append(_awscc("module.idp", "awscc_sqs_queue", "queue"))
+        result, runner = self._run(monkeypatch, root, state, True)
+        assert not result.ok
+        assert "module.idp.awscc_sqs_queue.queue" in result.findings[0]
+        assert "--awscc-adopted" in result.findings[0]
+        assert runner.pushed is None
+
+    def test_awscc_adopted_lets_it_through_without_a_manifest(
+        self, monkeypatch, tmp_path
+    ):
+        from idp_sdk import IDPClient
+
+        root = _installed_root(tmp_path)
+        state = _state()
+        state["resources"].append(_awscc("module.idp", "awscc_sqs_queue", "queue"))
+        runner = FakeRunner(state)
+        monkeypatch.setattr(tf, "TerraformRunner", lambda binary, directory: runner)
+        result = IDPClient(region="us-west-2").terraform.rewrite_dependencies(
+            str(root), apply=True, awscc_adopted=True
+        )
+        assert result.ok and result.applied, result.findings
+        assert runner.pushed is not None
+
+    def test_awscc_the_configuration_declares_is_not_in_the_way(
+        self, monkeypatch, tmp_path
+    ):
+        """Still on the old module: its awscc resources are declared, nothing is
+        pending adoption, and no flag is needed."""
+        root = _installed_root(tmp_path)
+        _write(
+            root / ".terraform" / "modules" / "idp" / "queue.tf",
+            'resource "awscc_sqs_queue" "queue" {\n}\n',
+        )
+        state = _state()
+        state["resources"].append(_awscc("module.idp", "awscc_sqs_queue", "queue"))
+        result, _ = self._run(monkeypatch, root, state, False)
+        assert result.ok, result.findings
