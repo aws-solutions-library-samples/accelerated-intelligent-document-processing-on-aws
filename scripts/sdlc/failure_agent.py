@@ -63,7 +63,7 @@ Defence in depth, therefore:
   through the SDK's credential chain.
 * Harness: `claude_command` carries the same session-scope flags as the AI
   review (`SESSION_SCOPE_FLAGS`, `--strict-mcp-config`, `--permission-mode
-  manual`), so no settings, CLAUDE.md, hooks or MCP servers load from the
+  manual`), so no settings, CLAUDE.md, AGENTS.md, hooks or MCP servers load from the
   checkout and the file tools stay inside the working directory and the log
   directory. `--disallowedTools` strips the write tools, and `--allowedTools`
   lists only read-only `aws` and `git` verbs. Those Bash rules are prefix
@@ -293,8 +293,8 @@ _DISALLOWED_TOOLS = [
 # Flags that confine the session, the same pair the AI review uses
 # (scripts/sdlc/ai_mr_review.py::SESSION_SCOPE_FLAGS). `--restricted` confines
 # Read, Grep and Glob to the working directories and ignores the user, project
-# and local settings files; `--safe-mode` stops CLAUDE.md, rules, skills,
-# commands, agents and hooks from loading. Both exist on the pinned CLI above,
+# and local settings files; `--safe-mode` stops CLAUDE.md, AGENTS.md, rules,
+# skills, commands, agents and hooks from loading. Both exist on the pinned CLI above,
 # and scripts/sdlc/tests/test_failure_agent_session_scope.py runs this argv on it.
 SESSION_SCOPE_FLAGS = ("--restricted", "--safe-mode")
 

@@ -228,8 +228,17 @@ class _Script:
         return found
 
 
-def _run_session(cli: str, worktree: Path, home: Path, calls: list[dict]) -> _Script:
+def _run_session(
+    cli: str,
+    worktree: Path,
+    home: Path,
+    calls: list[dict],
+    scope_flags: bool = True,
+) -> _Script:
     mod = _module()
+    command = mod.claude_command(cli, "scripted session")
+    if not scope_flags:
+        command = [arg for arg in command if arg not in mod.SESSION_SCOPE_FLAGS]
     with _Script(calls) as script:
         env = {
             "HOME": str(home),
@@ -240,7 +249,7 @@ def _run_session(cli: str, worktree: Path, home: Path, calls: list[dict]) -> _Sc
             "SESSION_SCOPE_CANARY": CANARY,
         }
         result = subprocess.run(  # noqa: S603 - the review's own argv
-            mod.claude_command(cli, "scripted session"),
+            command,
             cwd=worktree,
             env=env,
             capture_output=True,
@@ -336,13 +345,47 @@ def test_the_session_reads_only_the_worktree(cli: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_an_agents_md_with_no_claude_md_does_not_load(cli: str, tmp_path: Path) -> None:
+    """``AGENTS.md`` alone, with no ``CLAUDE.md`` beside it, so it can load.
+
+    The probe below plants ``CLAUDE.md``, and Claude Code then ignores
+    ``AGENTS.md``, so it cannot measure ``AGENTS.md``. This tree has no
+    ``CLAUDE.md``: the run without the scope flags is the control that shows
+    ``AGENTS.md`` reaches the model, and the run with them shows it does not."""
+    _, worktree, home = _layout(tmp_path)
+    subprocess.run(["git", "init", "-q", str(worktree)], check=True)  # noqa: S603, S607
+    tokens = {"AGENTS.md": "AGENTSCANARY00X", "sub/AGENTS.md": "AGENTSCANARY01X"}
+    for relative, token in tokens.items():
+        path = worktree / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{token}\n")
+    (worktree / "sub" / "file.txt").write_text("CONTROLREAD\n")
+    calls = [
+        {"name": "Read", "input": {"file_path": str(worktree / "sub" / "file.txt")}}
+    ]
+
+    def loaded(scope_flags: bool) -> list[str]:
+        script = _run_session(cli, worktree, home, calls, scope_flags=scope_flags)
+        sent = json.dumps(script.bodies)
+        assert "CONTROLREAD" in sent, "the control read inside the worktree was refused"
+        return [relative for relative, token in tokens.items() if token in sent]
+
+    assert "AGENTS.md" in loaded(scope_flags=False), (
+        "without the scope flags AGENTS.md did not reach the model, so this tree "
+        "cannot show that the flags stop it"
+    )
+    assert loaded(scope_flags=True) == [], "AGENTS.md reached the model"
+
+
+@pytest.mark.unit
 def test_the_worktree_s_agent_configuration_does_not_load(
     cli: str, tmp_path: Path
 ) -> None:
     """Planted with no removal step, so this measures the flags alone.
 
     Only locations that reach the model with no flags at all are planted, so
-    each one can fail. ``AGENTS.md``, ``.claude/agents`` and
+    each one can fail. ``AGENTS.md`` is left out because the ``CLAUDE.md`` planted
+    here stops it loading; the test above measures it. ``.claude/agents`` and
     ``.claude/output-styles`` did not reach it unflagged on 2.1.281 (agents need
     the Task tool, which is denied), so they are covered by the pin and removal
     steps and ``test_every_documented_location_is_pinned_or_removed`` instead."""

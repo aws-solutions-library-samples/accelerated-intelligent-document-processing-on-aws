@@ -1548,11 +1548,13 @@ entries:
       - {symbol: scripts/sdlc/ai_mr_review.py::posting_refusals, limits: review_comment}
       - {symbol: scripts/sdlc/ai_mr_review.py::defuse_quick_actions, limits: review_comment}
       - {symbol: scripts/sdlc/ai_mr_review.py::SESSION_SCOPE_FLAGS, limits: repository_checkout}
+      - {symbol: scripts/sdlc/ai_mr_review.py::prepare_instructions, limits: change_under_review}
     test:
       - scripts/tests/test_ai_mr_review.py::test_the_posting_check_refuses_each_kind
       - scripts/tests/test_ai_mr_review.py::test_a_review_line_cannot_become_a_gitlab_command
       - scripts/tests/test_ai_mr_review.py::test_the_allowlist_grants_reading_and_nothing_else
       - scripts/tests/test_ai_mr_review.py::test_the_argv_carries_the_session_scope_flags
+      - scripts/tests/test_ai_mr_review.py::test_a_nested_agents_md_the_mr_adds_is_removed
 
   edge-sweep-harness:
     declared:

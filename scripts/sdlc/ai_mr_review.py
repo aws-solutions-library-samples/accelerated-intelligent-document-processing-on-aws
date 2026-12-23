@@ -95,9 +95,12 @@ Three properties it is built around
    at the root, in ``.claude/`` and in a subdirectory, ``CLAUDE.local.md``,
    ``.claude/rules/**``, ``.claude/skills/<name>/SKILL.md`` and
    ``.claude/commands/`` all reached the model, and a ``.claude/settings.json``
-   hook ran; with them none did. :data:`AGENT_CONFIG_LOCATIONS` removes those
-   files from the worktree as well, so the claim holds if a flag changes meaning
-   in a later release.
+   hook ran; with them none did. ``AGENTS.md`` is measured in a separate tree
+   with no ``CLAUDE.md``, because a ``CLAUDE.md`` stops it loading: there it
+   reached the model without the flags and did not with them.
+   :data:`AGENT_CONFIG_LOCATIONS` removes those files from the worktree, or pins
+   ``AGENTS.md`` to the target branch's copy, so the claim holds if a flag
+   changes meaning in a later release.
 
    The probe confines the CLI's own reads. It says nothing about a process the CLI
    starts, which is why no tool that starts one is granted.
@@ -377,8 +380,8 @@ POSTING_CREDENTIAL_ENV_KEYS = SECRET_ENV_KEYS + (
 #:
 #: ``--restricted`` confines Read, Grep and Glob to the working directory, judged
 #: on the path a symlink resolves to, and ignores the user, project and local
-#: settings files. ``--safe-mode`` stops CLAUDE.md, rules, skills, commands,
-#: agents, output styles and hooks from loading. On the pinned CLI
+#: settings files. ``--safe-mode`` stops CLAUDE.md, AGENTS.md, rules, skills,
+#: commands, agents, output styles and hooks from loading. On the pinned CLI
 #: (``CLAUDE_CODE_VERSION`` in both CI configurations), measured by
 #: ``scripts/tests/test_ai_mr_review_session_scope.py``: only ``--restricted``
 #: confines reads (the read test fails without it), and EACH flag alone stops the
@@ -1404,7 +1407,8 @@ that bear on the files the diff touches.
 The working directory is a detached worktree checked out at the MR head, so you
 can read any file at its post-merge state. Reads outside it are refused. Agent
 configuration (`.claude/` apart from the pinned skills, `CLAUDE.md`,
-`CLAUDE.local.md`, `.mcp.json`) has been removed from it; read changes to those files
+`CLAUDE.local.md`, `.mcp.json`, and any `AGENTS.md` this MR adds) has been removed
+from it; read changes to those files
 in the diff.
 {skills_note}{unpinnable_note}{staleness_note}
 
