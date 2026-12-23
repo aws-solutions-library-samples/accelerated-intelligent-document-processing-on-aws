@@ -15,6 +15,7 @@ from . import completeness, extension, mapper_registry, moved, safety, suppressi
 from . import plugin as plugins
 from .assets import deterministic_zip
 from .aws_mappers import HYBRID_TYPES
+from .aws_mappers_messaging import generates_secret_value
 from .awscc_schema import AwsccSchema, awscc_type_name
 from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
@@ -169,7 +170,8 @@ def write_module(
     tr: Translator, out: Path, files: dict[str, str], rendered: bool = False
 ) -> None:
     files["versions.tf"] = versions_tf(
-        (tr.schema.version or "1.0.0") if tree_uses_awscc(tr) else None
+        (tr.schema.version or "1.0.0") if tree_uses_awscc(tr) else None,
+        uses_random=tree_generates_secret_value(tr),
     )
     if tr.custom_tokens:
         files["bridge.tf"] = bridge_tf(
@@ -206,18 +208,49 @@ def tree_uses_awscc(tr: Translator) -> bool:
     )
 
 
-def tree_adoptions(tr: Translator, prefix: str = "") -> list[dict[str, Any]]:
+def tree_generates_secret_value(tr: Translator) -> bool:
+    """Whether this module or any module under it generates a secret's value,
+    and so needs the ``hashicorp/random`` provider."""
+    return any(generates_secret_value(p) for p in tr.plans.values()) or any(
+        tree_generates_secret_value(child) for child in tr.children.values()
+    )
+
+
+def tree_adoptions(
+    tr: Translator, prefix: str = "", kinds: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """The ``adoptions`` of ``idp-terraform.json``: for every resource an earlier
     release wrote as awscc and this one writes as hashicorp/aws, the old address
     and each new address with the import id it needs (``mapper_registry``).
     Addresses are from the root module, without instance keys, as in
-    ``resources``; idp-cli carries a counted module's or resource's key over from
-    the state it reads."""
+    ``resources``. idp-cli carries a counted module's key over from the state it
+    reads; a resource's own key comes from ``instanceKind``, how this module keys
+    the new resource (:func:`moved.instance_kinds`: ``count``, ``for_each`` or
+    ``single``), because the old resource's key is that of an earlier release,
+    which may have had no ``count`` where this one has (or the reverse).
+
+    Must be called on a rendered tree; a target this tree did not write as a
+    resource block fails the translation, since its key could not be known."""
+    if kinds is None:
+        kinds = tree_instance_kinds(tr)
+
+    def target(address: str, template: str) -> dict[str, Any]:
+        full = prefix + address
+        kind = kinds.get(full)
+        if kind is None:
+            raise TranslationError(
+                f"adoption target {full} is not a resource block this module "
+                "writes, so the instance key an upgrade imports it at is unknown"
+            )
+        return {"address": full, "importId": template, "instanceKind": kind}
+
     out: list[dict[str, Any]] = []
     for plan in tr.plans.values():
         if plan.kind == "module":
             out.extend(
-                tree_adoptions(tr.children[plan.name], f"{prefix}module.{plan.name}.")
+                tree_adoptions(
+                    tr.children[plan.name], f"{prefix}module.{plan.name}.", kinds
+                )
             )
             continue
         if not mapper_registry.needs_adoption(tr, plan):
@@ -229,10 +262,7 @@ def tree_adoptions(tr: Translator, prefix: str = "") -> list[dict[str, Any]]:
                 "logicalId": plan.logical_id,
                 "cfnType": plan.cfn_type,
                 "from": exact,
-                "to": [
-                    {"address": prefix + address, "importId": template}
-                    for address, template in targets
-                ],
+                "to": [target(address, template) for address, template in targets],
             }
         )
         for pattern, fallback in mapper_registry.fallback_adoption_targets(tr, plan):
@@ -242,10 +272,7 @@ def tree_adoptions(tr: Translator, prefix: str = "") -> list[dict[str, Any]]:
                     "cfnType": plan.cfn_type,
                     "fallbackFor": exact,
                     "fromPattern": re.escape(prefix) + pattern,
-                    "to": [
-                        {"address": prefix + address, "importId": template}
-                        for address, template in fallback
-                    ],
+                    "to": [target(address, template) for address, template in fallback],
                 }
             )
     return out
@@ -291,7 +318,9 @@ HEADER = re.compile(
 #: Version 4 adds ``adoptions``, the awscc resources an upgrade adopts as
 #: hashicorp/aws ones (:func:`tree_adoptions`).
 #: Version 5 adds ``forgottenAddresses``, the renamed custom resources the
-#: module forgets rather than moves (:func:`moved.plan_forgets`).
+#: module forgets rather than moves (:func:`moved.plan_forgets`). Within version
+#: 5, each adoption target gained ``instanceKind`` (:func:`tree_adoptions`), an
+#: optional key no reader requires a version for.
 MANIFEST_FORMAT_VERSION = 5
 
 

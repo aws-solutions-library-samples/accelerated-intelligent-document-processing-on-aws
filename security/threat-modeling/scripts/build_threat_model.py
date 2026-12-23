@@ -230,8 +230,8 @@ STATUS: dict[str, tuple[int, str]] = {
     "JOB.T01": (6, "Mitigated"),
     # Partially Mitigated from 0.7.0: the stack test calls the API and asserts the
     # unauthenticated refusal; the per-scope and cross-client cases are untested.
-    "JOB.T02": (3, "Partially Mitigated"),
-    "JOB.T03": (3, "Partially Mitigated"),
+    "JOB.T02": (2, "Partially Mitigated"),
+    "JOB.T03": (2, "Partially Mitigated"),
     # PII anonymization
     "PII.T01": (4, "Accepted"),
     "PII.T02": (3, "Partially Mitigated"),

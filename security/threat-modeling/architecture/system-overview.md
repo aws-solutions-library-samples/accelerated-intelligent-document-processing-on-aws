@@ -691,10 +691,14 @@ SDK.T05.
 
 A Terraform deployment uses no service role. Every call is made with the
 credentials Terraform runs with — administrator-level, or a role modelled on the
-service role above passed as `--terraform-assume-role-arn` — plus
-`secretsmanager:GetRandomPassword`, which the module calls at plan time, and, with a
-customer-managed key, `kms:GenerateDataKey`/`kms:Decrypt` on it. Since v0.7.0 the
-module uses only the `hashicorp/aws` provider, so no Cloud Control action is needed,
+service role above passed as `--terraform-assume-role-arn` — plus, with an external
+OIDC identity provider, `secretsmanager:GetSecretValue` on its client secret, which
+the module reads at plan time, and, with a customer-managed key,
+`kms:GenerateDataKey`/`kms:Decrypt` on it. The module keeps the secret values it
+handles out of plan and apply output: it generates the MCP caller signing secret's
+value with the `hashicorp/random` provider's `random_password`, whose result is
+sensitive, and the custom-resource bridge returns no data for a handler that answers
+`NoEcho`. Since v0.7.0 the module uses no `awscc` provider, so no Cloud Control action is needed,
 and with the label stack turned off (`--terraform-no-label`,
 `enable_cfn_stack_label = false`) the deployment makes no CloudFormation call at
 all. Every role the module creates, the custom-resource bridge's included,

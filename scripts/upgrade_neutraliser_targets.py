@@ -488,24 +488,51 @@ def version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
+def building_release(root: Path = REPO_ROOT) -> str | None:
+    """The ``X.Y.Z`` release the tree builds, from ``VERSION``, or None without one.
+
+    A ``.dev`` or ``rc`` stamp counts as its release. This release is the current
+    side of an upgrade, never a source of one: release preparation gives it a
+    CHANGELOG heading before its tag exists, and after the tag the tree still builds
+    it until ``VERSION`` moves to the next development version.
+    """
+    path = root / "VERSION"
+    if not path.is_file():
+        return None
+    match = re.match(r"\d+\.\d+\.\d+", path.read_text(encoding="utf-8").strip())
+    return match.group(0) if match else None
+
+
 def release_tags(root: Path = REPO_ROOT) -> list[str]:
-    """Every ``vX.Y.Z`` tag at or after ``SUPPORTED_FROM``, oldest first."""
+    """Every ``vX.Y.Z`` tag at or after ``SUPPORTED_FROM``, oldest first, apart from
+    the release the tree builds (``building_release``)."""
+    building = building_release(root)
     versions = []
     for tag in git_revisions.git(root, "tag", "--list", "v*").split():
-        if _RELEASE_TAG.match(tag) and version_key(tag[1:]) >= version_key(
-            SUPPORTED_FROM
-        ):
+        if not _RELEASE_TAG.match(tag) or tag[1:] == building:
+            continue
+        if version_key(tag[1:]) >= version_key(SUPPORTED_FROM):
             versions.append(tag[1:])
     return sorted(versions, key=version_key)
 
 
 def released_changelog_versions(root: Path = REPO_ROOT) -> list[str]:
-    """The released versions CHANGELOG.md records, at or after ``SUPPORTED_FROM``."""
+    """The released versions CHANGELOG.md records, at or after ``SUPPORTED_FROM``.
+
+    The release the tree builds (``building_release``) is the current side of an
+    upgrade, not one anyone upgrades from, so its heading is not counted, as
+    ``release_tags`` does not count its tag. It becomes a source release when
+    ``VERSION`` moves to the next development version.
+    """
     text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    building = building_release(root)
     found = set()
     for match in re.finditer(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE):
-        if version_key(match.group(1)) >= version_key(SUPPORTED_FROM):
-            found.add(match.group(1))
+        version = match.group(1)
+        if version == building:
+            continue
+        if version_key(version) >= version_key(SUPPORTED_FROM):
+            found.add(version)
     return sorted(found, key=version_key)
 
 

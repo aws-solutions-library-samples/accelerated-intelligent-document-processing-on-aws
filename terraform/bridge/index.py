@@ -210,6 +210,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         _call(cleanup, token, context)
 
     data = response.get("Data") or {}
+    if response.get("NoEcho") in (True, "true", "True"):
+        # CloudFormation masks a NoEcho response's Data. Terraform would keep it
+        # in the invocation's result, which the provider does not mark sensitive
+        # and which plan output shows when the invocation changes or is
+        # destroyed, so it is left out. The module reads such an attribute from
+        # its source instead (NO_ECHO_CUSTOM_READS in the translator).
+        data = {}
     if request_type != "Delete":
         _write_state(stack, logical_id, {"PhysicalResourceId": physical})
     # A Delete keeps the record. If Terraform never saves the Delete's result

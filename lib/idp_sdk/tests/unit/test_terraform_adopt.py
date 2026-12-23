@@ -4,7 +4,9 @@
 """Adopting an upgraded deployment's awscc resources as hashicorp/aws ones.
 
 Pinned here: which state instances an upgrade adopts and at which addresses
-(instance keys of counted modules and resources carried over), how import ids
+(the instance key of a counted module carried over, and a resource's own key taken from
+the new module's `instanceKind`; `MANIFEST` below has no `instanceKind`, so the
+tests on it pin the fallback for a manifest without it), how import ids
 are filled from the old resource's state, that the adoption file survives an
 interrupted deploy and merges with a later one, and that the plan guard refuses
 a plan that skips an import or replaces an adopted resource.
@@ -123,6 +125,153 @@ def test_a_counted_resource_keeps_its_instance_key():
     (only,) = adopt.plan_adoptions(state, MANIFEST)
     assert only.old == "module.idp.awscc_sqs_queue.queue[0]"
     assert only.imports[0].to == "module.idp.aws_sqs_queue.queue[0]"
+
+
+def _keyed_manifest(kind):
+    return {
+        "adoptions": [
+            {
+                "logicalId": "Key",
+                "cfnType": "AWS::KMS::Key",
+                "from": "awscc_kms_key.key",
+                "to": [
+                    {
+                        "address": "aws_kms_key.key",
+                        "importId": "{key_id}",
+                        "instanceKind": kind,
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def _key_state(*instance_keys):
+    return _state(
+        _res(
+            "module.idp",
+            "awscc_kms_key",
+            "key",
+            *(
+                {
+                    **({} if k is None else {"index_key": k}),
+                    "attributes": {"key_id": "k1"},
+                }
+                for k in instance_keys
+            ),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "kind, old_key, new_suffix",
+    [
+        # The case found live: 0.6.15's awscc key had no count, 0.7.0's has.
+        ("count", None, "[0]"),
+        ("count", 0, "[0]"),
+        # A resource that lost its count since the earlier release.
+        ("single", 0, ""),
+        ("single", None, ""),
+        ("for_each", "a", '["a"]'),
+    ],
+)
+def test_the_new_module_s_keying_decides_the_import_address(kind, old_key, new_suffix):
+    (only,) = adopt.plan_adoptions(_key_state(old_key), _keyed_manifest(kind))
+    assert only.imports[0].to == f"module.idp.aws_kms_key.key{new_suffix}"
+    # The old address is the state's, keyed as the state keys it.
+    assert only.old == "module.idp.awscc_kms_key.key" + adopt._key_suffix(old_key)
+
+
+@pytest.mark.parametrize(
+    "kind, old_key, needle",
+    [
+        ("count", 1, "only the instance \\[0\\]"),
+        ("for_each", None, "no string key"),
+        ("for_each", 0, "no string key"),
+        ("ordered", None, "does not know"),
+    ],
+)
+def test_an_instance_the_new_module_cannot_hold_is_refused(kind, old_key, needle):
+    with pytest.raises(IDPConfigurationError, match=needle):
+        adopt.plan_adoptions(_key_state(old_key), _keyed_manifest(kind))
+
+
+#: As a live upgrade from 0.6.15 printed it, frame and wrapping kept.
+VANISHED = (
+    "\u2577\n"
+    "\u2502 Error: Cannot import non-existent remote object\n"
+    "\u2502 \n"
+    "\u2502 While attempting to import an existing object to\n"
+    '\u2502 "module.idp.aws_sns_topic_subscription.alerts_topic_admin_email_subscription[0]",\n'
+    "\u2502 the provider detected that no object exists with the given id. Only\n"
+    "\u2575\n"
+    "\u2577\n"
+    "\u2502 Error: Cannot import non-existent remote object\n"
+    "\u2502 \n"
+    "\u2502 While attempting to import an existing object to\n"
+    '\u2502 "module.idp.module.documentkb[0].aws_scheduler_schedule.s[0]", the\n'
+    "\u2502 provider detected that no object exists with the given id.\n"
+    "\u2575\n"
+)
+
+
+def test_vanished_import_addresses_are_read_from_the_plan_output():
+    assert adopt.missing_import_addresses(VANISHED) == [
+        "module.idp.aws_sns_topic_subscription.alerts_topic_admin_email_subscription[0]",
+        "module.idp.module.documentkb[0].aws_scheduler_schedule.s[0]",
+    ]
+    assert adopt.missing_import_addresses("Error: Cycle: a, b") == []
+
+
+def test_only_a_stateful_or_retained_resource_counts_as_holding_data():
+    manifest = {
+        "statefulAddresses": ["aws_s3_bucket.input", "module.kb.aws_x.store"],
+        "retainedAddresses": ["aws_kms_key.key"],
+    }
+    holds = [
+        "module.idp.aws_s3_bucket.input",
+        "module.idp.aws_kms_key.key[0]",
+        "module.idp.module.kb[0].aws_x.store",
+    ]
+    for address in holds:
+        assert adopt.keeps_data(address, manifest, "module.idp"), address
+    assert not adopt.keeps_data(
+        "module.idp.aws_sns_topic_subscription.sub[0]", manifest, "module.idp"
+    )
+
+
+def test_only_a_type_aws_deletes_on_its_own_counts_as_vanished():
+    assert adopt.vanishes_on_its_own(
+        "module.idp.aws_sns_topic_subscription.alerts_topic_admin_email_subscription[0]"
+    )
+    assert not adopt.vanishes_on_its_own("module.idp.aws_sqs_queue.queue")
+    assert not adopt.vanishes_on_its_own(
+        "module.idp.module.documentkb[0].aws_scheduler_schedule.s[0]"
+    )
+
+
+def test_a_vanished_import_is_dropped_from_the_adoption_file(tmp_path):
+    imports = [
+        adopt.Import(to="module.idp.aws_sqs_queue.queue", id=QUEUE_URL),
+        adopt.Import(to="module.idp.aws_sns_topic_subscription.sub[0]", id="arn:s"),
+    ]
+    adopt.write_adoption_file(tmp_path, [adopt.Adoption(old="x", imports=imports)])
+    adopt.drop_imports(tmp_path, ["module.idp.aws_sns_topic_subscription.sub[0]"])
+    assert [i.to for i in adopt.read_adoption_file(tmp_path)] == [
+        "module.idp.aws_sqs_queue.queue"
+    ]
+
+
+def test_a_counted_target_is_named_where_the_settings_can_leave_it_out():
+    imports = [
+        adopt.Import(to="module.idp.aws_kms_key.key[0]", id="k1"),
+        adopt.Import(to="module.idp.aws_sqs_queue.queue", id=QUEUE_URL),
+    ]
+    message = adopt.absent_target_message(imports)
+    assert "module.idp.aws_kms_key.key[0]" in message
+    assert "aws_sqs_queue" not in message
+    assert adopt.ADOPTION_TARGET_ABSENT_MARKER in message
+    assert "state rm" in message
 
 
 def test_a_resource_with_no_counterpart_is_forgotten_not_imported():
@@ -431,6 +580,21 @@ class TestAdoptAwsccOperation:
         assert not [c for c in cmds if c[:2] == ["state", "rm"]]
         assert (root / adopt.ADOPTION_FILE).exists()
         assert not result.applied
+        # No import here has [0], so nothing is named as a setting-dependent one.
+        assert not any(adopt.ADOPTION_TARGET_ABSENT_MARKER in n for n in result.notes)
+
+    def test_an_import_a_setting_can_leave_out_is_named(self, monkeypatch, tmp_path):
+        state = _state(
+            _res(
+                "module.idp",
+                "awscc_sqs_queue",
+                "queue",
+                {"index_key": 0, "attributes": {"queue_url": QUEUE_URL}},
+            )
+        )
+        result, _, _ = self._run(monkeypatch, tmp_path, state, apply=False)
+        (note,) = [n for n in result.notes if adopt.ADOPTION_TARGET_ABSENT_MARKER in n]
+        assert "module.idp.aws_sqs_queue.queue[0]" in note
 
 
 URL = "module.idp.aws_lambda_function_url.chat_url"

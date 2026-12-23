@@ -591,6 +591,18 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
 
 ## Terraform
 
+- ⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
+  release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
+  cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+  Upgrade it in this order:
+  1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
+  2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
+     empty. From 0.6.15, one extra run is needed to restore an inline policy the
+     first apply removes
+     ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+  3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
+
+  See [Upgrading to the release whose functions are container images](terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 - **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0
   renames custom resources, and the module forgets each old one with a `removed` block
   carrying `lifecycle { destroy = false }`, so Terraform drops it from the state without
@@ -609,6 +621,16 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   before you apply it.
 - A Terraform deployment sends no CloudFormation Deletes, so the upgrade neutraliser is
   not part of the module.
+- **The module needs the `hashicorp/random` provider, and keeps secret values out of
+  plan and apply output.** It generates the MCP caller signing secret's value with a
+  `random_password` resource, and reads the external OIDC identity provider's client
+  secret with a data source, so neither value appears in a plan or apply log. No
+  secret value changes on the upgrade: the MCP caller signing secret keeps its value
+  and the MCP callers keep working. **Action:** if you install providers from a
+  mirror, add `hashicorp/random` 3.9.1 or later to it; with an external OIDC identity
+  provider, give the deploying credentials `secretsmanager:GetSecretValue` on the
+  client secret (and `kms:Decrypt` on its customer managed key, if it has one). See
+  [What an upgrade does to the module's secret values](./terraform.md#what-an-upgrade-does-to-the-modules-secret-values).
 - **A failed upgrade plan leaves the state as it was.** The upgrade adopts the
   deployment's `awscc` resources by taking them out of state and importing them in the
   plan. When the plan fails, or the deploy's check refuses it, `idp-cli deploy
@@ -621,6 +643,27 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   wrote), and a state that another apply, from someone sharing the backend, changed in
   between. **Action:** after a deploy that was killed, whose apply failed, or that logs
   that it could not put the state back, deploy again before you delete the deployment.
+- **An upgrade from 0.6.15 imports the stack KMS key and its alias at `[0]`.** 0.6.15
+  declared them through `awscc` with no `count`; v0.7.0 declares them with `count`,
+  created only while `CustomerManagedKmsKeyArn` is empty, so each `import` block now
+  names the instance key the new module declares rather than the one the state had.
+  If you set `CustomerManagedKmsKeyArn` in the same upgrade, the new module has no key
+  to import into, so Terraform refuses the plan with `Configuration for import target
+  does not exist` and the state is put back as it was: the key is neither destroyed
+  nor removed from state. `CustomerManagedKmsKeyArn` is a creation-time choice that no
+  update can change, so the upgrade would be refused for it regardless. **Action:**
+  upgrade with `CustomerManagedKmsKeyArn` as it was (empty). See
+  [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
+- **An email subscription SNS deleted no longer stops the upgrade.** SNS deletes an
+  email subscription to the alerts topic that is not confirmed within 48 hours, and
+  Terraform then refuses to import it. The deploy leaves out the import of such a
+  subscription, names it, and the plan creates it anew, so the alerts address gets a
+  new confirmation message. Any other adopted resource that no longer exists is
+  refused, naming it, because Terraform reports a wrong import id the same way and a
+  stateful resource created anew would hide lost data. **Action:** if the deploy
+  refuses one, find out what happened to it before you remove its earlier address
+  from state. See
+  [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
   stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not
   size its own default of 256 KiB. A queue keeps the size it was created with, so an

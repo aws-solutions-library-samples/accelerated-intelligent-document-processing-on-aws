@@ -18,8 +18,19 @@ AWSCC_BLOCK    time = {
       source  = "hashicorp/time"
       version = ">= 0.9, < 1.0"
     }
-  }
+RANDOM_BLOCK  }
 }
+"""
+
+#: Declared only in a module whose tree generates a secret's value
+#: (``GenerateSecretString``, see ``aws_mappers_messaging.random_password_lines``),
+#: so a module that generates none, every extension's among them, needs no
+#: provider beyond aws and time.
+RANDOM_BLOCK = """    random = {
+      source  = "hashicorp/random"
+      # The release the generated modules were validated and deployed with.
+      version = ">= 3.9.1, < 4.0.0"
+    }
 """
 
 #: Declared only in a module whose tree has an awscc resource, which only the
@@ -34,11 +45,14 @@ AWSCC_BLOCK = """    awscc = {
 """
 
 
-def versions_tf(awscc_version: str | None) -> str:
+def versions_tf(awscc_version: str | None, uses_random: bool = False) -> str:
     """``versions.tf``; ``awscc_version`` is None for a module with no awscc
-    resource anywhere in its tree."""
+    resource anywhere in its tree, and ``uses_random`` is whether its tree has a
+    ``random_password``."""
     block = AWSCC_BLOCK.replace("AWSCC_VERSION", awscc_version) if awscc_version else ""
-    return VERSIONS_TF.replace("AWSCC_BLOCK", block)
+    return VERSIONS_TF.replace("AWSCC_BLOCK", block).replace(
+        "RANDOM_BLOCK", RANDOM_BLOCK if uses_random else ""
+    )
 
 
 def bridge_tf(

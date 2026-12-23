@@ -53,8 +53,8 @@ optionally through an opt-in in-account runner.
 | **Total threats identified** | **141** |
 | Critical risk (score 8-9) | 8 |
 | High risk (score 6-7) | 35 |
-| Medium risk (score 3-5) | 75 |
-| Low risk (score 1-2) | 23 |
+| Medium risk (score 3-5) | 73 |
+| Low risk (score 1-2) | 25 |
 
 ### 3.2 STRIDE Distribution
 

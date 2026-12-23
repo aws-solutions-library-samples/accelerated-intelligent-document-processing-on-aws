@@ -274,7 +274,7 @@ def install_suite_transcript(path=SUITE_TRANSCRIPT_PATH):
     return path
 
 
-def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
+def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT, env=None):
     """Run shell command and return result
 
     Args:
@@ -283,6 +283,9 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
         timeout: Timeout in seconds (default: DEFAULT_COMMAND_TIMEOUT).
             With check=False a timeout returns a failed result instead of
             raising, so cleanup paths always continue.
+        env: The command's whole environment, or None to inherit this
+            process's. Credentials go here rather than into ``cmd``, which is
+            printed.
 
     Commands run from test-pool threads (anything off the main thread) are
     abortable: when the parallel pool passes its deadline, in-flight ones are
@@ -309,6 +312,7 @@ def run_command(cmd, check=True, timeout=DEFAULT_COMMAND_TIMEOUT):
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        env=env,
     )  # nosec B602 nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true - hardcoded commands, no user input
     if abortable:
         with _RUNNING_PROCS_LOCK:
@@ -1380,6 +1384,7 @@ def create_iam_resources(
     shared_boundary=False,
     terraform_deployer_arn=None,
     terraform_migration=False,
+    extension_runner=False,
 ):
     """Create the permissions boundary, then the CFN service role that requires it.
 
@@ -1409,6 +1414,10 @@ def create_iam_resources(
     sibling role trusting that principal, and the role returned is that sibling,
     which Terraform's providers assume. The customer template is read, never
     changed.
+
+    extension_runner (with terraform_deployer_arn): the Terraform deploy role also
+    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, for a host deployed with
+    EnableExtensionTerraformRunner=true.
 
     Returns (role_arn, boundary_arn), or (None, None) on failure.
     """
@@ -1455,7 +1464,9 @@ def create_iam_resources(
         if terraform_deployer_arn:
             template_body = json.dumps(
                 terraform_deploy_role_template(
-                    template_body, terraform_migration=terraform_migration
+                    template_body,
+                    terraform_migration=terraform_migration,
+                    extension_runner=extension_runner,
                 )
             )
             parameters.append(
@@ -5789,8 +5800,80 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 )
 
 
+#: What a Terraform host with EnableExtensionTerraformRunner=true needs beyond
+#: the service role, which grants nothing in ECS: the runner's resources exist only
+#: on a Terraform host, so no stack deployed through the service role creates them
+#: (scripts/sdlc/tests/test_service_role_can_deploy_nested_stacks.py reads them as
+#: never created). The weekly no-CloudFormation run deploys such a host
+#: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
+#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call: CreateCluster,
+#: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition on
+#: "*", because they take no resource ARN, and every other call on the clusters and
+#: task definitions whose names start with the managed prefix, which the runner's
+#: cluster (``<stack>-FeaturePlatformStack-ExtensionTerraformRunnerCluster-<hash>``)
+#: and task family (``<stack>-extension-terraform-runner``) do; and iam:PassRole to
+#: ecs-tasks only, which registering a task
+#: definition with a task and an execution role requires, on the same role-name
+#: prefix the service role's own PassRole grant already covers (``role/idp*``).
+TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS = (
+    {
+        "Sid": "TerraformExtensionRunnerClusterAndTaskDefinition",
+        "Effect": "Allow",
+        "Action": [
+            "ecs:CreateCluster",
+            "ecs:RegisterTaskDefinition",
+            "ecs:DeregisterTaskDefinition",
+            "ecs:DescribeTaskDefinition",
+        ],
+        "Resource": "*",
+    },
+    {
+        "Sid": "TerraformExtensionRunnerOwnClusterAndTaskDefinition",
+        "Effect": "Allow",
+        "Action": [
+            "ecs:DeleteCluster",
+            "ecs:DescribeClusters",
+            "ecs:UpdateCluster",
+            "ecs:UpdateClusterSettings",
+            "ecs:PutClusterCapacityProviders",
+            "ecs:TagResource",
+            "ecs:UntagResource",
+            "ecs:ListTagsForResource",
+        ],
+        "Resource": [
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "cluster/${ManagedStackNamePrefix}*"
+            },
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
+                "task-definition/${ManagedStackNamePrefix}*"
+            },
+        ],
+    },
+    {
+        "Sid": "TerraformExtensionRunnerPassRoleToEcsTasks",
+        "Effect": "Allow",
+        "Action": ["iam:PassRole"],
+        "Resource": [
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:"
+                "role/${ManagedStackNamePrefix}*"
+            },
+        ],
+        "Condition": {
+            "StringEquals": {
+                "iam:PassedToService": {"Fn::Sub": "ecs-tasks.${AWS::URLSuffix}"}
+            }
+        },
+    },
+)
+
+
 def terraform_deploy_role_template(
-    service_role_template_text: str, terraform_migration: bool = False
+    service_role_template_text: str,
+    terraform_migration: bool = False,
+    extension_runner: bool = False,
 ) -> dict:
     """The CI pre-stack for a Terraform run: the customer service-role template
     plus a sibling role Terraform assumes.
@@ -5875,6 +5958,11 @@ def terraform_deploy_role_template(
                     *(
                         copy.deepcopy(list(TERRAFORM_MIGRATION_ROLE_ADDITIONS))
                         if terraform_migration
+                        else []
+                    ),
+                    *(
+                        copy.deepcopy(list(TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS))
+                        if extension_runner
                         else []
                     ),
                     deny_self,
@@ -9609,9 +9697,18 @@ def _deleted_roles_behind_delete_failure(stack_name):
         return None
 
 
-def cleanup_stack(result):
+def cleanup_stack(result, cleanup_iam=True, before_iam_cleanup=None):
     """Delete this run's IDP stack, then its IAM pre-stack and boundary policy,
     and schedule the deletion of the KMS key the stack delete retains.
+
+    ``cleanup_iam=False`` leaves the IAM pre-stack and boundary to the caller that
+    created them: the CloudFormation-upgrade driver deletes its stack here, but
+    the pre-stack belongs to run_cfn_upgrade, which deletes it after the driver.
+
+    ``before_iam_cleanup``, when given, is called once the stack is confirmed
+    deleted and before the IAM pre-stack goes, and returns findings (empty when
+    it removed everything). A stack left standing does not call it and is a
+    finding instead.
 
     Every driver that deploys a CloudFormation stack tears it down here (the
     integration run and its parity twin, the deploy-variant stack tests and the
@@ -9723,9 +9820,28 @@ def cleanup_stack(result):
     # and IAM refuses to delete a policy a role still names.
     sweep_findings += _sweep_stack_after_delete(sweep_record)
 
-    iam_findings = cleanup_iam_resources(stack_name) if deletion.deleted else []
+    # Resources a caller created beside the stack with a role the IAM pre-stack
+    # holds (the ECR repository probe's repository), removed while that role
+    # still exists. Only once the stack is gone: its functions name them.
+    extra_findings = []
+    if before_iam_cleanup is not None:
+        if deletion.deleted:
+            try:
+                extra_findings = list(before_iam_cleanup() or [])
+            except Exception as e:  # noqa: BLE001 - reported, never skips IAM cleanup
+                extra_findings = [f"the probe's own resources were not removed: {e}"]
+        else:
+            extra_findings = [
+                "the probe's own resources were kept with the stack it left standing"
+            ]
+        for finding in extra_findings:
+            print(f"[{stack_name}] ❌ {finding}")
+    iam_findings = (
+        cleanup_iam_resources(stack_name) if deletion.deleted and cleanup_iam else []
+    )
     return TeardownFindings(
         ([stack_finding] if stack_finding else [])
+        + extra_findings
         + iam_findings
         + kms_findings
         + sweep_findings,
@@ -12860,6 +12976,357 @@ def validate_pii_tokenize(stack_name):
     return result
 
 
+# ---------------------------------------------------------------------------
+# The ECR repository probe: `idp-cli publish --ecr-repository` into a repository
+# the run owns, then a stack deployed from that publish with
+# `idp-cli deploy --ecr-repository` (ExternalImageRepositoryUri).
+#
+# The CI build role holds no ECR grant, so every ECR and S3 call of this probe
+# runs as the run's own deploy role: the probe's `-iam` pre-stack is created
+# with the sibling role a Terraform run uses (terraform_deploy_role_template),
+# which carries the service role's own grants (`ecr:*`, `s3:*`) and trusts only
+# this build's principal. The stack itself is still deployed through the
+# CloudFormation service role of the same pre-stack, as every probe's is.
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ProbePreparation:
+    """What a probe's ``prepare_fn`` set up before the deploy.
+
+    ``template_url`` replaces the build's template, ``deploy_params`` and
+    ``deploy_args`` are added to the deploy command, ``cleanup`` is called by
+    cleanup_stack once the stack is deleted and returns findings, and
+    ``details`` is merged into the probe's result. ``prepare_fn`` sets
+    ``cleanup`` as soon as it has created anything, so a failure part-way still
+    removes it.
+    """
+
+    template_url: str | None = None
+    deploy_params: dict | None = None
+    deploy_args: list | None = None
+    cleanup: Callable[[], list] | None = None
+    details: dict | None = None
+
+
+#: How long the probe's own publish may run. It runs on the build's warm image
+#: cache, so it builds nothing new; what it does is push every image to the
+#: repository and package the templates under its own prefix.
+ECR_PROBE_PUBLISH_TIMEOUT_SECONDS = 50 * 60
+#: Seconds of the deploy role's session. Assuming a role from a role session is
+#: role chaining, which AWS caps at one hour, so each step assumes it afresh.
+ECR_PROBE_SESSION_SECONDS = 3600
+
+
+def ecr_probe_repository_name(stack_name: str) -> str:
+    """The probe's repository: named after its stack, so it is this run's alone."""
+    return f"{stack_name}-images"
+
+
+def ecr_probe_publish_prefix(stack_name: str) -> str:
+    """The artifacts-bucket prefix of the probe's own publish, which nothing
+    else in the build writes, so the teardown may delete everything under it."""
+    return f"{stack_name}-ecr"
+
+
+def ecr_probe_bucket_basename(account: str) -> str:
+    """The artifacts bucket basename the probe publishes into: the build's own
+    (publish_artifacts), named after the account the probe's role is in rather
+    than after ci_account_id(), so a run in another account never reads or
+    creates a bucket named after the CI account."""
+    return f"genaiic-sdlc-sourcecode-{account}"
+
+
+def ecr_repository_policy(account: str, region: str, partition: str = "aws") -> dict:
+    """The pull grant the stack's functions need on a repository it does not own:
+    the statement the template gives its own ImageRepository
+    (`LambdaPullForThisAccountsFunctions`), for this account's functions only."""
+    suffix = "amazonaws.com.cn" if partition == "aws-cn" else "amazonaws.com"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "LambdaPullForThisAccountsFunctions",
+                "Effect": "Allow",
+                "Principal": {"Service": f"lambda.{suffix}"},
+                "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                "Condition": {
+                    "StringLike": {
+                        "aws:sourceArn": f"arn:{partition}:lambda:{region}:{account}:function:*"
+                    }
+                },
+            }
+        ],
+    }
+
+
+def build_ecr_publish_command(bucket_basename, prefix, region, repository_uri):
+    """CI's publish (build_publish_command) with ``--ecr-repository``."""
+    return (
+        build_publish_command(bucket_basename, prefix, region)
+        + f" --ecr-repository {shlex.quote(repository_uri)}"
+    )
+
+
+def _role_credentials_env(role_arn, session_name, sts=None) -> dict:
+    """This process's environment with the credentials of ``role_arn`` in place
+    of any profile or ambient credentials, for one subprocess."""
+    creds = (sts or boto3.client("sts")).assume_role(
+        RoleArn=role_arn,
+        RoleSessionName=session_name[:64],
+        DurationSeconds=ECR_PROBE_SESSION_SECONDS,
+    )["Credentials"]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE")
+        and not k.startswith("AWS_CONTAINER_")
+    }
+    env.update(
+        AWS_ACCESS_KEY_ID=creds["AccessKeyId"],
+        AWS_SECRET_ACCESS_KEY=creds["SecretAccessKey"],
+        AWS_SESSION_TOKEN=creds["SessionToken"],
+    )
+    return env
+
+
+def _role_boto_session(role_arn, session_name, sts=None):
+    env = _role_credentials_env(role_arn, session_name, sts=sts)
+    return boto3.Session(
+        aws_access_key_id=env["AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
+        aws_session_token=env["AWS_SESSION_TOKEN"],
+        region_name=ci_region(),
+    )
+
+
+def _delete_s3_prefix_versions(s3, bucket, prefix) -> int:
+    """Delete every version and delete marker under ``prefix``; the count."""
+    deleted = 0
+    paginator = s3.get_paginator("list_object_versions")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        keys = [
+            {"Key": v["Key"], "VersionId": v["VersionId"]}
+            for v in page.get("Versions", []) + page.get("DeleteMarkers", [])
+        ]
+        for start in range(0, len(keys), 1000):
+            batch = keys[start : start + 1000]
+            s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+            deleted += len(batch)
+    return deleted
+
+
+def remove_ecr_probe_resources(session, repository_name, bucket, prefix) -> list:
+    """Delete the probe's repository with its images and its publish's objects,
+    then read both back. Returns findings; empty when both are gone."""
+    findings = []
+    ecr = session.client("ecr")
+    try:
+        ecr.delete_repository(repositoryName=repository_name, force=True)
+        print(f"🧹 deleted ECR repository {repository_name} and its images")
+    except ecr.exceptions.RepositoryNotFoundException:
+        pass
+    except Exception as e:  # noqa: BLE001 - read back below
+        findings.append(f"ECR repository {repository_name} delete failed: {e}")
+    try:
+        ecr.describe_repositories(repositoryNames=[repository_name])
+        findings.append(f"ECR repository {repository_name} still exists")
+    except ecr.exceptions.RepositoryNotFoundException:
+        pass
+    except Exception as e:  # noqa: BLE001
+        findings.append(f"ECR repository {repository_name} could not be read back: {e}")
+    s3 = session.client("s3")
+    try:
+        count = _delete_s3_prefix_versions(s3, bucket, prefix + "/")
+        print(f"🧹 deleted {count} object version(s) under s3://{bucket}/{prefix}/")
+        left = s3.list_object_versions(Bucket=bucket, Prefix=prefix + "/", MaxKeys=1)
+        if left.get("Versions") or left.get("DeleteMarkers"):
+            findings.append(f"s3://{bucket}/{prefix}/ still holds objects")
+    except Exception as e:  # noqa: BLE001
+        findings.append(f"s3://{bucket}/{prefix}/ was not emptied: {e}")
+    return findings
+
+
+def prepare_ecr_repository_probe(stack_name, deploy_role_arn, prep):
+    """Create the probe's repository, fill it with `idp-cli publish
+    --ecr-repository`, and point the deploy at that publish's template with
+    `idp-cli deploy --ecr-repository`. Raises on any failure; ``prep.cleanup``
+    is set before the first resource is created."""
+    region = ci_region()
+    session = _role_boto_session(deploy_role_arn, f"{stack_name}-ecr")
+    account = session.client("sts").get_caller_identity()["Account"]
+    name = ecr_probe_repository_name(stack_name)
+    bucket_basename = ecr_probe_bucket_basename(account)
+    bucket = f"{bucket_basename}-{region}"
+    prefix = ecr_probe_publish_prefix(stack_name)
+
+    def cleanup():
+        # A fresh session: the one above may have expired by the teardown.
+        return remove_ecr_probe_resources(
+            _role_boto_session(deploy_role_arn, f"{stack_name}-ecrclean"),
+            name,
+            bucket,
+            prefix,
+        )
+
+    ecr = session.client("ecr")
+    # Raises RepositoryAlreadyExistsException for a name this probe did not
+    # create, before the cleanup is armed, so that repository and its prefix are
+    # left alone.
+    repo = ecr.create_repository(
+        repositoryName=name,
+        imageTagMutability="IMMUTABLE",
+        encryptionConfiguration={"encryptionType": "AES256"},
+        tags=[{"Key": "idp:probe", "Value": stack_name}],
+    )["repository"]
+    prep.cleanup = cleanup
+    uri = repo["repositoryUri"]
+    partition = repo["repositoryArn"].split(":")[1]
+    ecr.set_repository_policy(
+        repositoryName=name,
+        policyText=json.dumps(ecr_repository_policy(account, region, partition)),
+    )
+    print(f"📦 created ECR repository {uri}")
+
+    started = time.monotonic()
+    publish = run_command(
+        build_ecr_publish_command(bucket_basename, prefix, region, uri),
+        check=False,
+        timeout=ECR_PROBE_PUBLISH_TIMEOUT_SECONDS,
+        env=_role_credentials_env(deploy_role_arn, f"{stack_name}-ecrpub"),
+    )
+    if publish.returncode != 0:
+        raise RuntimeError(
+            f"idp-cli publish --ecr-repository exited {publish.returncode}: "
+            + ((publish.stderr or "").strip()[-400:] or "no output")
+        )
+    template_url = parse_publish_output(publish.stdout)["template_url"]
+    if f"/{prefix}/" not in template_url:
+        raise RuntimeError(
+            f"the publish printed {template_url}, which is not under its prefix {prefix}"
+        )
+    images = ecr.describe_images(repositoryName=name).get("imageDetails", [])
+    if not images:
+        raise RuntimeError(f"the publish pushed no image to {uri}")
+    prep.template_url = template_url
+    prep.deploy_args = ["--ecr-repository", uri]
+    prep.details = {
+        "ecr_repository_uri": uri,
+        "ecr_publish_minutes": round((time.monotonic() - started) / 60, 1),
+        "ecr_images_pushed_at_least": len(images),
+    }
+    _ECR_PROBE_REPOSITORIES[stack_name] = uri
+    print(
+        f"📦 published {template_url} with its images in {uri} "
+        f"({prep.details['ecr_publish_minutes']} min)"
+    )
+
+
+#: The repository URI each ECR probe stack was deployed with, for its validator,
+#: which is called with the stack name only.
+_ECR_PROBE_REPOSITORIES: dict[str, str] = {}
+
+
+def image_uri_repository(image_uri: str) -> str:
+    """``<registry>/<name>`` of an image URI, without its tag or digest."""
+    base = image_uri.split("@", 1)[0]
+    head, _, tail = base.rpartition("/")
+    if ":" in tail:
+        tail = tail.split(":", 1)[0]
+    return f"{head}/{tail}" if head else tail
+
+
+def judge_external_repository_functions(functions: dict, repository_uri: str) -> list:
+    """Problems with ``functions`` ({name: ImageUri or None}) for a stack that
+    must pull every image from ``repository_uri``: none found, a zip function
+    among the image ones is not counted, and any image from elsewhere is one."""
+    problems = []
+    images = {n: u for n, u in functions.items() if u}
+    if not images:
+        problems.append("no container-image function was found to check")
+    for name, uri in sorted(images.items()):
+        if image_uri_repository(uri) != repository_uri:
+            problems.append(f"{name} pulls {uri}, not from {repository_uri}")
+        elif "@sha256:" not in uri:
+            problems.append(f"{name} names its image by tag, not by digest: {uri}")
+    return problems
+
+
+def _stack_image_functions(cfn, lam, stack_name) -> dict:
+    """{function name: ImageUri or None} for the Lambda functions of a stack."""
+    found = {}
+    paginator = cfn.get_paginator("list_stack_resources")
+    for page in paginator.paginate(StackName=stack_name):
+        for res in page.get("StackResourceSummaries", []):
+            if res.get("ResourceType") != "AWS::Lambda::Function":
+                continue
+            name = res.get("PhysicalResourceId")
+            if not name:
+                continue
+            code = lam.get_function(FunctionName=name).get("Code", {})
+            found[name] = (
+                code.get("ImageUri") if code.get("RepositoryType") == "ECR" else None
+            )
+    return found
+
+
+def validate_external_image_repository(stack_name):
+    """Assert a stack deployed with ExternalImageRepositoryUri uses it and works.
+
+    * the stack created no ImageRepository of its own, and its
+      ExternalImageRepositoryUri is the probe's repository (the deploy got as
+      far as this only because its ImageBootstrap found every image there);
+    * every container-image function of the root and pattern stacks pulls from
+      the probe's repository, by digest;
+    * the lending package processes end to end (Step 3).
+    """
+    uri = _ECR_PROBE_REPOSITORIES.get(stack_name)
+    if not uri:
+        return {
+            "success": False,
+            "error": "no ECR repository was prepared for this stack",
+        }
+    cfn = boto3.client("cloudformation")
+    lam = boto3.client("lambda")
+    if _stack_resource_id(cfn, stack_name, "ImageRepository"):
+        return {
+            "success": False,
+            "error": "the stack created ImageRepository although ExternalImageRepositoryUri is set",
+        }
+    params = {
+        p["ParameterKey"]: p.get("ParameterValue", "")
+        for p in cfn.describe_stacks(StackName=stack_name)["Stacks"][0].get(
+            "Parameters", []
+        )
+    }
+    if params.get("ExternalImageRepositoryUri") != uri:
+        return {
+            "success": False,
+            "error": (
+                f"ExternalImageRepositoryUri is {params.get('ExternalImageRepositoryUri')!r}, "
+                f"not {uri}"
+            ),
+        }
+    functions = _stack_image_functions(cfn, lam, stack_name)
+    pattern = _stack_resource_id(cfn, stack_name, "PATTERNSTACK")
+    if pattern:
+        functions.update(_stack_image_functions(cfn, lam, pattern))
+    else:
+        return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
+    problems = judge_external_repository_functions(functions, uri)
+    if problems:
+        return {"success": False, "error": "; ".join(problems[:5])}
+    checked = sum(1 for u in functions.values() if u)
+    print(f"✅ {checked} image functions pull from {uri}, by digest")
+    processed = test_step3_default_config(stack_name)
+    if not processed.get("success"):
+        return {
+            "success": False,
+            "error": f"processing with an external repository: {processed.get('error')}",
+        }
+    return {"success": True, "ecr_functions_checked": checked}
+
+
 def _capture_cf_events(result, *stack_names):
     """Snapshot CF failure events from candidate stacks before teardown.
 
@@ -12949,10 +13416,23 @@ def _capture_cf_events(result, *stack_names):
 #               LambdaSecurityGroupId/ApiGatewayVpcEndpointId params are injected
 #               from env at runtime; the probe skips (not fails) if the VPC env
 #               vars are absent.
+# prepare_fn:   optional callable(stack_name, deploy_role_arn, ProbePreparation),
+#               run after the probe's IAM pre-stack and before its deploy, for a
+#               probe that must create something of its own first (the ECR
+#               repository probe). Such a probe's pre-stack also holds a deploy
+#               role this build may assume, and what it creates is removed by
+#               ProbePreparation.cleanup once the stack is deleted.
 Probe = namedtuple(
     "Probe",
-    ["name", "stack_suffix", "deploy_params", "validate_fn", "requires_vpc"],
-    defaults=[False],
+    [
+        "name",
+        "stack_suffix",
+        "deploy_params",
+        "validate_fn",
+        "requires_vpc",
+        "prepare_fn",
+    ],
+    defaults=[False, None],
 )
 
 # Max concurrent probes. Each probe deploys a FULL IDP stack concurrently with
@@ -12961,7 +13441,7 @@ Probe = namedtuple(
 # see the framework header), so the cap only guards bounded stack/IAM quota. Set
 # high enough to run every default probe in parallel; override with
 # IDP_PROBE_MAX_CONCURRENCY.
-DEFAULT_PROBE_MAX_CONCURRENCY = 8
+DEFAULT_PROBE_MAX_CONCURRENCY = 9
 
 # Seconds of launch stagger PER probe index (probe i waits i * this before its
 # deploy). Spreads the concurrent CreateLogGroup/CreateProject/CreatePolicy burst
@@ -12998,6 +13478,23 @@ def _resolve_probe_launch_stagger():
 # default-hosting (CloudFront) stack; these are ADDITIONAL deploy+smoke probes
 # of alternative deployment permutations, each on its own throwaway stack.
 PROBE_VARIANTS = [
+    # An image repository the customer owns (ExternalImageRepositoryUri). The
+    # probe creates an ECR repository of its own, publishes this checkout into it
+    # with `idp-cli publish --ecr-repository` under a prefix of its own, deploys
+    # that publish's template with `idp-cli deploy --ecr-repository`, checks every
+    # image function pulls from the repository by digest and processes the
+    # lending package, and deletes the repository with its images and the
+    # publish's objects once the stack is gone. First in the table, so it starts
+    # with no launch stagger: it is the longest probe, and its first part is a
+    # publish rather than the stack-create burst the stagger spreads.
+    Probe(
+        name="Own ECR repository (ExternalImageRepositoryUri)",
+        stack_suffix="ecrrepo",
+        deploy_params={},
+        validate_fn=validate_external_image_repository,
+        requires_vpc=False,
+        prepare_fn=prepare_ecr_repository_probe,
+    ),
     # No VPC. GLOBAL visibility = regional internet-facing REST API serving the
     # SPA as an S3 proxy. Asserts REGIONAL endpoint, ApplicationWebURL is the
     # execute-api /api URL, and a real HTTP GET returns 200.
@@ -13226,29 +13723,46 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
     """
     stack_name = f"{generate_stack_name()}-{probe.stack_suffix}"
     result = {"stack_name": stack_name, "success": False, "probe": probe.name}
+    prepare_fn = getattr(probe, "prepare_fn", None)
+    prep = ProbePreparation() if prepare_fn else None
+    deploy_role_arn = None
     try:
         # Probes share ONE account-wide boundary policy rather than creating one
         # each, which keeps iam:CreatePolicy out of a concurrent sweep's burst.
         # They cannot skip the boundary: the service role only permits
         # iam:CreateRole for roles carrying exactly this ARN, so a deploy through
         # it with an empty PermissionsBoundaryArn is denied on its first role.
-        role_arn, boundary_arn = create_iam_resources(stack_name, shared_boundary=True)
+        if prep is None:
+            role_arn, boundary_arn = create_iam_resources(
+                stack_name, shared_boundary=True
+            )
+        else:
+            role_arn, boundary_arn, deploy_role_arn = (
+                _create_probe_iam_with_deploy_role(stack_name)
+            )
         if not role_arn or not boundary_arn:
             raise Exception(f"Failed to create IAM resources for probe {probe.name!r}")
+        if prep is not None:
+            print(f"Probe [{probe.name}]: preparing...")
+            prepare_fn(stack_name, deploy_role_arn, prep)
+            result.update(prep.details or {})
 
         # idp-cli --parameters takes ONE comma-separated key=value string. The
         # probe's extra params, then any injected VPC params. idp-cli's parser
         # splits only on commas preceding a `key=`, so the comma-joined subnet
         # list is safe.
-        merged = {**probe.deploy_params, **vpc_params}
+        merged = {**probe.deploy_params, **((prep and prep.deploy_params) or {})}
+        merged.update(vpc_params)
         # Must equal the service role's CreatedRolePermissionsBoundaryArn.
         param_pairs = [f"PermissionsBoundaryArn={boundary_arn}"]
         param_pairs += [f"{k}={v}" for k, v in merged.items()]
         params = ",".join(param_pairs)
+        url = (prep and prep.template_url) or template_url
+        extra = " ".join(shlex.quote(a) for a in ((prep and prep.deploy_args) or []))
         cmd = (
-            f"idp-cli deploy --stack-name {stack_name} --template-url {template_url} "
+            f"idp-cli deploy --stack-name {stack_name} --template-url {url} "
             f"--admin-email {admin_email} --wait --role-arn {role_arn} "
-            f'--parameters "{params}"'
+            f'--parameters "{params}"' + (f" {extra}" if extra else "")
         )
         print(f"Probe [{probe.name}]: deploying stack {stack_name}...")
         run_command(cmd, timeout=3 * 3600)
@@ -13280,7 +13794,76 @@ def _run_probe_attempt(probe, admin_email, template_url, vpc_params):
         # creates no per-run policy of its own, and in CI probes run only on the
         # weekly variant-probe schedule. A stack delete that did not complete
         # does (issue #2753): the stack, and the -iam stack kept for it, stand.
-        _fold_stack_delete_failure(result, cleanup_stack({"stack_name": stack_name}))
+        # So does a resource the probe created beside its stack and could not
+        # remove (prep.cleanup): nothing else in the build would ever remove it.
+        if prep is None:
+            _fold_stack_delete_failure(
+                result, cleanup_stack({"stack_name": stack_name})
+            )
+        else:
+            before = _probe_cleanup_recorder(prep)
+            teardown = cleanup_stack(
+                {"stack_name": stack_name}, before_iam_cleanup=before
+            )
+            _fold_stack_delete_failure(result, teardown)
+            _fold_probe_resource_findings(result, before.findings)
+
+
+class _probe_cleanup_recorder:
+    """``prep.cleanup`` as cleanup_stack's ``before_iam_cleanup``, keeping what it
+    returned so the probe's verdict can take it. ``findings`` is None when it was
+    never called (the stack was left standing, which is reported on its own)."""
+
+    def __init__(self, prep):
+        self.prep = prep
+        self.findings = None
+
+    def __call__(self):
+        try:
+            self.findings = list(self.prep.cleanup() or []) if self.prep.cleanup else []
+        except Exception as e:  # noqa: BLE001 - a finding, like the others
+            self.findings = [f"the probe's own resources were not removed: {e}"]
+        return self.findings
+
+
+def _fold_probe_resource_findings(result, findings):
+    """Fail ``result`` when the probe's own resources were not removed."""
+    if not findings:
+        return
+    result["success"] = False
+    detail = "; ".join(findings)
+    earlier = result.get("error")
+    result["error"] = f"{earlier}; teardown: {detail}" if earlier else detail
+    result.setdefault("failure_type", "teardown")
+
+
+def _create_probe_iam_with_deploy_role(stack_name):
+    """A probe's `-iam` pre-stack that also holds a deploy role this build may
+    assume: (service role ARN, boundary ARN, deploy role ARN), or Nones.
+
+    The pre-stack is the one a Terraform run creates (create_iam_resources with
+    terraform_deployer_arn): the customer service-role template unchanged, plus
+    a sibling carrying the same grants and trusting only this build. The stack
+    is deployed through the service role, as every probe's is; the sibling is
+    for what the probe does itself."""
+    deploy_role_arn, boundary_arn = create_iam_resources(
+        stack_name,
+        shared_boundary=True,
+        terraform_deployer_arn=_caller_principal_arn(),
+    )
+    if not deploy_role_arn or not boundary_arn:
+        return None, None, None
+    outputs = (
+        boto3.client("cloudformation")
+        .describe_stacks(StackName=f"{stack_name}-iam")["Stacks"][0]
+        .get("Outputs", [])
+    )
+    service_role_arn = next(
+        (o["OutputValue"] for o in outputs if o["OutputKey"] == "ServiceRoleArn"), None
+    )
+    if not service_role_arn or not _wait_until_assumable(deploy_role_arn):
+        return None, None, None
+    return service_role_arn, boundary_arn, deploy_role_arn
 
 
 def _fold_stack_delete_failure(result, teardown):
@@ -13616,6 +14199,8 @@ def ux_nightly_update_requested(options: dict, environ: dict | None = None) -> b
         and not terraform_upgrade_mode(env)
         and options.get("terraform_no_cloudformation") is not True
         and not terraform_no_cloudformation_mode(env)
+        and options.get("cfn_upgrade") is not True
+        and not cfn_upgrade_mode(env)
         and not load_probe_options(options)
     )
 
@@ -14240,13 +14825,17 @@ def label_terraform_run(summary_text: str, environ: dict | None = None) -> str:
 
 def label_ci_run(summary_text: str, environ: dict | None = None) -> str:
     """The summary with every label that applies: probe run, region run,
-    Terraform run, migration run, upgrade run, no-CloudFormation run."""
-    return label_terraform_no_cloudformation_run(
-        label_terraform_upgrade_run(
-            label_terraform_migration_run(
-                label_terraform_run(
-                    label_region_run(
-                        label_variant_probe_run(summary_text, environ), environ
+    Terraform run, migration run, upgrade run, no-CloudFormation run,
+    CloudFormation-upgrade run."""
+    return label_cfn_upgrade_run(
+        label_terraform_no_cloudformation_run(
+            label_terraform_upgrade_run(
+                label_terraform_migration_run(
+                    label_terraform_run(
+                        label_region_run(
+                            label_variant_probe_run(summary_text, environ), environ
+                        ),
+                        environ,
                     ),
                     environ,
                 ),
@@ -14281,6 +14870,8 @@ def failure_subject(stack_name: str, environ: dict | None = None) -> str:
         labels.append(TERRAFORM_UPGRADE_RUN_LABEL.lower())
     if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() == "true":
         labels.append(TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL.lower())
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        labels.append(CFN_UPGRADE_RUN_LABEL.lower())
     if not labels:
         return f"IDP CI failure: {stack_name}"
     return f"IDP CI failure ({'; '.join(labels)}): {stack_name}"
@@ -14578,6 +15169,11 @@ def terraform_migration_unsupported_reason(environ: dict | None = None) -> str |
         return (
             f"{TERRAFORM_MIGRATION_VARIABLE}=true cannot be combined with "
             f"{IAC_VARIABLE}=terraform: the migration run replaces the primary suite"
+        )
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        return (
+            f"{TERRAFORM_MIGRATION_VARIABLE}=true cannot be combined with "
+            f"{CFN_UPGRADE_VARIABLE}=true; give each its own schedule"
         )
     if variant_probe_run(env):
         return (
@@ -15008,6 +15604,11 @@ def terraform_upgrade_unsupported_reason(environ: dict | None = None) -> str | N
             f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
             f"{TERRAFORM_MIGRATION_VARIABLE}=true; give each its own schedule"
         )
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() == "true":
+        return (
+            f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
+            f"{CFN_UPGRADE_VARIABLE}=true; give each its own schedule"
+        )
     if variant_probe_run(env):
         return (
             f"{TERRAFORM_UPGRADE_VARIABLE}=true cannot be combined with "
@@ -15263,10 +15864,14 @@ TERRAFORM_UPGRADE_ANALYSIS_DESCRIPTION = (
 # published: `idp-cli deploy --terraform --terraform-no-label` with credentials
 # that deny every `cloudformation:` action (an sts:AssumeRole of this run's
 # TFDeployRole with a session policy denying `cloudformation:*`), an empty re-plan
-# under the same deny, no label stack, a processed document, and no CloudFormation
-# or Cloud Control call in CloudTrail by the deploy session or the deployment's
-# roles; then it tears the deployment down. The TFDeployRole comes from the same
-# `-iam` pre-stack a Terraform nightly uses; the driver's own reads, upload and
+# under the same deny, no label stack, a processed document, the sample
+# extension installed, re-planned, updated and uninstalled with `idp-feature-cli
+# deploy --terraform` and installed and uninstalled by the extension Terraform
+# runner through the web UI's API, and no CloudFormation or Cloud Control call in
+# CloudTrail by those sessions, the runner's roles or the deployment's roles; then
+# it tears the deployment down. The TFDeployRole comes from the same `-iam`
+# pre-stack a Terraform nightly uses, with the ECS grants a runner host needs
+# (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS); the driver's own reads, upload and
 # CloudTrail lookup run as the build, and its destroy's providers assume the
 # TFDeployRole without the deny.
 # ---------------------------------------------------------------------------
@@ -15275,15 +15880,18 @@ TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
 #: Heads the summary and marks the failure email on a no-CloudFormation run, so
 #: its result is never read as a nightly's.
 TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
-#: The CodeBuild project timeout the run needs. The driver budgets about an hour
-#: and three quarters end to end (its own docstring: the apply, one document, up
+#: The CodeBuild project timeout the run needs. The driver budgets about two
+#: hours end to end (its own docstring: the apply, one document, the extension's
+#: install, re-plan, update and uninstall, the runner's install and uninstall, up
 #: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
 #: pre-stack come in front of it. A shorter build is refused before publish
 #: (terraform_no_cloudformation_timeout_shortfall).
-TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 150
-#: What the driver's failure teardown needs: one deployment's destroy (about
-#: twenty minutes) and the sweep, and the `-iam` cleanup after it.
-TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 35 * 60
+TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 180
+#: What the driver's failure teardown needs: the extension's (a runner uninstall
+#: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
+#: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
+#: runs of the same module size) and the sweep, and the `-iam` cleanup after it.
+TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 80 * 60
 
 
 def terraform_no_cloudformation_mode(
@@ -15313,7 +15921,11 @@ def terraform_no_cloudformation_unsupported_reason(
             f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
             "no-CloudFormation run replaces the primary suite"
         )
-    for other in (TERRAFORM_MIGRATION_VARIABLE, TERRAFORM_UPGRADE_VARIABLE):
+    for other in (
+        TERRAFORM_MIGRATION_VARIABLE,
+        TERRAFORM_UPGRADE_VARIABLE,
+        CFN_UPGRADE_VARIABLE,
+    ):
         if str(env.get(other, "")).strip().lower() == "true":
             return (
                 f"{name}=true cannot be combined with {other}=true; give each its "
@@ -15416,8 +16028,11 @@ def run_terraform_no_cloudformation(
     iam_created = False
     try:
         print("🚫 Terraform no-CloudFormation run: this build's module")
+        # The driver deploys the host with the extension Terraform runner on.
         role_arn, boundary_arn = create_iam_resources(
-            stack_name, terraform_deployer_arn=_caller_principal_arn()
+            stack_name,
+            terraform_deployer_arn=_caller_principal_arn(),
+            extension_runner=True,
         )
         iam_created = True
         if not role_arn or not boundary_arn or not _wait_until_assumable(role_arn):
@@ -15482,9 +16097,406 @@ TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
     "under test with `idp-cli deploy --terraform --terraform-no-label`, using "
     "credentials whose session policy denies every cloudformation: action, then "
     "checks an empty re-plan under the same deny, that no label stack exists, that "
-    "a document is processed, and that CloudTrail recorded no CloudFormation or "
-    "Cloud Control call by the deploy session or the deployment's roles, and "
-    "destroys the deployment."
+    "a document is processed, installs, re-plans, updates and uninstalls the sample "
+    "extension with `idp-feature-cli deploy --terraform` under the same deny, "
+    "installs and uninstalls it with the extension Terraform runner (an ECS "
+    "Fargate task started through the web UI's API), checks that CloudTrail "
+    "recorded no CloudFormation or Cloud Control call by any of those sessions, "
+    "the runner's roles or the deployment's roles, and destroys the deployment."
+)
+
+
+# ---------------------------------------------------------------------------
+# Weekly CloudFormation-upgrade run (IDP_RUN_CFN_UPGRADE=true)
+#
+# Instead of the primary suite, the build runs scripts/sdlc/cfn_upgrade_test.py: it
+# deploys the newest published release's CloudFormation template (FROM, resolved
+# from the public release bucket's idp-main-latest.json pointer, then taken from
+# that release's own idp-main_<version>.yaml), installs that release's published
+# docs-by-status extension, seeds a document, an Admin and a profile, proves that
+# updating the main stack first is refused by `idp-cli upgrade check` and by
+# ImageBootstrapPreflight naming the extension, then updates the extension and the
+# main stack to what this build published, runs Step 3, checks the extension,
+# the seed and the neutraliser, and deletes both stacks. Every stack goes through
+# this run's `-iam` CloudFormation service role, as a nightly's does.
+# ---------------------------------------------------------------------------
+
+CFN_UPGRADE_VARIABLE = "IDP_RUN_CFN_UPGRADE"
+#: Heads the summary and marks the failure email on a CloudFormation-upgrade run,
+#: so its result is never read as a nightly's.
+CFN_UPGRADE_RUN_LABEL = "WEEKLY CLOUDFORMATION UPGRADE RUN"
+#: The CodeBuild project timeout the run needs. The driver took 78 minutes end to
+#: end in one run from 0.6.18 (its own docstring has the phases), and publish and
+#: the `-iam` pre-stack come in front of it: the publish took 24 minutes on a warm
+#: host, and a cold CI cache takes longer. 180 leaves an hour for a slow update or
+#: a slow publish; the project's 240 covers it, and a shorter build is refused
+#: before publish (cfn_upgrade_timeout_shortfall).
+CFN_UPGRADE_MIN_TIMEOUT_MINUTES = 180
+#: What the driver's failure teardown needs: the extension's delete, the main
+#: stack's delete with its retained buckets (14 minutes for both in the measured
+#: run, so this allows for a slow one), and the `-iam` cleanup after it.
+CFN_UPGRADE_RESERVE_SECONDS = 40 * 60
+#: The extension the run installs (cfn_upgrade_test.DEFAULT_EXTENSION_ID).
+CFN_UPGRADE_EXTENSION_ID = "docs-by-status"
+
+
+def cfn_upgrade_mode(environ: dict | None = None, options: dict | None = None) -> bool:
+    """Whether this build runs the CloudFormation-upgrade test: IDP_RUN_CFN_UPGRADE
+    in the environment (a run started by hand), else the schedule's choice in
+    ci_run_options.json. main() writes the answer back to the environment."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower()
+    if not value and isinstance(options, dict):
+        value = "true" if options.get("cfn_upgrade") is True else ""
+    return value == "true"
+
+
+def cfn_upgrade_unsupported_reason(environ: dict | None = None) -> str | None:
+    """Why this build cannot be a CloudFormation-upgrade run, or None. The run
+    replaces the primary suite, so it combines with nothing that changes the
+    primary suite, nor with the weekly Terraform runs that replace it too."""
+    env = os.environ if environ is None else environ
+    name = CFN_UPGRADE_VARIABLE
+    if terraform_run(env):
+        return (
+            f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
+            "CloudFormation-upgrade run replaces the primary suite"
+        )
+    for other in (
+        TERRAFORM_MIGRATION_VARIABLE,
+        TERRAFORM_UPGRADE_VARIABLE,
+        TERRAFORM_NO_CLOUDFORMATION_VARIABLE,
+    ):
+        if str(env.get(other, "")).strip().lower() == "true":
+            return (
+                f"{name}=true cannot be combined with {other}=true; give each its "
+                "own schedule"
+            )
+    if variant_probe_run(env):
+        return (
+            f"{name}=true cannot be combined with IDP_RUN_PROBES=true; give each "
+            "its own schedule"
+        )
+    region = region_run(env)
+    if region is not None:
+        return (
+            f"{name}=true runs in {PRIMARY_CI_REGION} only; this build is in {region}"
+        )
+    return None
+
+
+def label_cfn_upgrade_run(summary_text: str, environ: dict | None = None) -> str:
+    env = os.environ if environ is None else environ
+    if str(env.get(CFN_UPGRADE_VARIABLE, "")).strip().lower() != "true":
+        return summary_text
+    return (
+        f"⏫ {CFN_UPGRADE_RUN_LABEL} — a CloudFormation stack of the newest "
+        "published release, with an extension installed, was upgraded in place to "
+        "this build's. This is not the nightly result.\n\n" + summary_text
+    )
+
+
+def cfn_upgrade_timeout_shortfall(codebuild=None) -> str | None:
+    """Why this build is too short for a CloudFormation-upgrade run, or None;
+    checked before publish, as terraform_upgrade_timeout_shortfall is."""
+    minutes = build_timeout_minutes(codebuild)
+    if minutes is None or minutes >= CFN_UPGRADE_MIN_TIMEOUT_MINUTES:
+        return None
+    return (
+        f"this build's timeout is {minutes} min, and a CloudFormation-upgrade run "
+        f"needs at least {CFN_UPGRADE_MIN_TIMEOUT_MINUTES}; update the CI account's "
+        "codepipeline stack (scripts/sdlc/cfn/codepipeline-s3.yml) first"
+    )
+
+
+def resolve_cfn_upgrade_source(region: str) -> tuple[dict | None, str | None]:
+    """``(source, None)`` from :func:`resolve_cfn_upgrade_from`, or
+    ``(None, reason)``; resolved before publish, as resolve_upgrade_source is."""
+    try:
+        return resolve_cfn_upgrade_from(region, CFN_UPGRADE_EXTENSION_ID), None
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        return None, f"the release to upgrade from could not be resolved: {e}"
+
+
+def _template_description_version(text: str) -> str | None:
+    match = re.search(r"^Description:.*\(v(\d+\.\d+\.\d+)\)", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def resolve_cfn_upgrade_from(
+    region: str,
+    extension_id: str,
+    version: str | None = None,
+    fetch: Callable[[str], bytes] | None = None,
+) -> dict:
+    """The release a CloudFormation-upgrade run deploys first, and its extension.
+
+    Reads the release bucket's ``idp-main-latest.json`` for ``region`` once (the
+    pointer the web UI's update indicator reads, beside TEMPLATE_URLS's
+    ``idp-main.yaml``, imported rather than restated) unless ``version`` names the
+    release. Only its ``version`` is taken from it: the template is that version's
+    own ``idp-main_<version>.yaml``, which no publish overwrites, and the pointer's
+    ``templateUrl`` must be that key or it is refused, since it would mean the
+    release layout changed. The template's Description must name the version.
+
+    The extension comes from that release's own catalog,
+    ``<version>/config_library/catalog.json``: its ``artifactBucket`` and
+    ``artifactPrefix`` locate the version-free ``template.yaml``, which every
+    publish overwrites, so the template read there must report the catalog's
+    ``latestVersion`` as its ``InstalledVersion`` and reference this release's
+    artifacts (``<prefix>/<version>/``), or it is refused as another release's.
+
+    Returns ``{"version", "template_url", "template_sha256", "pointer_url",
+    "catalog_url", "extension": {"feature_id", "version", "template_url",
+    "template_sha256", "template_text", "artifact_bucket"}}``; raises ValueError
+    naming what is wrong.
+    """
+    from idp_cli.cli import TEMPLATE_URLS
+    from idp_feature_sdk.host_values import load_template_text
+
+    read = fetch or _fetch_public_https
+    latest_url = TEMPLATE_URLS.get(region)
+    if not latest_url:
+        raise ValueError(f"no published release bucket is known for {region}")
+    base = latest_url.rpartition("/")[0]
+    pointer_url = f"{base}/idp-main-latest.json"
+    if version is None:
+        try:
+            pointer = json.loads(read(pointer_url))
+        except ValueError as e:
+            raise ValueError(f"{pointer_url} is not JSON: {e}") from e
+        if not isinstance(pointer, dict):
+            raise ValueError(f"{pointer_url} is not a JSON object")
+        version = pointer.get("version")
+        if not isinstance(version, str) or not _RELEASE_VERSION_RE.match(version):
+            raise ValueError(f"{pointer_url} names no release version: {version!r}")
+        expected = f"{base}/idp-main_{version}.yaml"
+        if pointer.get("templateUrl") != expected:
+            raise ValueError(
+                f"{pointer_url} names templateUrl {pointer.get('templateUrl')!r}, "
+                f"not the release's own key {expected}"
+            )
+    elif not _RELEASE_VERSION_RE.match(version):
+        raise ValueError(f"{version!r} is not a release version")
+    template_url = f"{base}/idp-main_{version}.yaml"
+    template = read(template_url)
+    named = _template_description_version(template.decode("utf-8", "replace"))
+    if named != version:
+        raise ValueError(
+            f"{template_url}'s Description names release {named!r}, not {version}"
+        )
+
+    catalog_url = f"{base}/{version}/config_library/catalog.json"
+    try:
+        catalog = json.loads(read(catalog_url))
+    except ValueError as e:
+        raise ValueError(f"{catalog_url} is not JSON: {e}") from e
+    entry = next(
+        (
+            f
+            for f in (catalog.get("features") if isinstance(catalog, dict) else None)
+            or []
+            if isinstance(f, dict) and f.get("featureId") == extension_id
+        ),
+        None,
+    )
+    if not entry or not entry.get("artifactBucket") or not entry.get("artifactPrefix"):
+        raise ValueError(
+            f"{catalog_url} lists no published {extension_id} with an artifact "
+            "bucket and prefix"
+        )
+    ext_version = entry.get("latestVersion")
+    ext_url = (
+        f"https://s3.{region}.amazonaws.com/{entry['artifactBucket']}/"
+        f"{entry['artifactPrefix']}/template.yaml"
+    )
+    ext_bytes = read(ext_url)
+    ext_text = ext_bytes.decode("utf-8")
+    installed = (
+        (load_template_text(ext_text).get("Outputs") or {}).get("InstalledVersion")
+        or {}
+    ).get("Value")
+    if installed != ext_version:
+        raise ValueError(
+            f"{ext_url} reports InstalledVersion {installed!r}, but release "
+            f"{version}'s catalog lists {extension_id} {ext_version}: the "
+            "version-free template is another release's"
+        )
+    release_prefix = entry["artifactPrefix"].partition("/extensions/")[0]
+    if f"{release_prefix}/{version}/" not in ext_text:
+        raise ValueError(
+            f"{ext_url} references no artifact of release {version} "
+            f"({release_prefix}/{version}/): it is another release's"
+        )
+    return {
+        "version": version,
+        "template_url": template_url,
+        "template_sha256": hashlib.sha256(template).hexdigest(),
+        "pointer_url": pointer_url,
+        "catalog_url": catalog_url,
+        "extension": {
+            "feature_id": extension_id,
+            "version": ext_version,
+            "template_url": ext_url,
+            "template_sha256": hashlib.sha256(ext_bytes).hexdigest(),
+            "template_text": ext_text,
+            "artifact_bucket": entry["artifactBucket"],
+        },
+    }
+
+
+def cfn_upgrade_driver_command(
+    stack_name,
+    admin_email,
+    template_url,
+    work_dir,
+    region,
+    account,
+    role_arn,
+    boundary_arn,
+    from_version,
+):
+    """The CloudFormation-upgrade driver's argv. Every stack it creates or updates
+    goes through the run's service role, and the boundary that role requires is
+    both stacks' PermissionsBoundaryArn. ``from_version`` is the release main()
+    resolved before publishing, so the driver deploys exactly that one."""
+    return [
+        sys.executable,
+        "scripts/sdlc/cfn_upgrade_test.py",
+        "--stack-name",
+        stack_name,
+        "--admin-email",
+        admin_email,
+        "--region",
+        region,
+        "--to-template-url",
+        template_url,
+        "--from-version",
+        from_version,
+        "--work-dir",
+        work_dir,
+        "--role-arn",
+        role_arn,
+        "--permissions-boundary-arn",
+        boundary_arn,
+        "--expected-account",
+        account,
+    ]
+
+
+def cfn_upgrade_extension_stack_name(stack_name, source=None):
+    """The extension stack the upgrade driver installs (``<stack>-feature-<id>``,
+    cfn_upgrade_test.Run.extension_stack), for the resolved release's extension
+    or the driver's default one."""
+    feature_id = ((source or {}).get("extension") or {}).get("feature_id")
+    return f"{stack_name}-feature-{feature_id or CFN_UPGRADE_EXTENSION_ID}"
+
+
+def run_cfn_upgrade(stack_name, template_url, started=None, source=None):
+    """Run the CloudFormation-upgrade driver from the newest published release to
+    ``template_url`` (this build's). Returns ``(success, summary_text)``; never
+    raises. ``started`` is the build's ``time.monotonic()`` at start. ``source`` is
+    the release main() resolved before publishing; without it it is resolved here.
+    The `-iam` pre-stack is deleted afterwards only once the driver's stack is
+    confirmed gone, for the reason cleanup_stack keeps it otherwise."""
+    region = ci_region()
+    work_dir = terraform_work_directory(f"cfnup-{stack_name}")
+    os.makedirs(work_dir, exist_ok=True)
+    summary = ""
+    success = False
+    iam_created = False
+    try:
+        source = source or resolve_cfn_upgrade_from(region, CFN_UPGRADE_EXTENSION_ID)
+        summary += (
+            f"FROM: release {source['version']} ({source['template_url']}, named by "
+            f"{source['pointer_url']}), with {CFN_UPGRADE_EXTENSION_ID} "
+            f"{source['extension']['version']}\n"
+            f"TO: this build ({template_url})\n\n"
+        )
+        print(f"⏫ CloudFormation upgrade run: {source['version']} -> this build")
+        role_arn, boundary_arn = create_iam_resources(stack_name)
+        iam_created = True
+        if not role_arn or not boundary_arn:
+            return False, summary + (
+                f"❌ the run's CloudFormation service role for {stack_name} was not "
+                "created"
+            )
+        account = boto3.client("sts").get_caller_identity()["Account"]
+        cmd = cfn_upgrade_driver_command(
+            stack_name,
+            SUPPRESS_INVITE_ADMIN_EMAIL,
+            template_url,
+            work_dir,
+            region,
+            account,
+            role_arn,
+            boundary_arn,
+            source["version"],
+        )
+        deadline, timeout = terraform_migration_budget(
+            time.monotonic() - started if started is not None else 0,
+            build_timeout_minutes(),
+            reserve_seconds=CFN_UPGRADE_RESERVE_SECONDS,
+            fallback_minutes=CFN_UPGRADE_MIN_TIMEOUT_MINUTES,
+        )
+        cmd += ["--deadline-seconds", str(deadline)]
+        print(f"⏫ deadline {deadline // 60} min, hard stop {timeout // 60} min")
+        try:
+            proc = subprocess.run(cmd, timeout=timeout, check=False)  # nosec B603
+            success = proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            summary += (
+                f"❌ the CloudFormation-upgrade driver ran past {timeout // 60} "
+                "minutes and was stopped; its teardown may not have finished\n\n"
+            )
+        summary_path = os.path.join(work_dir, "summary.txt")
+        if os.path.isfile(summary_path):
+            with open(summary_path) as f:
+                summary += f.read()
+        else:
+            summary += "❌ the CloudFormation-upgrade driver wrote no summary"
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        summary += (
+            f"❌ the CloudFormation-upgrade run failed before the driver finished: {e}"
+        )
+    finally:
+        if iam_created:
+            deletion = _confirm_stack_deleted(stack_name)
+            if deletion.deleted:
+                # The extension stack deletes through the same service role, so
+                # the pre-stack is kept while it stands as well.
+                deletion = _confirm_stack_deleted(
+                    cfn_upgrade_extension_stack_name(stack_name, source)
+                )
+            if deletion.deleted:
+                for finding in cleanup_iam_resources(stack_name):
+                    summary += f"\n⚠️ IAM cleanup: {finding}"
+            else:
+                summary += (
+                    f"\n⚠️ IAM cleanup skipped: {deletion.finding()}; {stack_name}-iam "
+                    "and its boundary policy were kept, because the stack deletes "
+                    "through the service role they hold and a retry needs it"
+                )
+    if not success:
+        analysis = generate_migration_failure_summary(
+            summary,
+            migration_failure_evidence(work_dir),
+            description=CFN_UPGRADE_ANALYSIS_DESCRIPTION,
+        )
+        summary = f"{analysis}\n\n{summary}"
+    return success, summary
+
+
+CFN_UPGRADE_ANALYSIS_DESCRIPTION = (
+    "The weekly CloudFormation-upgrade integration test of the IDP accelerator "
+    "failed. It deploys the newest published release's CloudFormation template "
+    "and that release's docs-by-status extension, seeds a document, a user and a "
+    "configuration profile, checks that updating the main stack before the "
+    "extension is refused by `idp-cli upgrade check` and by ImageBootstrapPreflight, "
+    "updates the extension and then the main stack to the templates built from "
+    "the commit under test, runs the integration suite's Step 3, verifies the "
+    "extension, the seeded data, the upgrade shim and the neutraliser, and deletes "
+    "both stacks."
 )
 
 
@@ -15766,6 +16778,8 @@ def main():
     upgrade = False
     upgrade_from = None
     no_cloudformation = False
+    cfn_upgrade = False
+    cfn_upgrade_from = None
     parity = False
     parity_twin = None
     try:
@@ -15812,6 +16826,17 @@ def main():
                 "not run"
             )
             terraform_bin = ensure_terraform_binary()
+        cfn_upgrade = cfn_upgrade_mode(options=run_options)
+        os.environ[CFN_UPGRADE_VARIABLE] = "true" if cfn_upgrade else ""
+        if cfn_upgrade:
+            refusal = (
+                cfn_upgrade_unsupported_reason() or cfn_upgrade_timeout_shortfall()
+            )
+            if refusal:
+                raise ValueError(refusal)
+            print(
+                "⏫ Weekly CloudFormation-upgrade run: the primary suite does not run"
+            )
         if iac == IAC_TERRAFORM:
             refusal = terraform_unsupported_reason()
             if refusal:
@@ -15939,6 +16964,10 @@ def main():
     upgrade_refusal = None
     if upgrade:
         upgrade_from, upgrade_refusal = resolve_upgrade_source(ci_region())
+    # The CloudFormation-upgrade run's release, likewise before publish, so that a
+    # release that cannot be resolved is reported as itself.
+    if cfn_upgrade:
+        cfn_upgrade_from, upgrade_refusal = resolve_cfn_upgrade_source(ci_region())
     if upgrade_refusal:
         print(f"❌ {upgrade_refusal}")
         failure_reason = upgrade_refusal
@@ -15964,11 +16993,18 @@ def main():
             ai_summary = generate_publish_failure_summary(str(e))
 
     # A weekly Terraform-migration run ends here, and so do a weekly
-    # Terraform-upgrade run and a weekly Terraform no-CloudFormation run: the
-    # driver replaces the primary suite, the headless check and the probes, and
-    # its own summary is the result.
-    if migration or upgrade or no_cloudformation:
-        if publish_success and migration:
+    # Terraform-upgrade run, a weekly Terraform no-CloudFormation run and a weekly
+    # CloudFormation-upgrade run: the driver replaces the primary suite, the
+    # headless check and the probes, and its own summary is the result.
+    if migration or upgrade or no_cloudformation or cfn_upgrade:
+        if publish_success and cfn_upgrade:
+            ok, migration_summary = run_cfn_upgrade(
+                stack_name,
+                template_url,
+                started=main_started,
+                source=cfn_upgrade_from,
+            )
+        elif publish_success and migration:
             ok, migration_summary = run_terraform_migration(
                 stack_name,
                 artifacts["terraform_module_url"],

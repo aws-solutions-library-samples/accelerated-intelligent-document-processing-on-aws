@@ -990,7 +990,7 @@ decides what a run applies. The values the module is given are the host's.
 
 **The runner's resources**, created only on a Terraform host with the runner on: an
 ECS cluster and task definition (arm64, 1 vCPU, 4 GB), whose image is built when the
-release is published, with Terraform 1.17.1 and the `hashicorp/aws` and
+release is published, with Terraform 1.17.1 and the `hashicorp/aws`, `hashicorp/random` and
 `hashicorp/time` providers pinned and checksum-verified, so a run downloads nothing
 from a registry; an S3 bucket for the state, one object per extension, encrypted with
 the host's key, versioned and retained when the host is deleted; a DynamoDB table of

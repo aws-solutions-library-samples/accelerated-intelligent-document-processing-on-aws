@@ -185,9 +185,17 @@ resource, and the translation fails if one does not:
   old <type>.<name>, targets)`, used when the exact old address is not in state and
   exactly one resource of the module matches.
 
-`cli.tree_adoptions` writes the result into `idp-terraform.json` (format 4) as
+`cli.tree_adoptions` writes the result into `idp-terraform.json` (since format 4) as
 `adoptions`: per resource, the old address (`from`, or `fromPattern` with
-`fallbackFor`) and each new address with its `importId`. `usesAwscc` says whether the
+`fallbackFor`) and each new address with its `importId` and its `instanceKind`
+(`count`, `for_each` or `single`, read from the rendered resource block), which decides
+the instance key the import names: the earlier module's key is not carried over,
+because a resource may have gained or lost `count` since (the stack KMS key and its
+alias gained it after 0.6.15). `tests/test_upgrade_safety.py` runs the SDK's adoption
+from each published module with `awscc` resources
+(`tests/fixtures/<version>-awscc-instance-kinds.json`, written by
+`scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
+`usesAwscc` says whether the
 module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
 provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
 state, writes root `import` blocks, removes the old addresses from state, and refuses a
@@ -282,6 +290,26 @@ shape also carries the functions' second branch, `LambdaSubnetIds` when
 refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is
 true. With `DeployInVPC=false` it has neither the attachment nor the policy. A module
 whose own functions have no `VpcConfig` gives its bridge none.
+
+A response that answers `NoEcho` comes back with its `Data` left out. CloudFormation
+masks such a response's data; Terraform would keep it in the invocation's `result`,
+which `hashicorp/aws` does not mark sensitive and which plan output prints whenever the
+invocation is updated, replaced or destroyed. A `GetAtt` of a NoEcho custom resource
+is therefore translated as a read from the value's own source, through a data source
+whose attribute the provider marks sensitive: `NO_ECHO_CUSTOM_READS` in
+`translate.py` names each (type, attribute) and how to read it, such as
+`Custom::ResolveSecret`'s `SecretValue`, read with `aws_secretsmanager_secret_version`.
+`test_every_custom_resource_that_answers_no_echo_is_read_from_its_source` fails when a
+handler that answers NoEcho has no entry there, or an entry names a type whose handler
+does not.
+
+Values the module generates are kept out of plan output in the same way. A
+`GenerateSecretString` becomes a `random_password` (`hashicorp/random`), whose
+`result` is sensitive and whose `id` is `none`, rather than the
+`aws_secretsmanager_random_password` data source, whose `id` is the generated value
+and is printed by every plan. `test_no_generated_secret_is_an_id_or_a_displayed_attribute`
+fails if a generated module holds a type whose `id` is a generated value, or a data
+source whose `id` nobody has checked.
 
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
@@ -1063,7 +1091,7 @@ offline with `terraform test`, `command = plan` and mock providers, under the
 defaults, under every `"true"`/`"false"` parameter inverted, and under a probe a
 template rule must refuse; that evaluates the `count`s, lookups, validations and
 rules `validate` leaves unknown. A real `terraform plan` is not possible offline,
-because `aws_caller_identity` and `aws_secretsmanager_random_password` call AWS
+because the `aws_caller_identity` data source calls AWS
 during plan, and OpenTofu is not planned, because its mocks fill computed attributes
 with random strings that the provider's validators reject;
 `scripts/terraform_check.py` has the detail. Nothing it runs reaches AWS: the

@@ -38,27 +38,78 @@ actually happened.
   bucket starts a document-processing state machine execution that SUCCEEDS. The
   bucket and state machine are read from ``terraform show -json``: without the
   label, ``idp-cli`` cannot address the deployment by ``--stack-name``.
+
+The host is deployed with ``EnableFeaturePlatform=true`` and
+``EnableExtensionTerraformRunner=true`` (:func:`host_parameters`), and the bundled
+sample extension (:data:`FEATURE_ID`, ``feature-platform/sample-feature``) is then
+installed twice, each way a Terraform host installs one. Every AWS call the driver
+makes in these phases is made by a fresh denied session (one per phase, for the
+one-hour limit), and the web UI's API is reached as the UI reaches it: the API and
+the user pool from the UI's ``runtime-config.json`` (found through
+``/idp/<stack>/ApplicationWebUrl``), an Admin signed in with SRP, and the
+dispatcher's ``POST <api>/op/<operation>``.
+
+* **extension-deploy**: ``idp-feature-cli deploy --terraform`` with the
+  ``--template-url`` of the command ``getExtensionTerraformConfiguration`` returns
+  for the web UI's Terraform configuration tab exits 0, and
+  ``listInstalledFeatures`` then lists the extension as installed by Terraform
+  under ``<stack>-feature-<id>`` (:func:`registration_problems`).
+* **extension-replan**: ``terraform plan -detailed-exitcode`` in the extension's
+  root configuration is empty, judged as the host's re-plan is.
+* **extension-update**: the CLI's update of a Terraform-installed extension,
+  ``deploy --terraform`` again into the same root configuration, here with
+  ``--log-level DEBUG``: its plan changes something (:func:`update_plan_problems`)
+  and the extension's functions, read from Lambda before and after, are the same
+  functions and carry ``LOG_LEVEL=DEBUG`` (:func:`log_level_problems`).
+* **extension-destroy**: ``deploy --terraform --destroy`` leaves an empty state, no
+  registration, and none of the extension's functions, repository, HTTP API or log
+  groups (:func:`extension_leftovers`).
+* **runner-install**: one apply through the extension Terraform runner, the web
+  UI's Run in this account: ``startExtensionTerraformRun(install)``, then
+  ``getExtensionTerraformRun`` every :data:`RUNNER_POLL_SECONDS` until the Fargate
+  task's run ends, with its log kept in ``logs/runner-install.log``. It must
+  SUCCEED (:func:`runner_run_problems`) and register the extension. The runner
+  refuses an extension installed another way, which is why the CLI's install is
+  removed first.
+* **runner-uninstall**: ``startExtensionTerraformRun(uninstall)``, waited for the
+  same way, must SUCCEED and leave no registration and nothing of the extension.
 * **cloudtrail**: once CloudTrail has delivered a refused ``ListStacks`` and a
   refused ``ListResources`` from both the deploy-time probe and a closing marker
   probe made after everything above (:data:`WITNESSES`,
   :func:`missing_witnesses`), so that each source is shown to be delivered, no
   event from
   ``cloudformation.amazonaws.com`` or ``cloudcontrolapi.amazonaws.com`` since the
-  run started was made by a denied deploy session or by a role whose name starts
-  with ``<stack>-`` (:func:`classify_events`). There is no exception: with the
-  label off, ``idp-cli deploy --terraform`` itself reads no label, so a refused
-  call fails the run as an allowed one does. Refused calls from a deploy session
-  are also counted separately: each is something that tried to use
-  CloudFormation.
+  run started was made by a denied session (the deploy's, the re-plan's and every
+  extension phase's) or by a role whose name starts with ``<stack>-``
+  (:func:`classify_events`). That second rule is what covers the runner: its
+  Fargate task role and execution role, and every role a run creates (named
+  ``<stack>-feature-<id>-...``), are named after the deployment. That is shown
+  rather than assumed (:meth:`Run.runner_coverage`): the runner's two roles (read
+  from the host's state by resource name, :func:`runner_roles`) and the
+  extension's roles must all be named so (:func:`unattributed_roles`), and event
+  history must hold, during the runner's install, an event by the task role and
+  one by a role the run created (:data:`RUNNER_WITNESS_SOURCES`,
+  :func:`runner_witness_problems`), each read back with that role's name. There
+  is no exception: with the label off, ``idp-cli deploy --terraform`` itself reads
+  no label, so a refused call fails the run as an allowed one does. Refused calls
+  from a denied session are also counted separately: each is something that tried
+  to use CloudFormation.
+* **extension-teardown**: whatever of the extension still stands goes before the
+  host: the CLI's install by ``--destroy``, the runner's by an uninstall run (after
+  waiting out a run in progress). On a run that passed both are gone and this only
+  checks.
 * **destroy, sweep, leftover-check**: as ``terraform_upgrade_test.py``, whose
-  phases these are.
+  phases these are; the leftover check also lists the extension's functions,
+  repository, HTTP API and log groups, which the host's sweep does not reach.
 
 THE ONE-HOUR LIMIT
 ------------------
 Assuming a role from a role session is role chaining, and AWS caps a chained
 session at one hour whatever the role's maximum. Every phase that needs the denied
-identity assumes the role again at its start (deploy, replan, and the CloudTrail
-marker), so each gets a fresh hour. The deploy itself cannot be refreshed in the
+identity assumes the role again at its start (deploy, replan, each extension
+command, each runner phase's setup, and the CloudTrail marker), so each gets a
+fresh hour. A runner run needs no AWS credentials of the driver's while it waits:
+it is polled through the web UI's API with the Admin's token. The deploy itself cannot be refreshed in the
 middle: the credentials ``idp-cli`` and Terraform's providers run with are fixed
 for the whole ``idp-cli deploy``. The first apply takes about half an hour. If an
 apply runs past the hour, every AWS call after that point fails with
@@ -74,9 +125,20 @@ WHAT IT DOES NOT COVER
   deploying identity, so the deployment's own roles keep whatever CloudFormation
   access the account gives them; the CloudTrail check on roles named after the
   deployment stands in for that, and finds a call only if one was made.
-* The headless and GovCloud variants, the feature platform (off by default; its
-  extensions are CloudFormation stacks), and an upgrade from a module that used
+* The headless and GovCloud variants, and an upgrade from a module that used
   ``awscc`` (docs/terraform.md names it as the one exception).
+* Extensions other than the sample one. The runner refuses two bundled ones
+  (``RUNNER_CANNOT_CREATE``), and none of the others is installed here.
+* An update from one published version of an extension to another: CI publishes
+  one version, so the update changes a parameter of the same version. The runner's
+  own ``update`` action is not run either.
+* A runner host in a VPC (``DeployInVPC=true``): the task runs in the account's
+  default VPC with a public IP, so the account must have one.
+* What the extension does once installed: its page and API are not driven, and
+  the runner's Terraform configuration tab is read only for its CLI command.
+* That the runner's roles made no CloudFormation call while no run was in
+  progress, beyond what the window reads: the window covers the whole run, but
+  the delivery of their events is shown for the install only.
 * Anything ``idp-cli`` does by ``--stack-name``, which a deployment without the
   label cannot have.
 
@@ -85,10 +147,13 @@ SAFETY
 The same as ``terraform_upgrade_test.py``: one deployment, one name, nothing
 deleted unless it is in this run's state or starts with ``<stack>-``, preflight
 refuses a name something already holds, no teardown unless this invocation's
-preflight passed and the run created something. This driver creates no IAM role:
-the deploy role is ``--deploy-role-arn`` (CI passes its per-run TFDeployRole) or,
-by default, the role the caller's own session belongs to. Credentials are passed
-to subprocesses in their environment only and never written to a file or a log.
+preflight passed and the run created something. This driver creates no IAM role
+itself (the deployment and the extension create theirs): the deploy role is
+``--deploy-role-arn`` (CI passes its per-run TFDeployRole, which carries the ECS
+grants a runner host needs) or, by default, the role the caller's own session
+belongs to, which must be able to create the extension's resources too.
+Credentials are passed to subprocesses in their environment only and never written
+to a file or a log; the Admin's password is in ``secrets.json`` (mode 0600).
 
 USAGE
 -----
@@ -99,9 +164,13 @@ USAGE
         --module-url <zip url> [--stack-name nocfn1] [--deploy-role-arn <arn>] \\
         [--work-dir ~/scratch/nocfn1] [--stop-after process] [--resume] [--keep]
 
-Budget about an hour and three quarters: the apply about half an hour, the
-document a few minutes, the CloudTrail wait up to half an hour, the destroy about
-twenty minutes.
+Budget about two hours: the apply about half an hour, the document a few minutes,
+the extension's four CLI phases and the runner's two runs about ten minutes
+together, the CloudTrail wait up to half an hour, the destroy twenty minutes to an
+hour. Measured end to end (December 2026, us-west-2): 89 minutes, of which the
+apply 22, the extension's CLI phases 4, the runner's two runs 4, CloudTrail 3 and
+the destroy 51 (an earlier run of the module without the feature platform
+destroyed in 25).
 """
 
 from __future__ import annotations
@@ -111,6 +180,7 @@ import json
 import os
 import re
 import shutil
+import subprocess  # nosec B404 - runs this checkout's own CLIs
 import sys
 import time
 from contextlib import contextmanager
@@ -134,14 +204,48 @@ PHASES = (
     "replan",
     "no-label",
     "process",
+    "extension-deploy",
+    "extension-replan",
+    "extension-update",
+    "extension-destroy",
+    "runner-install",
+    "runner-uninstall",
     "cloudtrail",
+    "extension-teardown",
     "destroy",
     "sweep",
     "leftover-check",
 )
 
-#: Phases after which the deployment's own resources are gone.
-TEARDOWN_PHASES = ("destroy", "sweep", "leftover-check")
+#: Phases after which the deployment's own resources are gone. The extension's
+#: teardown comes first: its resources are not in the host's state, and the
+#: host's destroy would take away the API and the runner that remove them.
+TEARDOWN_PHASES = ("extension-teardown", "destroy", "sweep", "leftover-check")
+
+#: The host parameters the extension phases need, merged into ``--parameters``.
+HOST_EXTENSION_PARAMETERS = (
+    ("EnableFeaturePlatform", "true"),
+    ("EnableExtensionTerraformRunner", "true"),
+)
+#: The bundled sample extension (feature-platform/sample-feature/feature.yaml),
+#: which every publish puts in the catalog with its Terraform module and which
+#: the runner may install.
+FEATURE_ID = "docs-by-status"
+#: The update: the extension's LogLevel parameter, ``INFO`` by default, changed.
+UPDATED_LOG_LEVEL = "DEBUG"
+#: How long one runner run may take (measured: about two minutes for this
+#: extension's install or uninstall, Fargate start included), and how often its
+#: status is read.
+RUNNER_TIMEOUT_SECONDS = 20 * 60
+RUNNER_POLL_SECONDS = 20
+#: A runner run's terminal statuses (extension_terraform/index.py).
+RUNNER_TERMINAL = ("SUCCEEDED", "FAILED")
+#: What a successful run's message starts with, per action (runner.py).
+RUNNER_SUCCESS_MESSAGE = {"install": "Installed", "uninstall": "Uninstalled"}
+#: The event sources read to show CloudTrail returns the runner's roles' events:
+#: the task role creates the extension's functions, and the extension's image
+#: bootstrap, a role the run created, copies images into its repository.
+RUNNER_WITNESS_SOURCES = ("lambda.amazonaws.com", "ecr.amazonaws.com")
 
 #: The document processed, as the integration test's general-purpose packet.
 DOCUMENT = "samples/lending_package.pdf"
@@ -156,8 +260,20 @@ PROBE_PURPOSES = ("probe", "marker")
 #: The session assumed with no session policy, to show the role itself may call
 #: CloudFormation: without that, a refused probe proves nothing about the deny.
 CONTROL_PURPOSE = "control"
-#: Sessions that deploy and re-plan. Any CloudFormation call from them is a finding.
-DEPLOY_PURPOSES = ("deploy", "replan")
+#: The sessions of the extension phases: the CLI's install, re-plan, update and
+#: uninstall, the runner phases' own calls (the admin user, the host values), and
+#: the extension's teardown.
+EXTENSION_PURPOSES = (
+    "ext-deploy",
+    "ext-replan",
+    "ext-update",
+    "ext-destroy",
+    "runner",
+    "ext-teardown",
+)
+#: Sessions that deploy, re-plan and change the extension. Any CloudFormation call
+#: from them is a finding.
+DEPLOY_PURPOSES = ("deploy", "replan") + EXTENSION_PURPOSES
 
 #: Role chaining caps a session at one hour, and asking for more fails.
 SESSION_SECONDS = 3600
@@ -543,6 +659,270 @@ def default_stack_name(now: Optional[datetime] = None) -> str:
     return f"nocfn-{(now or datetime.now(timezone.utc)):%m%d-%H%M}"
 
 
+def parse_parameters(text: Optional[str]) -> Dict[str, str]:
+    """``"K=V,K2=V2"`` (``--parameters``) as an ordered dict; ValueError for an
+    item with no ``=``."""
+    out: Dict[str, str] = {}
+    for item in (text or "").split(","):
+        if not item.strip():
+            continue
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip():
+            raise ValueError(f"--parameters item {item!r} is not K=V")
+        out[key.strip()] = value.strip()
+    return out
+
+
+def host_parameters(text: Optional[str]) -> str:
+    """The host deploy's ``--parameters``: the caller's, with
+    :data:`HOST_EXTENSION_PARAMETERS` added. ValueError when the caller sets one of
+    those to another value, which would leave the extension phases nothing to
+    test."""
+    pairs = parse_parameters(text)
+    for key, value in HOST_EXTENSION_PARAMETERS:
+        given = pairs.get(key)
+        if given is not None and given.lower() != value:
+            raise ValueError(
+                f"--parameters sets {key}={given}, and the extension phases need "
+                f"{key}={value}"
+            )
+        pairs[key] = value
+    return ",".join(f"{k}={v}" for k, v in pairs.items())
+
+
+def extension_stack_name(host: str) -> str:
+    """The extension's name, as a CloudFormation install would name its stack and
+    the runner names its root configuration (``<host>-feature-<id>``)."""
+    return f"{host}-feature-{FEATURE_ID}"
+
+
+def template_url_from_cli_command(text: Optional[str]) -> str:
+    """The ``--template-url`` of the ``idp-feature-cli deploy --terraform`` command
+    ``getExtensionTerraformConfiguration`` returns for the web UI to show."""
+    match = re.search(r"--template-url\s+(\S+)", text or "")
+    if not match:
+        raise PhaseFailed(
+            "getExtensionTerraformConfiguration returned a cliCommand with no "
+            f"--template-url: {(text or '')[:300]!r}"
+        )
+    return match.group(1)
+
+
+def runtime_api(config: Dict[str, Any]) -> Dict[str, str]:
+    """``{"api", "pool", "client"}`` from the web UI's ``runtime-config.json``, the
+    values the UI itself signs in and calls the API with."""
+    handles = {
+        "api": str(config.get("apiBaseUrl") or "").rstrip("/"),
+        "pool": str(config.get("userPoolId") or ""),
+        "client": str(config.get("userPoolClientId") or ""),
+    }
+    missing = [k for k, v in handles.items() if not v]
+    if missing:
+        raise PhaseFailed(
+            f"runtime-config.json holds no {', '.join(missing)}: {sorted(config)}"
+        )
+    return handles
+
+
+def registration(
+    features: Any, feature_id: str = FEATURE_ID
+) -> Optional[Dict[str, Any]]:
+    """The ``listInstalledFeatures`` entry of ``feature_id``, or None."""
+    for entry in features if isinstance(features, list) else []:
+        if isinstance(entry, dict) and entry.get("featureId") == feature_id:
+            return entry
+    return None
+
+
+def registration_problems(
+    features: Any, ext_stack: str, installed: bool, feature_id: str = FEATURE_ID
+) -> List[str]:
+    """Why the host's ``listInstalledFeatures`` (what the web UI renders its
+    extension pages from) disagrees with the extension being installed by
+    Terraform under ``ext_stack``, or uninstalled."""
+    entry = registration(features, feature_id)
+    if not installed:
+        if entry is None:
+            return []
+        return [
+            f"{feature_id} is still in listInstalledFeatures after the uninstall "
+            f"(installed {entry.get('installedVersion')} as {entry.get('stackName')})"
+        ]
+    if entry is None:
+        return [
+            f"{feature_id} is not in listInstalledFeatures: the install did not "
+            "register it with the host"
+        ]
+    problems = []
+    if entry.get("deployer") != "terraform":
+        problems.append(
+            f"listInstalledFeatures says {feature_id} was installed by "
+            f"{entry.get('deployer')!r}, not terraform"
+        )
+    if entry.get("stackName") != ext_stack:
+        problems.append(
+            f"listInstalledFeatures names {feature_id}'s stack "
+            f"{entry.get('stackName')!r}, not {ext_stack}"
+        )
+    return problems
+
+
+def lambda_functions(show: Dict[str, Any]) -> List[str]:
+    """The function names of every ``aws_lambda_function`` in a ``terraform show
+    -json`` of a state."""
+    return sorted(
+        str((r.get("values") or {}).get("function_name"))
+        for r in show_resources(show)
+        if r.get("type") == "aws_lambda_function"
+        and (r.get("values") or {}).get("function_name")
+    )
+
+
+def iam_role_names(show: Dict[str, Any]) -> List[str]:
+    """The names of every ``aws_iam_role`` in a ``terraform show -json``."""
+    return sorted(
+        str((r.get("values") or {}).get("name"))
+        for r in show_resources(show)
+        if r.get("type") == "aws_iam_role" and (r.get("values") or {}).get("name")
+    )
+
+
+def update_plan_problems(plan: Optional[Dict[str, int]]) -> List[str]:
+    """Why the update's plan (``tut.plan_summary`` of its log) did not change the
+    extension: no plan line, or a plan that changes nothing."""
+    if plan is None:
+        return ["the update's log holds no `Plan:` line, so it applied no plan"]
+    if not any(plan.get(k, 0) for k in ("add", "change", "destroy")):
+        return [f"the update's plan changes nothing ({plan})"]
+    return []
+
+
+def log_level_problems(
+    before: Dict[str, Optional[str]],
+    after: Dict[str, Optional[str]],
+    expected: str = UPDATED_LOG_LEVEL,
+) -> List[str]:
+    """Why the functions' ``LOG_LEVEL`` (read from Lambda before and after the
+    update) does not show the update in place: the functions were replaced or
+    renamed, none changed, or one changed to something else."""
+    if set(before) != set(after):
+        return [
+            "the update did not change the extension in place: its functions were "
+            f"{sorted(before)} and are {sorted(after)}"
+        ]
+    changed = sorted(f for f in after if after[f] != before.get(f))
+    if not changed:
+        return [
+            f"no function's LOG_LEVEL changed ({after}), so the update did not reach "
+            "the extension's functions"
+        ]
+    wrong = {f: after[f] for f in changed if after[f] != expected}
+    if wrong:
+        return [f"LOG_LEVEL changed to something other than {expected}: {wrong}"]
+    return []
+
+
+def extension_leftovers(listing: Dict[str, List[str]], ext_stack: str) -> List[str]:
+    """What of the extension still stands, from name listings ``{"functions",
+    "repositories", "apis", "log groups"}``. Its functions, repository and HTTP
+    API are named ``<ext_stack>-...`` (ECR in lower case), its log groups
+    ``/<ext_stack>/...``; the host's sweep does not reach any of them."""
+    prefix = f"{ext_stack}-"
+    rules = {
+        "functions": ("function", lambda n: n.startswith(prefix)),
+        "repositories": ("repository", lambda n: n.startswith(prefix.lower())),
+        "apis": ("HTTP API", lambda n: n.startswith(prefix)),
+        "log groups": ("log group", lambda n: n.startswith(f"/{ext_stack}/")),
+    }
+    return sorted(
+        f"{label} {name}"
+        for kind, (label, keep) in rules.items()
+        for name in listing.get(kind) or []
+        if keep(name)
+    )
+
+
+def runner_run_problems(run: Optional[Dict[str, Any]], action: str) -> List[str]:
+    """Why a runner run (``getExtensionTerraformRun``) is not a successful
+    ``action``."""
+    if not run:
+        return [f"the runner's {action} run has no record"]
+    problems = []
+    if run.get("action") != action:
+        problems.append(f"the run is a {run.get('action')!r} run, not {action}")
+    status, message = run.get("status"), str(run.get("message") or "")
+    if status != "SUCCEEDED":
+        problems.append(
+            f"the runner's {action} run {run.get('runId')} ended {status}: "
+            f"{message[:1500]}"
+        )
+    elif not message.startswith(RUNNER_SUCCESS_MESSAGE[action]):
+        problems.append(
+            f"the runner's {action} run SUCCEEDED with the message {message!r}, not "
+            f"{RUNNER_SUCCESS_MESSAGE[action]} ..."
+        )
+    return problems
+
+
+#: The runner's two roles, by their resource name in the host's state (the
+#: translator's snake case of the template's logical ids). Their IAM names cannot
+#: tell them apart: both are cut to the same 55 characters before the hash.
+RUNNER_ROLE_RESOURCES = {
+    "task": "extension_terraform_runner_task_role",
+    "execution": "extension_terraform_runner_execution_role",
+}
+
+
+def runner_roles(show: Dict[str, Any]) -> Dict[str, str]:
+    """``{"task", "execution"}``: the IAM names of the runner's roles, from a
+    ``terraform show -json`` of the host. Raises PhaseFailed unless each is there
+    exactly once."""
+    out: Dict[str, str] = {}
+    for kind, resource in RUNNER_ROLE_RESOURCES.items():
+        names = [
+            (r.get("values") or {}).get("name")
+            for r in show_resources(show)
+            if r.get("type") == "aws_iam_role" and r.get("name") == resource
+        ]
+        if len(names) != 1 or not names[0]:
+            raise PhaseFailed(
+                f"expected one {resource} in the host's state, found {names}; was "
+                "the host deployed with EnableExtensionTerraformRunner=true?"
+            )
+        out[kind] = str(names[0])
+    return out
+
+
+def unattributed_roles(names: Sequence[str], stack_name: str) -> List[str]:
+    """The roles :func:`classify_events` would read as unrelated: any whose name
+    does not start with ``<stack>-``. A CloudFormation call by one would not be
+    seen."""
+    return sorted(n for n in names if not str(n).startswith(f"{stack_name}-"))
+
+
+def runner_witness_problems(
+    records: Sequence[Dict[str, Any]], task_role: str, ext_stack: str
+) -> List[str]:
+    """Why ``records`` (CloudTrail events of :data:`RUNNER_WITNESS_SOURCES` during
+    the runner's install) do not show that event history returns the runner's
+    task role's events and those of a role the run created, each read back with
+    the role name :func:`classify_events` attributes."""
+    roles = {r.get("role") or "" for r in records}
+    problems = []
+    if task_role not in roles:
+        problems.append(
+            f"CloudTrail returned no event by the runner's task role {task_role} "
+            "during its install, so the check cannot show it sees that role's calls"
+        )
+    if not any(role.startswith(f"{ext_stack}-") for role in roles):
+        problems.append(
+            "CloudTrail returned no event by a role the runner created "
+            f"({ext_stack}-...) during its install, so the check cannot show it sees "
+            "those roles' calls"
+        )
+    return problems
+
+
 def summarise(result: Dict[str, Any]) -> str:
     """The run's verdict, findings first."""
     lines = [f"Terraform no-CloudFormation test: {result['status']}"]
@@ -573,6 +953,24 @@ def summarise(result: Dict[str, Any]) -> str:
     if result.get("document"):
         d = result["document"]
         lines.append(f"Document: {d.get('key')} -> {d.get('status')}")
+    ext = result.get("extension") or {}
+    if ext:
+        lines.append(
+            f"Extension: {ext.get('stackName')} {ext.get('version') or ''}, re-plan "
+            f"{ext.get('replan') or '?'}, update plan {ext.get('updatePlan') or '?'}"
+        )
+    for action, run in (result.get("runner") or {}).items():
+        lines.append(
+            f"Runner {action}: run {run.get('runId')} {run.get('status') or '?'}"
+            + (f" ({run.get('message')})" if run.get("message") else "")
+        )
+    coverage = result.get("runnerCoverage") or {}
+    if coverage:
+        lines.append(
+            f"Runner roles in CloudTrail: {coverage.get('taskRoleEvents', 0)} event(s) "
+            f"by the task role {coverage.get('taskRole')}, "
+            f"{coverage.get('createdRolesSeen', 0)} role(s) the run created seen"
+        )
     if result.get("leftovers"):
         lines.append("\nLeftovers after teardown: " + ", ".join(result["leftovers"]))
     elif result.get("leftovers") == []:
@@ -798,11 +1196,14 @@ class Run(tut.Run):
             )
         return self.boto("iam").get_role(RoleName=parts["role"])["Role"]["Arn"]
 
-    def show(self) -> Dict[str, Any]:
-        """``terraform show -json`` of the deployment's state. Reads local state
-        only, so it runs with the caller's environment."""
+    def show(self, directory: Optional[Path] = None) -> Dict[str, Any]:
+        """``terraform show -json`` of the deployment's state (or of the root
+        configuration in ``directory``). Reads local state only, so it runs with
+        the caller's environment."""
         try:
-            return json.loads(self.terraform_capture(self.dir, "show", "-json") or "{}")
+            return json.loads(
+                self.terraform_capture(directory or self.dir, "show", "-json") or "{}"
+            )
         except ValueError as e:
             raise PhaseFailed(f"terraform show -json is not JSON: {e}") from e
 
@@ -905,9 +1306,10 @@ class Run(tut.Run):
             self.s.terraform_bin,
             "--admin-email",
             self.s.admin_email,
+            # The feature platform and its runner, for the extension phases.
+            "--parameters",
+            host_parameters(self.s.parameters),
         ]
-        if self.s.parameters:
-            args += ["--parameters", self.s.parameters]
         started = time.monotonic()
         with self.denied_identity("deploy"):
             code, _ = self.idp_cli(*args, log="deploy.log", check=False)
@@ -945,8 +1347,6 @@ class Run(tut.Run):
         be empty: a refresh that needs CloudFormation fails here even if the apply
         did not. Judged by codebuild_deployment.judge_terraform_replan, as the
         nightly Terraform run's re-plan is."""
-        import codebuild_deployment as cbd
-
         torn_down = [p for p in TEARDOWN_PHASES if p in self.ctx.get("completed", [])]
         if torn_down:
             self.ctx["replan"] = "not run"
@@ -954,34 +1354,7 @@ class Run(tut.Run):
                 f"not run: {', '.join(torn_down)} already completed in this work "
                 "directory, so there is no deployment to re-plan"
             )
-        plan_file = "no-cloudformation-replan.tfplan"
-        plan_json = None
-        with self.denied_identity("replan"):
-            proc = self.terraform(
-                self.dir,
-                "plan",
-                "-input=false",
-                "-lock=false",
-                "-no-color",
-                "-detailed-exitcode",
-                f"-out={plan_file}",
-                log="replan.log",
-                timeout=cbd.TERRAFORM_REPLAN_TIMEOUT_SECONDS,
-                check=False,
-            )
-        try:
-            if proc.returncode == 2:
-                try:
-                    plan_json = self.terraform_capture(
-                        self.dir, "show", "-json", plan_file
-                    )
-                except PhaseFailed:
-                    plan_json = None
-        finally:
-            (self.dir / plan_file).unlink(missing_ok=True)
-        log = self.work / "logs" / "replan.log"
-        tail = log.read_text(errors="replace")[-2000:] if log.is_file() else ""
-        verdict = cbd.judge_terraform_replan(proc.returncode, plan_json, tail)
+        verdict = self.replan(self.dir, "replan", "replan.log")
         self.ctx["replan"] = verdict["status"]
         self.save()
         if verdict["status"] != "converged":
@@ -990,6 +1363,41 @@ class Run(tut.Run):
                 f"{verdict['detail']}"
             )
         return verdict["detail"]
+
+    def replan(self, directory: Path, purpose: str, log_name: str) -> Dict[str, Any]:
+        """``terraform plan -detailed-exitcode`` in ``directory`` under a fresh
+        denied session of ``purpose``, judged by
+        ``codebuild_deployment.judge_terraform_replan``."""
+        import codebuild_deployment as cbd
+
+        plan_file = "no-cloudformation-replan.tfplan"
+        plan_json = None
+        with self.denied_identity(purpose):
+            proc = self.terraform(
+                directory,
+                "plan",
+                "-input=false",
+                "-lock=false",
+                "-no-color",
+                "-detailed-exitcode",
+                f"-out={plan_file}",
+                log=log_name,
+                timeout=cbd.TERRAFORM_REPLAN_TIMEOUT_SECONDS,
+                check=False,
+            )
+        try:
+            if proc.returncode == 2:
+                try:
+                    plan_json = self.terraform_capture(
+                        directory, "show", "-json", plan_file
+                    )
+                except PhaseFailed:
+                    plan_json = None
+        finally:
+            (directory / plan_file).unlink(missing_ok=True)
+        log = self.work / "logs" / log_name
+        tail = log.read_text(errors="replace")[-2000:] if log.is_file() else ""
+        return cbd.judge_terraform_replan(proc.returncode, plan_json, tail)
 
     def phase_no_label(self) -> str:
         findings = []
@@ -1101,6 +1509,8 @@ class Run(tut.Run):
                 )
             time.sleep(CLOUDTRAIL_POLL_SECONDS)
         waited = round((datetime.now(timezone.utc) - marker_at).total_seconds())
+        coverage_problems, coverage = self.runner_coverage()
+        self.ctx["runnerCoverage"] = coverage
         classified = classify_events(records, self.s.stack_name)
         (self.work / "cloudtrail-events.json").write_text(
             json.dumps(
@@ -1119,14 +1529,562 @@ class Run(tut.Run):
             "markerDelaySeconds": waited,
         }
         self.save()
-        problems = cloudtrail_problems(classified)
+        problems = cloudtrail_problems(classified) + coverage_problems
         if problems:
             raise PhaseFailed("; ".join(problems))
         return (
-            f"no CloudFormation or Cloud Control call by the deploy session or the "
-            f"deployment's roles; {len(classified['probeDenied'])} refused probe "
-            f"call(s), every witness delivered after {waited // 60} min"
+            f"no CloudFormation or Cloud Control call by the deploy, extension or "
+            f"runner sessions or the deployment's roles; "
+            f"{len(classified['probeDenied'])} refused probe call(s), every witness "
+            f"delivered after {waited // 60} min; the runner's task role and "
+            f"{coverage.get('createdRolesSeen', 0)} role(s) its install created are "
+            "named after the deployment and seen in CloudTrail"
         )
+
+    def runner_coverage(self) -> Tuple[List[str], Dict[str, Any]]:
+        """Show the CloudTrail check covers the runner: its two roles and the
+        roles the extension's install creates are named so that
+        :func:`classify_events` attributes them to the deployment, and event
+        history returned, during the runner's install, events by the task role
+        and by a role the run created (:func:`runner_witness_problems`). Returns
+        the problems and what was seen."""
+        install = (self.ctx.get("runner") or {}).get("install") or {}
+        if not (install.get("startedAt") and install.get("finishedAt")):
+            return [
+                "the runner's install did not run to an end, so the check cannot "
+                "show it covers the runner's roles"
+            ], {}
+        roles = runner_roles(self.show())
+        created = list((self.ctx.get("extension") or {}).get("roles") or [])
+        names = [roles["task"], roles["execution"], *created]
+        problems = [
+            f"the role {n} is not named {self.s.stack_name}-..., so a CloudFormation "
+            "call by it would be read as unrelated"
+            for n in unattributed_roles(names, self.s.stack_name)
+        ]
+        if not created:
+            problems.append(
+                "no role of the extension was recorded, so the roles the runner "
+                "creates are not shown to be named after the deployment"
+            )
+        start = datetime.fromisoformat(install["startedAt"]) - timedelta(minutes=1)
+        end = datetime.fromisoformat(install["finishedAt"]) + timedelta(minutes=2)
+        records = [
+            r
+            for source in RUNNER_WITNESS_SOURCES
+            for r in self.lookup(source, start, end)
+        ]
+        problems += runner_witness_problems(records, roles["task"], self.ext_stack)
+        seen = {r.get("role") or "" for r in records}
+        return problems, {
+            "taskRole": roles["task"],
+            "executionRole": roles["execution"],
+            "extensionRoles": created,
+            "taskRoleEvents": sum(1 for r in records if r.get("role") == roles["task"]),
+            "createdRolesSeen": sum(
+                1 for role in seen if role.startswith(f"{self.ext_stack}-")
+            ),
+            "createdRoleEvents": sorted(
+                {
+                    f"{(r.get('source') or '').split('.')[0]}:{r.get('name')} by "
+                    f"{r.get('role')}"
+                    for r in records
+                    if (r.get("role") or "").startswith(f"{self.ext_stack}-")
+                }
+            )[:10],
+        }
+
+    # -- the extension -----------------------------------------------------------
+
+    @property
+    def ext_stack(self) -> str:
+        return extension_stack_name(self.s.stack_name)
+
+    @property
+    def ext_dir(self) -> Path:
+        """The extension's root configuration, which ``idp-feature-cli deploy
+        --terraform`` writes and keeps the extension's state in."""
+        return self.work / "extension" / self.ext_stack
+
+    def feature_cli(self, *args: str, log: str, timeout: int = 3600) -> int:
+        """``idp-feature-cli`` from this checkout, its whole output in
+        ``logs/<log>``; the exit code."""
+        log_path = self.work / "logs" / log
+        cmd = [sys.executable, "-m", "idp_feature_sdk.cli", *args]
+        with log_path.open("a") as out:
+            out.write(
+                f"\n$ idp-feature-cli {' '.join(args)}  # "
+                f"{datetime.now(timezone.utc).isoformat()}\n"
+            )
+            out.flush()
+            proc = subprocess.run(  # nosec B603 - this checkout's CLI, argv only
+                cmd,
+                cwd=str(self.work),
+                env=self.env(),
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        return proc.returncode
+
+    def extension_deploy_args(self, template_url: str, *extra: str) -> List[str]:
+        args = [
+            "deploy",
+            "--terraform",
+            "--template-url",
+            template_url,
+            "--host-stack-name",
+            self.s.stack_name,
+            "--region",
+            self.s.region,
+            "--terraform-dir",
+            str(self.ext_dir),
+            "--terraform-bin",
+            self.s.terraform_bin,
+        ]
+        boundary = parse_parameters(self.s.parameters).get("PermissionsBoundaryArn")
+        if boundary and "--destroy" not in extra:
+            args += ["--permissions-boundary-arn", boundary]
+        return args + list(extra)
+
+    def run_feature_cli(self, purpose: str, args: List[str], log: str) -> str:
+        """One ``idp-feature-cli`` command under a fresh denied session; raises
+        PhaseFailed with the log's tail when it exits non-zero."""
+        started = time.monotonic()
+        with self.denied_identity(purpose):
+            code = self.feature_cli(*args, log=log)
+        seconds = round(time.monotonic() - started)
+        path = self.work / "logs" / log
+        text = path.read_text(errors="replace") if path.is_file() else ""
+        if code != 0:
+            expired = (
+                " The session expired during it." if _EXPIRED_RE.search(text) else ""
+            )
+            raise PhaseFailed(
+                f"idp-feature-cli {' '.join(args[:2])} ({purpose}) exited {code} "
+                f"after {seconds // 60} min.{expired} See logs/{log}; last lines:\n"
+                f"{tmt.log_tail(path)}"
+            )
+        return text
+
+    def api_session(self, creds: Dict[str, Any]) -> Tuple[str, str]:
+        """``(api base, ID token)`` of an Admin of the deployment, signed in the
+        way the web UI signs in: the API and the user pool come from the UI's own
+        ``runtime-config.json``, found through the host value
+        ``/idp/<stack>/ApplicationWebUrl``. The Admin is created in the user pool
+        with ``creds`` (a denied session) on first use."""
+        import urllib.request
+
+        ssm = self.denied_client(creds, "ssm")
+        name = f"/idp/{self.s.stack_name}/ApplicationWebUrl"
+        web = ssm.get_parameter(Name=name)["Parameter"]["Value"].rstrip("/")
+        with urllib.request.urlopen(  # nosec B310 - the deployment's own web UI
+            f"{web}/runtime-config.json", timeout=60
+        ) as r:
+            handles = runtime_api(json.loads(r.read()))
+        sec = self.secrets()
+        admin = sec.get("admin") or {
+            "username": f"nocfn-{self.s.stack_name}-admin@example.com",
+            "password": tmt.make_password(),
+        }
+        self.save_secrets({**sec, "admin": admin})
+        cognito = self.denied_client(creds, "cognito-idp")
+        try:
+            cognito.admin_create_user(
+                UserPoolId=handles["pool"],
+                Username=admin["username"],
+                UserAttributes=[
+                    {"Name": "email", "Value": admin["username"]},
+                    {"Name": "email_verified", "Value": "true"},
+                ],
+                MessageAction="SUPPRESS",
+            )
+        except cognito.exceptions.UsernameExistsException:
+            pass
+        cognito.admin_set_user_password(
+            UserPoolId=handles["pool"],
+            Username=admin["username"],
+            Password=admin["password"],
+            Permanent=True,
+        )
+        cognito.admin_add_user_to_group(
+            UserPoolId=handles["pool"], Username=admin["username"], GroupName="Admin"
+        )
+        token = self.sign_in(
+            handles["pool"], handles["client"], admin["username"], admin["password"]
+        )
+        return handles["api"], token
+
+    def check_registration(self, base: str, token: str, installed: bool) -> str:
+        features = self.api(base, token, "listInstalledFeatures", {})
+        problems = registration_problems(features, self.ext_stack, installed)
+        if problems:
+            raise PhaseFailed("; ".join(problems))
+        if not installed:
+            return f"{FEATURE_ID} not in listInstalledFeatures"
+        entry = registration(features) or {}
+        return (
+            f"listInstalledFeatures: {FEATURE_ID} {entry.get('installedVersion')} "
+            "installed by terraform"
+        )
+
+    def extension_listing(self, creds: Dict[str, Any]) -> Dict[str, List[str]]:
+        """The names :func:`extension_leftovers` reads, listed with ``creds``."""
+        lam = self.denied_client(creds, "lambda")
+        ecr = self.denied_client(creds, "ecr")
+        apis = self.denied_client(creds, "apigatewayv2")
+        logs = self.denied_client(creds, "logs")
+        listing: Dict[str, List[str]] = {
+            "functions": [
+                f["FunctionName"]
+                for page in lam.get_paginator("list_functions").paginate()
+                for f in page.get("Functions", [])
+            ],
+            "repositories": [
+                r["repositoryName"]
+                for page in ecr.get_paginator("describe_repositories").paginate()
+                for r in page.get("repositories", [])
+            ],
+            "log groups": [
+                g["logGroupName"]
+                for page in logs.get_paginator("describe_log_groups").paginate(
+                    logGroupNamePrefix=f"/{self.ext_stack}/"
+                )
+                for g in page.get("logGroups", [])
+            ],
+        }
+        names, token = [], None
+        while True:
+            page = apis.get_apis(**({"NextToken": token} if token else {}))
+            names += [a.get("Name", "") for a in page.get("Items", [])]
+            token = page.get("NextToken")
+            if not token:
+                break
+        listing["apis"] = names
+        return listing
+
+    def check_nothing_left(self, creds: Dict[str, Any]) -> str:
+        left = extension_leftovers(self.extension_listing(creds), self.ext_stack)
+        if left:
+            raise PhaseFailed(
+                f"{len(left)} of the extension's resources still stand: "
+                + ", ".join(left[:15])
+            )
+        return "nothing of the extension stands"
+
+    def extension_state_addresses(self) -> List[str]:
+        """The managed resources the extension's own state lists (empty when it
+        has no root configuration)."""
+        if not (self.ext_dir / "main.tf").is_file():
+            return []
+        try:
+            listed = self.terraform_capture(self.ext_dir, "state", "list").split()
+        except PhaseFailed:
+            return []
+        return tmt.managed_addresses(listed)
+
+    def function_log_levels(
+        self, creds: Dict[str, Any], functions: Sequence[str]
+    ) -> Dict[str, Optional[str]]:
+        lam = self.denied_client(creds, "lambda")
+        out: Dict[str, Optional[str]] = {}
+        for name in functions:
+            config = lam.get_function_configuration(FunctionName=name)
+            out[name] = ((config.get("Environment") or {}).get("Variables") or {}).get(
+                "LOG_LEVEL"
+            )
+        return out
+
+    def phase_extension_deploy(self) -> str:
+        """``idp-feature-cli deploy --terraform`` of the sample extension, with the
+        template URL from the command the host's web UI shows for it, under a
+        fresh denied session."""
+        with self.denied_identity("ext-deploy") as creds:
+            base, token = self.api_session(creds)
+            config = self.api(
+                base,
+                token,
+                "getExtensionTerraformConfiguration",
+                {"featureId": FEATURE_ID, "action": "install"},
+            )
+        if not (config or {}).get("runnerEnabled"):
+            raise PhaseFailed(
+                "getExtensionTerraformConfiguration says the extension Terraform "
+                "runner is off on this host"
+            )
+        template_url = template_url_from_cli_command(config.get("cliCommand"))
+        self.ctx["extension"] = {
+            "stackName": self.ext_stack,
+            "templateUrl": template_url,
+            "version": config.get("version"),
+            "moduleUrl": config.get("moduleUrl"),
+        }
+        self.ctx["extensionStarted"] = True
+        self.save()
+        started = time.monotonic()
+        text = self.run_feature_cli(
+            "ext-deploy",
+            self.extension_deploy_args(template_url),
+            "extension-deploy.log",
+        )
+        seconds = round(time.monotonic() - started)
+        plan = tut.plan_summary(text)
+        # The runner installs the same module under the same name, so these are
+        # the names of the roles its install creates too.
+        self.ctx["extension"].update(
+            deploySeconds=seconds,
+            firstPlan=plan,
+            roles=iam_role_names(self.show(self.ext_dir)),
+        )
+        self.save()
+        with self.denied_identity("ext-deploy") as creds:
+            base, token = self.api_session(creds)
+            registered = self.check_registration(base, token, installed=True)
+        created = f"{plan['add']} resources" if plan else "the extension"
+        return (
+            f"{FEATURE_ID} {config.get('version')} as {self.ext_stack}: {created} "
+            f"created in {seconds // 60} min; {registered}"
+        )
+
+    def phase_extension_replan(self) -> str:
+        verdict = self.replan(self.ext_dir, "ext-replan", "extension-replan.log")
+        self.ctx.setdefault("extension", {})["replan"] = verdict["status"]
+        self.save()
+        if verdict["status"] != "converged":
+            raise PhaseFailed(
+                "the extension's re-plan under the denied session did not converge: "
+                f"{verdict['detail']}"
+            )
+        return verdict["detail"]
+
+    def phase_extension_update(self) -> str:
+        """The CLI's update of a Terraform-installed extension: ``deploy
+        --terraform`` again into the same root configuration, here with
+        ``LogLevel`` changed, which the functions must then carry."""
+        ext = self.ctx.get("extension") or {}
+        functions = lambda_functions(self.show(self.ext_dir))
+        if not functions:
+            raise PhaseFailed("the extension's state holds no Lambda function")
+        with self.denied_identity("ext-update") as creds:
+            before = self.function_log_levels(creds, functions)
+        text = self.run_feature_cli(
+            "ext-update",
+            self.extension_deploy_args(
+                ext["templateUrl"], "--log-level", UPDATED_LOG_LEVEL
+            ),
+            "extension-update.log",
+        )
+        plan = tut.plan_summary(text)
+        with self.denied_identity("ext-update") as creds:
+            after = self.function_log_levels(
+                creds, lambda_functions(self.show(self.ext_dir))
+            )
+        ext.update(updatePlan=plan, logLevels={"before": before, "after": after})
+        self.ctx["extension"] = ext
+        self.save()
+        problems = update_plan_problems(plan) + log_level_problems(before, after)
+        if problems:
+            raise PhaseFailed("; ".join(problems))
+        changed = sum(1 for f in after if after[f] != before.get(f))
+        return (
+            f"LogLevel {UPDATED_LOG_LEVEL}: plan {plan}, {changed} of "
+            f"{len(after)} functions now LOG_LEVEL={UPDATED_LOG_LEVEL}"
+        )
+
+    def phase_extension_destroy(self) -> str:
+        ext = self.ctx.get("extension") or {}
+        self.run_feature_cli(
+            "ext-destroy",
+            self.extension_deploy_args(ext["templateUrl"], "--destroy"),
+            "extension-destroy.log",
+        )
+        left = self.extension_state_addresses()
+        if left:
+            raise PhaseFailed(
+                f"the extension's state still lists {len(left)} resources after "
+                "--destroy: " + ", ".join(left[:10])
+            )
+        with self.denied_identity("ext-destroy") as creds:
+            base, token = self.api_session(creds)
+            unregistered = self.check_registration(base, token, installed=False)
+            nothing = self.check_nothing_left(creds)
+        self.ctx["extensionDestroyed"] = True
+        self.save()
+        return (
+            f"idp-feature-cli deploy --terraform --destroy: {unregistered}; {nothing}"
+        )
+
+    # -- the extension Terraform runner -----------------------------------------
+
+    def runner_run(self, base: str, token: str, action: str) -> Dict[str, Any]:
+        """Start one runner run through the API the web UI calls and wait for it to
+        end; its last record. A run of the extension still in progress (409) is
+        waited for first, once."""
+        args = {"featureId": FEATURE_ID, "action": action}
+        try:
+            started = self.api(base, token, "startExtensionTerraformRun", args)
+        except PhaseFailed as e:
+            if "HTTP 409" not in str(e):
+                raise
+            active = self.api(
+                base, token, "getExtensionTerraformRun", {"featureId": FEATURE_ID}
+            )
+            if active and active.get("runId"):
+                self.wait_runner(base, token, active["runId"], f"runner-{action}.log")
+            started = self.api(base, token, "startExtensionTerraformRun", args)
+        run_id = (started or {}).get("runId")
+        if not run_id:
+            raise PhaseFailed(f"startExtensionTerraformRun returned no run: {started}")
+        record = self.ctx.setdefault("runner", {}).setdefault(action, {})
+        record.update(runId=run_id, startedAt=datetime.now(timezone.utc).isoformat())
+        self.save()
+        final = self.wait_runner(base, token, run_id, f"runner-{action}.log")
+        record.update(
+            status=final.get("status"),
+            message=final.get("message"),
+            finishedAt=datetime.now(timezone.utc).isoformat(),
+        )
+        self.save()
+        return final
+
+    def wait_runner(
+        self, base: str, token: str, run_id: str, log_name: str
+    ) -> Dict[str, Any]:
+        """Poll ``getExtensionTerraformRun`` until the run ends, appending each
+        page of its log to ``logs/<log_name>``; its last record."""
+        log_path = self.work / "logs" / log_name
+        deadline = time.monotonic() + RUNNER_TIMEOUT_SECONDS
+        log_token: Optional[str] = None
+        while True:
+            args: Dict[str, Any] = {"featureId": FEATURE_ID, "runId": run_id}
+            if log_token:
+                args["logToken"] = log_token
+            run = self.api(base, token, "getExtensionTerraformRun", args) or {}
+            lines = run.get("logLines") or []
+            if lines:
+                with log_path.open("a") as out:
+                    out.write("\n".join(lines) + "\n")
+            log_token = run.get("nextLogToken") or log_token
+            if run.get("status") in RUNNER_TERMINAL and not lines:
+                return run
+            if time.monotonic() > deadline:
+                raise PhaseFailed(
+                    f"the runner's run {run_id} had not ended after "
+                    f"{RUNNER_TIMEOUT_SECONDS // 60} min (status {run.get('status')})"
+                )
+            if run.get("status") not in RUNNER_TERMINAL:
+                time.sleep(RUNNER_POLL_SECONDS)
+
+    def phase_runner_install(self) -> str:
+        """One apply through the extension Terraform runner: the web UI's Run in
+        this account, ``startExtensionTerraformRun(install)``, then
+        ``getExtensionTerraformRun`` until the Fargate task's run ends."""
+        self.ctx["runnerInstallStarted"] = True
+        self.save()
+        started = time.monotonic()
+        with self.denied_identity("runner") as creds:
+            base, token = self.api_session(creds)
+        final = self.runner_run(base, token, "install")
+        seconds = round(time.monotonic() - started)
+        problems = runner_run_problems(final, "install")
+        if problems:
+            raise PhaseFailed("; ".join(problems))
+        with self.denied_identity("runner") as creds:
+            base, token = self.api_session(creds)
+            registered = self.check_registration(base, token, installed=True)
+        return (
+            f"run {final.get('runId')} SUCCEEDED in {seconds // 60} min "
+            f"({final.get('message')}); {registered}"
+        )
+
+    def phase_runner_uninstall(self) -> str:
+        started = time.monotonic()
+        with self.denied_identity("runner") as creds:
+            base, token = self.api_session(creds)
+        final = self.runner_run(base, token, "uninstall")
+        seconds = round(time.monotonic() - started)
+        problems = runner_run_problems(final, "uninstall")
+        if problems:
+            raise PhaseFailed("; ".join(problems))
+        self.ctx["runnerUninstalled"] = True
+        self.save()
+        with self.denied_identity("runner") as creds:
+            base, token = self.api_session(creds)
+            unregistered = self.check_registration(base, token, installed=False)
+            nothing = self.check_nothing_left(creds)
+        return (
+            f"run {final.get('runId')} SUCCEEDED in {seconds // 60} min; "
+            f"{unregistered}; {nothing}"
+        )
+
+    def phase_extension_teardown(self) -> str:
+        """Remove whatever of the extension still stands, before the host goes:
+        the CLI's install by ``--destroy``, the runner's by an uninstall run. On
+        a run that passed, both are already gone and this only checks."""
+        done = []
+        ext = self.ctx.get("extension") or {}
+        if self.extension_state_addresses() and ext.get("templateUrl"):
+            self.run_feature_cli(
+                "ext-teardown",
+                self.extension_deploy_args(ext["templateUrl"], "--destroy"),
+                "extension-teardown.log",
+            )
+            done.append("the CLI's install destroyed")
+        if self.ctx.get("runnerInstallStarted") and not self.ctx.get(
+            "runnerUninstalled"
+        ):
+            with self.denied_identity("ext-teardown") as creds:
+                base, token = self.api_session(creds)
+            final = self.runner_run(base, token, "uninstall")
+            problems = runner_run_problems(final, "uninstall")
+            if problems:
+                raise PhaseFailed("; ".join(problems))
+            self.ctx["runnerUninstalled"] = True
+            self.save()
+            done.append("the runner's install uninstalled")
+        if not (
+            self.ctx.get("extensionStarted") or self.ctx.get("runnerInstallStarted")
+        ):
+            return "no extension was installed"
+        with self.denied_identity("ext-teardown") as creds:
+            nothing = self.check_nothing_left(creds)
+        return "; ".join(done + [nothing])
+
+    def phase_leftover_check(self) -> str:
+        """The upgrade driver's check, plus the extension's functions, repository,
+        HTTP API and log groups, which the host's sweep does not reach."""
+        extra: List[str] = []
+        if self.ctx.get("extensionStarted") or self.ctx.get("runnerInstallStarted"):
+            try:
+                with self.denied_identity("ext-teardown") as creds:
+                    extra = extension_leftovers(
+                        self.extension_listing(creds), self.ext_stack
+                    )
+            except Exception as e:  # noqa: BLE001 - reported as a leftover
+                extra = [f"the extension's resources (cannot list: {e})"]
+        try:
+            detail = super().phase_leftover_check()
+        except PhaseFailed as e:
+            if not extra:
+                raise
+            self.ctx["leftovers"] = list(self.ctx.get("leftovers") or []) + extra
+            raise PhaseFailed(f"{e}; and of the extension: {', '.join(extra[:10])}")
+        if extra:
+            self.ctx["leftovers"] = extra
+            raise PhaseFailed(
+                f"{len(extra)} of the extension's resources still stand or could not "
+                "be listed: " + ", ".join(extra[:15])
+            )
+        return detail
+
+    def emergency_teardown(self) -> None:
+        """After a failure: the extension first, then the host (as the upgrade
+        driver's teardown)."""
+        if "extension-teardown" not in self.ctx["completed"]:
+            self._attempt("extension-teardown")
+        super().emergency_teardown()
 
     # -- driver ----------------------------------------------------------------
 
@@ -1195,6 +2153,9 @@ class Run(tut.Run):
             "replan": self.ctx.get("replan"),
             "document": self.ctx.get("document"),
             "cloudtrail": self.ctx.get("cloudtrail"),
+            "extension": self.ctx.get("extension"),
+            "runner": self.ctx.get("runner"),
+            "runnerCoverage": self.ctx.get("runnerCoverage"),
             "phases": self.ctx["phases"],
             "findings": self.ctx["findings"],
             "previousFindings": self.ctx.get("previousFindings") or [],
@@ -1274,6 +2235,10 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> Settings:
     problems = tut.validate_stack_name(stack)
     if problems:
         p.error("; ".join(problems))
+    try:
+        host_parameters(a.parameters)
+    except ValueError as e:
+        p.error(str(e))
     work = (
         Path(a.work_dir).expanduser()
         if a.work_dir

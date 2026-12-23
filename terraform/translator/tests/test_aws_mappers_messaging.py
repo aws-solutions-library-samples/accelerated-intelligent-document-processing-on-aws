@@ -9,9 +9,14 @@ import re
 from typing import Any
 
 import pytest
-from idp_tf import mapper_registry
+from idp_tf import hcl, mapper_registry
 from idp_tf.aws_mappers import default_name
-from idp_tf.aws_mappers_messaging import MAPPERS, SEED_STAGE
+from idp_tf.aws_mappers_messaging import (
+    MAPPERS,
+    SECRETS_MANAGER_PUNCTUATION,
+    SEED_STAGE,
+    random_password_lines,
+)
 from idp_tf.awscc_schema import AwsccSchema
 from idp_tf.translate import TranslationError, Translator
 
@@ -376,16 +381,82 @@ def test_generated_secret_is_generated_once_and_never_regenerated(vendored):
     out = norm(
         main_tf(_secrets(), vendored, Conditions={"C": {"Fn::Equals": ["a", "a"]}})
     )
-    data = block(out, 'data "aws_secretsmanager_random_password" "generated_value"')
-    assert "password_length = 64" in data
-    assert "exclude_punctuation = true" in data
+    assert "aws_secretsmanager_random_password" not in out
+    gen = block(out, 'resource "random_password" "generated_value"')
+    assert "length = 64" in gen
+    assert "special = false" in gen
+    assert "override_special" not in gen
+    for kind in ("lower", "upper", "numeric"):
+        assert f"{kind} = true" in gen
+        assert f"min_{kind} = 1" in gen
+    assert "min_special" not in gen
+    assert "keepers = { secret = aws_secretsmanager_secret.generated.arn }" in gen
     version = block(out, 'resource "aws_secretsmanager_secret_version" "generated"')
-    assert (
-        "secret_string = data.aws_secretsmanager_random_password.generated_value.random_password"
-        in version
-    )
+    assert "secret_string = random_password.generated_value.result" in version
     assert f'version_stages = ["{SEED_STAGE}"]' in version
     assert "ignore_changes = [secret_string, version_stages]" in version
+
+
+def test_generated_secret_defaults_are_secrets_managers():
+    """No properties: 32 characters of every type, at least one of each, drawn
+    from the punctuation Secrets Manager's generator uses."""
+    lines = random_password_lines({}, "S")
+    assert lines[:5] == [
+        "length = 32",
+        "lower = true",
+        "upper = true",
+        "numeric = true",
+        "special = true",
+    ]
+    special = next(line for line in lines if line.startswith("override_special"))
+    assert special == "override_special = " + hcl.string(SECRETS_MANAGER_PUNCTUATION)
+    assert [line for line in lines if line.startswith("min_")] == [
+        "min_lower = 1",
+        "min_upper = 1",
+        "min_numeric = 1",
+        "min_special = 1",
+    ]
+
+
+def test_generated_secret_exclusions_and_space():
+    lines = random_password_lines(
+        {
+            "PasswordLength": 20,
+            "ExcludeCharacters": "\"'\\",
+            "ExcludeUppercase": True,
+            "IncludeSpace": True,
+            "RequireEachIncludedType": False,
+        },
+        "S",
+    )
+    assert "upper = false" in lines
+    special = SECRETS_MANAGER_PUNCTUATION.translate(str.maketrans("", "", "\"'\\"))
+    assert f"override_special = {hcl.string(special + ' ')}" in lines
+    assert not [line for line in lines if line.startswith("min_")]
+
+
+@pytest.mark.parametrize(
+    "given, match",
+    [
+        ({"ExcludeCharacters": "a1"}, "letters or digits"),
+        ({"PasswordLength": {"Ref": "L"}}, "must be literal"),
+        ({"PasswordLength": 0}, "positive integer"),
+        ({"ExcludeNumbers": "yes"}, "boolean"),
+        ({"GenerateStringKey": "k"}, "GenerateStringKey"),
+        (
+            {
+                "ExcludeLowercase": True,
+                "ExcludeUppercase": True,
+                "ExcludeNumbers": True,
+                "ExcludePunctuation": True,
+            },
+            "every character type",
+        ),
+    ],
+)
+def test_generated_secret_shapes_it_cannot_reproduce_fail(given, match):
+    with pytest.raises(TranslationError, match=match):
+        random_password_lines(given, "S")
 
 
 def test_secret_owned_after_creation_is_seeded_not_overwritten(vendored):

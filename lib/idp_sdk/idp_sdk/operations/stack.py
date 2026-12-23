@@ -556,7 +556,12 @@ class StackOperation:
             )
             # A plan refused for a cycle that the state's recorded dependencies make
             # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
-            if runner.plan_or_cycle(tf.PLAN_FILE):
+            # An adopted object deleted outside Terraform is left out of the
+            # imports, or the deploy refused, by tf.plan_adopting.
+            cycled, imports = tf.plan_adopting(
+                runner, directory, manifest, imports, tf.PLAN_FILE
+            )
+            if cycled:
                 if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
                     runner, directory
                 ):
@@ -574,7 +579,17 @@ class StackOperation:
                     "The plan was refused with Error: Cycle; planning again with the "
                     "rewritten dependencies"
                 )
-                runner.plan(tf.PLAN_FILE)
+                # Terraform reports a cycle before it reads any import, so a
+                # vanished adopted object first shows up on this plan.
+                cycled, imports = tf.plan_adopting(
+                    runner, directory, manifest, imports, tf.PLAN_FILE
+                )
+                if cycled:
+                    raise IDPStackError(
+                        "`terraform plan` was refused with Error: Cycle again after "
+                        "the recorded dependencies were rewritten; see "
+                        "docs/terraform.md"
+                    )
             plan_json = runner.show_plan(tf.PLAN_FILE)
             tf.refuse_incomplete_adoption(plan_json, imports, directory)
             blocked = tf.protected_deletions(plan_json, protected)

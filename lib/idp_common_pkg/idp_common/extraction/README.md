@@ -2183,6 +2183,13 @@ Key behaviors:
 - **Page-aligned splits keep table rows intact.** A table spans pages but each
   row lives on one page, so splits fall between rows; top-level list fields
   are concatenated in page order on merge.
+- **Known limitation: a row several shards each extract appears more than once.**
+  The merge has no notion of row identity, so when shards each extract the same
+  record, for example detail pages plus a summary page of the same records, the
+  merged list holds that row once per shard, and nothing reports it
+  ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+  Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`,
+  avoids it, at the cost of sharding's benefits.
 - **Header context propagation.** The section's first-page text is prepended to
   every later shard (clearly marked "for context only") so column headers and
   page-1 scalar context survive the split.
