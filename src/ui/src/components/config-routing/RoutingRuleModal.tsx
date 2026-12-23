@@ -295,6 +295,8 @@ interface RoutingRuleModalProps {
   queues: readonly QueueChoice[];
   classes: unknown;
   policyClasses: unknown;
+  /** The id of the routing table the routing rule belongs to, for the conditions' Validate. */
+  tableId?: string;
   /** What the server refused about this routing rule on the last save of the configuration. */
   serverError?: string | null;
   /** Show the routing rule and offer no change (anyone but an Admin). */
@@ -315,6 +317,7 @@ const RoutingRuleModal = ({
   queues,
   classes,
   policyClasses,
+  tableId,
   serverError = null,
   readOnly = false,
   lastTest = null,
@@ -472,6 +475,8 @@ const RoutingRuleModal = ({
               policyClasses={policyClasses}
               showProblems={submitted}
               readOnly={readOnly}
+              tableId={tableId}
+              ruleId={id || undefined}
             />
           </Container>
 

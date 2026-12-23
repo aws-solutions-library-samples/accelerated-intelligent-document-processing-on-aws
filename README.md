@@ -59,7 +59,7 @@ Concierge support for customization, deployment, and integration of production u
 - **Serverless Architecture**: Built entirely on AWS serverless technologies including Lambda, Step Functions, SQS, and DynamoDB
 - **Two processing modes, one stack**: A single unified pattern stack runs either
   Bedrock Data Automation end to end or a Textract-plus-Bedrock pipeline, selected by
-  the `use_bda` configuration flag — no separate stack to pick between
+  the `use_aws_blueprints` configuration flag — no separate stack to pick between
 - **Command Line Interface**: Programmatic batch processing with evaluation framework, analytics integration, and interactive Agent Chat
 - **Advanced Classification**: Classify a page at a time or a whole packet at a time
   (classification granularity `page` or `packet`), in one call or in a separate
@@ -86,9 +86,9 @@ Concierge support for customization, deployment, and integration of production u
 
 The solution uses a modular architecture with nested CloudFormation stacks, with one unified pattern stack doing the document processing and common infrastructure for queueing, tracking, and monitoring.
 
-The unified pattern supports two processing modes, controlled by the `use_bda` configuration flag:
+The unified pattern supports two processing modes, controlled by the `use_aws_blueprints` configuration flag:
 - **Pipeline mode** (default): OCR → Bedrock Classification (`page` or `packet` granularity) → Bedrock Extraction → Assessment → Rule Validation → Summarization
-- **BDA mode**: End-to-end processing with Bedrock Data Automation (BDA) → Rule Validation → Summarization
+- **Blueprint mode**: End-to-end processing on an AWS managed blueprint service, Amazon Bedrock Data Automation (BDA) or [Amazon Textract Insights](./docs/textract-insights.md), chosen with `blueprint_service` → Rule Validation → Summarization
 
 ## Quick Start
 
@@ -172,8 +172,10 @@ IMPORTANT: If you have not previously done so, you must [request access](https:/
   context), Claude Opus 4.6 (1M context), Claude Sonnet 4.6 and Claude Haiku 4.5
 - Cohere: Embed v4 (multi-document discovery)
 
-These are the models the shipped configuration defaults call. Request access to any
-other model your own configuration names, in the Region you deploy to. The GovCloud,
+These are the models the shipped configuration defaults call. The stack-managed
+ExtractBench Pro profile also calls Claude Sonnet 5.5, so its test sets need access to
+that model too. Request access to any other model your own configuration names, in the
+Region you deploy to. The GovCloud,
 EU and Canada guides list the defaults and inference-profile mappings used there.
 
 ## Updating an Existing Deployment
@@ -193,7 +195,7 @@ To update an existing GenAIIDP stack to a new version:
 7. For detailed instructions, see the [Deployment Guide](./docs/deployment.md#updating-an-existing-stack)
 
 For testing, use these sample files:
-   - Use [samples/lending_package.pdf](./samples/lending_package.pdf) for both Pipeline and BDA modes
+   - Use [samples/lending_package.pdf](./samples/lending_package.pdf) for both Pipeline and Blueprint modes
 
 For detailed deployment and testing instructions, see the [Deployment Guide](./docs/deployment.md).
 
@@ -209,7 +211,7 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Hands-on Workshops](./docs/workshops.md) - The instructor-led GenAI IDP Workshop on AWS Workshop Studio, and the self-guided Amazon Quick integration workshop
 - [Deployment](./docs/deployment.md) - Build, publish, deploy, and test instructions
 - [Headless Deployment](./docs/headless-deployment.md) - Backend-only deployment (no Web UI, no UI REST API, no Cognito, no WAF) for API-only use cases
-- [GovCloud Deployment](./docs/govcloud-deployment.md) - Deploy to GovCloud with the full Web UI (`--govcloud`) or headless (`--headless`)
+- [GovCloud Deployment](./docs/govcloud-deployment.md) - Deploy to AWS GovCloud (US-West) (`us-gov-west-1`) with the full Web UI (`--govcloud`) or headless (`--headless`)
 - [IDP CLI](./docs/idp-cli.md) - Command line interface for batch processing, evaluation workflows, and interactive Agent Chat
 - [Web UI](./docs/web-ui.md) - Web interface features and usage
 - [Document Versions](./docs/document-versions.md) - Retain, view, compare, and manage every processing run of a document
@@ -217,6 +219,9 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 - [Custom MCP Agent](./docs/custom-MCP-agent.md) - Integrating external MCP servers for custom tools and capabilities
 - [Configuration](./docs/configuration.md) - Configuration and customization options
 - [JSON Schema Migration](./docs/json-schema-migration.md) - JSON Schema format guide and legacy migration details
+- [v0.6.18 → v0.7.0 Migration](./docs/migration-v0618-to-v070.md) - What to do when upgrading to v0.7.0, where every function is a container image built at publish: the upgrade order with extensions, the pre-flight refusals, publishing from source, and Terraform
+- [v0.6.17 → v0.6.18 Migration](./docs/migration-v0617-to-v0618.md) - What to do when upgrading to v0.6.18, including the narrowed upload, discovery, label and Test Studio behaviour
+- [v0.6.16 → v0.6.17 Migration](./docs/migration-v0616-to-v0617.md) - What to do when upgrading to v0.6.17, including the renamed review operations
 - [v0.6.15 → v0.6.16 Migration](./docs/migration-v0615-to-v0616.md) - What changes when upgrading to v0.6.16, including review routing and run plans
 - [Discovery](./docs/discovery.md) - Pattern-neutral discovery process and BDA blueprint automation
 - [Classification](./docs/classification.md) - Customizing document classification
@@ -237,8 +242,9 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 
 ### Processing Modes
 
-- [Architecture](./docs/architecture.md) - Unified pattern with BDA and Pipeline processing modes
-- [BDA Mode Reference](./docs/pattern-1.md) - Bedrock Data Automation (BDA) concepts and behavior
+- [Architecture](./docs/architecture.md) - Unified pattern with Blueprint and Pipeline processing modes
+- [Blueprint Mode Reference](./docs/pattern-1.md) - Bedrock Data Automation (BDA), the default Blueprint mode service: concepts and behavior
+- [Amazon Textract Insights](./docs/textract-insights.md) - the other Blueprint mode service, chosen with `blueprint_service: textract-insights`
 - [Pipeline Mode Reference](./docs/pattern-2.md) - Textract + Bedrock classification and extraction
 - [Few-Shot Examples](./docs/few-shot-examples.md) - Implementing few-shot examples for improved accuracy
 
@@ -264,7 +270,7 @@ From the first release after 0.6.15, each GitHub Release carries a **solution pr
 Security artifacts live under [`security/`](./security/README.md) so that coverage
 and results are auditable rather than asserted.
 
-- **[Threat model](./security/threat-modeling/README.md)** — a STRIDE model of 123 threats
+- **[Threat model](./security/threat-modeling/README.md)** — a STRIDE model of 141 threats
   across the architecture, pipeline, web UI and API, agent and chat
   features, extension points and analytics stack. Each entry records the controls
   that address it and, where they do not fully cover it, the residual risk. Threats

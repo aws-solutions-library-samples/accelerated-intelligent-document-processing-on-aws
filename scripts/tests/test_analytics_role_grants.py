@@ -50,6 +50,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import idp_common_carriers  # noqa: E402
 import test_agent_capabilities as capabilities  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -86,6 +87,8 @@ DOCUMENT_BUCKETS = {
     "WorkingBucket",
     "TestSetBucket",
     "DiscoveryBucket",
+    "ReportingBucket",
+    "MCPContentBucket",
 }
 
 #: Per role, the S3 object access its code uses: ``(kind, bucket, key pattern)`` with
@@ -153,11 +156,9 @@ def _agent_functions() -> Set[Tuple[str, str]]:
         for logical_id, resource in resources.items():
             if resource.get("Type") != "AWS::Serverless::Function":
                 continue
-            code_uri = (resource.get("Properties") or {}).get("CodeUri")
-            if not isinstance(code_uri, str):
-                continue
-            code_dir = (REPO_ROOT / template).parent / code_uri
-            if not code_dir.is_dir():
+            # CodeUri, or a container image's Metadata.IdpImage.source.
+            code_dir = idp_common_carriers.function_code_dir(template, resource)
+            if code_dir is None or not code_dir.is_dir():
                 continue
             for source in code_dir.rglob("*.py"):
                 parts = set(source.relative_to(code_dir).parts)
@@ -445,3 +446,53 @@ def test_s3_object_access_is_declared(template, function):
         f"DECLARED_OBJECT_ACCESS lists access {function} no longer holds: {unused}. "
         "Remove the entry."
     )
+
+
+#: The Tracking table index the Analytics agent's Athena tool queries to list the
+#: Test Studio runs and their documents (caller_context.studio_run_submissions).
+_TYPE_DATE_INDEX_GRANTS = (
+    "${TrackingTable.Arn}/index/TypeDateIndex",
+    # DynamoDBReadPolicy, as SAM expands it.
+    "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:"
+    "table/${TrackingTable}/index/*",
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("template, function", ROLES)
+def test_the_test_studio_run_list_can_be_read(template, function):
+    """Without this grant every analytics query from a Viewer is refused, since
+    the tool cannot leave Test Studio rows out without the run list."""
+    held = {
+        r
+        for a, r in _grants(function, template)
+        if fnmatch.fnmatchcase("dynamodb:Query", a)
+    }
+    assert held & set(_TYPE_DATE_INDEX_GRANTS), (
+        f"{function} cannot query the Tracking table's TypeDateIndex; grant "
+        'dynamodb:Query on !Sub "${TrackingTable.Arn}/index/TypeDateIndex"'
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("template, function", ROLES)
+def test_the_index_backfill_state_can_be_read(template, function):
+    """The run list is read only once the index backfill has finished, which the
+    tool learns from the backfill state machine's newest execution."""
+    held = {
+        r
+        for a, r in _grants(function, template)
+        if fnmatch.fnmatchcase("states:ListExecutions", a)
+    }
+    assert "${BackfillStateMachine}" in held, (
+        f"{function} cannot list the index backfill's executions; grant "
+        "states:ListExecutions on !Ref BackfillStateMachine"
+    )
+    environment = (
+        _load(template)["Resources"][function]["Properties"]
+        .get("Environment", {})
+        .get("Variables", {})
+    )
+    assert environment.get("TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN") == {
+        "Ref": "BackfillStateMachine"
+    }

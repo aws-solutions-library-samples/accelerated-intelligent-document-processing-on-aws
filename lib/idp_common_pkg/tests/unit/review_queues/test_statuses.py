@@ -28,7 +28,27 @@ STATUSES_PATH = Path(statuses.__file__)
 @pytest.mark.unit
 class TestEnums:
     def test_review_status_values(self):
-        assert [s.value for s in ReviewStatus] == ["in_review", "complete", "rejected"]
+        assert [s.value for s in ReviewStatus] == [
+            "in_review",
+            "complete",
+            "rejected",
+            "not_reviewed",
+        ]
+
+    def test_review_result_values(self):
+        assert [r.value for r in statuses.ReviewResult] == [
+            "accepted",
+            "rejected",
+            "rerouted",
+            "released",
+            "skipped",
+            "sent_back",
+            "moved",
+        ]
+
+    def test_not_reviewed_reads_as_a_finished_skip(self):
+        view = statuses.normalize_hitl_status(ReviewStatus.NOT_REVIEWED.value)
+        assert (view.kind, view.queue_managed) == ("skipped", True)
 
     def test_queue_item_states(self):
         assert {s.value for s in QueueItemState} == {
@@ -177,6 +197,7 @@ class TestSharedPredicates:
             *(s.value for s in LEGACY_DONE),
             ReviewStatus.COMPLETE.value,
             ReviewStatus.REJECTED.value,
+            ReviewStatus.NOT_REVIEWED.value,
             "COMPLETED",
         }
 

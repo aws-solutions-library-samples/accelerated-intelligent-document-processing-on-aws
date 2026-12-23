@@ -15,7 +15,34 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
+from idp_common.aws_retry import S3_RETRY_CONFIG
+
 logger = logging.getLogger(__name__)
+
+#: The fields that say WHICH document a run is processing, beside ``id`` (which
+#: the compressed wrapper carries as ``document_id``): where its input is read
+#: from, where its outputs go, the execution its tracking row names, and the test
+#: set and submission source that decide which document list the row appears in.
+#: A step may change a document's content but never these, so
+#: :meth:`Document.compress` puts them on the wrapper and
+#: :meth:`Document.decompress` refuses a stored body that disagrees with it. The
+#: pipeline-hooks dispatcher, which deliberately does not import this package,
+#: holds the same tuple, and a test asserts the two stay equal.
+DOCUMENT_IDENTITY_FIELDS: Tuple[str, ...] = (
+    "input_bucket",
+    "input_key",
+    "output_bucket",
+    "workflow_execution_arn",
+    "test_set_id",
+    "submission_source",
+)
+
+
+def _identity_value(value: Any) -> Optional[str]:
+    """An identity value for comparison: unset (None or empty) is one value."""
+    if value is None or value == "":
+        return None
+    return str(value)
 
 
 def coerce_revision(value: Any) -> Optional[int]:
@@ -245,6 +272,16 @@ class Page:
     ``None`` is not serialized, so documents written by older code — and page
     records that never had a boundary — round-trip unchanged."""
 
+    review_image_uri: Optional[str] = None
+    """The page image to show people reviewing the document, when it differs from
+    ``image_uri``, the image every pipeline step and model reads.
+
+    A pipeline hook sets it; the PII Anonymization extension's tokenize-and-restore
+    mode does, so that in its text-only mode models receive a placeholder at
+    ``image_uri`` while reviewers see the page with tokens drawn in place of the
+    values. Nothing in the pipeline reads it. ``None`` means show ``image_uri``,
+    and is not serialized, so older documents round-trip unchanged."""
+
 
 #: Marker left in place of elided text. It is a signal to the reader and, for
 #: ``__post_init__``, the evidence that a value it has to shorten has been through
@@ -299,6 +336,36 @@ def _elide_middle(text: str, max_bytes: int, tail_bytes: int) -> str:
 
 def _already_elided(text: str) -> bool:
     return _ELISION_MARKER_PREFIX in text and _ELISION_MARKER_SUFFIX in text
+
+
+def shorten_class_reasons(
+    pages_data: List[Dict[str, Any]], cap: int
+) -> List[Dict[str, Any]]:
+    """A copy of a stored page list with each ``ClassReason`` bounded to ``cap`` bytes.
+
+    The reason-shortening step of ``idp_common.stored_pages.pack_pages``, which
+    takes it as a parameter so that module stays free of ``idp_common`` imports.
+    A reason is shortened from the middle (``_elide_middle``); at ``cap`` 0 it is
+    replaced by the elision marker alone, so a page whose reason was not stored
+    never reads as a page that had none. Pages without a reason are passed
+    through unchanged, and nothing else on a page is touched.
+    """
+    capped = []
+    for page in pages_data:
+        reason = page.get("ClassReason")
+        if not reason:
+            capped.append(page)
+            continue
+        page = dict(page)
+        if cap <= 0:
+            page["ClassReason"] = (
+                f"{_ELISION_MARKER_PREFIX}{len(reason.encode('utf-8'))} bytes"
+                f"{_ELISION_MARKER_SUFFIX}"
+            )
+        else:
+            page["ClassReason"] = _elide_middle(reason, cap, cap // 4)
+        capped.append(page)
+    return capped
 
 
 @dataclass
@@ -597,6 +664,14 @@ def deserialize_issue_list(
     return issues
 
 
+#: Each ``Section`` list the tracking row caps, and the attribute holding its true
+#: length when it was capped. See ``Section.__setattr__``.
+_TOTAL_OF_STORED_LIST: Dict[str, str] = {
+    "confidence_threshold_alerts": "confidence_alert_total",
+    "missing_required_fields": "missing_required_total",
+}
+
+
 @dataclass
 class Section:
     """Represents a section of pages with the same classification."""
@@ -643,6 +718,14 @@ class Section:
     ``hitl.route_missing_required_fields`` on, each entry is a ``missing_required``
     review reason (``review_queues.reasons.build_reasons``); legacy HITL does not
     trigger on it."""
+    missing_required_total: Optional[int] = None
+    """How many required fields this section really has missing, when the list
+    above holds fewer. The counterpart of :attr:`confidence_alert_total`: the
+    tracking row caps the stored list and records the true figure beside it
+    (``MissingRequiredFieldsTotal``), the row reader puts it here, and a document
+    reloaded from the row writes it back unchanged. ``None`` means the list is
+    complete. ``run_plan.clearing.recount`` counts ``max(len(list), total)``.
+    Serialized only when set."""
     processing_issues: List["ProcessingIssue"] = field(default_factory=list)
     """Structured issues detected for this section (assessment incomplete,
     recovered-with-retries, extraction incomplete, …). Rolled up to
@@ -688,6 +771,23 @@ class Section:
     reloads the document is held again.
     """
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Replacing a stored list discards the true total that described it.
+
+        ``confidence_alert_total`` and ``missing_required_total`` are the true
+        lengths of the lists the tracking row capped, so they describe the list
+        the section was loaded with. A step that rebuilds a list (extraction,
+        assessment, the BDA result processor, a class edit) assigns a complete
+        one, and a total left in place would outlive it: the writers and the
+        recount take the larger of the two, so the stale figure would win. The
+        dataclass ``__init__`` assigns each list before its total, so a section
+        built with both keeps both.
+        """
+        super().__setattr__(name, value)
+        total = _TOTAL_OF_STORED_LIST.get(name)
+        if total is not None:
+            super().__setattr__(total, None)
+
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Section":
         """Create a Section from a dictionary representation."""
@@ -705,6 +805,7 @@ class Section:
             confidence_threshold_alerts=data.get("confidence_threshold_alerts", []),
             confidence_alert_total=_optional_int(data.get("confidence_alert_total")),
             missing_required_fields=list(data.get("missing_required_fields") or []),
+            missing_required_total=_optional_int(data.get("missing_required_total")),
             processing_issues=[
                 ProcessingIssue.from_dict(pi)
                 for pi in data.get("processing_issues", [])
@@ -738,6 +839,9 @@ class Section:
         # Only emit when non-empty to keep output compact / back-compatible.
         if self.missing_required_fields:
             result["missing_required_fields"] = self.missing_required_fields
+        # Only when the list above is known to be incomplete.
+        if self.missing_required_total is not None:
+            result["missing_required_total"] = self.missing_required_total
         if self.processing_issues:
             result["processing_issues"] = [
                 pi.to_dict() for pi in self.processing_issues
@@ -1046,6 +1150,14 @@ class Document:
     #: such a document whatever verdict arrives later: a run reads the object the
     #: key holds now, which a verdict recorded after the abort does not vouch for.
     malware_aborted_before_verdict: bool = False
+    #: References to the review results of the document's current processing
+    #: (issue #1980), oldest first: ``{"queue": ..., "cycle_id": ...}`` per review
+    #: item whose questionnaire was answered. Never the answers: those stay with
+    #: the item (``review_queues`` ``RESULT#<cycleId>``), and the pipeline hooks
+    #: dispatcher and the post-processing Lambda resolve the references when they
+    #: build their events. Appended by the finalize message of a review that
+    #: saved a result; a reprocess or a Send back starts a new list.
+    review_results: List[Dict[str, str]] = field(default_factory=list)
 
     # HITL metadata
     hitl_metadata: List[HitlMetadata] = field(default_factory=list)
@@ -1236,6 +1348,8 @@ class Document:
             # pages that genuinely produced no boundary signal — are unchanged.
             if page.document_boundary:
                 result["pages"][page_id]["document_boundary"] = page.document_boundary
+            if page.review_image_uri:
+                result["pages"][page_id]["review_image_uri"] = page.review_image_uri
 
         # Convert sections
         result["sections"] = []
@@ -1253,6 +1367,8 @@ class Document:
                 section_dict["missing_required_fields"] = (
                     section.missing_required_fields
                 )
+            if section.missing_required_total is not None:
+                section_dict["missing_required_total"] = section.missing_required_total
             # Same convention as the pages above: omitted when not scored.
             if section.confidence is not None:
                 section_dict["confidence"] = section.confidence
@@ -1307,6 +1423,10 @@ class Document:
             result["malware_scan_version_id"] = self.malware_scan_version_id
         if self.malware_aborted_before_verdict:
             result["malware_aborted_before_verdict"] = True
+        # Only when there are any, so a document no questionnaire queue reviewed
+        # serialises exactly as it always did.
+        if self.review_results:
+            result["review_results"] = [dict(r) for r in self.review_results]
 
         # Add HITL metadata if it has any values
         if self.hitl_metadata:
@@ -1389,6 +1509,7 @@ class Document:
                 classification_reason=page_data.get("classification_reason"),
                 classification_candidates=page_data.get("classification_candidates"),
                 document_boundary=page_data.get("document_boundary"),
+                review_image_uri=page_data.get("review_image_uri") or None,
             )
 
         # Convert sections
@@ -1410,6 +1531,9 @@ class Document:
                     ),
                     missing_required_fields=list(
                         section_data.get("missing_required_fields") or []
+                    ),
+                    missing_required_total=_optional_int(
+                        section_data.get("missing_required_total")
                     ),
                     processing_issues=[
                         ProcessingIssue.from_dict(pi)
@@ -1446,6 +1570,11 @@ class Document:
         document.malware_aborted_before_verdict = bool(
             data.get("malware_aborted_before_verdict", False)
         )
+        document.review_results = [
+            {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+            for r in (data.get("review_results") or [])
+            if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+        ]
 
         # Convert HITL metadata if present
         hitl_metadata_data = data.get("hitl_metadata", [])
@@ -1528,7 +1657,7 @@ class Document:
         try:
             import boto3
 
-            s3_client = boto3.client("s3")
+            s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
             response = s3_client.head_object(Bucket=input_bucket, Key=input_key)
             metadata = response.get("Metadata", {})
             # Attribute VALUES are never logged: an account or claim number can be
@@ -1638,7 +1767,7 @@ class Document:
         from idp_common.utils.transient_errors import reraise_if_transient
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         # Create a basic document structure
         document = cls(
@@ -1800,7 +1929,7 @@ class Document:
         import boto3
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         # Generate unique S3 key with timestamp
         timestamp = str(int(time.time() * 1000))  # milliseconds for uniqueness
@@ -1825,6 +1954,9 @@ class Document:
 
             return {
                 "document_id": self.id,
+                # The rest of the identity rides along so decompress() can
+                # refuse a stored body that names another document.
+                **{f: getattr(self, f) for f in DOCUMENT_IDENTITY_FIELDS},
                 "s3_uri": s3_uri,
                 "timestamp": timestamp,
                 "status": self.status.value,
@@ -1841,6 +1973,15 @@ class Document:
                 "config_source": self.config_source,
                 "config_mapping_prefix": self.config_mapping_prefix,
                 "compressed": True,
+                # The review result references ride in the wrapper too, so the
+                # pipeline-hooks dispatcher can resolve them without
+                # decompressing. References only, never answers: a run carries
+                # a few dozen bytes per result whatever the results hold.
+                **(
+                    {"review_results": [dict(r) for r in self.review_results]}
+                    if self.review_results
+                    else {}
+                ),
             }
 
         except Exception as e:
@@ -1866,7 +2007,7 @@ class Document:
         from idp_common.utils import parse_s3_uri
 
         logger = logging.getLogger(__name__)
-        s3_client = boto3.client("s3")
+        s3_client = boto3.client("s3", config=S3_RETRY_CONFIG)
 
         try:
             # Extract S3 key from URI
@@ -1882,6 +2023,33 @@ class Document:
 
             # Restore full document
             document = cls.from_json(document_json)
+            # The body must be the document the wrapper names. Whoever wrote the
+            # reference (a step, or a pipeline hook that stored a body itself),
+            # every later step keys the tracking row, the input it reads and the
+            # outputs it writes off this identity. A wrapper written before
+            # compress() carried a field is checked on the fields it has.
+            identity = {"document_id": "id"}
+            identity.update({f: f for f in DOCUMENT_IDENTITY_FIELDS})
+            for wrapper_key, attr in identity.items():
+                if wrapper_key not in compressed_data:
+                    continue
+                expected = _identity_value(compressed_data[wrapper_key])
+                stored = _identity_value(getattr(document, attr))
+                if expected != stored:
+                    raise ValueError(
+                        f"Compressed document {s3_uri} does not match its "
+                        f"reference: {wrapper_key} is {stored!r} in the stored "
+                        f"document and {expected!r} in the reference"
+                    )
+            # The review result references a run carries are the wrapper's: the
+            # pipeline-hooks dispatcher holds them to the run's own whatever a
+            # hook wrote into the body, so the body is never the authority. A
+            # wrapper without the key carries none.
+            document.review_results = [
+                {"queue": str(r["queue"]), "cycle_id": str(r["cycle_id"])}
+                for r in (compressed_data.get("review_results") or [])
+                if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
+            ]
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

@@ -12,6 +12,7 @@ moto's DynamoDB (moto evaluates the conditional writes, not DynamoDB).
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import sys
@@ -25,6 +26,8 @@ pytest.importorskip("idp_common.chat_session_owner")
 
 import idp_common.chat_session_agents as chat_session_agents  # noqa: E402
 import idp_common.chat_session_owner as chat_session_owner  # noqa: E402
+import idp_common.config as idp_config  # noqa: E402
+import idp_common.config.hook_only as hook_only  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
@@ -85,10 +88,19 @@ def _stubs(factory) -> dict[str, types.ModuleType]:
         "idp_common.agents.common.bedrock_error_messages",
         BedrockErrorMessageHandler=_ErrorHandler,
     )
+    # The turn's caller is recorded for the agents' tools; nothing here runs one.
+    mod(
+        "idp_common.agents.common.caller_context",
+        caller_scope=lambda claims: contextlib.nullcontext(),
+        caller_claims_from_identity=lambda identity: None,
+    )
     mod("idp_common.agents.factory", agent_factory=factory)
     mod("idp_common.config_scope", unscoped_is_denied=lambda: False)
     made["idp_common.chat_session_owner"] = chat_session_owner
     made["idp_common.chat_session_agents"] = chat_session_agents
+    # The real hook-only rule; with no configuration table set it reads as off.
+    made["idp_common.config"] = idp_config
+    made["idp_common.config.hook_only"] = hook_only
     mod("idp_common.utils")
     mod("idp_common.utils.log_sanitizer", sanitize_event_for_logging=lambda e, *a: e)
     return made

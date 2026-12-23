@@ -193,12 +193,12 @@ class TestStepOutcome:
             "config-download",
         ]
 
-    def test_a_suite_that_already_failed_fast_is_not_retried(self, cbd, monkeypatch):
+    def test_a_suite_past_its_deadline_is_not_retried(self, cbd, monkeypatch):
         calls = []
 
         def aborted(cmd, check=True, timeout=None):
             calls.append(cmd)
-            raise Exception(f"Command aborted (test suite failed fast): {cmd}")
+            raise Exception(f"Command aborted (test suite passed its deadline): {cmd}")
 
         monkeypatch.setattr(cbd, "run_command", aborted)
         cbd.ABORT_TESTS.set()

@@ -107,9 +107,11 @@ summarized in one call, and any failure of that call is raised as it is.
 
 The raised `TransientError` carries the usage of the sections that finished, and of
 any reply a failed section had received, as its failure metering
-(`utils.failure_metering`). The summarization Lambda writes that usage to the
-tracking record and leaves the document's status at `SUMMARIZING`, so a document about
-to be retried is not shown as failed. A hard failure merges the same usage into the
+(`utils.failure_metering`). The summarization Lambda records that usage in the
+tracking record's `FailedAttemptMetering`, under the execution and the attempt, and
+leaves the document's status at `SUMMARIZING`, so a document about to be retried is
+not shown as failed. Every failed attempt is kept there, and the workflow tracker adds
+them to the execution's usage on failure and on eventual success. A hard failure merges the same usage into the
 `FAILED` document it returns.
 
 ### When a summary cannot be produced

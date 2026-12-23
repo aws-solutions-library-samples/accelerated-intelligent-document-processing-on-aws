@@ -9,7 +9,9 @@ query GetTestRun($testRunId: String!) {
     failedFiles
     overallAccuracy
     weightedOverallScores
+    avgWeightedOverallScore
     excludedDocumentCount
+    omittedDetail
     averageConfidence
     confidenceMetrics
     accuracyBreakdown
@@ -29,6 +31,5 @@ query GetTestRun($testRunId: String!) {
     configRevision
     testSetVersion
     testSetDraftVersion
-    config
   }
 }

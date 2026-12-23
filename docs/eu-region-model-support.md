@@ -55,6 +55,26 @@ The following table shows all US to EU model mappings currently configured in th
 - **Direct Mapping**: US model has exact EU equivalent
 - **Fallback Mapping**: US model not available in EU, mapped to best available EU alternative
 
+### Claude Sonnet 5.6 and Opus 5.6: global profile only
+
+Claude Sonnet 5.6 and Claude Opus 5.6 have no EU geo profile. `eu.anthropic.claude-sonnet-5-6`
+and `eu.anthropic.claude-opus-5-6` are rejected as invalid model identifiers, and
+`list-inference-profiles` in eu-central-1, eu-west-1, eu-west-2, eu-west-3 and
+eu-north-1 returns only their `global.` profiles (checked 2026-12-21). So an EU
+deployment is offered `global.anthropic.claude-sonnet-5-6` and
+`global.anthropic.claude-opus-5-6`, which route requests to any commercial Region,
+and the `us.` ids are removed from its dropdowns. Neither model has a row in the
+table above. There is no EU twin to map to, and a row onto the `global.` id would
+silently move a stored choice onto a profile that sends requests outside the EU, so
+a stored `us.` id for either model is left as it is for you to change. If data must
+stay in the EU, these two models are not an option.
+
+Opus 5.6 also requires the account's Bedrock data-retention mode to be set (see the
+model card). In the test account, Opus 5.6 calls from eu-central-1 were refused
+while that Region's mode was `inherit`, and the same calls from US Regions with
+the mode set succeeded. Check `aws bedrock get-account-data-retention --region
+<region>` before choosing it.
+
 ### US-Only Models (not offered in EU deployments)
 
 The OpenAI frontier models are served via the `bedrock-mantle` endpoint and are
@@ -265,7 +285,7 @@ classification call whose model was cleared, which falls back to Nova 2 Lite:
 The same rule covers a model setting that a configuration leaves out entirely.
 The step then runs its built-in default model, translated for the stack's Region
 the way the deploy-time mapping translates a stored one: for example
-`eu.anthropic.claude-opus-4-8:1m` for Chat with Document in a BDA-mode
+`eu.anthropic.claude-opus-4-8:1m` for Chat with Document in a Blueprint-mode
 configuration, whose defaults carry no chat section. A model you set explicitly is
 never rewritten at read time.
 

@@ -4,7 +4,7 @@ This is a scaffold for building an installable IDP Accelerator subscription
 feature. The recommended way to use it is via the SDK CLI:
 
 ```bash
-pip install -e lib/idp_feature_sdk
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature \
     --feature-id my-feature \
     --display-name "My Feature"
@@ -88,7 +88,13 @@ Cloudscape/aws-amplify (see the provided example).
 
 The host passes the `FeatureContext` fields to `App` as props, including
 `locale`, the web UI's language (see
-[Follow the web UI's language](../../docs/feature-platform-developer-guide.md#optional-follow-the-web-uis-language)).
+[Follow the web UI's language](../../docs/feature-platform-developer-guide.md#optional-follow-the-web-uis-language)),
+`setToolsContent` and `openTools` for the host's help panel (see
+[Supply the help panel](../../docs/feature-platform-developer-guide.md#optional-supply-the-help-panel)),
+and `subPath` and `navigate` for bookmarkable URLs inside your extension (see
+[Deep-linkable sub-paths](../../docs/feature-platform-developer-guide.md#optional-deep-linkable-sub-paths)).
+The registration may also carry `nav`, entries for the host's side navigation (see
+[Side-navigation entries](../../docs/feature-platform-developer-guide.md#optional-side-navigation-entries)).
 
 ### Backend API (optional)
 If your feature needs a backend, `template.yaml` should create an HTTP API
@@ -106,15 +112,26 @@ Your `template.yaml` must include a `RegisterFeature` custom resource
 resolver Lambda on Create/Update and its `unregisterFeature` field on Delete.
 Without this, your feature never shows up in the UI's nav.
 
-The call is a plain `lambda:Invoke` on the function ARN the host exports as
-`<MainStackName>-RegisterFeatureFunctionArn`, with the payload
+The call is a plain `lambda:Invoke` of the host's `registerFeature` function, with
+the payload
 `{"info": {"fieldName": "registerFeature"}, "arguments": {...}, "identity": {...}}`.
-Import that ARN both as the `Resource` of a `lambda:InvokeFunction` statement on
-your custom-resource role and as the handler's
-`REGISTER_FEATURE_FUNCTION_ARN` environment variable, as this template's
-`template.yaml` does. (This replaced a SigV4-signed AppSync mutation; AppSync has
-been removed from the solution, but the resolver event shape is unchanged, which
+The handler finds the function when it runs, with `idp_common.cfn.host_functions`:
+the fixed name `<MainStackName>-fp-register-feature` on a host of this release, or
+on an older host the ARN of its `<MainStackName>-RegisterFeatureFunctionArn` export,
+read with `ListExports`. Do not import that export: its value changes with the host's
+upgrade to this release, and an importing stack blocks that upgrade. The role needs
+`lambda:InvokeFunction` on the fixed name of each host function the deployer calls
+(only `register-feature` here), and on `function:<MainStackName>-*` only for those
+functions' logical-id tag (an older host's generated names), a `Deny` on
+functions tagged `idp:api-resolver=true`, and `cloudformation:ListExports`, as this
+template's `template.yaml` grants them. (This replaced a SigV4-signed AppSync mutation; AppSync
+has been removed from the solution, but the resolver event shape is unchanged, which
 is why the payload still looks like a GraphQL resolver event.)
+
+Every function is a container image, built when the extension is published, and the
+stack copies its own images into its own repository: keep `ImageRepository`,
+`ImageBootstrapRole`, `ImageBootstrapLogGroup`, `ImageBootstrapFunction` and
+`ImageBootstrap`, and give every new function `DependsOn: ImageBootstrap`.
 
 ## Add to the catalog & publish
 

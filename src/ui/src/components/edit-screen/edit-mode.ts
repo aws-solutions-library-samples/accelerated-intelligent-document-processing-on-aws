@@ -11,7 +11,6 @@ import type { ReviewItemDetail } from '../../graphql/generated/operation-types';
 import { isAuthorizationError } from '../../hooks/utils/graphql-error';
 import { QueueItemState, normalizeHitlStatus } from '../common/review-status';
 import { reviewErrorCode } from '../review-queues/review-api';
-import type { ReviewActivity } from './edit-model';
 
 /**
  * Item states in which the document is in review: the queue owns it. Mirrors
@@ -30,7 +29,7 @@ export const IN_REVIEW_ITEM_STATES: ReadonlySet<string> = new Set([
 export type DirectLock = 'in-review-elsewhere' | 'mirror-lag';
 
 export type EditModeDecision =
-  | { mode: 'direct'; lock?: DirectLock; reviewActivity?: ReviewActivity }
+  | { mode: 'direct'; lock?: DirectLock }
   | { mode: 'queue'; detail: ReviewItemDetail }
   | { mode: 'not-a-member' }
   | { mode: 'item-failed'; error: unknown };
@@ -66,8 +65,8 @@ export const decideEditMode = ({
   const view = normalizeHitlStatus(hitlStatus);
   // Not queue-managed (no review, a legacy status, or a withdrawn item's cleared row).
   if (!view.queueManaged) return { mode: 'direct' };
-  // A finished queue review: direct, with its review activity when the item was read.
-  if (view.kind !== 'in_review') return item.kind === 'read' ? { mode: 'direct', reviewActivity: item.detail.history } : { mode: 'direct' };
+  // A finished queue review: direct (its activity is in the document's History).
+  if (view.kind !== 'in_review') return { mode: 'direct' };
   // In review, for a role that does not work queues: read-only, edited in the queue.
   if (!canWorkReviewQueues) return { mode: 'direct', lock: 'in-review-elsewhere' };
   if (item.kind === 'not-read') return { mode: 'item-failed', error: new Error('The review item was not read') };

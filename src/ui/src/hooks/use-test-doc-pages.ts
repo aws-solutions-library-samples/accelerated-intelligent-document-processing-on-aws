@@ -100,7 +100,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
         const arrayBuffer = await fileResponse.arrayBuffer();
         if (cancelled) return;
 
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
         if (cancelled) return;
 
         const rendered: TestDocPage[] = [];

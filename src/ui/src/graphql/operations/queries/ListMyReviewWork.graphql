@@ -2,6 +2,27 @@ query ListMyReviewWork($limit: Int, $nextToken: String) {
   listMyReviewWork(limit: $limit, nextToken: $nextToken) {
     items {
       objectKey
+      subject
+      case {
+        caseId
+        workflowId
+        workflowName
+        workflowRevision
+        stepId
+        stepTitle
+        seq
+        correlationId
+        title
+        reason
+        dueAt
+        timeoutAt
+        test
+        documents {
+          objectKey
+          label
+        }
+      }
+      caseTitle
       cycleId
       profile
       queue
@@ -27,11 +48,10 @@ query ListMyReviewWork($limit: Int, $nextToken: String) {
       draftUpdatedAt
       draftUpdatedBy
       escalated
-      escalationNote
-      disposition
-      disposedBy
-      disposedAt
-      rejectReason
+      reviewResult
+      reviewReason
+      reviewReasonLabel
+      reviewTarget
       version
       sentToReview {
         reason

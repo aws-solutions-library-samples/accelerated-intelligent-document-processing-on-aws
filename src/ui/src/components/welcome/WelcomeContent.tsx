@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Box, Button, Container, Header, SpaceBetween, Link } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -14,7 +14,9 @@ import {
 } from '../../routes/constants';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, UPLOAD_ROLES, opensPage } from '../../routes/page-roles';
 import useQuickStartAvailable from '../../hooks/use-quick-start-available';
+import { getRuntimeConfig } from '../../runtime-config';
 
 /** A hint sentence: its opening question in bold, and one phrase that is a link. */
 type Hint = { readonly b: MessageTag; readonly link: MessageTag };
@@ -112,7 +114,10 @@ const WelcomeContent = ({ showDismiss = false, onDismiss }: WelcomeContentProps)
   const intl = useIntl();
   const navigate = useNavigate();
   const { settings } = useSettingsContext();
-  const { isAnnotatorOnly, isReviewerOnly, canWrite } = useUserRole();
+  const { isAnnotatorOnly, isReviewerOnly, canWrite, groups } = useUserRole();
+  // The setup hints link pages a role may not open; each is offered to the roles that do.
+  const opensConfiguration = opensPage(CONFIGURATION_ROLES, groups);
+  const opensUpload = opensPage(UPLOAD_ROLES, groups);
   const quickStart = useQuickStartAvailable();
 
   const openQuickStart = useCallback(() => {
@@ -126,7 +131,7 @@ const WelcomeContent = ({ showDismiss = false, onDismiss }: WelcomeContentProps)
   const startTour = useCallback(() => {
     const pattern = (settings?.IDPPattern as string | undefined)?.toLowerCase();
     const detail = {
-      customModels: (import.meta.env.VITE_AWS_REGION as string | undefined) === 'us-east-1',
+      customModels: getRuntimeConfig().region === 'us-east-1',
       capacityPlanning: !pattern || /pattern[\s\-_]?2/.test(pattern) || pattern.includes('unified'),
       quickStart,
     };
@@ -197,24 +202,28 @@ const WelcomeContent = ({ showDismiss = false, onDismiss }: WelcomeContentProps)
                   <FormattedMessage {...messages.noConfigurationDiscovery} values={{ b: bold, link: openDiscovery }} />
                 </Box>
               )}
-              <Box variant="p">
-                <FormattedMessage
-                  {...messages.haveConfigHint}
-                  values={{
-                    b: (chunks) => <b>{chunks}</b>,
-                    link: (chunks) => <Link onFollow={() => navigate(CONFIGURATION_PATH)}>{chunks}</Link>,
-                  }}
-                />
-              </Box>
-              <Box variant="p">
-                <FormattedMessage
-                  {...messages.testDocumentHint}
-                  values={{
-                    b: (chunks) => <b>{chunks}</b>,
-                    link: (chunks) => <Link onFollow={() => navigate(UPLOAD_DOCUMENT_PATH)}>{chunks}</Link>,
-                  }}
-                />
-              </Box>
+              {opensConfiguration && (
+                <Box variant="p">
+                  <FormattedMessage
+                    {...messages.haveConfigHint}
+                    values={{
+                      b: (chunks) => <b>{chunks}</b>,
+                      link: (chunks) => <Link onFollow={() => navigate(CONFIGURATION_PATH)}>{chunks}</Link>,
+                    }}
+                  />
+                </Box>
+              )}
+              {opensUpload && (
+                <Box variant="p">
+                  <FormattedMessage
+                    {...messages.testDocumentHint}
+                    values={{
+                      b: (chunks) => <b>{chunks}</b>,
+                      link: (chunks) => <Link onFollow={() => navigate(UPLOAD_DOCUMENT_PATH)}>{chunks}</Link>,
+                    }}
+                  />
+                </Box>
+              )}
             </SpaceBetween>
           </Box>
         )}

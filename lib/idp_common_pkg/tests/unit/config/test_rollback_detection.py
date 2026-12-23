@@ -13,7 +13,6 @@ complete instead of wedging in UPDATE_ROLLBACK_FAILED.
 import importlib
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import boto3
 import pytest
@@ -30,10 +29,8 @@ TABLE = "ConfigurationTable-test"
 
 @pytest.fixture
 def update_config_module(monkeypatch):
-    """Import src/lambda/update_configuration/index.py with cfnresponse stubbed."""
+    """Import src/lambda/update_configuration/index.py by name."""
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", TABLE)
-    # cfnresponse (vendored beside index.py) would PUT to a real URL.
-    monkeypatch.setitem(sys.modules, "cfnresponse", MagicMock())
     monkeypatch.syspath_prepend(str(_LAMBDA_DIR))
     if "index" in sys.modules:
         del sys.modules["index"]

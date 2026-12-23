@@ -395,17 +395,19 @@ TYPECHECK_SCOPE_EXCLUSIONS: dict[str, str] = {
 #: `gate_premises.vcs_ignored_build_output` measures both halves per member.
 STAGED_BUILD_OUTPUT_EXEMPT: dict[str, str] = {
     "feature-platform/idp-data-generator/idp_common_pkg": (
-        "the accelerator library copied into the AgentCore image build context by "
-        "feature-platform/idp-data-generator/package_agent_source.sh at package "
-        "time; ignored at feature-platform/idp-data-generator/.gitignore line 5. It "
-        "is a snapshot of lib/idp_common_pkg, which the gate already reads at its "
-        "tracked location, so checking the copy adds no coverage and pins the gate "
-        "to whichever revision the last local build happened to stage"
+        "the accelerator library the extension's former in-account image build "
+        "copied into its AgentCore build context; nothing stages it now (the image "
+        "is built at publish from lib/idp_common_pkg as a named build context), but "
+        "a copy left on a developer's tree from an earlier build stays ignored at "
+        "feature-platform/idp-data-generator/.gitignore line 7. It is a snapshot of "
+        "lib/idp_common_pkg, which the gate already reads at its tracked location, "
+        "so checking the copy adds no coverage and pins the gate to whichever "
+        "revision the last local build happened to stage"
     ),
     "feature-platform/idp-data-generator/bootstrap-processor/idp_common_pkg": (
-        "the same library staged a second time, into the bootstrap-processor "
-        "Lambda's CodeUri so the function can be packaged with it; ignored at "
-        "feature-platform/idp-data-generator/.gitignore line 6. Same snapshot, same "
+        "the same library the former build staged a second time, into the "
+        "bootstrap-processor Lambda's code directory; ignored at "
+        "feature-platform/idp-data-generator/.gitignore line 8. Same snapshot, same "
         "reasoning — and being a second copy is exactly why this is two entries "
         "rather than one pattern spanning both: each has its own ignore rule and "
         "its own reason to exist"

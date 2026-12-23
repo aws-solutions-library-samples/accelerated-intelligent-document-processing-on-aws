@@ -119,7 +119,15 @@ def test_an_image_key_is_signed_for_inline_display(resolver):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("key", [f"{DOC}/pages/1/evil.svg", f"{DOC}/pages/1/evil.html"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        f"{DOC}/pages/1/evil.svg",
+        f"{DOC}/pages/1/evil.html",
+        f"{DOC}/pages/1/evil.xml",
+        f"{DOC}/pages/1/evil.xsl",
+    ],
+)
 def test_a_type_a_browser_would_execute_is_forced_to_download(resolver, key):
     """The same explicit ``attachment`` the single form sets.
 
@@ -138,6 +146,7 @@ def test_a_type_a_browser_would_execute_is_forced_to_download(resolver, key):
         ).items()
     }
     assert query["response-content-disposition"] == ["attachment"]
+    assert query["response-content-type"] == ["application/octet-stream"]
 
 
 @pytest.mark.unit

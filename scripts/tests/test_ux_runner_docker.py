@@ -1757,3 +1757,20 @@ def test_main_dispatches_translation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rid, "translation", fake)
     assert rid.main(["translation", "--stack", "idp-fr-test"]) == 7
     assert seen == ["idp-fr-test"]
+
+
+@pytest.mark.unit
+def test_the_ui_build_writes_runtime_config_beside_index_html() -> None:
+    """The bundle holds no stack value: without runtime-config.json beside
+    index.html, the MR's UI shows its configuration error page on every run."""
+    vite, _, writer = rid.UI_BUILD_COMMAND.partition(
+        " && npm run runtime-config:local -- "
+    )
+    assert "vite build --outDir /work/build" in vite
+    assert writer == "/work/build/runtime-config.json"
+    package = json.loads(
+        (REPO_ROOT / "src" / "ui" / "package.json").read_text(encoding="utf-8")
+    )
+    assert package["scripts"]["runtime-config:local"] == (
+        "node --env-file=.env.production.local scripts/write-runtime-config.mjs"
+    )

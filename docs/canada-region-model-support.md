@@ -100,7 +100,7 @@ in the Amazon Bedrock User Guide.
 
 Canada stacks use the `na.data-automation-v1` cross-Region profile — AWS names
 the Canada (Central) profile `na.`, and `ca.data-automation-v1` is not a valid
-profile — so BDA mode (`use_bda`, which calls the asynchronous API) works.
+profile — so Blueprint mode (`use_aws_blueprints`, which calls the asynchronous API) works.
 
 The BDA **OCR backend** (`ocr.backend: bda`) does not. It needs a stack-scoped
 SYNC document project, and BDA's synchronous API rejects that project in
@@ -178,6 +178,16 @@ alternative is offered in the region before selecting it. See [Document Knowledg
   the availability command below plus `aws service-quotas get-service-quota
   --service-code bedrock --quota-code L-94A31E46` from a ca-west-1 stack before
   relying on either.
+- **Claude Sonnet 5.6 and Claude Opus 5.6 are offered in Canada through their
+  `us.` and `global.` profiles.** Both profiles are ACTIVE in ca-central-1, and
+  the `us.` profile routes to ca-central-1, us-east-1, us-east-2 and us-west-2
+  (checked 2026-12-21). Neither model has a `ca.` profile or in-Region on-demand
+  invocation, so a request is not guaranteed to be processed in Canada. A Sonnet
+  5.6 call from ca-central-1 succeeded. The same Opus 5.6 call was refused in the
+  test account, whose Bedrock data-retention mode in ca-central-1 was `inherit`;
+  the Opus 5.6 model card requires that mode to be set, so check `aws bedrock
+  get-account-data-retention --region ca-central-1` before choosing it. That cause
+  is inferred, not proven. ca-west-1 has not been checked for either model.
 
 ## Deploying to ca-central-1
 

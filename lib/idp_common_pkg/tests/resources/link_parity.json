@@ -1,5 +1,5 @@
 {
-  "_comment": "Links the UI and idp_common must build byte-identically. Expected values are encodeURIComponent output, written literally. Read by tests/unit/notifications/test_link_parity.py and src/ui/src/routes/__tests__/link-parity.test.ts.",
+  "_comment": "Links the UI and idp_common must build byte-identically. Expected values are encodeURIComponent output, written literally. caseItems are case items' pages, /review-queues/cases/<key>, which has no UI route yet. Read by tests/unit/notifications/test_link_parity.py and src/ui/src/routes/__tests__/link-parity.test.ts.",
   "cases": [
     {
       "objectKey": "a/b c.pdf",
@@ -28,6 +28,16 @@
       "documentDetail": "/documents/100%25%2Foff%231.pdf",
       "documentEdit": "/documents/100%25%2Foff%231.pdf/edit",
       "testSetItem": "/review-queues/test-sets/ts-1/items/100%25%2Foff%231.pdf"
+    }
+  ],
+  "caseItems": [
+    {
+      "key": "CASE#c-0193a5b2c4d5e6f708192a3b4c#adjust",
+      "caseItem": "/review-queues/cases/CASE%23c-0193a5b2c4d5e6f708192a3b4c%23adjust"
+    },
+    {
+      "key": "CASE#c-1.x_2#step-2",
+      "caseItem": "/review-queues/cases/CASE%23c-1.x_2%23step-2"
     }
   ]
 }

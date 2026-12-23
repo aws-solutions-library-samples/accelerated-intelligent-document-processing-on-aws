@@ -13,6 +13,7 @@ query ListDiscoveryJobs {
       statusMessage
       pageRange
       multiInstanceHint
+      warnings
       jobType
       currentStep
       totalDocuments

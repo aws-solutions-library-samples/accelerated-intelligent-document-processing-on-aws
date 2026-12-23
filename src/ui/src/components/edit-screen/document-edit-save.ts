@@ -1,32 +1,50 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Saves a direct edit of one section (Save in the unified editor): the
-// prediction to the section's output URI and, when it changed, the evaluation baseline
-// to the evaluation baseline bucket at the same key. Both get the same `_editHistory`
-// entry. A reviewer-only caller (no Admin or Author role) saves the prediction through
+// Saves a direct edit of one section (Save in the unified editor). An Admin or Author
+// saves through saveDocumentSectionEdits: the server writes the prediction and, when it
+// changed, the evaluation baseline at the same key, builds the section's `_editHistory`
+// entry and records the edit in the document's history. The save names the text it was
+// made from (`baseHash`, the sha256 of the section result as loaded or last saved), so a
+// section saved by someone else since is refused (`STALE_EDIT`) rather than overwritten.
+// A reviewer-only caller (no Admin or Author role) saves the prediction through
 // saveSectionReviewEdits, which a Reviewer holding the document's review may call, and
 // doesn't save the baseline. Nothing is reprocessed.
 import { defineMessages, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
-import { saveSectionReviewEdits, uploadDocument } from '../../graphql/generated';
+import { saveDocumentSectionEdits, saveSectionReviewEdits } from '../../graphql/generated';
+import type { SaveDocumentSectionEditsMutation } from '../../graphql/generated/operation-types';
 import { reviewErrorCode } from '../review-queues/review-api';
 import { EditPageError } from './edit-messages';
 
 const client = generateClient();
 
-const messages = defineMessages<{ inReviewSaveRefused: NoMessageValues }>({
+const messages = defineMessages<{ inReviewSaveRefused: NoMessageValues; staleSaveRefused: NoMessageValues }>({
   inReviewSaveRefused: {
     id: 'editScreen.directEdit.inReviewSaveRefused',
     defaultMessage: "This document is now in a review queue, so it can't be edited here. Reload the page to work on it in its queue.",
     description:
       'Why the section editor of a document\'s edit page could not save, shown after "Failed to save:": the server refused the save because the document went into a review queue after the page opened.',
   },
+  staleSaveRefused: {
+    id: 'editScreen.directEdit.staleSaveRefused',
+    defaultMessage:
+      'This section was saved by someone else after you opened it. Reload the page to see their changes, then make your edits again.',
+    description:
+      'Why the section editor of a document\'s edit page could not save, shown after "Failed to save:": the section\'s result changed on the server since the page loaded it, so saving would have overwritten those changes.',
+  },
 });
 
-/** The refusal in English: its test compares the thrown error's message with it. */
+/** The refusals in English: their tests compare the thrown error's message with them. */
 export const IN_REVIEW_SAVE_REFUSED = String(messages.inReviewSaveRefused.defaultMessage);
+export const STALE_SAVE_REFUSED = String(messages.staleSaveRefused.defaultMessage);
+
+/** The lowercase hex sha256 of `text`'s UTF-8 bytes: the `baseHash` of a section result's text. */
+export const sha256Hex = async (text: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+};
 
 export interface FieldChange {
   original: unknown;
@@ -34,27 +52,6 @@ export interface FieldChange {
 }
 
 export type FieldChanges = Map<string, FieldChange>;
-
-/** One `_editHistory` entry, the shape the Edit history tab reads. */
-export interface EditEntry {
-  timestamp: string;
-  editedBy: string;
-  predictionEdits: EditSide;
-  baselineEdits: EditSide;
-}
-
-interface EditSide {
-  changedFields: string[];
-  changeCount: number;
-  diffs: Record<string, { originalValue: unknown; newValue: unknown }>;
-}
-
-/** `s3://bucket/key` → its bucket and key. Throws on anything else. */
-export const parseS3Uri = (uri: string): { bucket: string; key: string } => {
-  const match = uri.match(/^s3:\/\/([^/]+)\/(.+)$/);
-  if (!match) throw new Error(`Invalid S3 URI format: ${uri}`);
-  return { bucket: match[1], key: match[2] };
-};
 
 /** The `inference_result` of a section result, or the object itself when it has none. */
 const inferenceOf = (data: Record<string, unknown> | null | undefined): unknown =>
@@ -88,72 +85,19 @@ export const diffLeafPaths = (original: unknown, current: unknown): FieldChanges
   return changes;
 };
 
-const side = (changes: FieldChanges): EditSide => {
-  const diffs: EditSide['diffs'] = {};
-  changes.forEach((change, path) => {
-    diffs[path] = { originalValue: change.original, newValue: change.current };
-  });
-  return { changedFields: [...changes.keys()], changeCount: changes.size, diffs };
-};
-
-/** One edit entry covering both files, as the Visual Document Editor writes it. */
-export const buildEditEntry = (username: string, prediction: FieldChanges, baseline: FieldChanges): EditEntry => ({
-  timestamp: new Date().toISOString(),
-  editedBy: username,
-  predictionEdits: side(prediction),
-  baselineEdits: side(baseline),
-});
-
-const withEntry = (data: Record<string, unknown>, entry: EditEntry): Record<string, unknown> => ({
-  ...data,
-  _editHistory: [...((data._editHistory as unknown[]) ?? []), entry],
-});
-
-/** Write a JSON object to `bucket/key` through an uploadDocument presigned POST or PUT. */
-export const uploadJson = async (bucket: string, key: string, data: Record<string, unknown>): Promise<void> => {
-  const slash = key.lastIndexOf('/');
-  const prefix = slash >= 0 ? key.substring(0, slash) : '';
-  const fileName = slash >= 0 ? key.substring(slash + 1) : key;
-  const response = await client.graphql({
-    query: uploadDocument,
-    variables: { fileName, prefix, contentType: 'application/json', bucket },
-  });
-  const upload = response.data.uploadDocument;
-  const content = JSON.stringify(data, null, 2);
-  if (upload.usePostMethod?.toLowerCase() === 'true') {
-    const post = JSON.parse(upload.presignedUrl) as { url: string; fields: Record<string, string> };
-    const form = new FormData();
-    Object.entries(post.fields).forEach(([k, v]) => form.append(k, v));
-    // The file goes last: S3 presigned POST requires it.
-    form.append('file', new Blob([content], { type: 'application/json' }), fileName);
-    const result = await fetch(post.url, { method: 'POST', body: form });
-    if (!result.ok) {
-      const text = await result.text().catch(() => 'Could not read error response');
-      throw new Error(`Upload failed: ${text}`);
-    }
-    return;
-  }
-  const result = await fetch(upload.presignedUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: content,
-  });
-  if (!result.ok) throw new Error(`Upload failed: ${result.status}`);
-};
-
 export interface SaveDirectSectionEditsOptions {
   objectKey: string;
   sectionId: string;
-  /** The section's OutputJSONUri, where the prediction is written. */
-  outputUri: string;
-  username: string;
   /** A Reviewer without the Admin or Author role. */
   reviewerOnly: boolean;
   prediction: Record<string, unknown>;
   originalPrediction: Record<string, unknown>;
+  /** The sha256 of the section result's text as loaded or last saved; required to save as an Admin or Author. */
+  baseHash?: string;
   baseline: Record<string, unknown> | null;
   originalBaseline: Record<string, unknown> | null;
-  baselineBucket?: string;
+  /** The sha256 of the baseline's text as last saved here; null when it is not known. */
+  baselineBaseHash?: string | null;
 }
 
 export interface SavedDirectSectionEdits {
@@ -161,53 +105,74 @@ export interface SavedDirectSectionEdits {
   baseline: Record<string, unknown> | null;
   /** A reviewer-only caller's baseline edits, which were not saved (keep them as unsaved). */
   baselineSkipped: boolean;
+  /** The saved text's sha256, for the next save; unchanged when nothing was written by saveDocumentSectionEdits. */
+  baseHash?: string;
+  baselineBaseHash?: string | null;
 }
+
+/** A server refusal in the user's words: the document went into a review queue, or the section was saved since. */
+const refusal = (err: unknown): unknown => {
+  const code = reviewErrorCode(err);
+  if (code === 'QUEUE_MANAGED') return new EditPageError({ descriptor: messages.inReviewSaveRefused });
+  if (code === 'STALE_EDIT') return new EditPageError({ descriptor: messages.staleSaveRefused });
+  return err;
+};
 
 /** Save a direct edit of one section. Throws an Error with the server's message on failure. */
 export const saveDirectSectionEdits = async ({
   objectKey,
   sectionId,
-  outputUri,
-  username,
   reviewerOnly,
   prediction,
   originalPrediction,
+  baseHash,
   baseline,
   originalBaseline,
-  baselineBucket,
+  baselineBaseHash,
 }: SaveDirectSectionEditsOptions): Promise<SavedDirectSectionEdits> => {
-  const predictionChanges = diffLeafPaths(originalPrediction, prediction);
-  const baselineChanges = baseline ? diffLeafPaths(originalBaseline, baseline) : new Map<string, FieldChange>();
-  const entry = buildEditEntry(username, predictionChanges, baselineChanges);
-  const { bucket, key } = parseS3Uri(outputUri);
+  const predictionChanged = diffLeafPaths(originalPrediction, prediction).size > 0;
+  const baselineChanged = !!baseline && diffLeafPaths(originalBaseline, baseline).size > 0;
 
-  let savedPrediction = prediction;
-  if (predictionChanges.size > 0) {
-    savedPrediction = withEntry(prediction, entry);
-    try {
-      if (reviewerOnly) {
+  if (reviewerOnly) {
+    if (predictionChanged) {
+      try {
         const response = await client.graphql({
           query: saveSectionReviewEdits,
-          variables: { objectKey, sectionId, editedData: JSON.stringify(savedPrediction) },
+          variables: { objectKey, sectionId, editedData: JSON.stringify(prediction) },
         });
         if (!response?.data?.saveSectionReviewEdits) throw new Error('saveSectionReviewEdits returned no data');
-      } else {
-        await uploadJson(bucket, key, savedPrediction);
+      } catch (err) {
+        throw refusal(err);
       }
-    } catch (err) {
-      // The baseline is not written after a refusal: the save stops here.
-      if (reviewErrorCode(err) === 'QUEUE_MANAGED') throw new EditPageError({ descriptor: messages.inReviewSaveRefused });
-      throw err;
     }
+    return { prediction, baseline, baselineSkipped: baselineChanged, baseHash, baselineBaseHash };
   }
 
-  let savedBaseline = baseline;
-  const baselineSkipped = reviewerOnly && baselineChanges.size > 0;
-  if (baseline && baselineChanges.size > 0 && !reviewerOnly) {
-    if (!baselineBucket) throw new Error('EvaluationBaselineBucket not configured in settings');
-    savedBaseline = withEntry(baseline, entry);
-    await uploadJson(baselineBucket, key, savedBaseline);
+  if (!predictionChanged && !baselineChanged) return { prediction, baseline, baselineSkipped: false, baseHash, baselineBaseHash };
+  // Without the text it was made from, the save could overwrite a newer one: reload first.
+  if (!baseHash) throw new EditPageError({ descriptor: messages.staleSaveRefused });
+  let saved: SaveDocumentSectionEditsMutation['saveDocumentSectionEdits'] | undefined;
+  try {
+    const response = await client.graphql({
+      query: saveDocumentSectionEdits,
+      variables: {
+        objectKey,
+        sectionId,
+        editedData: JSON.stringify(prediction),
+        baseHash,
+        ...(baselineChanged ? { baselineData: JSON.stringify(baseline), baselineBaseHash: baselineBaseHash ?? null } : {}),
+      },
+    });
+    saved = response?.data?.saveDocumentSectionEdits;
+  } catch (err) {
+    throw refusal(err);
   }
-
-  return { prediction: savedPrediction, baseline: savedBaseline, baselineSkipped };
+  if (!saved) throw new Error('saveDocumentSectionEdits returned no data');
+  return {
+    prediction: JSON.parse(saved.savedData) as Record<string, unknown>,
+    baseline: saved.baselineData ? (JSON.parse(saved.baselineData) as Record<string, unknown>) : baseline,
+    baselineSkipped: false,
+    baseHash: saved.baseHash,
+    baselineBaseHash: saved.baselineBaseHash ?? baselineBaseHash,
+  };
 };

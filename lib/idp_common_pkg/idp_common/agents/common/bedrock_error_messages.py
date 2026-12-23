@@ -15,6 +15,8 @@ from typing import Dict, Optional
 
 import botocore.exceptions
 
+from idp_common.api_adapter import caller_safe_error_summary
+
 logger = logging.getLogger(__name__)
 
 
@@ -255,7 +257,10 @@ class BedrockErrorMessageHandler:
             error_info = BedrockErrorInfo(
                 error_type="unknown_error",
                 user_message="An unexpected error occurred while processing your request. Please try again.",
-                technical_details=f"Unknown error: {str(exception)}",
+                # The exception's text names the role, the account and the
+                # resource; the frontend is given only its kind. The caller logs
+                # the exception in full.
+                technical_details=caller_safe_error_summary(exception),
                 retry_recommended=True,
                 retry_delay_seconds=30,
                 action_recommendations=[

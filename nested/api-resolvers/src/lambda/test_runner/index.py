@@ -22,6 +22,7 @@ from idp_common.config_scope import (  # type: ignore
     resolve_allowed_config_versions,
     scope_allows,
 )
+from idp_common.dynamodb.service import ITEM_TYPE_TEST_RUN  # type: ignore
 from idp_common.forced_sections import (  # type: ignore
     ForcedSectionsError,
     decode_forced_sections,
@@ -108,11 +109,40 @@ def _require_profile_in_scope(event, profile):
     no identity and is gated by IAM on the function ARN, so it is not scoped
     either. Everything else fails CLOSED: a scope that cannot be evaluated refuses
     the run.
+
+    The Test Studio resolver's draft-label and re-extract runs are direct
+    invocations made on a user's behalf. They carry no ``identity`` and instead an
+    ``onBehalfOf`` object the resolver builds from that user's verified claims
+    (``{"claims": {...}, "exemptProfile": ...}``), so the profile resolved here is
+    held to that user's scope. ``exemptProfile`` is the test set's own profile,
+    which the resolver serves unchecked. ``onBehalfOf`` is read only when there is
+    no ``identity``: a request through the REST API always has one, and its body
+    cannot add top-level keys to the event. A direct invoker could write any
+    ``onBehalfOf``, but that invoker is already unscoped, so the object can only
+    narrow what it may do.
     """
     identity = event.get("identity")
-    if identity is None or _caller_in_groups(event, ("Admin",)):
-        return
-    claims = identity.get("claims", {}) or {}
+    if identity is not None:
+        if _caller_in_groups(event, ("Admin",)):
+            return
+        claims = identity.get("claims", {}) or {}
+    else:
+        on_behalf_of = event.get("onBehalfOf")
+        if on_behalf_of is None:
+            return
+        if not isinstance(on_behalf_of, dict) or not isinstance(
+            on_behalf_of.get("claims"), dict
+        ):
+            logger.warning("Denied startTestRun: malformed onBehalfOf")
+            raise PermissionError(
+                "Access denied: your configuration scope could not be verified"
+            )
+        claims = on_behalf_of["claims"]
+        if _caller_in_groups({"identity": {"claims": claims}}, ("Admin",)):
+            return
+        exempt_profile = on_behalf_of.get("exemptProfile")
+        if exempt_profile and profile == exempt_profile:
+            return
     try:
         allowed = resolve_allowed_config_versions(
             caller_email_from_claims(claims),
@@ -1033,7 +1063,7 @@ def _store_test_run_metadata(
         item = {
             "PK": f"testrun#{test_run_id}",
             "SK": "metadata",
-            "ItemType": "testrun",
+            "ItemType": ITEM_TYPE_TEST_RUN,
             "InitialEventTime": created_at,
             "TestSetId": test_set_id,
             "TestSetName": test_set_name,

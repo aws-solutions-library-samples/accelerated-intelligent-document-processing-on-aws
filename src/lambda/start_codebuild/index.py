@@ -118,9 +118,37 @@ CODEBUILD_RUN_TYPES = ("Custom::CodeBuildRun", "Custom::DockerBuild")
 # resource an Update carrying the PREVIOUS version's properties (#1824).
 ROLLBACK_STACK_STATUS = "UPDATE_ROLLBACK_IN_PROGRESS"
 
+# The last segment of the stack id the Terraform bridge sends
+# (terraform/bridge/index.py). A CloudFormation stack id ends in a UUID.
+TERRAFORM_STACK_ID_SUFFIX = "/terraform"
+
 # Recorded in the resource's Data when a rollback reuses the previous version's
 # images instead of rebuilding them, so the poller can answer without a build id.
 BUILD_SKIPPED_KEY = "build_skipped"
+
+
+def physical_id(event: dict) -> str:
+    """The physical id to report when the poller finishes a Create or an Update.
+
+    crhelper reports whatever the poll function returns as the physical id, and
+    generates ``<stack>_<logical id>_<8 random characters>`` when that is ``True``,
+    so a poller that answers ``True`` reports a new id on every Update.
+    CloudFormation (and the Terraform bridge, ``terraform/bridge/index.py``) reads a
+    new id as a replacement and sends a Delete for the old one, which for
+    ``Custom::ECRRepositoryCleanup`` empties the repository the stack's functions
+    run from. So the id is the one the request carries, which every Update has;
+    otherwise ``<stack name>-<logical id>``, the same rule the vendored
+    ``cfnresponse.stable_physical_id`` applies. A resource created by a release
+    that generated a random id keeps that id from its next Update on.
+    """
+    incoming = event.get("PhysicalResourceId")
+    if incoming:
+        return str(incoming)
+    # arn:<partition>:cloudformation:<region>:<account>:stack/<name>/<id>
+    parts = str(event.get("StackId", "")).split("/")
+    stack = parts[1] if len(parts) > 2 and parts[1] else ""
+    logical = event["LogicalResourceId"]
+    return f"{stack}-{logical}" if stack else logical
 
 
 # The only fields of a `batch_get_builds` build entry this function logs.
@@ -193,7 +221,10 @@ def _rollback_can_reuse_images(event) -> bool:
       version and the expected images (the root template's UI build names none of
       them, so it never gets this far and needs no CloudFormation permission);
     * the stack reports ROLLBACK_STACK_STATUS. Nothing in the custom-resource event
-      itself marks a rollback, so the stack is asked;
+      itself marks a rollback, so the stack is asked. Under the Terraform bridge
+      there is no stack and no rollback, and the bridge says so in the stack id it
+      sends, so the stack is not asked: a service control policy denying
+      ``cloudformation:*`` would otherwise make every such Update log a failure;
     * every expected tag is present. That check is required, not a refinement:
       both repositories carry an image-count lifecycle rule, so an older version's
       images can expire, and a rollback whose images are gone has to rebuild them.
@@ -206,6 +237,9 @@ def _rollback_can_reuse_images(event) -> bool:
     image_version = properties.get("ImageVersion")
     expected_images = properties.get("ExpectedImages")
     if not (repository_name and image_version and expected_images):
+        return False
+
+    if str(event.get("StackId", "")).endswith(TERRAFORM_STACK_ID_SUFFIX):
         return False
 
     try:
@@ -542,7 +576,7 @@ def poll_create_or_update(event, _):
     if resource_type in CODEBUILD_RUN_TYPES:
         if helper_data.get(BUILD_SKIPPED_KEY):
             LOGGER.info("no build was started (%s)", helper_data[BUILD_SKIPPED_KEY])
-            return True
+            return physical_id(event)
 
         try:
             build_id = helper_data["build_id"]
@@ -588,7 +622,7 @@ def poll_create_or_update(event, _):
                         ecr_uri, image_version, expected_images, build_start_time
                     ):
                         LOGGER.info("ECR image verification complete - returning True")
-                        return True
+                        return physical_id(event)
                     
                     LOGGER.info("ECR images not yet available - returning None to poll again")
                     return None
@@ -598,7 +632,7 @@ def poll_create_or_update(event, _):
                     "could not extract ECR_URI or IMAGE_VERSION from build environment, "
                     "proceeding without ECR verification"
                 )
-                return True
+                return physical_id(event)
 
             if build_status == "IN_PROGRESS":
                 LOGGER.info("returning None")
@@ -612,7 +646,7 @@ def poll_create_or_update(event, _):
 
     if resource_type == "Custom::ECRRepositoryCleanup":
         LOGGER.info("ECR cleanup resource create/update completed")
-        return True
+        return physical_id(event)
 
     raise RuntimeError(f"Invalid resource type: {resource_type}")
 

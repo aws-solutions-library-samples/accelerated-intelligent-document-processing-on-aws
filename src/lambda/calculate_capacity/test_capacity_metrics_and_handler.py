@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import os
 import re
 from datetime import datetime, timedelta
@@ -107,17 +108,22 @@ CAPACITY_ENV = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _capture_every_log_level(caplog):
+    """The Lambda logs through the root logger at the level LOG_LEVEL names, so the
+    assertions below read the captured log records at every level."""
+    caplog.set_level(logging.DEBUG)
+
+
 @pytest.fixture
 def aws(monkeypatch):
     for name, value in CAPACITY_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(index, "_processing_times_cache", {})
-    monkeypatch.setattr(index, "_cache_expiry", 0)
     monkeypatch.setattr(validation, "_validated_env_vars", None)
     with mock_aws():
         yield
     monkeypatch.setattr(index, "_processing_times_cache", {})
-    monkeypatch.setattr(index, "_cache_expiry", 0)
     monkeypatch.setattr(validation, "_validated_env_vars", None)
 
 
@@ -806,7 +812,7 @@ def test_the_history_window_argument_decides_which_documents_are_in_scope(
 
 
 @pytest.mark.unit
-def test_the_history_window_argument_is_reported_in_the_scan_log(tracking, capsys):
+def test_the_history_window_argument_is_reported_in_the_scan_log(tracking, caplog):
     """The window the scan actually used, named in the line an operator reads.
 
     Asserted against the configured default as well as the requested value, so a
@@ -823,7 +829,7 @@ def test_the_history_window_argument_is_reported_in_the_scan_log(tracking, capsy
         metering=durations(OCR=10.0),
     )
     index.get_real_latency_metrics("p", 1)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "last 1h" in printed
     assert "last 24h" not in printed
 
@@ -996,6 +1002,27 @@ def test_a_second_request_for_the_same_pattern_is_served_from_the_cache(tracking
 
 
 @pytest.mark.unit
+def test_a_window_choice_is_not_served_to_a_caller_with_another_window(tracking):
+    """A request's history window does not decide what the next caller is given.
+
+    The first call asks for one hour and the second for the deployed default. The
+    table is emptied between them, so the second can only succeed by reading an
+    entry computed over the first call's window, which is what it must not do.
+    An explicit window equal to the default shares the default's entry.
+    """
+    put_metered(tracking, "doc-1", durations(OCR=61.6))
+    index.get_real_latency_metrics("pattern-2", 1)
+    tracking.delete_item(Key={"PK": "doc-1"})
+    with pytest.raises(ValueError, match="No processed documents found"):
+        index.get_real_latency_metrics("pattern-2")
+
+    put_metered(tracking, "doc-2", durations(OCR=61.6))
+    default = index.get_real_latency_metrics("pattern-2")
+    tracking.delete_item(Key={"PK": "doc-2"})
+    assert index.get_real_latency_metrics("pattern-2", 24) == default
+
+
+@pytest.mark.unit
 def test_the_cache_is_scoped_to_one_pattern(tracking):
     """A different pattern measures different steps and must be measured again."""
     put_metered(tracking, "doc-1", durations(OCR=61.6))
@@ -1010,7 +1037,8 @@ def test_an_expired_cache_is_not_served(tracking, monkeypatch):
     """Five minutes, so a plan made after new documents land sees them."""
     put_metered(tracking, "doc-1", durations(OCR=61.6))
     index.get_real_latency_metrics("pattern-2")
-    monkeypatch.setattr(index, "_cache_expiry", 0)
+    for entry in index._processing_times_cache.values():
+        entry["expires"] = 0
     tracking.delete_item(Key={"PK": "doc-1"})
     with pytest.raises(ValueError, match="No processed documents found"):
         index.get_real_latency_metrics("pattern-2")
@@ -1524,7 +1552,7 @@ def test_disabling_granular_assessment_excludes_its_recorded_requests(tracking):
 
 @pytest.mark.unit
 def test_turning_off_granular_assessment_costs_its_rpm_row_not_the_whole_report(
-    tracking, capsys
+    tracking, caplog
 ):
     """A history recorded entirely under granular keys leaves nothing to count.
 
@@ -1578,7 +1606,7 @@ def test_turning_off_granular_assessment_costs_its_rpm_row_not_the_whole_report(
     assert ("Assessment", "RPM") not in requirements
     # 3 req/doc x 60 docs / 60 x 1.1 = 3.3 -> 3: the rest of the report survives.
     assert requirements[("Extraction", "RPM")]["requiredQuota"] == "3"
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "granular assessment is disabled" in printed
     assert "no demand and no metering data" not in printed
 
@@ -1707,7 +1735,7 @@ def test_a_configured_step_nobody_is_using_is_dropped_quietly(tracking):
 
 @pytest.mark.unit
 def test_a_step_with_neither_demand_nor_recorded_requests_is_skipped_quietly(
-    tracking, capsys
+    tracking, caplog
 ):
     """Zero configured tokens and nothing in metering means the step is not running.
 
@@ -1727,7 +1755,7 @@ def test_a_step_with_neither_demand_nor_recorded_requests_is_skipped_quietly(
         build(hourly, config=model_config(extraction_model=MODEL, ocr_model=MODEL))
     )
     assert ("OCR", "TPM") not in requirements
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Skipping OCR - no demand and no metering data" in printed
     assert "no OCR tokens configured" not in printed
 
@@ -1760,7 +1788,7 @@ def test_historical_metering_revives_a_step_that_has_no_configured_demand(tracki
 @pytest.mark.unit
 @pytest.mark.parametrize("pattern", ["pattern-2", "pattern-3"])
 def test_a_whitespace_only_ocr_model_is_treated_as_unconfigured(
-    tracking, pattern, capsys
+    tracking, pattern, caplog
 ):
     """Unconfigured at demand assembly, not merely dropped a few lines later.
 
@@ -1793,7 +1821,7 @@ def test_a_whitespace_only_ocr_model_is_treated_as_unconfigured(
         )
     )
     assert ("OCR", "TPM") not in requirements
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     demands = next(
         line
         for line in printed.splitlines()
@@ -1933,7 +1961,7 @@ def test_a_map_shaped_metering_payload_is_converted_before_the_rate_arithmetic(
 
 @pytest.mark.unit
 def test_the_request_sample_is_paginated_and_capped_at_a_hundred_documents(
-    tracking, capsys
+    tracking, caplog
 ):
     """Fifty records a page, two pages, and then it stops.
 
@@ -1948,14 +1976,14 @@ def test_the_request_sample_is_paginated_and_capped_at_a_hundred_documents(
         put_metered(tracking, f"doc-{i:03d}", bedrock("Extraction", 4))
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Found 100 metering records (from 2 pages)" in printed
     assert "Average 4.0 requests/doc from 100 documents" in printed
 
 
 @pytest.mark.unit
 def test_an_unconfigured_metering_table_leaves_the_report_without_request_data(
-    tracking, monkeypatch, capsys
+    tracking, monkeypatch, caplog
 ):
     """The report fails, and the log says the scan was never attempted.
 
@@ -1970,14 +1998,14 @@ def test_an_unconfigured_metering_table_leaves_the_report_without_request_data(
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     with pytest.raises(ValueError, match="No request count data found"):
         build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "METERING_TABLE_NAME not configured - using estimation" in printed
     assert "Could not read metering data" not in printed
 
 
 @pytest.mark.unit
 def test_a_metering_table_that_cannot_be_read_does_not_crash_the_scan(
-    aws, monkeypatch, capsys
+    aws, monkeypatch, caplog
 ):
     """The table is missing entirely; the read is caught and the step then fails.
 
@@ -1990,14 +2018,14 @@ def test_a_metering_table_that_cannot_be_read_does_not_crash_the_scan(
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     with pytest.raises(ValueError, match="No request count data found"):
         build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Could not read metering data for Extraction" in printed
     assert "ResourceNotFoundException" in printed
 
 
 @pytest.mark.unit
 def test_the_reported_page_count_is_the_mean_over_the_sampled_documents(
-    tracking, capsys
+    tracking, caplog
 ):
     """Page counts of 1, 10 and 100 report their mean of 37, not 52.8.
 
@@ -2019,14 +2047,14 @@ def test_the_reported_page_count_is_the_mean_over_the_sampled_documents(
         )
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Actual pages per document from metering: 37.0" in printed
     assert "52.8" not in printed
     assert "mean of 3 metering records" in printed
 
 
 @pytest.mark.unit
-def test_a_zero_page_count_does_not_enter_the_mean(tracking, capsys):
+def test_a_zero_page_count_does_not_enter_the_mean(tracking, caplog):
     """A record contributing no pages is not a measurement of a document's length.
 
     Both writers omit `PageCount` rather than storing a zero, so this shape does not
@@ -2040,14 +2068,14 @@ def test_a_zero_page_count_does_not_enter_the_mean(tracking, capsys):
         )
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Actual pages per document from metering: 37.0" in printed
     assert "mean of 3 metering records" in printed
     assert "27.8" not in printed
 
 
 @pytest.mark.unit
-def test_the_athena_spelling_of_the_page_count_is_not_what_is_read(tracking, capsys):
+def test_the_athena_spelling_of_the_page_count_is_not_what_is_read(tracking, caplog):
     """A document carrying only `number_of_pages` contributes no measured pages.
 
     `number_of_pages` is a column of the Athena `metering` table, not an attribute
@@ -2065,7 +2093,7 @@ def test_the_athena_spelling_of_the_page_count_is_not_what_is_read(tracking, cap
         )
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     build(hourly)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Using configured page values (no metering data)" in printed
     assert "Actual pages per document from metering" not in printed
 
@@ -2115,7 +2143,7 @@ def test_each_pattern_plans_for_only_the_bedrock_steps_it_runs(
 
 
 @pytest.mark.unit
-def test_a_pattern_with_no_models_configured_produces_no_requirements(tracking, capsys):
+def test_a_pattern_with_no_models_configured_produces_no_requirements(tracking, caplog):
     """No demand is assembled at all, which is a stronger statement than no rows.
 
     Two independent things produce the empty list here, and the list cannot tell
@@ -2126,7 +2154,7 @@ def test_a_pattern_with_no_models_configured_produces_no_requirements(tracking, 
     """
     hourly = hours(**{"9": {"docsPerHour": 60, "extractionTokensPerHour": 60000}})
     assert build(hourly, config=model_config()) == []
-    assert "Processing inference demands: {}" in capsys.readouterr().out
+    assert "Processing inference demands: {}" in "\n".join(caplog.messages)
 
 
 @pytest.mark.unit
@@ -2247,6 +2275,60 @@ def test_a_direct_invocation_returns_a_plan_with_totals_from_the_document_config
         "Assessment",
     }
     assert result["recommendations"]
+
+
+@pytest.mark.unit
+def test_numbers_sent_as_text_are_computed_as_numbers(wired):
+    """Form fields arrive as text; the plan is the one the numbers describe.
+
+    A string multiplied by an integer is the string repeated, so a page count sent
+    as ``"3"`` against 60 documents an hour would be ``"333..."`` rather than 180.
+    The same plan as the happy path, every number as text, gives the same totals.
+    """
+    payload = json.loads(json.dumps(HAPPY_INPUT))
+    for field, value in list(payload["documentConfigs"][0].items()):
+        if field != "type":
+            payload["documentConfigs"][0][field] = str(value)
+    payload["timeSlots"] = json.dumps(
+        [{"hour": "9", "documentType": "invoice", "docsPerHour": "60"}]
+    )
+
+    result = index.lambda_handler(payload, None)
+
+    assert result["success"] is True
+    assert result["metrics"] == [
+        {"label": "Total Docs", "value": "60"},
+        {"label": "Total Pages", "value": "180"},
+        {"label": "Total Tokens", "value": "0.36M"},
+    ]
+
+
+@pytest.mark.unit
+def test_a_small_request_cannot_choose_how_much_memory_the_estimate_takes(
+    wired, monkeypatch
+):
+    """A page count sent as long numeric text, at the largest permitted volume.
+
+    The request is a few hundred bytes. Multiplied as text by ten million documents
+    an hour it would ask for a string of hundreds of megabytes; it is refused as
+    too long to be a number, and the arithmetic never runs.
+    """
+    monkeypatch.setattr(
+        index,
+        "calculate_latency_distribution",
+        lambda *_a, **_k: pytest.fail("the calculation ran"),
+    )
+    payload = json.loads(json.dumps(HAPPY_INPUT))
+    payload["documentConfigs"][0]["avgPages"] = "1." + "0" * 58
+    payload["timeSlots"] = [
+        {"hour": 9, "documentType": "invoice", "docsPerHour": 10_000_000}
+    ]
+    assert len(json.dumps(payload)) < 1024
+
+    result = index.lambda_handler(payload, None)
+
+    assert result["success"] is False
+    assert "documentConfigs[0].avgPages must be a number" in result["errorMessage"]
 
 
 @pytest.mark.unit
@@ -2757,25 +2839,22 @@ def test_the_granular_assessment_flag_defaults_to_on_and_is_honoured_when_off(
 
 
 @pytest.mark.unit
-def test_a_ui_supplied_time_range_overrides_the_configured_one_and_clears_the_cache(
+def test_a_ui_supplied_time_range_leaves_other_windows_cached_entries_alone(
     wired, monkeypatch
 ):
-    """The UI's range selector has to invalidate the five-minute timing cache.
+    """One request's window neither clears nor replaces another window's entry.
 
-    Without the reset, switching from "last 24 hours" to "last hour" would keep
-    showing the previous range's numbers: the cache is keyed by pattern alone, so
-    an entry computed over the old window is indistinguishable from one computed
-    over the new.
+    The cache is keyed by window, so a request for six hours has no reason to
+    touch the entry another caller's default window is served from.
     """
-    monkeypatch.setattr(
-        index, "_processing_times_cache", {"pattern-2": {"stale": True}}
-    )
+    other = {"expires": float("inf"), "result": {"other": True}}
+    monkeypatch.setattr(index, "_processing_times_cache", {("pattern-2", 24): other})
     payload = json.loads(json.dumps(HAPPY_INPUT))
     payload["latencyMetricsHours"] = 6
 
     index.lambda_handler(payload, None)
 
-    assert index._processing_times_cache == {}
+    assert index._processing_times_cache == {("pattern-2", 24): other}
 
 
 @pytest.mark.unit
@@ -3075,7 +3154,7 @@ def test_a_failed_calculation_over_api_gateway_is_a_500(wired, monkeypatch):
 
 
 @pytest.mark.unit
-def test_the_invocation_event_is_logged_with_its_identity_redacted(wired, capsys):
+def test_the_invocation_event_is_logged_with_its_identity_redacted(wired, caplog):
     """The event carries a Cognito identity, and CloudWatch logs are long-lived.
 
     The 1,000-character cap bounds the volume but redacts nothing, so the sanitizer
@@ -3087,7 +3166,7 @@ def test_the_invocation_event_is_logged_with_its_identity_redacted(wired, capsys
         "token": "abc.def",  # nosec B105 - an opaque request id, not a credential
     }
     index.lambda_handler(event, None)
-    printed = capsys.readouterr().out
+    printed = "\n".join(caplog.messages)
     assert "Received event:" in printed
     assert "operator@example.com" not in printed
     assert "abc.def" not in printed
@@ -3154,3 +3233,102 @@ def test_dynamodb_conditions_are_reached_by_import_not_through_the_boto3_attribu
         if name is not None and name.startswith("boto3.dynamodb")
     )
     assert reached_through_boto3 == []
+
+
+# ============================================================================
+# What a failed estimate reports. The plan is returned to the caller with HTTP 200,
+# so whatever the handler of last resort writes into it is what they read.
+# ============================================================================
+
+_ROLE = "arn:aws:sts::123456789012:assumed-role/IDP-CalculateCapacityRole/fn"
+
+
+@pytest.mark.unit
+def test_an_aws_error_reports_its_code_and_a_request_id_not_its_message(
+    wired, monkeypatch
+):
+    def refused(*_a):
+        raise ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": f"User: {_ROLE}"}},
+            "ListServiceQuotas",
+        )
+
+    monkeypatch.setattr(index, "get_simple_quotas", refused)
+    context = MagicMock(aws_request_id="req-cc-1")
+
+    result = index.lambda_handler(json.loads(json.dumps(HAPPY_INPUT)), context)
+
+    assert result["success"] is False
+    rendered = json.dumps(result)
+    assert _ROLE not in rendered
+    assert "AccessDeniedException" in result["errorMessage"]
+    assert "req-cc-1" in result["errorMessage"]
+    assert set(result) >= GRAPHQL_FIELDS
+
+
+@pytest.mark.unit
+def test_a_fault_in_this_code_reports_its_class_not_its_text(wired, monkeypatch):
+    def broken(*_a):
+        raise TypeError(
+            "unsupported operand type(s) for +: 'int' and 'str' at /var/task/index.py"
+        )
+
+    monkeypatch.setattr(index, "get_simple_quotas", broken)
+
+    result = index.lambda_handler(json.loads(json.dumps(HAPPY_INPUT)), None)
+
+    assert result["success"] is False
+    rendered = json.dumps(result)
+    assert "/var/task" not in rendered
+    assert "unsupported operand" not in rendered
+    assert "an unexpected TypeError" in result["errorMessage"]
+
+
+@pytest.mark.unit
+def test_a_quota_that_cannot_be_read_is_reported_by_code_only(monkeypatch):
+    client = MagicMock()
+    client.get_service_quota.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": f"User: {_ROLE}"}},
+        "GetServiceQuota",
+    )
+
+    value, reason = index._read_quota(client, "L-TEST")
+
+    assert value is None
+    assert reason == "AccessDeniedException"
+
+
+@pytest.mark.unit
+def test_the_document_config_for_a_slot_is_looked_up_not_scanned(wired):
+    """The work is linear in the two lists, not their product.
+
+    Each config's ``type`` is read through a counting mapping. Scanning the configs
+    for every slot read it once per config per slot; indexing them reads it once per
+    config, however many slots there are.
+    """
+
+    class Counting(dict):
+        reads = 0
+
+        def get(self, key, default=None):
+            if key == "type":
+                Counting.reads += 1
+            return super().get(key, default)
+
+    configs = 50
+    payload = json.loads(json.dumps(HAPPY_INPUT))
+    base = payload["documentConfigs"][0]
+    payload["documentConfigs"] = [
+        Counting({**base, "type": f"type-{n}"}) for n in range(configs)
+    ]
+    payload["timeSlots"] = [
+        {"hour": n % 24, "documentType": f"type-{configs - 1}", "docsPerHour": 1}
+        for n in range(200)
+    ]
+
+    result = index.lambda_handler(payload, None)
+
+    assert result["success"] is True, result["errorMessage"]
+    # Validation and the other per-config passes read it a few times per config;
+    # a per-slot scan of the last type would add configs x slots = 10,000 reads.
+    assert Counting.reads < 10 * configs

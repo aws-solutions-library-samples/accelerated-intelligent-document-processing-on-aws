@@ -245,8 +245,11 @@ class TestSearchCloudwatchLogs:
         assert _groups(filter_calls) == LOG_GROUPS[:2]
         assert _windows_hours(filter_calls) == {72}
 
-    def test_explicit_values_are_not_clamped(self, agent, filter_calls):
-        # The clamp applies to configured defaults only, as before for model values.
+    def test_explicit_values_are_clamped_to_the_advertised_maximum(
+        self, agent, filter_calls
+    ):
+        # The arguments come from the model, which takes them from the user's
+        # question, so the maximum the tool advertises bounds them as well.
         _invoke(
             agent,
             "search_cloudwatch_logs",
@@ -254,8 +257,8 @@ class TestSearchCloudwatchLogs:
             hours_back=200,
             max_log_groups=55,
         )
-        assert _groups(filter_calls) == LOG_GROUPS[:55]
-        assert _windows_hours(filter_calls) == {200}
+        assert _groups(filter_calls) == LOG_GROUPS[:50]
+        assert _windows_hours(filter_calls) == {168}
 
     def test_configured_max_log_events_reaches_the_call(self, agent, filter_calls):
         _invoke(
@@ -295,9 +298,9 @@ class TestSearchCloudwatchLogs:
         )
         assert _limits(filter_calls) == {3}
 
-    def test_explicit_max_log_events_is_not_clamped(self, agent, filter_calls):
+    def test_explicit_max_log_events_is_clamped(self, agent, filter_calls):
         _invoke(agent, "search_cloudwatch_logs", IDPConfig(), max_log_events=60)
-        assert _limits(filter_calls) == {60}
+        assert _limits(filter_calls) == {50}
 
     def test_unreadable_section_falls_back_to_the_previous_values(
         self, agent, filter_calls
@@ -494,9 +497,9 @@ class TestSearchPerformanceIssues:
         )
         assert _windows_hours(filter_calls) == {48}
 
-    def test_explicit_hours_back_is_not_clamped(self, agent, filter_calls):
+    def test_explicit_hours_back_is_clamped(self, agent, filter_calls):
         _invoke(agent, "search_performance_issues", IDPConfig(), hours_back=200)
-        assert _windows_hours(filter_calls) == {200}
+        assert _windows_hours(filter_calls) == {168}
 
     def test_configured_max_log_events_reaches_the_call(self, agent, filter_calls):
         _invoke(
@@ -631,9 +634,9 @@ class TestEventLimitStaysInRange:
     def test_a_widened_limit_above_the_service_maximum_is_capped(
         self, agent, filter_calls
     ):
-        # "Exception" widens the request limit to five times the event count, so a
-        # count the model may pass (the tool's maximum is advisory) can exceed what
-        # the service accepts.
+        # "Exception" widens the request limit to five times the event count. The
+        # count is clamped to the tool's maximum first, so the widened limit is
+        # five times that, and never more than the service accepts.
         low, high = _events_limit_range()
         _invoke(
             agent,
@@ -642,7 +645,7 @@ class TestEventLimitStaysInRange:
             filter_pattern="Exception",
             max_log_events=high // 5 + 1,
         )
-        assert _limits(filter_calls) == {high}
+        assert _limits(filter_calls) == {min(5 * 50, high)}
 
     def test_every_request_stays_in_range_whatever_the_count(self, monkeypatch):
         low, high = _events_limit_range()

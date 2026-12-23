@@ -69,7 +69,9 @@ Classification rules, in order:
    whether the invocation may have started. Its ``ClientError`` cause is kept for
    the log, not for a second opinion, so a bare ``"500"`` or ``"429"`` that the
    client reported as ``retry_later=False`` stays not transient here, as it does in
-   section classification (#2112). Checked after rule 4 and before everything else.
+   section classification (#2112). ``bedrock.converse_stream.StreamIncomplete`` uses
+   the same contract: a streamed call stopped at the deadline, or a reply cut off,
+   says ``retry_later=True``. Checked after rule 4 and before everything else.
 """
 
 from __future__ import annotations
@@ -81,7 +83,11 @@ from typing import Iterable
 
 import botocore.exceptions
 
-from idp_common.bedrock.model_utils import bare_http_server_status
+from idp_common.bedrock.model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    bare_http_server_status,
+    is_deterministic_transport_failure,
+)
 from idp_common.utils.bedrock_utils import DEFAULT_RETRYABLE_ERRORS
 from idp_common.utils.metering import attach_failure_metering
 
@@ -254,14 +260,21 @@ MODEL_TOOL_USE_SEQUENCE_MARKER = "invalid sequence as part of tooluse"
 DETERMINISTIC_MESSAGE_MARKERS: tuple[str, ...] = (MODEL_TOOL_USE_SEQUENCE_MARKER,)
 
 #: Exception TYPES that are transient wherever they appear in the followed chain.
+#:
+#: botocore's half is ``model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``, the two
+#: base classes botocore's own ``standard`` retry mode treats as transient and the
+#: same tuple every Bedrock retry ladder catches. This used to list some of their
+#: subclasses, so a failure in the rest — ``SSLError`` for a TLS session that broke,
+#: a bare ``ConnectionError``, and the ``HTTPClientError`` botocore raises for any
+#: urllib3 failure it has no class for — outlasted a ladder and was then judged
+#: permanent here too, with no task-level retry (#2386). Not everything under the
+#: two bases is transient — a certificate that failed verification, a refused TLS
+#: negotiation, a missing CA bundle, a request botocore could not build — so
+#: ``_verdict`` applies :func:`is_deterministic_transport_failure` before this
+#: tuple. ``IncompleteReadError`` is not under either base, so it stays listed.
 TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
-    botocore.exceptions.ReadTimeoutError,
-    botocore.exceptions.ConnectTimeoutError,
-    botocore.exceptions.EndpointConnectionError,
-    botocore.exceptions.ConnectionClosedError,
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     botocore.exceptions.IncompleteReadError,
-    botocore.exceptions.ResponseStreamingError,
-    botocore.exceptions.ProxyConnectionError,
     ConnectionError,  # Reset / Aborted / Refused / BrokenPipe
     RemoteDisconnected,
     socket.timeout,
@@ -272,7 +285,12 @@ TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
 _MAX_CHAIN = 16
 
 #: The attribute through which an exception states its own retry verdict (rule 5).
-#: ``idp_common.decision_model.DecisionModelError`` defines it.
+#: Any exception may define it; among others
+#: ``idp_common.decision_model.DecisionModelError``,
+#: ``idp_common.bedrock.converse_stream.StreamIncomplete``,
+#: ``idp_common.ocr.textract_insights_ocr.TextractInsightsRetryLater`` and
+#: ``idp_common.extraction.agent_deadline.AgentDeadlineExceeded`` do. Grep for
+#: ``retry_later`` for the current set rather than trusting this list.
 RETRY_VERDICT_ATTRIBUTE = "retry_later"
 
 
@@ -322,6 +340,14 @@ def _verdict(node: BaseException) -> bool | None:
         return own_verdict
     if isinstance(node, TransientError):
         return True
+    # A botocore transport failure that fails the same way on every attempt — a
+    # certificate that failed verification, a refused TLS negotiation, a missing CA
+    # bundle, a request botocore could not build — arrives under a transient base.
+    # It is a deterministic verdict that ends the walk (#2386).
+    if isinstance(
+        node, BOTOCORE_TRANSIENT_TRANSPORT_ERRORS
+    ) and is_deterministic_transport_failure(node):
+        return False
     if isinstance(node, TRANSIENT_EXCEPTION_TYPES):
         return True
     code = _client_error_code(node)

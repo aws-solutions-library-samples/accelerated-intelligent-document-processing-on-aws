@@ -13,8 +13,13 @@ Public surface:
 - ``SticklerConfigMapper`` — IDP → Stickler schema-extension translation.
 - ``LLMComparator`` — IDP's Bedrock-backed comparator, registered with
   Stickler under the distinct name ``IDPLLMComparator``.
+- ``IDPSemanticComparator`` — Stickler's ``SemanticComparator`` with IDP's
+  embedding function, registered as ``IDPSemanticComparator``.
 - ``register_idp_comparators()`` — idempotent registration with the global
   registry (invoked once by ``EvaluationService.__init__``).
+- ``cache_evaluation_embeddings()`` — scope in which each distinct ``SEMANTIC``
+  value is embedded once, opened per document by
+  ``EvaluationService.evaluate_document``.
 - ``collect_evaluation_metering()`` — scope collecting the Bedrock metering of
   the comparator's calls, which ``EvaluationService.evaluate_document`` adds to
   the document under the ``Evaluation`` context.
@@ -39,9 +44,13 @@ Public surface:
 from stickler import StructuredModel
 
 from idp_common.evaluation.stickler_backend.comparators import (
+    IDPSemanticComparator,
     LLMComparator,
+    ModelCallFailed,
+    cache_evaluation_embeddings,
     collect_evaluation_metering,
     register_idp_comparators,
+    surface_model_call_errors,
 )
 from idp_common.evaluation.stickler_backend.doc_split import (
     DocSplitClassificationMetrics,
@@ -56,15 +65,19 @@ from idp_common.evaluation.stickler_backend.results import transform_stickler_re
 
 __all__ = [
     "DocSplitClassificationMetrics",
+    "IDPSemanticComparator",
     "LLMComparator",
+    "ModelCallFailed",
     "SticklerConfigMapper",
     "StructuredModel",
     "attach_page_confidence",
+    "cache_evaluation_embeddings",
     "collect_evaluation_metering",
     "compute_boundary_and_label_accuracy",
     "compute_graded_packet_metrics",
     "get_stickler_model",
     "load_sections_for_doc_split",
     "register_idp_comparators",
+    "surface_model_call_errors",
     "transform_stickler_result",
 ]

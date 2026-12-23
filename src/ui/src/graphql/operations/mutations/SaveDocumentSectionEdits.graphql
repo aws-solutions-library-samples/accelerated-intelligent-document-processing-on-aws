@@ -1,0 +1,24 @@
+mutation SaveDocumentSectionEdits(
+  $objectKey: String!
+  $sectionId: String!
+  $editedData: AWSJSON!
+  $baseHash: String!
+  $baselineData: AWSJSON
+  $baselineBaseHash: String
+) {
+  saveDocumentSectionEdits(
+    objectKey: $objectKey
+    sectionId: $sectionId
+    editedData: $editedData
+    baseHash: $baseHash
+    baselineData: $baselineData
+    baselineBaseHash: $baselineBaseHash
+  ) {
+    sectionId
+    savedData
+    baseHash
+    baselineData
+    baselineBaseHash
+    historyRecorded
+  }
+}

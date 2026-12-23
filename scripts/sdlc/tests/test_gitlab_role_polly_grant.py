@@ -177,6 +177,13 @@ def test_every_action_the_gitlab_role_holds_was_audited_into_this_test():
         ("CloudWatchLogsAccessPolicy", "logs:GetLogEvents"),
         ("CloudWatchLogsAccessPolicy", "logs:DescribeLogStreams"),
         ("CloudWatchLogsAccessPolicy", "logs:DescribeLogGroups"),
+        # The nightly pytest integration tier (integration_marked_tests); its shape
+        # is pinned by test_the_integration_tier_grant_reaches_models_and_ocr_only.
+        ("ModelsAndOcrForIntegrationTier", "bedrock:InvokeModel"),
+        ("ModelsAndOcrForIntegrationTier", "bedrock:InvokeModelWithResponseStream"),
+        ("ModelsAndOcrForIntegrationTier", "bedrock-mantle:CreateInference"),
+        ("ModelsAndOcrForIntegrationTier", "textract:DetectDocumentText"),
+        ("ModelsAndOcrForIntegrationTier", "textract:AnalyzeDocument"),
     }
     granted = {
         (policy, action)
@@ -226,3 +233,106 @@ def test_the_summary_read_reaches_the_summaries_only():
     assert len(reads) == 1
     resources = [str(r) for r in reads[0]["Resource"]]
     assert resources and all(r.endswith("/deploy/summaries/*") for r in resources)
+
+
+@pytest.mark.unit
+def test_the_integration_tier_grant_reaches_models_and_ocr_only():
+    """The nightly integration tier's grant: Bedrock invoke on the Sonnet and Nova
+    families only, the mantle Responses call, and Textract's two synchronous
+    actions, the only ones whose resource is "*" because none narrower exists."""
+    (policy,) = [
+        p for p in _policies() if p["PolicyName"] == "ModelsAndOcrForIntegrationTier"
+    ]
+    statements = {st["Sid"]: st for st in _statements(policy["PolicyDocument"])}
+    assert set(statements) == {
+        "InvokeSonnetAndNovaForIntegrationTier",
+        "InvokeOpenAiResponsesForIntegrationTier",
+        "TextractSyncOcrForIntegrationTier",
+    }
+    for statement in statements.values():
+        assert statement["Effect"] == "Allow"
+        assert set(statement) == {"Sid", "Effect", "Action", "Resource"}
+    invoke = statements["InvokeSonnetAndNovaForIntegrationTier"]
+    assert invoke["Action"] == [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+    ]
+    families = ("anthropic.claude-sonnet-*", "amazon.nova-*")
+    for resource in invoke["Resource"]:
+        assert resource.endswith(families), resource
+        assert "*:" not in resource.rsplit("/", 1)[1], resource
+    assert statements["InvokeOpenAiResponsesForIntegrationTier"]["Action"] == [
+        "bedrock-mantle:CreateInference"
+    ]
+    assert statements["TextractSyncOcrForIntegrationTier"]["Action"] == [
+        "textract:DetectDocumentText",
+        "textract:AnalyzeDocument",
+    ]
+    for sid in (
+        "InvokeOpenAiResponsesForIntegrationTier",
+        "TextractSyncOcrForIntegrationTier",
+    ):
+        assert statements[sid]["Resource"] == "*", sid
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+INTEGRATION_TEST_FILES = (
+    "lib/idp_common_pkg/tests/integration/test_bedrock_service_tier_integration.py",
+    "lib/idp_common_pkg/tests/integration/test_bedrock_openai_responses_integration.py",
+)
+_SERVICE_TIER_SUFFIXES = (":flex", ":priority", ":default")
+
+
+def _tier_models() -> set[str]:
+    """Every model the integration tier calls: the literals its tests pin, and the
+    defaults the extraction and rule-discovery tests resolve from idp_common."""
+    import re
+
+    from idp_common.config.merge_utils import (
+        load_system_defaults,
+        merge_config_with_defaults,
+    )
+
+    models = {
+        found
+        for name in INTEGRATION_TEST_FILES
+        for found in re.findall(
+            r'model_id="([^"]+)"', (REPO_ROOT / name).read_text(encoding="utf-8")
+        )
+    }
+    models.add(merge_config_with_defaults({}, "pattern-2")["extraction"]["model"])
+    models.add(load_system_defaults("pattern-2")["discovery"]["rules"]["model"])
+    return models
+
+
+@pytest.mark.unit
+def test_every_model_the_integration_tier_calls_is_inside_the_grant():
+    """The grant names model families, and the tier takes some of its models from
+    the shipped defaults, which move between releases. A default leaving those
+    families fails here, rather than as AccessDenied in the nightly job, where
+    IDP_INTEGRATION_REQUIRE_MODEL_ACCESS turns it into a failure."""
+    import fnmatch
+
+    (policy,) = [
+        p for p in _policies() if p["PolicyName"] == "ModelsAndOcrForIntegrationTier"
+    ]
+    statements = {st["Sid"]: st for st in _statements(policy["PolicyDocument"])}
+    granted = [
+        resource.rsplit("/", 1)[1]
+        for resource in statements["InvokeSonnetAndNovaForIntegrationTier"]["Resource"]
+    ]
+    models = _tier_models()
+    assert len(models) >= 4, models
+    outside = []
+    for model in sorted(models):
+        if model.startswith("openai."):
+            continue  # bedrock-mantle:CreateInference, granted on "*"
+        base = model
+        for suffix in _SERVICE_TIER_SUFFIXES:
+            base = base.removesuffix(suffix)
+        if not any(fnmatch.fnmatchcase(base, pattern) for pattern in granted):
+            outside.append(model)
+    assert not outside, (
+        f"the integration tier calls {outside}, which ModelsAndOcrForIntegrationTier "
+        "in scripts/sdlc/cfn/credential-vendor.yml does not grant"
+    )

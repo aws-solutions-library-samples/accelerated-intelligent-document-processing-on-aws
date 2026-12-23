@@ -28,6 +28,7 @@ const UI_SRC = join(__dirname, '..');
 const SECTION_WRITERS = [
   'completeSectionReview',
   'saveSectionReviewEdits',
+  'saveDocumentSectionEdits',
   'saveTestSetDocumentSection',
   'saveReviewDraft',
   'saveTestSetDocumentSectionDraft',
@@ -38,8 +39,8 @@ type SectionWriter = (typeof SECTION_WRITERS)[number];
 /** Who may import each operation, and why. */
 const ALLOWED: Record<string, { operations: SectionWriter[]; reason: string }> = {
   [join('components', 'edit-screen', 'document-edit-save.ts')]: {
-    operations: ['uploadDocument', 'saveSectionReviewEdits'],
-    reason: 'the edit page’s direct-edit Save',
+    operations: ['saveDocumentSectionEdits', 'saveSectionReviewEdits'],
+    reason: 'the edit page’s direct-edit Save, through the server (IDP-0015)',
   },
   [join('components', 'edit-screen', 'test-set-item-edit-adapter.ts')]: {
     operations: ['completeSectionReview', 'saveTestSetDocumentSection', 'saveTestSetDocumentSectionDraft'],

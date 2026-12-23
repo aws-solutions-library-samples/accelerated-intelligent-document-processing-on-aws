@@ -11,7 +11,7 @@ description: "Use for React, TypeScript and Cloudscape changes in src/ui: compon
 - **Bundler**: Vite 7.3 with `@vitejs/plugin-react` (automatic JSX)
 - **Auth**: AWS Amplify v6 + Cognito (`@aws-amplify/ui-react`)
 - **API**: API Gateway REST API — `POST /op/<field>` behind a Cognito User Pools authorizer — reached through a GraphQL-shaped client shim (`src/api/client-shim.ts` → `src/api/rest-client.ts`). Operation documents and TypeScript types are still generated from `schema.graphql` via `codegen.config.mjs`. AppSync has been removed.
-- **Router**: react-router-dom v6 (HashRouter)
+- **Router**: react-router v7 (HashRouter), imported from `react-router`; `react-router-dom` is not a dependency
 - **State**: React Context + `immer` (NO Redux)
 - **Node**: `>=26.0.0`, npm `>=10.0.0`
 - **Module**: ESM (`"type": "module"`)
@@ -143,7 +143,8 @@ in-process from DynamoDB. See `docs/migration-appsync-to-rest.md`.
   left unchanged:
   `import { generateClient } from '@/api/client-shim'`, then
   `await client.graphql({ query, variables })`. The shim parses the field name
-  out of the query document and POSTs to `${VITE_API_BASE_URL}/op/<field>`.
+  out of the query document and POSTs to `${apiBaseUrl}/op/<field>`, with `apiBaseUrl`
+  read from `runtime-config.json` (`src/ui/src/runtime-config.ts`).
   Do **not** import `generateClient` from `aws-amplify/api` — no GraphQL
   endpoint is configured in Amplify, so it throws. Amplify is used for Cognito
   token retrieval only.

@@ -76,6 +76,8 @@ For data analysis queries, the Analytics Agent follows this workflow:
 The Agent Analysis feature implements a security-first design:
 
 - **Sandboxed Execution**: All Python code runs in the AWS-managed Bedrock AgentCore Code Interpreter. A session holds no AWS credentials and cannot reach public internet hosts, but it can reach Amazon S3 in its own region; see [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)
+- **Caller's Rows Only**: Every query returns only the rows of the documents the signed-in user may read: their configuration-profile scope, and no Test Studio run documents for a role without Test Studio. The limit is applied in code by rewriting the query before Athena runs it, and a query that cannot be limited is refused; see [Analytics queries return only the caller's rows](./rbac.md#analytics-queries-return-only-the-callers-rows)
+- **Table Descriptions From the Active Profile**: The agent describes the document classes, tables and attribute names of the active configuration profile, whatever the user's scope. The description holds no document data, and the rows a query returns stay limited as above
 - **Secure Data Transfer**: Query results are transferred via S3 and AgentCore APIs, never through direct file system access
 - **Session Management**: Code interpreter sessions are properly managed and cleaned up after use
 - **Minimal Permissions**: Each component requests only the necessary AWS permissions
@@ -217,7 +219,9 @@ selected answers that it is not available instead of running. One that is used
 before any data agent has returned a result runs normally, and one selected on its
 own always runs, because no data-agent result can reach it. So "Select All Agents"
 still works; to get both a code answer and an answer about your data, ask them as
-two separate queries.
+two separate queries. While the selection holds a data agent together with another
+agent, which "Select All Agents" does whenever the deployment has both, a note under
+the agent list says so before you submit.
 
 **Agent Selection Tips:**
 
@@ -353,6 +357,7 @@ choices:
 - `us.anthropic.claude-sonnet-4-6` (recommended for complex reasoning)
 - `us.anthropic.claude-sonnet-5`
 - `us.anthropic.claude-sonnet-5-5`
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (thinking cannot be turned off; no `eu.` profile, so EU stacks use the `global.` forms)
 - `us.anthropic.claude-haiku-5-5`
 - `us.anthropic.claude-sonnet-4-5-20250929-v1:0` (legacy; end of life 2027-04-08)
 - `us.amazon.nova-pro-v1:0`

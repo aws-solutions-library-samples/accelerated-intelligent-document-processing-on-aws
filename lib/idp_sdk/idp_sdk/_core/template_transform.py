@@ -19,6 +19,139 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
+#: The root template's upgrade neutraliser, ordered after every other resource by
+#: ``DependsOn`` and, for conditional resources, ``OrderAfter`` (``Fn::If`` entries
+#: holding a ``Ref``). A transform that removes resources or conditions removes them
+#: from that ordering too (:func:`prune_upgrade_neutraliser_ordering`).
+UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
+
+#: The top-level ``Metadata`` key in which the main template declares the layout
+#: these transformers are written for, and the one value they read. A template's
+#: removal and rewrite rules name logical ids, so a transformer applied to a
+#: template of another layout removes the wrong set without noticing: the release
+#: that made every function a container image renamed or replaced the resources the
+#: earlier transformers name, and one of those, run over it, writes a template
+#: CloudFormation refuses. A release whose template changes what a transform has to
+#: remove raises the value in ``template.yaml`` and here together;
+#: ``test_template_transform_format.py`` holds the two equal.
+TRANSFORM_FORMAT_KEY = "IdpTransformFormat"
+SUPPORTED_TRANSFORM_FORMAT = 2
+
+
+class TemplateFormatError(ValueError):
+    """The template declares a transform format this transformer does not read."""
+
+
+def check_transform_format(template: Dict[str, Any], variant: str) -> None:
+    """Refuse a template whose declared transform format is not the supported one.
+
+    A newer format means the template comes from a later release than this
+    ``idp_sdk``, which is what an older ``idp-cli deploy --headless`` or
+    ``--govcloud`` meets when it downloads the latest published template. No
+    declaration means a release before the format was declared, whose resources
+    this transformer does not name either.
+    """
+    metadata = template.get("Metadata")
+    declared = (
+        metadata.get(TRANSFORM_FORMAT_KEY) if isinstance(metadata, dict) else None
+    )
+    description = str(template.get("Description") or "")
+    release = re.search(r"\(v([0-9][^)]*)\)\s*$", description)
+    source = (
+        f"the template of release {release.group(1)}" if release else "the template"
+    )
+    if declared is None:
+        raise TemplateFormatError(
+            f"{source} declares no {TRANSFORM_FORMAT_KEY} in its Metadata, so it "
+            "comes from a release before the one this idp-cli was made for, and the "
+            f"{variant} transform of this idp-cli would remove the wrong resources "
+            "from it. Transform it with the idp-cli of that release, or deploy that "
+            "release with --from-code from its own checkout."
+        )
+    if isinstance(declared, bool) or not isinstance(declared, int):
+        raise TemplateFormatError(
+            f"{source} declares {TRANSFORM_FORMAT_KEY}: {declared!r} in its "
+            "Metadata, which is not a whole number; it was not made by an IDP "
+            "release, and the transform does not read it."
+        )
+    if declared > SUPPORTED_TRANSFORM_FORMAT:
+        raise TemplateFormatError(
+            f"{source} declares transform format {declared}, and this idp-cli reads "
+            f"format {SUPPORTED_TRANSFORM_FORMAT} only, so its {variant} transform "
+            "would remove the wrong resources. Upgrade idp-cli to the release of "
+            "the template (check out that release and run `make setup`; see "
+            "docs/idp-cli.md#installation), or deploy with --from-code from that "
+            "release's checkout."
+        )
+    if declared < SUPPORTED_TRANSFORM_FORMAT:
+        raise TemplateFormatError(
+            f"{source} declares transform format {declared}, older than the format "
+            f"{SUPPORTED_TRANSFORM_FORMAT} this idp-cli reads, so its {variant} "
+            "transform would remove the wrong resources. Transform it with the "
+            "idp-cli of that release, or deploy that release with --from-code "
+            "from its own checkout."
+        )
+
+
+def _named_in(node: Any) -> Set[str]:
+    """Every resource or condition name ``node`` refers to through ``Ref``, ``GetAtt``
+    or the first argument of ``If``, in short or long form."""
+    found: Set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("Ref", "!Ref") and isinstance(value, str):
+                found.add(value)
+            elif key in ("Fn::GetAtt", "!GetAtt"):
+                target = value.split(".", 1)[0] if isinstance(value, str) else value[0]
+                found.add(str(target))
+            elif key in ("Fn::If", "!If") and isinstance(value, list) and value:
+                found.add(str(value[0]))
+                for item in value[1:]:
+                    found |= _named_in(item)
+            else:
+                found |= _named_in(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _named_in(item)
+    return found
+
+
+def prune_upgrade_neutraliser_ordering(template: Dict[str, Any]) -> int:
+    """Drop the neutraliser's ordering entries that name what the template no longer
+    declares, and the ``OrderAfter`` entries that order nothing (the GovCloud
+    transform collapses ``If [UseCloudFrontHosting, Ref <a CloudFront resource>,
+    Ref AWS::NoValue]`` to a bare ``Ref AWS::NoValue``). Returns how many were
+    dropped."""
+    resources = template.get("Resources") or {}
+    body = resources.get(UPGRADE_NEUTRALISER)
+    if not isinstance(body, dict):
+        return 0
+    known = set(resources) | set(template.get("Conditions") or {})
+    known |= set(template.get("Parameters") or {})
+    dropped = 0
+    deps = body.get("DependsOn")
+    if isinstance(deps, list):
+        kept = [d for d in deps if d in resources]
+        dropped += len(deps) - len(kept)
+        body["DependsOn"] = kept
+    props = body.get("Properties") or {}
+    order = props.get("OrderAfter")
+    if isinstance(order, list):
+        kept_order = [
+            entry
+            for entry in order
+            if all(n in known or n.startswith("AWS::") for n in _named_in(entry))
+            and any(n in resources for n in _named_in(entry))
+        ]
+        dropped += len(order) - len(kept_order)
+        props["OrderAfter"] = kept_order
+    if dropped:
+        logger.info(
+            f"Dropped {dropped} upgrade-neutraliser ordering entries that name a "
+            "removed resource or order nothing"
+        )
+    return dropped
+
 
 class PolicyStatementRemoval(NamedTuple):
     """Statements a transform dropped from one IAM or bucket policy document.
@@ -152,12 +285,17 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "SecurityHeadersPolicy",
             "WebUIBucket",
             "WebUIBucketPolicy",
-            "UICodeBuildProject",
-            "UICodeBuildServiceRole",
-            "StartUICodeBuild",
-            "StartUICodeBuildExecutionRole",
-            "StartUICodeBuildLogGroup",
-            "CodeBuildRun",
+            # The prebuilt UI's deployer (src/lambda/webui_deployer).
+            "WebUIDeployerRole",
+            "WebUIDeployerLogGroup",
+            "WebUIDeployerFunction",
+            "WebUIDeployment",
+            # Checks that a supplied KMS key lets CloudFrontDistribution read
+            # WebUIBucket; both are gone in headless mode. The image function
+            # and log group serve that check alone.
+            "CustomerManagedKmsKeyCloudFrontGrantCheck",
+            "CustomerManagedKmsKeyGrantCheckFunction",
+            "CustomerManagedKmsKeyGrantCheckFunctionLogGroup",
         }
 
         # UI-API resources to strip for headless. AWS AppSync has been removed;
@@ -183,7 +321,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             # mode, and they reference removed resources (APIRESOLVERSTACK,
             # UserPool, UserPoolClient, WebUIBucket), so strip them.
             "WebUIProxyRole",
-            "WebUIClientOAuthUrls",
+            "WebUIClientOAuthUrlsG2",
             "WebUIClientOAuthUrlsFunction",
             "WebUIClientOAuthUrlsRole",
             "WebUIClientOAuthUrlsLogGroup",
@@ -200,10 +338,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AdminGroup",
             "AuthorGroup",
             "ViewerGroup",
+            "PiiRevealerGroup",
             "ReviewerGroup",
             "AnnotatorGroup",
             "AdminUserToGroupAttachment",
-            "GetDomain",
+            "GetDomainG2",
+            "GetDomainUserPoolReadPolicy",
             "CognitoUserPoolEmailDomainVerifyFunction",
             "CognitoUserPoolEmailDomainVerifyFunctionLogGroup",
             "CognitoUserPoolEmailDomainVerifyPermission",
@@ -247,30 +387,21 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AlertsTopicAdminEmailSubscription",
         }
 
-        self.waf_resources: Set[str] = {
-            "WAFIPV4Set",
-            "WAFLambdaServiceIPSet",
-            "WAFWebACL",
-            "WAFWebACLAssociation",
-            "IPSetUpdaterFunction",
-            "IPSetUpdaterCustomResource",
-        }
+        # Every id in these sets is one the main template declares, which
+        # test_template_transform_format.py checks: the transform reads only
+        # templates of SUPPORTED_TRANSFORM_FORMAT, so an id the template no longer
+        # declares can never match, and only hides a renamed resource that would
+        # then survive the transform.
 
         self.agent_resources: Set[str] = {
             "AgentTable",
-            "AgentRequestHandlerFunction",
-            "AgentRequestHandlerLogGroup",
             "AgentProcessorFunction",
             "AgentProcessorLogGroup",
             "ExternalMCPAgentsSecret",
-            "ListAvailableAgentsFunction",
-            "ListAvailableAgentsLogGroup",
-            "AgentCoreAnalyticsLambdaFunction",
-            "AgentCoreAnalyticsLambdaLogGroup",
             "AgentCoreGatewayManagerFunction",
             "AgentCoreGatewayManagerLogGroup",
             "AgentCoreGatewayExecutionRole",
-            "AgentCoreGateway",
+            "AgentCoreGatewayG2",
             "ExternalAppClient",
             "AgentCoreMCPHandlerFunction",
             "AgentCoreMCPHandlerLogGroup",
@@ -279,35 +410,23 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "McpIdentityInterceptorFunction",
             "McpIdentityInterceptorLogGroup",
             "McpCallerSigningSecret",
-            "McpGatewayInterceptorAttachment",
+            "McpGatewayInterceptorAttachmentG2",
             "McpInterceptorAttachFunction",
             "McpInterceptorAttachLogGroup",
             "McpCredentialsTable",
             "McpConnectorClientSecret",
             "McpUserClientSecret",
-            "McpDefaultCredential",
+            "McpDefaultCredentialG2",
             "McpDefaultCredentialFunction",
             "McpDefaultCredentialLogGroup",
             "McpCredentialManagerFunction",
             "McpCredentialManagerLogGroup",
             "McpCredentialSweepSchedule",
-            "McpCredentialsCleanup",
+            "McpCredentialsCleanupG2",
             "McpCredentialSweepPermission",
         }
 
         self.hitl_resources: Set[str] = {
-            "UserPoolClienta2i",
-            "PrivateWorkteam",
-            "CognitoClientUpdaterRole",
-            "CognitoClientUpdaterFunctionLogGroup",
-            "CognitoClientUpdaterFunction",
-            "CognitoClientCustomResource",
-            "A2IFlowDefinitionRole",
-            "A2IHumanTaskUILambdaRole",
-            "CreateA2IResourcesLambda",
-            "A2IResourcesCustomResource",
-            "GetWorkforceURLFunction",
-            "WorkforceURLResource",
             "UsersTable",
             "UserManagementFunctionLogGroup",
             "UserManagementFunction",
@@ -315,17 +434,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "UserSyncFunction",
             "CompleteSectionReviewFunctionLogGroup",
             "CompleteSectionReviewFunction",
-            "UserManagementDataSource",
-            "CreateUserResolver",
-            "DeleteUserResolver",
-            "ListUsersResolver",
-            "CompleteSectionReviewDataSource",
-            "CompleteSectionReviewResolver",
-            "SkipAllSectionsReviewResolver",
-            "ClaimReviewResolver",
-            "ReleaseReviewResolver",
-            "GetMyProfileResolver",
-            "UpdateUserResolver",
         }
 
         self.kb_resources: Set[str] = {
@@ -342,6 +450,21 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ask for the stripped nested stack.
         self.feature_platform_resources: Set[str] = {
             "FeaturePlatformStack",
+            # The host values only the main template can write (the rest are in
+            # FeaturePlatformStack). They read CloudFrontDistribution and
+            # APIRESOLVERSTACK, which headless mode removes, and exist only for
+            # extensions, which need the platform.
+            "HostValueApplicationWebUrlParameter",
+            "HostValueHostVersionParameter",
+            "HostValueHttpApiFieldFunctionMapParameterNameParameter",
+        }
+
+        # Workflows nested stack — gated on EnableWorkflows=true. Its people reach
+        # it through the UI REST API (APIRESOLVERSTACK) and it reads that stack's
+        # HttpApiEndpoint output, which headless mode removes, so it goes with it;
+        # EnableWorkflows defaults to 'false' in _remove_parameters.
+        self.workflows_resources: Set[str] = {
+            "WORKFLOWSSTACK",
         }
 
         self.discovery_resources: Set[str] = {
@@ -386,10 +509,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         }
 
         self.appsync_dependent_resources: Set[str] = {
-            "StepFunctionSubscriptionPublisher",
-            "StepFunctionSubscriptionPublisherLogGroup",
-            "StepFunctionSubscriptionRule",
-            "StepFunctionSubscriptionPublisherPermission",
             # Invoked async only by the UI REST API dispatcher in the (removed)
             # APIRESOLVERSTACK; with no caller, the function and its log group are
             # dead weight in headless mode and their dangling refs to removed
@@ -397,8 +516,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ChatWithDocumentProcessorFunction",
             "ChatWithDocumentProcessorLogGroup",
             # Chat streaming endpoint (Function URL + LWA). UI-only: reached
-            # directly by the browser via VITE_STREAM_URL (emitted only by the
-            # removed UI CodeBuild/WebUITestEnvFile), invoked by the removed
+            # directly by the browser via the runtime config's streamUrl (written
+            # only by the removed WebUIDeployment), invoked by the removed
             # CognitoAuthorizedRole, and it references the removed UsersTable
             # (RBAC scope) — so a dangling "Fn::GetAtt UsersTable" would block
             # headless deploys. Strip the whole family.
@@ -420,9 +539,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "KnowledgeBaseVectorStore",
             "KnowledgeBaseEmbeddingModel",
             "KnowledgeBaseModelId",
-            "ChatCompanionModelId",
-            "EnableHITL",
-            "ExistingPrivateWorkforceArn",
             # External Identity Provider (SAML/OIDC) — depends on Cognito
             "ExternalIdPType",
             "ExternalIdPName",
@@ -436,6 +552,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ExternalIdPReviewerGroupName",
             "ExternalIdPAnnotatorGroupName",
             "ExternalIdPViewerGroupName",
+            "ExternalIdPPiiRevealerGroupName",
             "ExternalIdPAutoLogin",
             "ExternalIdPEmailMutable",
             # The web UI client's refresh-token lifetime; no client in headless
@@ -453,14 +570,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ---- Outputs to remove ----
 
         self.outputs_to_remove: Set[str] = {
+            # The workflows stack's engine (WORKFLOWSSTACK is removed above).
+            "DmnEngineFunctionArn",
             "HITLTableName",
             "ApplicationWebURL",
-            "WebUIBucketName",
             "WebUITestEnvFile",
-            "SageMakerA2IReviewPortalURL",
-            "LabelingConsoleURL",
-            "ExternalMCPAgentsSecretName",
-            "PrivateWorkteamArn",
+            "WebUIRuntimeConfigUrl",
             "MCPServerEndpoint",
             "MCPClientId",
             "MCPClientSecretArn",
@@ -474,12 +589,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "MCPConnectorClientSecretArn",
             "S3DiscoveryBucketName",
             "S3DiscoveryBucketConsoleURL",
-            # UI-API DNS helper output (named for the former AppSync endpoint).
-            # AppSync is gone — the UI API is now an API Gateway REST API in the
-            # (stripped) APIRESOLVERSTACK — so this UI-only output has no place in a
-            # headless deployment. Kept here as a defensive strip in case the
-            # base template still emits it.
-            "AppSyncEndpointForDNS",
             # Inbox table (removed with inbox_resources).
             "NotificationsTableName",
         }
@@ -489,12 +598,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         self.conditions_to_remove: Set[str] = {
             "ShouldAllowSignUpEmailDomain",
             "ShouldEnableGeoRestriction",
-            "IsWafEnabled",
             "ShouldCreateDocumentKnowledgeBase",
             "ShouldUseDocumentKnowledgeBase",
-            "IsHITLEnabled",
-            "ShouldCreatePrivateWorkteam",
-            "ShouldUseExistingPrivateWorkteam",
             # External Identity Provider (SAML/OIDC) — depends on Cognito
             "HasExternalIdP",
             "IsExternalIdPSAML",
@@ -528,7 +633,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ---- Rules to remove ----
 
         self.rules_to_remove: Set[str] = {
-            "ValidateExistingPrivateWorkforceArn",
             # Asserts ExternalIdPGroupAttributeName, removed with the IdP parameters
             "TenantGrantFromIdpClaimNeedsGroupAttribute",
         }
@@ -539,9 +643,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "User Authentication",
             "Security Configuration",
             "Document Knowledge Base",
-            "Agentic Analysis",
-            "HITL (A2I) Configuration",
-            "External Identity Provider",
+            "External Identity Provider (Federation)",
         }
 
     @property
@@ -552,12 +654,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             | self.appsync_resources
             | self.appsync_dependent_resources
             | self.auth_resources
-            | self.waf_resources
             | self.agent_resources
             | self.hitl_resources
             | self.kb_resources
             | self.discovery_resources
             | self.feature_platform_resources
+            | self.workflows_resources
             | self.inbox_resources
             | self.review_queue_resources
         )
@@ -581,10 +683,15 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
 
         Returns:
             True if transformation and basic validation succeeded.
+
+        Raises:
+            TemplateFormatError: the template declares a transform format other
+                than :data:`SUPPORTED_TRANSFORM_FORMAT`, or none.
         """
         try:
             logger.info("🔧 Starting headless template transformation")
             template = self.load_template(input_path)
+            check_transform_format(template, "--headless")
             template = self.apply_transforms(
                 template, update_govcloud_config=update_govcloud_config
             )
@@ -596,6 +703,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             logger.info("🎉 Headless template transformation completed successfully!")
             return True
 
+        except TemplateFormatError:
+            raise
         except Exception as e:
             logger.error(f"❌ Failed to generate headless template: {e}")
             if self.verbose:
@@ -612,6 +721,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
     ) -> Dict[str, Any]:
         """Apply all headless transformations to an in-memory template dict.
 
+        Does not check the template's transform format; :meth:`transform` does, and a
+        caller holding a template it did not build calls :func:`check_transform_format`
+        first.
+
         Args:
             template: Parsed CloudFormation template dictionary.
             update_govcloud_config: If True, update config maps for GovCloud.
@@ -626,6 +739,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         template = self._remove_conditions(template)
         template = self._remove_rules(template)
         template = self._clean_for_headless_deployment(template)
+        prune_upgrade_neutraliser_ordering(template)
         template = self._clean_parameter_groups(template)
         if update_govcloud_config:
             template = self._update_configuration_maps_for_govcloud(template)
@@ -763,6 +877,11 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             parameters["EnableFeaturePlatform"]["Default"] = "false"
             logger.info("Modified EnableFeaturePlatform parameter default to 'false'")
 
+        # Workflows likewise: its nested stack is removed above.
+        if "EnableWorkflows" in parameters:
+            parameters["EnableWorkflows"]["Default"] = "false"
+            logger.info("Modified EnableWorkflows parameter default to 'false'")
+
         logger.info(
             f"Removed {len(removed)} parameters ({original_count} → {len(parameters)})"
         )
@@ -841,7 +960,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
           functions (e.g. ExternalMCPAgentsSecret policy statements)
         - Clean nested stack parameters
         - Fix Knowledge Base condition references
-        - Clean UpdateSettingsValues custom resource
+        - Clean UpdateSettingsValuesG2 custom resource
         - Clean outputs referencing removed resources
         """
         logger.info("Cleaning template for headless deployment")
@@ -888,6 +1007,13 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             if func_name in resources:
                 self._clean_tracking_function(resources, func_name)
 
+        # Kept functions that read a removed resource but need nothing added: the
+        # post-processing decompressor reads review results from HITLTable, which
+        # headless mode removes, so its env var and that statement go.
+        for func_name in ("PostProcessingDecompressor",):
+            if func_name in resources:
+                self._strip_removed_references(resources[func_name], func_name)
+
         # Clean nested stack parameters (PATTERNSTACK)
         for stack_name in ["PATTERNSTACK"]:
             if stack_name in resources:
@@ -902,10 +1028,46 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # Clean outputs referencing removed resources
         self._clean_orphaned_outputs(template)
 
-        # Fix UpdateSettingsValues custom resource
+        # Fix UpdateSettingsValuesG2 custom resource
         self._clean_update_settings_values(template)
 
         return template
+
+    def _strip_removed_references(
+        self, func_def: Dict[str, Any], func_name: str
+    ) -> None:
+        """Drop a kept function's env vars and policy statements that name a
+        removed resource, and nothing else."""
+        removed = self.all_resources_to_remove
+        properties = func_def.get("Properties", {})
+        env_vars = properties.get("Environment", {}).get("Variables", {})
+        for name in [
+            n for n, v in env_vars.items() if self._mentions_removed(v, removed)
+        ]:
+            del env_vars[name]
+            logger.debug(f"Removed env var {name} (removed resource) from {func_name}")
+        kept: List[Any] = []
+        for policy in properties.get("Policies", []) or []:
+            if isinstance(policy, dict) and isinstance(policy.get("Statement"), list):
+                statements = [
+                    st
+                    for st in policy["Statement"]
+                    if not self._mentions_removed(st, removed)
+                ]
+                if len(statements) != len(policy["Statement"]):
+                    self._record_policy_statement_removal(
+                        func_name,
+                        "names a removed resource",
+                        removed=len(policy["Statement"]) - len(statements),
+                    )
+                if not statements:
+                    continue
+                policy["Statement"] = statements
+            elif self._mentions_removed(policy, removed):
+                continue
+            kept.append(policy)
+        if "Policies" in properties:
+            properties["Policies"] = kept
 
     def _clean_tracking_function(
         self, resources: Dict[str, Any], func_name: str
@@ -1191,12 +1353,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
                 )
 
     def _clean_update_settings_values(self, template: Dict[str, Any]) -> None:
-        """Fix UpdateSettingsValues custom resource — remove references to removed resources."""
+        """Fix UpdateSettingsValuesG2 custom resource — remove references to removed resources."""
         resources = template.get("Resources", {})
-        if "UpdateSettingsValues" not in resources:
+        if "UpdateSettingsValuesG2" not in resources:
             return
 
-        update_settings = resources["UpdateSettingsValues"]
+        update_settings = resources["UpdateSettingsValuesG2"]
         settings_kvp = update_settings.get("Properties", {}).get(
             "SettingsKeyValuePairs", {}
         )
@@ -1217,7 +1379,9 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
 
         if "AllowedSignUpEmailDomains" in settings_kvp:
             del settings_kvp["AllowedSignUpEmailDomains"]
-            logger.debug("Removed AllowedSignUpEmailDomains from UpdateSettingsValues")
+            logger.debug(
+                "Removed AllowedSignUpEmailDomains from UpdateSettingsValuesG2"
+            )
 
         # Remove Discovery-related settings (resources removed in headless)
         # plus the public-template version-check settings (UI-only feature
@@ -1229,7 +1393,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         ]:
             if key in settings_kvp:
                 del settings_kvp[key]
-                logger.debug(f"Removed {key} from UpdateSettingsValues")
+                logger.debug(f"Removed {key} from UpdateSettingsValuesG2")
 
     def _clean_cloudfront_policy_statements(
         self, template: Dict[str, Any]
@@ -1248,6 +1412,15 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
                 )
                 self._clean_policy_document_cloudfront(policy_doc, resource_name)
 
+            elif resource_def.get("Type") == "AWS::KMS::Key":
+                # The stack key lets CloudFront decrypt the web UI bucket. The
+                # statement is wrapped in Fn::If [UseCloudFrontHosting, ...], so
+                # unwrap a conditional CloudFront statement first; a headless
+                # stack has no distribution to grant.
+                key_policy = resource_def.get("Properties", {}).get("KeyPolicy", {})
+                self._drop_conditional_cloudfront_statements(key_policy, resource_name)
+                self._clean_policy_document_cloudfront(key_policy, resource_name)
+
             elif resource_def.get("Type") == "AWS::IAM::Role":
                 policies = resource_def.get("Properties", {}).get("Policies", [])
                 for policy in policies:
@@ -1265,6 +1438,36 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
                         )
 
         return template
+
+    def _drop_conditional_cloudfront_statements(
+        self, policy_doc: Dict[str, Any], resource_identifier: str
+    ) -> None:
+        """Drop ``Fn::If [cond, <CloudFront statement>, AWS::NoValue]`` items.
+
+        Only that exact shape is dropped: the true branch's only service
+        principal is CloudFront and the false branch adds nothing, so the item
+        grants nothing once CloudFront is gone.
+        """
+        if not isinstance(policy_doc, dict):
+            return
+        statements = policy_doc.get("Statement")
+        if not isinstance(statements, list):
+            return
+        kept: List[Any] = []
+        for item in statements:
+            branches = item.get("Fn::If") if isinstance(item, dict) else None
+            if (
+                isinstance(branches, list)
+                and len(branches) == 3
+                and branches[2] == {"Ref": "AWS::NoValue"}
+                and isinstance(branches[1], dict)
+            ):
+                probe = {"Statement": [branches[1]]}
+                self._clean_policy_document_cloudfront(probe, resource_identifier)
+                if not probe["Statement"]:
+                    continue
+            kept.append(item)
+        policy_doc["Statement"] = kept
 
     def _clean_policy_document_cloudfront(
         self, policy_doc: Dict[str, Any], resource_identifier: str
@@ -1453,7 +1656,7 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
       1. Collapses every ``Fn::If`` whose condition is ``UseCloudFrontHosting``
          to its else-branch (the API-Gateway path). This rewrites all CloudFront
          *references* — ``${CloudFrontDistribution.DomainName}``, the OAC/CSP
-         refs, the ``CLOUDFRONT_DISTRIBUTION_ID`` env var, ``VITE_UI_BASE_PATH``,
+         refs, ``WebUIDeployment``'s ``DistributionId`` and ``cloudFrontDomain``,
          etc. — to their non-CloudFront values in one pass.
       2. Deletes the three CloudFront resources (``CloudFrontDistribution``,
          ``CloudFrontOriginAccessControl``, ``SecurityHeadersPolicy``) and the
@@ -1490,19 +1693,17 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
     # The condition whose Fn::If blocks are collapsed to the else-branch.
     HOSTING_CONDITION = "UseCloudFrontHosting"
 
-    # Markers identifying the public AWS Lambda Web Adapter (LWA) layer. LWA is
-    # published ONLY in the commercial partition (account 753240598075); AWS
-    # account IDs do not exist across partitions, so `arn:${AWS::Partition}:`
-    # substitution cannot make that ARN resolvable in GovCloud — the deploy
-    # fails with a 403 on lambda:GetLayerVersion that *reads* like a missing
-    # resource-based policy but is really a partition mismatch that no identity
-    # policy can fix. Any function layering LWA in is therefore uncreatable in
-    # GovCloud and must be removed, not merely have its Function URL stripped.
-    LWA_LAYER_MARKERS = ("LambdaAdapterLayer", "753240598075")
-    # Parameters/conditions that exist only to override the LWA layer ARN and
-    # become dead once every LWA-dependent function is gone.
+    # The image recipe (``Metadata.IdpImage.recipe``, see images/recipes and
+    # scripts/image_inventory.py) of a function that runs behind the AWS Lambda
+    # Web Adapter. The adapter is inside the image, so the function itself could
+    # be created in GovCloud, but it exists only to serve a Lambda Function URL,
+    # which GovCloud does not offer and step 3 removes. So the function goes,
+    # with its log group, its permissions and every grant naming it, exactly as
+    # the layer-based handler did before functions became images.
+    LWA_RECIPE = "python-lwa"
+    # The deprecated parameter that once overrode the adapter's layer ARN. Nothing
+    # in the template reads it, so it is dropped once nothing references it.
     LWA_PARAMETERS = {"LambdaWebAdapterLayerArn"}
-    LWA_CONDITIONS = {"HasLambdaWebAdapterLayerArn"}
 
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
@@ -1515,17 +1716,22 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
     def transform(self, input_path: str, output_path: str) -> bool:
         """Transform a template file for GovCloud and write it to output_path.
 
-        Returns True on success.
+        Returns True on success. Raises :class:`TemplateFormatError` when the
+        template declares a transform format other than
+        :data:`SUPPORTED_TRANSFORM_FORMAT`, or none.
         """
         try:
             logger.info("🔧 Starting GovCloud (CloudFront-free) transformation")
             template = self.load_template(input_path)
+            check_transform_format(template, "--govcloud")
             template = self.apply_transforms(template)
             self.save_template(template, output_path)
             if not self.validate_no_cloudfront(template):
                 return False
             logger.info("🎉 GovCloud template transformation completed successfully!")
             return True
+        except TemplateFormatError:
+            raise
         except Exception as e:
             logger.error(f"❌ Failed to generate GovCloud template: {e}")
             if self.verbose:
@@ -1535,7 +1741,10 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
             return False
 
     def apply_transforms(self, template: Dict[str, Any]) -> Dict[str, Any]:
-        """Apply all GovCloud transformations to an in-memory template dict."""
+        """Apply all GovCloud transformations to an in-memory template dict.
+
+        Does not check the transform format; see :meth:`transform`.
+        """
         self._removed_logical_ids = set()
         self._reset_policy_statement_removals()
         # 1. Collapse Fn::If[UseCloudFrontHosting] -> else-branch everywhere.
@@ -1556,18 +1765,18 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #    available in GovCloud (per the AWS GovCloud Lambda docs), so they
         #    also raise E3006. The only one is the chat-streaming endpoint; the
         #    UI degrades gracefully (chat streaming disabled) when its
-        #    VITE_STREAM_URL is empty.
+        #    stream URL (runtime config ``streamUrl``) is empty.
         template = self._remove_lambda_function_urls(template)
-        # 3b. Remove the functions that CANNOT exist in GovCloud because they
-        #     layer in the AWS Lambda Web Adapter (commercial-partition-only
-        #     publisher account). Stripping only the Function URL (step 3) left
-        #     its handler behind, and the stack rolled back on a 403
-        #     lambda:GetLayerVersion for the LWA layer. The Web UI's chat still
-        #     works: it auto-detects the empty VITE_STREAM_URL and falls back to
+        # 3b. Remove the functions built by the python-lwa recipe (LWA_RECIPE):
+        #     each exists only to serve a Function URL, which step 3 removed, so
+        #     its handler must not be left behind (#677, from when the adapter
+        #     was a commercial-only layer). The Web UI's chat still
+        #     works: it auto-detects the empty streamUrl and falls back to
         #     the polling transport, which is served by the (retained)
         #     AgentChatProcessorFunction / ChatWithDocumentProcessorFunction via
         #     the UI REST API — the streaming function is not in that path.
         template = self._remove_lwa_dependent_functions(template)
+        prune_upgrade_neutraliser_ordering(template)
         # 4. Force WebUIHosting=APIGateway.
         template = self._force_apigateway_hosting(template)
         # 5. Default the Knowledge Base vector store to OpenSearch Serverless —
@@ -1698,8 +1907,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
         Also removes the associated AWS::Lambda::Permission statements that grant
         lambda:InvokeFunctionUrl for those URLs, drops any Outputs that GetAtt the
-        removed URL's FunctionUrl, and blanks CodeBuild env / test-env references
-        (e.g. VITE_STREAM_URL) so the UI build still succeeds. The Web UI degrades
+        removed URL's FunctionUrl, and blanks the remaining references (the
+        deployer's ``RuntimeConfig.streamUrl``, the test-env output) so nothing
+        dangles. The Web UI degrades
         gracefully — the only Function URL here is the chat-streaming endpoint,
         which is simply disabled when its stream URL is empty.
         """
@@ -1740,9 +1950,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
                     f"Removed output referencing a removed Function URL: {name}"
                 )
 
-        # Blank remaining .FunctionUrl references (e.g. VITE_STREAM_URL in the UI
-        # CodeBuild env, or Fn::Sub'd values) so nothing dangles. The UI treats an
-        # empty VITE_STREAM_URL as "chat streaming disabled".
+        # Blank remaining .FunctionUrl references (WebUIDeployment's
+        # RuntimeConfig.streamUrl, or Fn::Sub'd values) so nothing dangles. The UI
+        # treats an empty streamUrl as "chat streaming disabled".
         removed = self._blank_function_url_refs(resources, url_resources)
         removed += self._blank_function_url_refs(outputs, url_resources)
         if removed:
@@ -1826,25 +2036,23 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
                 node[i] = holder["_"]
         return count
 
-    # ---- LWA-dependent function removal (see LWA_LAYER_MARKERS) ----
+    # ---- Removal of the functions behind the adapter (see LWA_RECIPE) ----
 
     def _remove_lwa_dependent_functions(
         self, template: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Remove Lambda functions that layer in the AWS Lambda Web Adapter.
+        """Remove the functions built by the ``python-lwa`` image recipe.
 
-        The LWA layer is published only in the commercial partition, so any
-        function referencing it cannot be created in GovCloud (403 on
-        lambda:GetLayerVersion). Removing the function is not enough on its own:
-        its log group, its Lambda permissions, the IAM statements that grant
-        invoke on it, and any output referencing it must go too — and an inline
-        IAM policy left with ``Statement: []`` is itself rejected by IAM
-        ("Syntax errors in policy", 400), so emptied policies are dropped
-        entirely rather than left behind.
+        Each serves a Function URL, which GovCloud does not have. Removing the
+        function is not enough on its own: its log group, its Lambda permissions,
+        the IAM statements that grant invoke on it, and any output referencing it
+        must go too, and an inline IAM policy left with ``Statement: []`` is
+        itself rejected by IAM ("Syntax errors in policy", 400), so emptied
+        policies are dropped entirely rather than left behind.
         """
         resources = template.get("Resources", {})
         functions = {
-            name for name, res in resources.items() if self._uses_lwa_layer(res)
+            name for name, res in resources.items() if self._runs_behind_lwa(res)
         }
         if not functions:
             return template
@@ -1853,7 +2061,7 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
         for name in functions:
             del resources[name]
-            logger.debug(f"Removed LWA-dependent function: {name}")
+            logger.debug(f"Removed Lambda Web Adapter function: {name}")
 
         # Drop each function's log group, but only if nothing else uses it.
         orphaned_log_groups = set()
@@ -1869,30 +2077,25 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
         self._removed_logical_ids |= functions | orphaned_log_groups
         self._prune_references_to(template, self._removed_logical_ids)
-        self._remove_lwa_parameters_and_conditions(template)
+        self._remove_lwa_parameters(template)
 
         logger.info(
-            f"Removed {len(functions)} AWS Lambda Web Adapter-dependent "
-            f"function(s) (LWA layer is commercial-partition only): "
+            f"Removed {len(functions)} function(s) built by the {self.LWA_RECIPE} "
+            f"recipe (they serve a Function URL, which GovCloud does not have): "
             f"{', '.join(sorted(functions))}"
         )
         return template
 
     @classmethod
-    def _uses_lwa_layer(cls, resource: Any) -> bool:
-        """True if a Lambda/Serverless function's Layers reference the LWA layer."""
+    def _runs_behind_lwa(cls, resource: Any) -> bool:
+        """True if ``resource`` is a function whose image recipe is ``python-lwa``."""
         if not isinstance(resource, dict):
             return False
         rtype = resource.get("Type")
         if rtype not in ("AWS::Serverless::Function", "AWS::Lambda::Function"):
             return False
-        layers = resource.get("Properties", {}).get("Layers")
-        if layers is None:
-            return False
-        # The layer ARN sits behind an Fn::If (parameter override vs. default),
-        # so match on the serialized subtree rather than a fixed shape.
-        blob = yaml.dump(layers, default_flow_style=False)
-        return any(marker in blob for marker in cls.LWA_LAYER_MARKERS)
+        image = (resource.get("Metadata") or {}).get("IdpImage")
+        return isinstance(image, dict) and image.get("recipe") == cls.LWA_RECIPE
 
     @staticmethod
     def _referenced_log_groups(
@@ -1909,8 +2112,11 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
                 if isinstance(logging_config, dict)
                 else None
             )
-            if isinstance(log_group, dict) and isinstance(log_group.get("Ref"), str):
-                found.add(log_group["Ref"])
+            if not isinstance(log_group, dict):
+                continue
+            ref = log_group.get("Ref", log_group.get("!Ref"))
+            if isinstance(ref, str):
+                found.add(ref)
         return found
 
     @staticmethod
@@ -1918,8 +2124,23 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         """True if logical_id appears anywhere in the (already-pruned) template.
 
         The caller pops the resource's own definition first, so a hit here means
-        a genuine Ref/GetAtt/Sub/DependsOn from some other place.
+        a genuine Ref/GetAtt/Sub/DependsOn from some other place. The upgrade
+        neutraliser's ordering names every resource and needs none of them, so it is
+        not a reason to keep one (:func:`prune_upgrade_neutraliser_ordering` drops
+        the entries afterwards).
         """
+        resources = template.get("Resources") or {}
+        neutraliser = resources.get(UPGRADE_NEUTRALISER)
+        if isinstance(neutraliser, dict):
+            neutraliser = dict(neutraliser)
+            neutraliser.pop("DependsOn", None)
+            props = dict(neutraliser.get("Properties") or {})
+            props.pop("OrderAfter", None)
+            neutraliser["Properties"] = props
+            template = dict(template)
+            template["Resources"] = dict(
+                resources, **{UPGRADE_NEUTRALISER: neutraliser}
+            )
         return logical_id in yaml.dump(template, default_flow_style=False)
 
     def _prune_references_to(self, template: Dict[str, Any], removed: Set[str]) -> None:
@@ -2113,24 +2334,15 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
             return any(cls._node_references(x, names) for x in node)
         return False
 
-    def _remove_lwa_parameters_and_conditions(self, template: Dict[str, Any]) -> None:
-        """Drop the LWA layer-override parameter and its condition once dead.
+    def _remove_lwa_parameters(self, template: Dict[str, Any]) -> None:
+        """Drop the deprecated adapter-layer parameter once nothing uses it.
 
-        Leaving ``LambdaWebAdapterLayerArn`` in a GovCloud template would keep
-        advertising an override with no target — the base template's comment
-        suggested GovCloud publishes LWA under a different account, but no
-        GovCloud LWA publication exists (the LWA project documents commercial
-        layer ARNs only).
+        ``LambdaWebAdapterLayerArn`` overrode a layer no function uses any more,
+        and the GovCloud template never had a working value for it (no GovCloud
+        publication of the layer exists), so it is not advertised there. It is
+        removed only when nothing outside ``Parameters`` and ``Metadata`` names it.
         """
         params = template.get("Parameters", {})
-        conditions = template.get("Conditions", {})
-        # Conditions FIRST: `HasLambdaWebAdapterLayerArn` contains the parameter
-        # name as a substring, so a surviving condition would make the
-        # still-in-use probe below report a false positive for the parameter.
-        for name in self.LWA_CONDITIONS:
-            if name in conditions and not self._condition_still_used(template, name):
-                del conditions[name]
-                logger.debug(f"Removed dead LWA condition: {name}")
         for name in self.LWA_PARAMETERS:
             if name in params and not self._parameter_still_used(template, name):
                 del params[name]
@@ -2158,11 +2370,6 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         probe = {
             k: v for k, v in template.items() if k not in ("Parameters", "Metadata")
         }
-        return name in yaml.dump(probe, default_flow_style=False)
-
-    @staticmethod
-    def _condition_still_used(template: Dict[str, Any], name: str) -> bool:
-        probe = {k: v for k, v in template.items() if k != "Conditions"}
         return name in yaml.dump(probe, default_flow_style=False)
 
     def _remove_cloudfront_policy_statements(

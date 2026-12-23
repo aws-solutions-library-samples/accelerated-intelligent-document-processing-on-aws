@@ -13,6 +13,8 @@ import { queryKnowledgeBase } from '../../graphql/generated';
 import { DOCUMENTS_PATH } from '../../routes/constants';
 import useSettingsContext from '../../contexts/settings';
 import { describeApiError } from '../../hooks/utils/graphql-error';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
+import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
 const client = generateClient();
 const logger = new ConsoleLogger('queryKnowledgeBase');
@@ -124,6 +126,8 @@ export const DocumentsQueryLayout = (): React.JSX.Element => {
   const [meetingKbQueryStatus, setMeetingKbQueryStatus] = useState(false);
   const [kbSessionId, setKbSessionId] = useState('');
   const { settings } = useSettingsContext();
+  // queryKnowledgeBase is refused while the active profile is hook-only: the knowledge base has no hook path.
+  const hookOnly = useActiveProfileHookOnly();
 
   const getElementByIdAsync = (id: string): Promise<HTMLElement> =>
     new Promise((resolve) => {
@@ -223,14 +227,20 @@ export const DocumentsQueryLayout = (): React.JSX.Element => {
       }
       /* For future use. :) */
       footer={
-        <form onSubmit={onSubmit}>
-          <Grid gridDefinition={[{ colspan: { default: 12, xxs: 9 } }, { colspan: { default: 12, xxs: 3 } }] as Record<string, unknown>[]}>
-            <Input placeholder={`${placeholder}`} onChange={({ detail }) => setInputQuery(detail.value)} value={inputQuery} />
-            <Button {...({ type: 'submit' } as Record<string, unknown>)}>
-              <FormattedMessage {...messages.submit} />
-            </Button>
-          </Grid>
-        </form>
+        hookOnly ? (
+          <HookOnlyFeatureAlert feature="knowledge_base_query" />
+        ) : (
+          <form onSubmit={onSubmit}>
+            <Grid
+              gridDefinition={[{ colspan: { default: 12, xxs: 9 } }, { colspan: { default: 12, xxs: 3 } }] as Record<string, unknown>[]}
+            >
+              <Input placeholder={`${placeholder}`} onChange={({ detail }) => setInputQuery(detail.value)} value={inputQuery} />
+              <Button {...({ type: 'submit' } as Record<string, unknown>)}>
+                <FormattedMessage {...messages.submit} />
+              </Button>
+            </Grid>
+          </form>
+        )
       }
     >
       <div id="chatDiv" style={{ overflow: 'hidden', overflowY: 'auto', height: '30em' }}>

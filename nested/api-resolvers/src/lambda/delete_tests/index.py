@@ -9,6 +9,8 @@ import os
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common import document_scope
+
 # Configure logging
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -16,6 +18,9 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 dynamodb = boto3.resource('dynamodb')
 lambda_client = boto3.client('lambda')
 s3 = boto3.client('s3')
+
+# Per-container cache of callers' configuration scopes (see config_scope).
+_user_scope_cache: dict = {}
 
 
 def _caller_in_groups(event, allowed):
@@ -52,6 +57,21 @@ def lambda_handler(event, context):
         baseline_bucket = os.environ.get('BASELINE_BUCKET')
         
         tracking_table = dynamodb.Table(tracking_table_name)  # type: ignore[attr-defined]
+
+        # The caller's configuration scope, applied to every named run before any
+        # of them is deleted, as the other test-run operations do: a run is scoped
+        # by the profile it ran under. A run that is missing or out of scope
+        # refuses the whole request with one message.
+        scope = document_scope.resolve_caller_scope(
+            document_scope.caller_claims(event),
+            users_table_name=os.environ.get("USERS_TABLE_NAME", ""),
+            dynamodb=dynamodb,
+            cache=_user_scope_cache,
+        )
+        document_scope.assert_test_runs_in_scope(
+            scope, test_run_ids, tracking_table=tracking_table
+        )
+
         all_document_keys = []
         deleted_count = 0
         

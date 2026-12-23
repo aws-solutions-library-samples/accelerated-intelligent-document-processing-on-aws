@@ -154,7 +154,30 @@ class TestTheRestRoute:
         """A caller cannot record a reprocess as someone's send-back."""
         index.handler(rest_event(["Admin"], origin=ORIGIN), None)
 
-        assert _passed(service)["origin"] is None
+        origin = _passed(service)["origin"]
+        assert origin.kind == RunKind.REPROCESS
+        assert (origin.cycle_id, origin.note) == ("", "")
+
+    def test_the_verified_identity_is_the_requester(self, service, scope):
+        """Recorded in the review history when the run supersedes a finished
+        review. A ``requestedBy`` in the request is not read on this route."""
+        index.handler(rest_event(["Admin"], requestedBy="someone-else"), None)
+
+        origin = _passed(service)["origin"]
+        assert (origin.actor, origin.requested_via) == ("someone@example.com", "api")
+
+    def test_a_caller_with_no_email_claim_is_recorded_by_username(self, service, scope):
+        """An Admin is not scoped, so no email claim is needed to be allowed; the
+        history then names the username rather than nobody."""
+        event = rest_event(["Admin"])
+        event["identity"]["claims"] = {
+            "cognito:groups": ["Admin"],
+            "cognito:username": "admin-user",
+        }
+
+        index.handler(event, None)
+
+        assert _passed(service)["origin"].actor == "admin-user"
 
 
 class TestADirectInvoke:
@@ -178,6 +201,30 @@ class TestADirectInvoke:
         with pytest.raises(PermissionError, match="Admin or Author"):
             index.handler(event, None)
 
+    def test_the_requester_it_names_is_recorded(self, service, scope):
+        arn = "arn:aws:sts::123456789012:assumed-role/Operator/session"
+
+        index.handler(direct_event(requestedBy=arn), None)
+
+        origin = _passed(service)["origin"]
+        assert (origin.kind, origin.actor, origin.requested_via) == (
+            RunKind.REPROCESS,
+            arn,
+            "direct_invoke",
+        )
+
+    def test_it_may_name_no_requester(self, service, scope):
+        index.handler(direct_event(), None)
+
+        origin = _passed(service)["origin"]
+        assert (origin.actor, origin.requested_via) == ("", "direct_invoke")
+
+    @pytest.mark.parametrize("named", [["arn"], {"arn": "x"}, 7])
+    def test_a_requester_that_is_not_text_is_a_bad_request(self, service, scope, named):
+        with pytest.raises(ValueError, match="BAD_ARGUMENT: requestedBy"):
+            index.handler(direct_event(requestedBy=named), None)
+        assert service.calls == []
+
     def test_its_origin_is_passed_on(self, service, scope):
         """A send-back, as the review queues resolver asks for it: the origin and
         no step. Where the run starts is the service's decision, from the origin."""
@@ -191,6 +238,8 @@ class TestADirectInvoke:
             "0123456789abcdef01234",
             "wrong class",
         )
+        # Named for a reviewer who used the web UI: no route is claimed for it.
+        assert origin.requested_via == ""
         # The resolver names no step of its own for a send-back.
         assert _passed(service)["start"] == "beginning"
 
@@ -222,6 +271,15 @@ class TestADirectInvokeForSomeone:
         index.handler(direct_event(acting=acting_caller(["Admin"])), None)
 
         assert _passed(service)["allowed_versions"] is None
+
+    def test_the_principal_it_acts_for_is_the_requester(self, service, scope):
+        """Not a ``requestedBy`` the request names: the MCP handler resolved it."""
+        event = direct_event(acting=acting_caller(["Admin"]), requestedBy="other")
+
+        index.handler(event, None)
+
+        origin = _passed(service)["origin"]
+        assert (origin.actor, origin.requested_via) == ("someone@example.com", "mcp")
 
     @pytest.mark.parametrize("roles", [["Viewer"], ["Reviewer"], ["Annotator"], []])
     def test_an_acting_caller_with_no_reprocess_role_is_refused(

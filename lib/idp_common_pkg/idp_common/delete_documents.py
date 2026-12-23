@@ -23,6 +23,9 @@ from botocore.retries.standard import (
     TransientRetryableChecker,
 )
 
+from idp_common.document_attributes import sidecar_key_for
+from idp_common.document_versions import is_own_output, nested_document_keys
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -38,12 +41,22 @@ T = TypeVar("T")
 # call site.
 #
 # ⚠️ **It is not the only retry layer, and each attempt here is a whole client call.**
-# Measured against the installed botocore (1.42.97): with no ``retries`` override a
-# client runs in ``legacy`` mode, and legacy's DynamoDB entry in botocore's own
-# ``_retry.json`` is ``max_attempts: 10`` with exponential backoff from a 0.05 s base —
-# 25.5 s of sleeps inside ONE call to ``table.delete_item``. So a bare
-# ``boto3.resource("dynamodb")`` already retries a throttle beneath this ladder, and an
-# attempt count here multiplies that: four attempts is up to 103 s, which outlives the
+# A client built with no ``retries`` override runs botocore's DEFAULT mode, and which
+# mode that is depends on the botocore in the process: ``legacy`` before 1.44.0 (the
+# Lambda runtime's bundled copy, for a function on the shared layers, may still be one
+# of those) and ``standard`` from 1.44.0. Measured through a real client
+# (``tests/unit/test_botocore_retry_defaults.py`` pins the ``standard`` figures):
+#
+# - ``legacy``: DynamoDB's entry in botocore's ``_retry.json`` is ``max_attempts: 10``
+#   with exponential backoff from a 0.05 s base, 25.5 s of sleeps inside ONE call to
+#   ``table.delete_item``.
+# - ``standard``: 4 attempts, with jittered sleeps that measured about 3 s a call and
+#   at most about 5.5 s, plus a per-client retry quota, so a long-lived client stops
+#   retrying after a run of failed calls (measured: 34 consecutive throttles).
+#
+# So a bare ``boto3.resource("dynamodb")`` already retries a throttle beneath this
+# ladder, and an attempt count here multiplies that. The bound to design against is
+# legacy's: four attempts is up to 103 s, which outlives the
 # 60 s timeout on the delete resolver and the 29 s on its dispatcher. Two stacked ladders
 # is how a retry becomes an outage (the note in ``idp_common.bedrock.client`` records the
 # same defect costing 900 s inside a 900 s function), and a ladder that outlives its
@@ -56,9 +69,12 @@ T = TypeVar("T")
 # ordinary case, where a momentary throttle clears in well under a second.
 #
 # Two consequences worth stating rather than leaving to be inferred. Under *sustained*
-# throttling with a bare client, the first attempt alone spends the client's 25.5 s, so
-# this ladder contributes one attempt and no sleeps: the retrying is botocore's, and this
-# layer's value there is that it stops rather than multiplies. And the bound is on attempt
+# throttling with a bare ``legacy`` client, the first attempt alone spends the client's
+# 25.5 s, so this ladder contributes one attempt and no sleeps: the retrying is
+# botocore's, and this layer's value there is that it stops rather than multiplies.
+# With a ``standard`` client the first attempt spends a few seconds, so this ladder
+# adds an attempt or two inside its budget, and once that client's retry quota is
+# spent its calls fail at once and every retry left is this ladder's. And the bound is on attempt
 # *starts*, so an attempt that runs long after the budget was checked still runs to
 # completion — four fast attempts followed by one slow one exceeds 5 s of added time.
 #
@@ -147,8 +163,9 @@ def _call_with_retry(description: str, call: Callable[..., T], **kwargs: Any) ->
 
     ⚠️ **The budget is in seconds as well as attempts, because the attempt count alone
     does not bound the wall clock.** Each attempt here is a whole *client* call, and a
-    client in botocore's default ``legacy`` mode spends up to 25.5 s of its own retries
-    inside one of them for DynamoDB — so four attempts is up to 103 s, against a 60 s
+    client in botocore's ``legacy`` mode (the default before botocore 1.44.0) spends up
+    to 25.5 s of its own retries inside one of them for DynamoDB; ``standard`` (the
+    default from 1.44.0) spends a few seconds. With legacy, four attempts is up to 103 s, against a 60 s
     Lambda timeout on the delete resolver and 29 s on the dispatcher in front of it. A
     ladder that runs past the caller's timeout reports nothing at all, which is worse than
     the failure it was trying to avoid. So no further attempt **starts** once
@@ -699,12 +716,25 @@ def delete_list_entries_robust(
 
 
 def _delete_run_records(tracking_table, object_key: str) -> int:
-    """
-    Delete all document version (run) items for a document.
+    """Delete all document version (run) items (``SK=run#<run_id>``) for a document."""
+    return _delete_partition_records(tracking_table, object_key, "run#", "run")
 
-    Run items are keyed PK=doc#<key>, SK=run#<run_id>. Returns the number of
-    run items deleted. Idempotent — safe on documents with no runs, and safe to run
-    again over a document whose run items a previous pass already removed.
+
+def _delete_history_records(tracking_table, object_key: str) -> int:
+    """Delete all document history items (``SK=hist#…``, IDP-0015) for a document."""
+    return _delete_partition_records(tracking_table, object_key, "hist#", "history")
+
+
+def _delete_partition_records(
+    tracking_table, object_key: str, prefix: str, what: str
+) -> int:
+    """
+    Delete every item of a document's partition whose sort key starts ``prefix``.
+
+    The items are keyed PK=doc#<key>, SK=<prefix>…; ``what`` names them in logs.
+    Returns the number of items deleted. Idempotent — safe on documents with none,
+    and safe to run again over a document whose items a previous pass already
+    removed.
 
     Raises:
         botocore.exceptions.ClientError: the query, or a run item's delete, was rejected
@@ -713,7 +743,7 @@ def _delete_run_records(tracking_table, object_key: str) -> int:
 
     ⚠️ **An AWS fault propagates; any other exception from one item's delete is logged
     and the remaining items are still attempted.** The two directions have different
-    costs. Run items are numerous and independent, so abandoning the rest of them over
+    costs. These items are numerous and independent, so abandoning the rest of them over
     one unexpected error leaves more behind than it cleans up — but a fault is a fault
     for the next item too, and the count this returns is the only thing the caller
     records, so swallowing a throttle reports a partial cleanup as a complete one.
@@ -724,18 +754,20 @@ def _delete_run_records(tracking_table, object_key: str) -> int:
     while True:
         query_kwargs: Dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(doc_pk)
-            & Key("SK").begins_with("run#"),
+            & Key("SK").begins_with(prefix),
             "ProjectionExpression": "PK, SK",
         }
         if exclusive_start_key:
             query_kwargs["ExclusiveStartKey"] = exclusive_start_key
         response = _call_with_retry(
-            f"run-record query for {object_key}", tracking_table.query, **query_kwargs
+            f"{what}-record query for {object_key}",
+            tracking_table.query,
+            **query_kwargs,
         )
         for item in response.get("Items", []):
             try:
                 _call_with_retry(
-                    f"run-record delete for {object_key}",
+                    f"{what}-record delete for {object_key}",
                     tracking_table.delete_item,
                     Key={"PK": item["PK"], "SK": item["SK"]},
                 )
@@ -743,14 +775,14 @@ def _delete_run_records(tracking_table, object_key: str) -> int:
             except (ClientError, BotoCoreError):
                 raise
             except Exception as e:
-                logger.error(f"Error deleting run item {item.get('SK')}: {str(e)}")
+                logger.error(f"Error deleting {what} item {item.get('SK')}: {str(e)}")
         # Membership rather than ``.get()``, for the reason given in
         # ``_query_shard_for_object_key``: against a bare mock the other form never ends.
         if "LastEvaluatedKey" not in response:
             break
         exclusive_start_key = response["LastEvaluatedKey"]
     if deleted:
-        logger.info(f"Deleted {deleted} run records for {object_key}")
+        logger.info(f"Deleted {deleted} {what} records for {object_key}")
     return deleted
 
 
@@ -910,6 +942,7 @@ def delete_single_document(
             "list_entries": False,
             "document_record": False,
             "run_records": 0,
+            "history_records": 0,
             "review_items": 0,
         },
         "errors": [],
@@ -938,6 +971,29 @@ def delete_single_document(
         logger.info(f"[DRY RUN] Would delete document: {object_key}")
         return result
 
+    # Documents stored beneath this one (``foo/bar.pdf`` under ``foo``) keep their
+    # outputs under ``foo/`` as well, so the output purge below must skip them. They
+    # are listed from the input bucket BEFORE anything is deleted: without the
+    # answer the output purge cannot run, and deleting the upload and the records
+    # anyway would leave the outputs with nothing left to retry the delete from.
+    try:
+        nested = _call_with_retry(
+            f"nested document listing for {object_key}",
+            nested_document_keys,
+            s3_client=s3_client,
+            input_bucket=input_bucket,
+            input_key=object_key,
+        )
+    except Exception as e:
+        error_msg = (
+            "Error listing the documents stored beneath this key, so nothing was "
+            f"deleted: {str(e)}"
+        )
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+        result["success"] = False
+        return result
+
     # Delete from input bucket. The input bucket is versioning-enabled too, so a
     # versionless ``delete_object`` only adds a delete marker and the uploaded bytes
     # stay as a noncurrent version until the lifecycle rule expires them
@@ -946,6 +1002,14 @@ def delete_single_document(
     # stop* mode above all — promise the upload is gone, so every version and delete
     # marker of the **exact** key is purged (#2166). Exact, not prefix: the document's
     # outputs never live in this bucket, and ``a.pdf`` must not reach ``a.pdf.bak``.
+    #
+    # The document's attributes sidecar goes with it (#1851), and only that one: the
+    # key is derived from the document's own key (``sidecar_key_for``), the same rule
+    # intake uses to decide which sidecar a document may read, and never taken from
+    # the ``idp-attributes-uri`` metadata, which names whatever the uploader wrote. It
+    # sits under the same listing prefix, so this costs no extra call, and its
+    # versions are counted in ``input_versions``.
+    sidecar_key = sidecar_key_for(object_key)
     input_tally = _PurgeTally()
     try:
         logger.debug(f"Purging from input bucket: {input_bucket}/{object_key}")
@@ -953,7 +1017,7 @@ def delete_single_document(
             s3_client,
             input_bucket,
             object_key,
-            lambda key: key == object_key,
+            lambda key: key == object_key or key == sidecar_key,
             f"input version purge for {object_key}",
             input_tally,
         )
@@ -988,6 +1052,48 @@ def delete_single_document(
             )
             logger.error(fallback_msg)
             result["errors"].append(fallback_msg)
+        # The same floor for the attributes sidecar, which holds caller data. Only
+        # when it exists: a versionless delete of an absent key in a versioned bucket
+        # still writes a delete marker, so every document without a sidecar would
+        # gain one. Its versions stay, as the document's do, and the error above
+        # already reports that the purge was refused.
+        try:
+            _call_with_retry(
+                f"attributes sidecar check for {object_key}",
+                s3_client.head_object,
+                Bucket=input_bucket,
+                Key=sidecar_key,
+            )
+        except ClientError as missing:
+            if missing.response.get("Error", {}).get("Code") not in (
+                "404",
+                "NoSuchKey",
+            ):
+                logger.error(
+                    "Could not check for the attributes sidecar of %s (%s)",
+                    object_key,
+                    type(missing).__name__,
+                )
+                result["errors"].append(
+                    f"Error checking the attributes sidecar: {str(missing)}"
+                )
+        except Exception as check:
+            result["errors"].append(f"Error checking the attributes sidecar: {check}")
+        else:
+            try:
+                _call_with_retry(
+                    f"attributes sidecar delete for {object_key}",
+                    s3_client.delete_object,
+                    Bucket=input_bucket,
+                    Key=sidecar_key,
+                )
+            except Exception as sidecar_error:
+                sidecar_msg = (
+                    f"Error deleting the attributes sidecar (versionless fallback): "
+                    f"{str(sidecar_error)}"
+                )
+                logger.error(sidecar_msg)
+                result["errors"].append(sidecar_msg)
     finally:
         result["deleted"]["input_versions"] = input_tally.deleted
 
@@ -996,13 +1102,17 @@ def delete_single_document(
     # object versions. A versionless delete_object would only add delete markers
     # and leak those pinned bytes forever, so on a full document delete we purge
     # ALL versions (and any delete markers) under the prefix to reclaim storage.
+    # Objects of the documents listed in ``nested`` above are skipped.
     output_tally = _PurgeTally()
     try:
         _purge_object_versions(
             s3_client,
             output_bucket,
             object_key,
-            lambda key: _is_document_output(key, object_key),
+            lambda key: (
+                _is_document_output(key, object_key)
+                and is_own_output(key, object_key, nested)
+            ),
             f"output version purge for {object_key}",
             output_tally,
         )
@@ -1062,6 +1172,33 @@ def delete_single_document(
         result["deleted"]["run_records"] = run_count
     except Exception as e:
         error_msg = f"Error deleting run records: {str(e)}"
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+
+    # Delete the document's history entries (IDP-0015), which share its partition.
+    # Here rather than through review_store, so every delete path removes them.
+    try:
+        result["deleted"]["history_records"] = _delete_history_records(
+            tracking_table, object_key
+        )
+    except Exception as e:
+        error_msg = f"Error deleting history records: {type(e).__name__}"
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+
+    # Delete the document's attribute lookup items (#1851), which share its
+    # partition. Always attempted, whatever the index is configured to hold now:
+    # items written while a key was indexed outlive the key being removed.
+    try:
+        from idp_common.attribute_lookup import delete_document_lookups
+
+        lookups_deleted = delete_document_lookups(tracking_table, object_key)
+        # Reported only when there were any, so the result for a document that
+        # never had an indexed attribute is the one it always was.
+        if lookups_deleted:
+            result["deleted"]["attribute_lookups"] = lookups_deleted
+    except Exception as e:
+        error_msg = f"Error deleting attribute lookup items: {type(e).__name__}"
         logger.error(error_msg)
         result["errors"].append(error_msg)
 

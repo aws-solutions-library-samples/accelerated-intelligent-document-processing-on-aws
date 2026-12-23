@@ -41,7 +41,7 @@ __all__ = [
 ]
 
 #: Where a sent-back document starts: the page text is kept and the split into
-#: sections is done again. In BDA mode that is the beginning.
+#: sections is done again. In Blueprint mode that is the beginning.
 SEND_BACK_START = CLASSIFICATION
 
 #: Why a section is extracted again. ``added``: it did not exist when the
@@ -165,8 +165,8 @@ def decide_restart(
 
     | Kind | The document | Start |
     |---|---|---|
-    | ``sent_back`` | any | ``classification``; the beginning in BDA mode |
-    | ``review_completed`` | none, or BDA mode | ``apply_review_changes`` |
+    | ``sent_back`` | any | ``classification``; the beginning in Blueprint mode |
+    | ``review_completed`` | none, or Blueprint mode | ``apply_review_changes`` |
     | ``review_completed`` | a processed section was added, has other pages or has no result | ``extraction``, for those sections |
     | ``review_completed`` | otherwise | ``apply_review_changes`` |
     | ``saved_edits`` | a page's class was reset (``class_reset``) | ``classification`` |

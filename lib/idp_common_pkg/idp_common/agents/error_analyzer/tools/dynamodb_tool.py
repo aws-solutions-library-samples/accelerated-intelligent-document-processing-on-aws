@@ -13,6 +13,9 @@ from typing import Any, Dict
 import boto3
 from strands import tool
 
+from idp_common.stored_pages import expand_stored_item
+
+from ...common.caller_context import authorize_document, authorize_stack_wide_read
 from ..config import create_error_response, create_response, decimal_to_float
 
 logger = logging.getLogger(__name__)
@@ -76,9 +79,15 @@ def fetch_document_record(object_key: str) -> Dict[str, Any]:
         dynamodb_response = tracking_table.get_item(
             Key={"PK": f"doc#{object_key}", "SK": "none"}
         )
+        # The checks getDocument applies, against the row just read.
+        authorize_document(object_key, item=dynamodb_response.get("Item"))
 
         if "Item" in dynamodb_response:
-            document_item = decimal_to_float(dynamodb_response["Item"])
+            # A long document's page list (#2439) and review history may be stored
+            # compressed: the agent gets them, not an opaque blob.
+            document_item = decimal_to_float(
+                expand_stored_item(dynamodb_response["Item"])
+            )
             response = create_response(
                 {
                     "tracking_available": True,
@@ -101,6 +110,10 @@ def fetch_document_record(object_key: str) -> Dict[str, Any]:
             logger.info(f"Document record not found for {object_key}: {response}")
             return response
 
+    except PermissionError as e:
+        return create_error_response(
+            str(e), document_found=False, object_key=object_key
+        )
     except Exception as e:
         return _handle_dynamodb_error(
             "lookup", object_key, e, document_found=False, object_key=object_key
@@ -149,6 +162,9 @@ def fetch_recent_records(
         - hours_back (int): Hours looked back
     """
     try:
+        # Index rows for every document in the window, whatever its profile, as
+        # listDocumentsDateHour returns them: the same group floor and scope rule.
+        authorize_stack_wide_read("fetch_recent_records")
         tracking_table, table_name = _get_tracking_table()
         if not tracking_table:
             return _create_empty_response(date, hours_back)
@@ -177,6 +193,8 @@ def fetch_recent_records(
         logger.info(f"Recent records response for date={date}: {response}")
         return response
 
+    except PermissionError as e:
+        return create_error_response(str(e), items_found=0, items=[])
     except Exception as e:
         return _handle_dynamodb_error(
             "query", f"date={date}", e, items_found=0, items=[]

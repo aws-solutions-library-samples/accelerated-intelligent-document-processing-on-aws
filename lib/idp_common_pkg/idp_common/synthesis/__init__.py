@@ -27,6 +27,14 @@ FeatureApi as ``GET /jobs/{jobId}``, which the Web UI polls. The host has no
 status channel of its own to post to.
 """
 
+import os
+from typing import Optional
+
+from idp_common.regional_models import (
+    SONNET_4_6_MODEL_ID,
+    regional_default,
+    stack_region,
+)
 from idp_common.synthesis.schema_bridge import (
     config_class_to_generator_schema,
     field_names,
@@ -34,7 +42,32 @@ from idp_common.synthesis.schema_bridge import (
     leaf_field_paths,
 )
 
+#: The environment variable the data generator's ``GeneratorModelId`` parameter
+#: sets. The parameter defaults to empty.
+GENERATOR_MODEL_ENV = "GENERATOR_MODEL_ID"
+
+
+def generator_model_id(
+    requested: Optional[str] = None, region: Optional[str] = None
+) -> str:
+    """The model a generation or schema-authoring job runs on.
+
+    ``requested`` (a job's own ``modelId``) when given, else
+    ``GENERATOR_MODEL_ID`` when set, else Claude Sonnet 4.6 through the
+    inference profile of ``region``, or of the Region this runs in: a ``us.``
+    profile cannot be invoked from an EU Region, so a fixed ``us.`` default would
+    fail there.
+    """
+    return (
+        requested
+        or os.environ.get(GENERATOR_MODEL_ENV)
+        or regional_default(SONNET_4_6_MODEL_ID, region or stack_region())
+    )
+
+
 __all__ = [
+    "GENERATOR_MODEL_ENV",
+    "generator_model_id",
     "config_class_to_generator_schema",
     "leaf_field_paths",
     "field_names",

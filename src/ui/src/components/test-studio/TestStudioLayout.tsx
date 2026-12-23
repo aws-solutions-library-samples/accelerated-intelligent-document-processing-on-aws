@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useEffect } from 'react';
 import { AppLayout, ContentLayout, Header, SpaceBetween } from '@cloudscape-design/components';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 
 import Navigation from '../genaiidp-layout/navigation';
 import TestSets from './TestSets';

@@ -19,14 +19,45 @@ from typing import Any, Dict, List, Optional
 from idp_common import mcp_access
 from idp_common.run_plan import steps as run_steps
 from idp_common.run_plan.resolver_requests import (
+    FAILED,
     QUEUED,
     ResolverCallError,
     reprocess_in_requests,
 )
 
-from .base import NO_CALLER, IDPTool, config_version_lookup
+from .base import (
+    BATCH_NOT_FOUND,
+    NO_CALLER,
+    IDPTool,
+    config_version_lookup,
+    tool_error_text,
+    unexpected_error_text,
+)
 
 logger = logging.getLogger(__name__)
+
+#: A document's message when the request that carried it failed in the resolver,
+#: rather than being refused: the failure's own text is logged, not returned.
+REQUEST_FAILED_MESSAGE = (
+    "The reprocess function failed on the request that carried this document."
+)
+
+
+def _entry_message(entry: Dict[str, Any]) -> Optional[str]:
+    """A document's message as the caller may see it.
+
+    A refusal's message, and every message the resolver returns for a document in
+    its answer, were written for the caller. A ``FAILED`` entry carries the text
+    of whatever the resolver raised, which is logged here and replaced.
+    """
+    message = entry.get("message") or None
+    if entry.get("status") == FAILED and message:
+        logger.error(
+            f"Batch reprocess: a request failed in the resolver: "
+            f"{entry.get('reason')}: {message}"
+        )
+        return REQUEST_FAILED_MESSAGE
+    return message
 
 # Version marker
 TOOL_VERSION = "RESOLVER-v1"
@@ -206,7 +237,18 @@ class BatchReprocessTool(IDPTool):
             if skipped:
                 arguments["skipSteps"] = skipped
             logger.info(f"Reprocessing {len(doc_id_list)} documents from step: {start}")
-            entries = reprocess_in_requests(self._send(caller), doc_id_list, arguments)
+            try:
+                entries = reprocess_in_requests(
+                    self._send(caller), doc_id_list, arguments
+                )
+            except ValueError as e:
+                # Raised for an answer the resolver should never give. It is not a
+                # refusal of the caller's input, so its text is not for them.
+                return {
+                    "success": False,
+                    "error": unexpected_error_text(e, operation="MCP reprocess"),
+                    "step": step,
+                }
 
             results = [
                 {
@@ -214,7 +256,7 @@ class BatchReprocessTool(IDPTool):
                     "status": entry.get("status"),
                     "start_step": entry.get("startStep") or None,
                     "reason": entry.get("reason") or None,
-                    "message": entry.get("message") or None,
+                    "message": _entry_message(entry),
                 }
                 for entry in entries
             ]
@@ -246,13 +288,21 @@ class BatchReprocessTool(IDPTool):
             # anything was queued.
             if e.is_refusal:
                 logger.warning(f"Batch reprocess refused by the resolver: {e.error_type}")
-            else:
-                logger.error(f"Batch reprocess failed in the resolver: {e.error_type}: {e}")
-            return {"success": False, "error": str(e), "step": step}
-        except Exception as e:
-            logger.error(f"Batch reprocess failed: {e}", exc_info=True)
+                return {"success": False, "error": str(e), "step": step}
             return {
                 "success": False,
-                "error": str(e),
+                "error": unexpected_error_text(e, operation="MCP reprocess"),
+                "step": step,
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": tool_error_text(
+                    e,
+                    operation="MCP reprocess",
+                    caller_facing=[BATCH_NOT_FOUND.format(batch_id=batch_id)]
+                    if batch_id
+                    else [],
+                ),
                 "step": step
             }

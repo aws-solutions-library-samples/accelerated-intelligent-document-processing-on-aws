@@ -27,9 +27,9 @@ the check (and with it `make lint`, `make lint-cicd` and both CIs) stays red unt
 this skill has been followed. That is deliberate: the release cadence is weekly, and
 nothing else would stop the profile quietly describing an older release.
 
-The cross-checks (hook points, presets, file formats, selectable models, launch
-Regions, recent releases) have already been enforcing coverage on every pull request,
-so what is left here is judgement about content that no gate can derive.
+The cross-checks (hook points, presets, file formats, selectable and default models,
+launch Regions, recent releases) have already been enforcing coverage on every pull
+request, so what is left here is judgement about content that no gate can derive.
 
 ## Step 1 — Confirm the version
 
@@ -53,6 +53,9 @@ changes something the profile states, and edit the item that states it:
 | a limit, a measured size, or a refusal | `limitations.yaml` (numbers and their conditions, `impact`, `mitigations`) |
 | a hook, a configuration route, the extension framework | `extension-points.yaml` (`constraints`, `modes`, `effort`, `upgrade_risk`) |
 | a new Region, partition or deployment option | `deployment.yaml` |
+| an AWS service added to or removed from a template, or moved behind a parameter | `deployment.yaml` `aws_services` (`required`, `needed_by`, `alternative`) |
+| how accuracy, latency, cost or review rate is measured | `evaluation.yaml` (`how`, `measured_by`) |
+| a change to the CLI commands or config validation the build uses | `skills/idp-build/` (run `make check` in its `starter/`), and `deployment.yaml` `live_commands` and `offline_commands`: a command that gains an AWS call or a write must not still match an offline pattern |
 | a new question a delivery must now ask | `discovery-questions.yaml` |
 | the Capacity Planning page or the cost calculator | `sizing.yaml` |
 
@@ -79,6 +82,8 @@ Add one entry at the **top** of `releases` (newest first):
     summary: <one or two sentences: the headline changes>
     action_required:            # every non-"none" Action item in the CHANGELOG section
       - text: <what a user must do when upgrading>
+        kind: action            # action | expect | recovery
+        applies_if: always      # always, or the condition under which it matters
         affects: [capability:<id>]
     affects: [capability:<id>, deployment:<id>]
     evidence: [CHANGELOG.md]
@@ -86,9 +91,15 @@ Add one entry at the **top** of `releases` (newest first):
 
 `action_required` mirrors the CHANGELOG's `**Action:**` and `⚠️ **Action:**` items.
 Leave out an item whose action is simply "none"; keep one that says "none, except …"
-and write the exception as the text. Keep at least the latest ten releases; the
+and write the exception as the text. Give every note a `kind` and an `applies_if`:
+`action` for something to do, `expect` for a change with nothing to do, and `recovery`
+for a repair to a deployment an earlier release left in a bad state; `always` only when
+a standard stack that is simply updated needs it, and otherwise the feature, setting,
+extension or integration it depends on, so a consumer can show a standard update only
+what applies to it. Keep at least the latest ten releases; the
 cross-check fails if one of the latest ten in `CHANGELOG.md` has no entry, or has an
-action item in the CHANGELOG and an empty `action_required`.
+action item in the CHANGELOG and an empty `action_required`, and fails on any note
+without a `kind` or an `applies_if`.
 
 ## Step 4 — Mark the profile reviewed
 

@@ -571,7 +571,9 @@ def test_a_near_spelling_of_review_pending_is_listed_by_neither(env, status):
     }
 
     assert _gsi(gsi, "rev") == (set(), 0)
-    assert rng._should_include_document(item, caller, True, None) is False
+    assert (
+        rng._should_include_document(item, caller, True, None, test_runs=None) is False
+    )
 
 
 @pytest.mark.unit
@@ -604,4 +606,6 @@ def test_each_active_status_lists_an_unclaimed_row_in_both_resolvers(env, status
     }
 
     assert _gsi(gsi, "rev") == ({"d"}, 1)
-    assert rng._should_include_document(item, caller, True, None) is True
+    assert (
+        rng._should_include_document(item, caller, True, None, test_runs=None) is True
+    )

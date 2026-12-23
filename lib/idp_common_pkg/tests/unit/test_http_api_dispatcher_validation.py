@@ -459,9 +459,21 @@ def test_required_arg_count_is_stable(spec):
     (queueId), convertRoutingDmn (direction, content) and getReprocessOptions
     (objectKeys) -- 156-160; the paged listReviewQueues still takes none; and
     getReviewCompletionPlan (objectKey, cycleId) the 161st,
-    getProcessChangesPlan (objectKey) the 162nd and selectActiveTenant (tenantId)
-    the 163rd)."""
+    getProcessChangesPlan (objectKey) the 162nd, selectActiveTenant (tenantId)
+    the 163rd, and lookupDocumentsByAttribute (key, value) the 164th;
+    listIndexedAttributeKeys takes none; putConfigAttributeMapping (attributeKey,
+    attributeValue, configProfile) and deleteConfigAttributeMapping (attributeKey,
+    attributeValue) 165-166; listConfigAttributeMappings takes none;
+    listDocumentHistory (objectKey), validateRoutingCondition (condition) and
+    saveDocumentSectionEdits (objectKey, sectionId, editedData, baseHash)
+    167-169; and the questionnaire ops saveReviewAnswers (objectKey, cycleId,
+    answers), getReviewResult (objectKey, cycleId), getReviewQuestionnaire
+    (queueId, version) and listDocumentReviewResults (objectKey) 170-173).
+    revealProtectedValues (objectKey, content) and protectReviewEdits (objectKey,
+    edits) 174-175; the extension Terraform ops getExtensionTerraformConfiguration
+    (featureId, action), startExtensionTerraformRun (featureId, action) and
+    getExtensionTerraformRun (featureId) 176-178."""
     required = [
         f for f, v in spec["fields"].items() if any(a["non_null"] for a in v["args"])
     ]
-    assert len(required) == 163
+    assert len(required) == 178

@@ -45,15 +45,17 @@ labels for evaluating OCR, classification, and extraction:
 
 ## Where to use it
 
-Once installed, the generator is reachable three ways:
+Once installed, the generator is reachable from these places, for users in the
+`Admin` or `Author` group:
 
-- **Test Studio → Test Sets → Generate Test Set** — a modal (shown only
-  when this extension is installed) to generate from a description or a
-  configuration profile/class, with scenario, quality, and document-count
-  controls. Choose a **destination**: create a new test set (a unique name is
-  required — a name that already exists is rejected) or add the generated
-  documents to an existing test set. A new set is created, as **Generating**, when
-  the job is submitted, so a second request for the same name, or a Test Studio
+- **Test Studio → Test Sets → Create test set → Generate synthetic documents** —
+  a wizard option (shown only when this extension is installed) to generate from a
+  description or a configuration profile/class, with scenario, quality, and
+  document-count controls. Choose a **destination**: create a new test set (a
+  unique name is required — a name that already exists is rejected) or add the
+  generated documents to an existing test set. A new set is created, as
+  **Generating**, when the job is submitted, and its status shows the job's
+  progress while it runs. A second request for the same name, or a Test Studio
   create under it, is refused while the job runs. If the job finishes without
   starting generation (for example, the class is not in the chosen configuration
   profile), the set is marked **Failed** with the reason, and can be deleted to
@@ -62,8 +64,10 @@ Once installed, the generator is reachable three ways:
   created later under the same name. The documents appear when the background job
   completes; click a test set's name to preview its documents without running a
   test execution.
+- **A test set's page → Add documents → Generate synthetic documents** — the same
+  form, already pointed at that set, to generate more documents into it.
 - **View/Edit Configuration → Document Schema** — a **Generate test set** button
-  deep-links into Test Studio with the modal pre-filled for the current
+  deep-links into Test Studio with the generation form pre-filled for the current
   configuration profile.
 - **Quick Start** — the onboarding agent discovers the extension and can
   generate synthetic documents directly (including passing a scenario).
@@ -72,9 +76,21 @@ Once installed, the generator is reachable three ways:
 
 Install like any Feature Platform extension: open **Extensions (Preview)** in the
 web UI, select **Test Set Generator**, and launch the CloudFormation stack (it
-attaches to the host by `MainStackName`). Installing builds the generator's
-AgentCore Runtime image (CodeBuild → ECR → AgentCore) — allow a few minutes on
-first install.
+attaches to the host by `MainStackName`). The generator's AgentCore Runtime
+container is built when you publish the solution from source, from
+`feature-platform/idp-data-generator/agent-source/Dockerfile`, and the installed
+stack starts the runtime from it, pinned by digest, from the extension's ECR
+repository. The project's release publish builds this image and uploads it with the
+release's other images; a publish run with `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves the
+image out, and this extension out of its catalog with it. The extension's stack copies its own images into its own ECR repository: its
+`ImageBootstrap` resource, the same code as the main stack's, copies the images
+of this extension's template from the release's published layout before any of
+its functions, or the runtime, is created, and keeps the previous generation for a rollback. Its build runs arm64
+commands: on an arm64 host or under QEMU the publish builds it locally, and
+otherwise in an AWS CodeBuild build in the publishing account (see
+[Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
+The stack you install builds nothing; allow a few minutes on first install for
+the runtime to start.
 
 The generator requires Amazon Bedrock model access for the models SEED uses
 (Claude, Nova, GPT-OSS, etc.); requests run in your account.
@@ -85,11 +101,13 @@ A self-contained extension stack that plugs into the host contract:
 
 - **FeatureApi** (HTTP API + Cognito JWT) — `POST /generate` and
   `/generate-from-config` enqueue a job (each takes a destination: `testSetName`
-  to create a new set, or `testSetId` to append to an existing one; both require
-  the caller to be in the `Admin` or `Author` group); `POST /estimate-cost`
-  returns a cost/time band; `POST /suggest-scenario` proposes scenario themes via
-  Bedrock; `GET /jobs` lists in-flight jobs and `GET /jobs/{id}` returns one
-  job's status.
+  to create a new set, or `testSetId` to append to an existing one);
+  `POST /estimate-cost` returns a cost/time band; `POST /suggest-scenario`
+  proposes scenario themes via Bedrock; `GET /jobs` lists in-flight jobs and
+  `GET /jobs/{id}` returns one job's status. The four `POST` routes require the
+  `Admin` or `Author` group, the groups that can create a test set. The `GET`
+  routes, including `GET /config`, require one of the groups Test Studio
+  serves: `Admin`, `Author` or `Annotator`.
 - **BootstrapProcessor** (SQS-driven Lambda) — authors/resolves the document
   class schema, writes it into the target configuration profile, and invokes the
   AgentCore Runtime asynchronously. A job generating from a class already in a
@@ -129,7 +147,7 @@ three below were hit on a real stack while building a 100-document set.
 |---|---|---|
 | `SeedNodeTimeoutSeconds` | 10800 (3h) | A run fails with `Node 'doc_loop' execution timed out`. The cap is per *stage*, and one stage renders the whole batch, so its cost scales with document count x quality x augmentation — not per document. Because the stage is all-or-nothing, exceeding it discards every document generated so far. |
 | `BedrockMaxAttempts` | 10 | Rarely. Retries transient Bedrock faults in botocore, beneath SEED and strands. |
-| `GeneratorModelId` | Sonnet | Cost or quality trade-offs. |
+| `GeneratorModelId` | Empty: Claude Sonnet 4.6, through the stack's Region's inference profile (`eu.` in an EU Region) | Cost or quality trade-offs. A value you set is used as given for generation and schema authoring, so name a model callable from the stack's Region. The generator's critic, augmentation and batch stages keep their own models, translated for the Region the same way. |
 
 ### "Node 'doc_loop' execution timed out"
 

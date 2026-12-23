@@ -1120,7 +1120,11 @@ def test_a_zip_only_template_gets_no_image_repository(
 
 @pytest.mark.parametrize(
     "feature, expected",
-    [("decision-model-decider", True), ("sample-feature", False)],
+    [
+        ("decision-model-decider", True),
+        ("sample-feature", True),
+        ("seller-entitlement-service", False),
+    ],
 )
 def test_image_function_detection_on_the_bundled_features(feature, expected) -> None:
     from idp_feature_sdk.publisher import declares_container_image_function

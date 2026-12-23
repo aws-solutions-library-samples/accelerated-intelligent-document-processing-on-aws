@@ -9,6 +9,7 @@ from aws_lambda_powertools.event_handler.exceptions import (
     BadRequestError,
     InternalServerError,
     NotFoundError,
+    ServiceError,
 )
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from botocore.exceptions import ClientError
@@ -55,11 +56,37 @@ document_service = create_document_service()
 job_service = create_job_service()
 
 
+class JobRequestError(ValueError):
+    """A request this handler rejects, with a message written for the client.
+
+    Only this exception's text is returned to the caller. Every other error,
+    including a ``ValueError`` raised by a library (Pydantic, an enum, boto3),
+    is answered with a fixed message, because its text can name resources,
+    stored values or account details. The full error is logged server-side.
+    """
+
+
+def _request_id() -> str:
+    """Return the Lambda request id, so a client can quote it to an operator."""
+    context = getattr(app, "lambda_context", None)
+    return str(getattr(context, "aws_request_id", "") or "unknown")
+
+
+def _server_error() -> InternalServerError:
+    return InternalServerError(f"Internal server error (request id: {_request_id()})")
+
+
+def _unprocessable_request() -> BadRequestError:
+    return BadRequestError(
+        f"The request could not be processed (request id: {_request_id()})"
+    )
+
+
 def get_content_type(filename: str) -> str:
     """Determine content type from file extension."""
     if filename.lower().endswith(".zip"):
         return "application/zip"
-    raise ValueError("Unsupported file type. Only .zip files are supported")
+    raise JobRequestError("Unsupported file type. Only .zip files are supported")
 
 
 def compute_job_status(files: dict[str, Status]) -> str:
@@ -176,15 +203,20 @@ def create_job(job: PostJobRequest) -> PostJobResponse:
             ),
         )
 
+    except ServiceError:
+        raise
+    except JobRequestError as e:
+        logger.warning(f"Rejected job request: {str(e)}")
+        raise BadRequestError(str(e))
     except ValueError as e:
         logger.error(f"Validation error: {str(e)}", exc_info=True)
-        raise BadRequestError(str(e))
+        raise _unprocessable_request()
     except ClientError as e:
         logger.error(f"AWS service error: {str(e)}", exc_info=True)
-        raise InternalServerError(str(e))
+        raise _server_error()
     except Exception as e:
         logger.error(f"Unexpected error creating job: {str(e)}", exc_info=True)
-        raise InternalServerError(str(e))
+        raise _server_error()
 
 
 @app.get("/jobs/<job_id>")
@@ -248,15 +280,23 @@ def get_job(job_id: str) -> GetJobResponse:
             files={k: v.value for k, v in files.items()},
             result=result,
         )
+    except ServiceError:
+        raise
+    except JobRequestError as e:
+        logger.warning(f"Rejected job request: {str(e)}")
+        raise BadRequestError(str(e))
     except ValueError as e:
         logger.error(f"Validation error: {str(e)}", exc_info=True)
-        raise BadRequestError(str(e))
+        raise _unprocessable_request()
     except ClientError as e:
         logger.error(f"AWS service error: {str(e)}", exc_info=True)
-        raise InternalServerError(str(e))
+        raise _server_error()
     except Exception as e:
+        # Includes idp_common's DynamoDBError, which wraps a failed DynamoDB call
+        # and is not a ClientError. Re-raising it reached the caller as API
+        # Gateway's 502 instead of the documented 500 with a request id.
         logger.error(f"Unexpected error getting job: {str(e)}", exc_info=True)
-        raise
+        raise _server_error()
 
 
 def generate_presigned_url(job_id: str):

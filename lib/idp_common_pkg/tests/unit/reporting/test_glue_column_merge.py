@@ -256,7 +256,11 @@ class TestSectionTable:
         assert len(lowercasing_glue.update_inputs) == 1
         sent = lowercasing_glue.update_inputs[0]["StorageDescriptor"]["Columns"]
         assert [c["Name"] for c in sent] == [c["Name"] for c in drifted]
-        assert {"Name": "timestamp", "Type": "timestamp"} in sent
+        # Name and type only: the writer's own columns also carry a Comment,
+        # which test_glue_column_descriptions.py covers.
+        assert {"Name": "timestamp", "Type": "timestamp"} in [
+            {"Name": c["Name"], "Type": c["Type"]} for c in sent
+        ]
         assert saver._create_or_update_glue_table(SECTION, schema) is False
 
     def test_a_location_change_still_updates_and_keeps_every_column(

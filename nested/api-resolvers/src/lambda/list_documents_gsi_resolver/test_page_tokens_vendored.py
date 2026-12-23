@@ -3,10 +3,11 @@
 """
 The vendored page_tokens copies must never drift from the canonical module.
 
-Both document-list resolvers seal their page tokens but carry no idp_common
-layer, so they vendor idp_common/page_tokens.py verbatim, as they do
-config_scope.py. A codec that differs between listings would seal or refuse
-tokens differently from the rest of the API. This test is the guard.
+The two document-list resolvers and the chat-session list seal their page
+tokens but carry no idp_common layer, so they vendor idp_common/page_tokens.py
+verbatim, as the document-list resolvers do config_scope.py. A codec that
+differs between listings would seal or refuse tokens differently from the rest
+of the API. This test is the guard.
 """
 
 import importlib.util
@@ -31,6 +32,8 @@ VENDORED = [
     / "nested/api-resolvers/src/lambda/list_documents_gsi_resolver/page_tokens.py",
     REPO_ROOT
     / "nested/api-resolvers/src/lambda/list_documents_range_resolver/page_tokens.py",
+    REPO_ROOT
+    / "nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver/page_tokens.py",
 ]
 
 

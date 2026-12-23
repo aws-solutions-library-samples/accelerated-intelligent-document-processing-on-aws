@@ -106,7 +106,7 @@ _SECTION_CHANGES = [
     ),
     pytest.param(
         # An entry naming no change at all is still refused: the rule is that this
-        # operation changes no section and no page in BDA mode, not a list of kinds.
+        # operation changes no section and no page in Blueprint mode, not a list of kinds.
         {"modifiedSections": [], "modifiedPages": [{"pageId": 1}]},
         id="page-entry-without-a-flag",
     ),
@@ -121,10 +121,12 @@ def env():
         yield built
 
 
-def _profile(version, use_bda, project=None):
+def _profile(version, use_aws_blueprints, project=None):
     manager = ConfigurationManager(table_name=CONFIG)
     manager.save_configuration(
-        CONFIG_TYPE_CONFIG, IDPConfig(use_bda=use_bda), version=version
+        CONFIG_TYPE_CONFIG,
+        IDPConfig(use_aws_blueprints=use_aws_blueprints),
+        version=version,
     )
     if project:
         manager.set_bda_project_arn(version, project)
@@ -286,24 +288,33 @@ def pinned_env():
 def _profile_with_history(pinned_use_bda, head_use_bda, version="tenant-a"):
     """Save ``version`` twice, linked to a BDA project; return the first revision.
 
-    The second save changes something beyond ``use_bda``, so a second revision is
+    The second save changes something beyond ``use_aws_blueprints``, so a second revision is
     cut even when the two values are equal.
     """
     _profile(DEFAULT_VERSION, False)
     manager = ConfigurationManager(table_name=CONFIG)
     manager.save_configuration(
-        CONFIG_TYPE_CONFIG, IDPConfig(use_bda=pinned_use_bda), version=version
+        CONFIG_TYPE_CONFIG,
+        IDPConfig(use_aws_blueprints=pinned_use_bda),
+        version=version,
     )
     pinned = manager.resolve_published_revision(version)
-    second = IDPConfig(use_bda=head_use_bda)
+    second = IDPConfig(use_aws_blueprints=head_use_bda)
     second.extraction.temperature = 0.37
     manager.save_configuration(CONFIG_TYPE_CONFIG, second, version=version)
     head = manager.resolve_published_revision(version)
     assert pinned is not None and head is not None and head != pinned, (pinned, head)
     # Proves the fixture: the head and the pinned revision really disagree.
-    assert bool(manager.get_merged_configuration(version).use_bda) is head_use_bda
     assert (
-        bool(manager.get_merged_configuration(version, revision=pinned).use_bda)
+        bool(manager.get_merged_configuration(version).use_aws_blueprints)
+        is head_use_bda
+    )
+    assert (
+        bool(
+            manager.get_merged_configuration(
+                version, revision=pinned
+            ).use_aws_blueprints
+        )
         is pinned_use_bda
     )
     manager.set_bda_project_arn(version, PROJECT)

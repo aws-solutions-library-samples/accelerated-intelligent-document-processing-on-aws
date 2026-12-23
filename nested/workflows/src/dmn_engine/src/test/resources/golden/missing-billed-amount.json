@@ -1,0 +1,137 @@
+{
+  "description" : "No billed amount: every decision on the chain is null",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "payable.dmn" ],
+    "decisions" : [ "Payable amount" ],
+    "context" : {
+      "Deductible remaining" : 100,
+      "Reimbursement rate" : 90,
+      "Limit remaining" : 15000
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "payable",
+      "namespace" : "urn:idp:workflows:test:payable"
+    },
+    "decisions" : [ {
+      "id" : "coverage",
+      "name" : "Coverage",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "reimbursed",
+      "name" : "Reimbursed",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Reimbursed' as it depends on decision 'After deductible' (DMN id: reimbursed, The referenced node was not found) ",
+        "sourceId" : "reimbursed"
+      } ]
+    }, {
+      "id" : "ded_applied",
+      "name" : "Deductible applied",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Required dependency 'Billed amount' not found on node 'Deductible applied' (DMN id: ded_applied, The referenced node was not found) ",
+        "sourceId" : "ded_applied"
+      } ]
+    }, {
+      "id" : "after_ded",
+      "name" : "After deductible",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Required dependency 'Billed amount' not found on node 'After deductible' (DMN id: after_ded, The referenced node was not found) ",
+        "sourceId" : "after_ded"
+      }, {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'After deductible' as it depends on decision 'Deductible applied' (DMN id: after_ded, The referenced node was not found) ",
+        "sourceId" : "after_ded"
+      } ]
+    }, {
+      "id" : "days_since",
+      "name" : "Days since service",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "payable_amount",
+      "name" : "Payable amount",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Payable amount' as it depends on decision 'Reimbursed' (DMN id: payable_amount, The referenced node was not found) ",
+        "sourceId" : "payable_amount"
+      } ]
+    } ],
+    "trace" : [ {
+      "kind" : "decision",
+      "id" : "ded_applied",
+      "name" : "Deductible applied",
+      "inputs" : {
+        "Billed amount" : null,
+        "Deductible remaining" : 100
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "after_ded",
+      "name" : "After deductible",
+      "inputs" : {
+        "Billed amount" : null,
+        "Deductible applied" : null
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "reimbursed",
+      "name" : "Reimbursed",
+      "inputs" : {
+        "After deductible" : null,
+        "Reimbursement rate" : 90
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "payable_amount",
+      "name" : "Payable amount",
+      "inputs" : {
+        "Reimbursed" : null,
+        "Limit remaining" : 15000
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    } ],
+    "messages" : [ {
+      "severity" : "ERROR",
+      "text" : "DMN: Required dependency 'Billed amount' not found on node 'After deductible' (DMN id: after_ded, The referenced node was not found) ",
+      "sourceId" : "after_ded"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Required dependency 'Billed amount' not found on node 'Deductible applied' (DMN id: ded_applied, The referenced node was not found) ",
+      "sourceId" : "ded_applied"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'After deductible' as it depends on decision 'Deductible applied' (DMN id: after_ded, The referenced node was not found) ",
+      "sourceId" : "after_ded"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Reimbursed' as it depends on decision 'After deductible' (DMN id: reimbursed, The referenced node was not found) ",
+      "sourceId" : "reimbursed"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Payable amount' as it depends on decision 'Reimbursed' (DMN id: payable_amount, The referenced node was not found) ",
+      "sourceId" : "payable_amount"
+    } ]
+  }
+}

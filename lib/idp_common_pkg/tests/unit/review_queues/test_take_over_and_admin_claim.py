@@ -101,7 +101,7 @@ class TestAdminOnAnOpenItem:
         view = service.complete(ADMIN, "a.pdf", CYCLE)
         stored = service.store.get_item("a.pdf")
         assert (stored.state, stored.disposition) == ("FINALIZING", "complete")
-        assert stored.disposed_by == ADMIN.email and view.disposition == "complete"
+        assert stored.disposed_by == ADMIN.email and view.review_result == "accepted"
         service.finalize_sender.send.assert_called_once()
         assert service.store.counter(ADMIN.reviewer_key) == 0
         assert _history_events(service, "a.pdf") == [

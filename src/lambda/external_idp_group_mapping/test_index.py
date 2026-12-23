@@ -36,6 +36,7 @@ ENV_VARS = {
     "REVIEWER_GROUP_NAME": "IdP-Reviewers",
     "ANNOTATOR_GROUP_NAME": "IdP-Annotators",
     "VIEWER_GROUP_NAME": "IdP-Viewers",
+    "PIIREVEALER_GROUP_NAME": "IdP-PiiRevealers",
     "EXTERNAL_IDP_NAME": IDP_NAME,
     "LOG_LEVEL": "DEBUG",
 }
@@ -251,7 +252,7 @@ class TestHandler:
     """Tests for the Lambda handler function."""
 
     @pytest.fixture(autouse=True)
-    def _load_module(self):
+    def _load_module(self, monkeypatch):
         """Reload module with env vars and mock the cognito client.
 
         The mock user is federated through the configured provider by default, so
@@ -267,7 +268,7 @@ class TestHandler:
             self.handler = mod.handler
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
-            mod.cognito = self.mock_cognito
+            monkeypatch.setattr(mod, "cognito", self.mock_cognito)
 
     def test_no_idp_groups_claim_returns_event_unchanged(self):
         """When custom:idp_groups is empty, handler returns event without calling Cognito."""
@@ -447,7 +448,7 @@ class TestProvenanceAndFreshness:
     """
 
     @pytest.fixture(autouse=True)
-    def _load_module(self):
+    def _load_module(self, monkeypatch):
         with patch.dict(os.environ, ENV_VARS, clear=False):
             import importlib
             import index as mod
@@ -457,7 +458,7 @@ class TestProvenanceAndFreshness:
             self.handler = mod.handler
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-            mod.cognito = self.mock_cognito
+            monkeypatch.setattr(mod, "cognito", self.mock_cognito)
 
     def _assert_nothing_granted(self, result, event):
         """No group membership change and no token override."""
@@ -587,7 +588,7 @@ class TestProvenanceAndFreshness:
 
         self._assert_nothing_granted(result, event)
 
-    def test_no_configured_provider_grants_nothing(self):
+    def test_no_configured_provider_grants_nothing(self, monkeypatch):
         """With EXTERNAL_IDP_NAME unset no provider is trusted, so nothing is granted."""
         env = dict(ENV_VARS)
         env["EXTERNAL_IDP_NAME"] = ""
@@ -598,7 +599,7 @@ class TestProvenanceAndFreshness:
             importlib.reload(mod)
             mock_cognito = MagicMock()
             mock_cognito.admin_get_user.return_value = _admin_get_user_response()
-            mod.cognito = mock_cognito
+            monkeypatch.setattr(mod, "cognito", mock_cognito)
 
             event = _make_event(idp_groups="IdP-Admins")
             result = mod.handler(event, None)
@@ -639,17 +640,21 @@ class TestTheDeployedCodeIsThisFile:
 
     The trigger used to carry an InlineCode copy of this handler, and the tests here
     ran against both. With one copy, what has to hold instead is that the template
-    points at it: an InlineCode reintroduced beside a CodeUri would deploy code no
+    points at it: an InlineCode or CodeUri reintroduced beside the image would deploy code no
     test in this file runs.
     """
 
     def test_the_trigger_deploys_this_directory(self):
-        props = load_template()["Resources"][TRIGGER_RESOURCE]["Properties"]
-        assert "InlineCode" not in props
-        assert os.path.normpath(props["CodeUri"]) == os.path.join(
-            "src", "lambda", "external_idp_group_mapping"
+        """An image built from this directory, with the default handler."""
+        resource = load_template()["Resources"][TRIGGER_RESOURCE]
+        props = resource["Properties"]
+        assert "InlineCode" not in props and "CodeUri" not in props
+        assert props["PackageType"] == "Image"
+        assert os.path.normpath(resource["Metadata"]["IdpImage"]["source"]) == (
+            os.path.join("src", "lambda", "external_idp_group_mapping")
         )
-        assert props["Handler"] == "index.handler"
+        # No ImageConfig.Command: the python recipe's CMD is index.handler.
+        assert "ImageConfig" not in props
 
 
 # ============================================================
@@ -669,7 +674,7 @@ class TestTokenOverrideShape:
     """
 
     @pytest.fixture(autouse=True)
-    def _load_module(self):
+    def _load_module(self, monkeypatch):
         with patch.dict(os.environ, ENV_VARS, clear=False):
             import importlib
             import index as mod
@@ -679,7 +684,7 @@ class TestTokenOverrideShape:
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
             self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-            mod.cognito = self.mock_cognito
+            monkeypatch.setattr(mod, "cognito", self.mock_cognito)
 
     def test_emits_the_v1_key(self):
         result = self.handler(_make_event(idp_groups="IdP-Admins"), None)
@@ -917,7 +922,102 @@ class TestCognitoGroupCoverage:
             assert "Annotator" not in mod.COGNITO_GROUPS
             assert "Annotator" not in set(mod.GROUP_MAPPING.values())
             # The others are unaffected.
-            assert mod.COGNITO_GROUPS == {"Admin", "Author", "Reviewer", "Viewer"}
+            assert mod.COGNITO_GROUPS == {
+                "Admin",
+                "Author",
+                "Reviewer",
+                "Viewer",
+                "PiiRevealer",
+            }
+
+
+@pytest.mark.unit
+class TestPiiRevealerIsAPermissionNotARole:
+    """PiiRevealer is synced from the claim but never counts as a role."""
+
+    def test_it_is_a_capability_group(self):
+        mod = load_standalone_copy(ENV_VARS)
+        assert mod.GROUP_MAPPING["IdP-PiiRevealers"] == "PiiRevealer"
+        assert "PiiRevealer" in mod.CAPABILITY_GROUPS
+        assert "PiiRevealer" not in mod._PERSONA_ORDER
+
+    def test_the_tenant_grant_sees_role_groups_only(self, monkeypatch):
+        mod = load_standalone_copy(ENV_VARS)
+        seen = {}
+        monkeypatch.setattr(mod, "grants_tenants_from_claim", lambda: True)
+        monkeypatch.setattr(mod, "load_tenants", lambda: [])
+        monkeypatch.setattr(
+            mod,
+            "apply_claim_grant",
+            lambda attrs, user, idp_groups, target_groups, tenants: seen.update(
+                target=set(target_groups)
+            ),
+        )
+        cognito = MagicMock()
+        cognito.admin_get_user.return_value = {
+            "UserAttributes": [
+                {
+                    "Name": "identities",
+                    "Value": json.dumps([{"providerName": IDP_NAME}]),
+                }
+            ]
+        }
+        cognito.admin_list_groups_for_user.return_value = {"Groups": []}
+        monkeypatch.setattr(mod, "cognito", cognito)
+        event = {
+            "triggerSource": "TokenGeneration_Authentication",
+            "userPoolId": "pool",
+            "userName": "okta_reviewer",
+            "request": {
+                "userAttributes": {
+                    "custom:idp_groups": '["IdP-Reviewers", "IdP-PiiRevealers"]',
+                    "email": "r@example.com",
+                    "sub": "s-1",
+                }
+            },
+        }
+        out = mod.handler(event, None)
+        assert seen["target"] == {"Reviewer"}
+        override = out["response"]["claimsOverrideDetails"]["groupOverrideDetails"]
+        assert set(override["groupsToOverride"]) == {"Reviewer", "PiiRevealer"}
+
+    @pytest.mark.parametrize("held", [True, False])
+    def test_a_hand_assigned_revealer_stays_in_the_token(self, monkeypatch, held):
+        # No IdP group mapped to PiiRevealer: membership is managed by hand.
+        mod = load_standalone_copy(dict(ENV_VARS, PIIREVEALER_GROUP_NAME=""))
+        assert "PiiRevealer" not in mod.COGNITO_GROUPS
+        monkeypatch.setattr(mod, "grants_tenants_from_claim", lambda: False)
+        cognito = MagicMock()
+        cognito.admin_get_user.return_value = {
+            "UserAttributes": [
+                {
+                    "Name": "identities",
+                    "Value": json.dumps([{"providerName": IDP_NAME}]),
+                }
+            ]
+        }
+        groups = [{"GroupName": "Reviewer"}]
+        if held:
+            groups.append({"GroupName": "PiiRevealer"})
+        cognito.admin_list_groups_for_user.return_value = {"Groups": groups}
+        monkeypatch.setattr(mod, "cognito", cognito)
+        event = {
+            "triggerSource": "TokenGeneration_Authentication",
+            "userPoolId": "pool",
+            "userName": "okta_reviewer",
+            "request": {
+                "userAttributes": {
+                    "custom:idp_groups": '["IdP-Reviewers"]',
+                    "email": "r@example.com",
+                    "sub": "s-1",
+                }
+            },
+        }
+        out = mod.handler(event, None)
+        override = out["response"]["claimsOverrideDetails"]["groupOverrideDetails"]
+        expected = {"Reviewer", "PiiRevealer"} if held else {"Reviewer"}
+        assert set(override["groupsToOverride"]) == expected
+        cognito.admin_remove_user_from_group.assert_not_called()
 
 
 @pytest.mark.unit
@@ -930,12 +1030,12 @@ class TestGroupSync:
     """
 
     @pytest.fixture(params=sorted(COPY_LOADERS), autouse=True)
-    def _load(self, request):
+    def _load(self, request, monkeypatch):
         mod = COPY_LOADERS[request.param](ENV_VARS)
         self.handler = mod.handler
         self.mock_cognito = MagicMock()
         self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
-        mod.cognito = self.mock_cognito
+        monkeypatch.setattr(mod, "cognito", self.mock_cognito)
 
     def test_adds_the_mapped_group(self):
         self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
@@ -985,13 +1085,13 @@ class TestAnnotatorClaimGrantsTheAnnotatorGroup:
     """A federated claim naming the annotator IdP group yields `Annotator`."""
 
     @pytest.fixture(params=sorted(COPY_LOADERS), autouse=True)
-    def _load(self, request):
+    def _load(self, request, monkeypatch):
         mod = COPY_LOADERS[request.param](ENV_VARS)
         self.handler = mod.handler
         self.mock_cognito = MagicMock()
         self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
         self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-        mod.cognito = self.mock_cognito
+        monkeypatch.setattr(mod, "cognito", self.mock_cognito)
 
     def test_annotator_claim_is_added_to_the_annotator_group(self):
         event = _make_event(idp_groups="IdP-Annotators")
@@ -1031,13 +1131,13 @@ class TestUnmappedGroupLogging:
     """
 
     @pytest.fixture(params=sorted(COPY_LOADERS), autouse=True)
-    def _load(self, request):
+    def _load(self, request, monkeypatch):
         mod = COPY_LOADERS[request.param](ENV_VARS)
         self.handler = mod.handler
         self.mock_cognito = MagicMock()
         self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
         self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-        mod.cognito = self.mock_cognito
+        monkeypatch.setattr(mod, "cognito", self.mock_cognito)
 
     @staticmethod
     def _warnings(caplog):
@@ -1172,7 +1272,7 @@ class TestClaimTenantGrant:
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
             self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-            self.mod.cognito = self.mock_cognito
+            monkeypatch.setattr(self.mod, "cognito", self.mock_cognito)
             yield
 
     def _event(self, claim, **kwargs):
@@ -1355,7 +1455,7 @@ class TestClaimGrantIsBoundToTheAccount:
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
             self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-            self.mod.cognito = self.mock_cognito
+            monkeypatch.setattr(self.mod, "cognito", self.mock_cognito)
             yield
 
     def _sign_in(self, sub, claim):
@@ -1412,7 +1512,7 @@ class TestTenantSelectionRecordsTheEligibleTenants:
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
             self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-            self.mod.cognito = self.mock_cognito
+            monkeypatch.setattr(self.mod, "cognito", self.mock_cognito)
             yield
 
     def _sign_in(self, claim, **kwargs):
@@ -1501,7 +1601,7 @@ class TestSelectionOffRecordsNothing:
             self.mock_cognito = MagicMock()
             self.mock_cognito.admin_get_user.return_value = _admin_get_user_response()
             self.mock_cognito.admin_list_groups_for_user.return_value = {"Groups": []}
-            self.mod.cognito = self.mock_cognito
+            monkeypatch.setattr(self.mod, "cognito", self.mock_cognito)
             yield
 
     def test_two_tenants_grant_none_and_record_no_list(self):

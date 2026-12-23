@@ -115,10 +115,15 @@ def _caller_in_groups(event, allowed):
 def _forwarded_identity(event):
     """Minimal ``identity`` to pass to the processor, or ``None`` if there is none.
 
-    The processor re-checks the group itself, so it needs the caller's groups. It
-    logs its whole event, so forward ONLY the group claim rather than the full
-    identity object — the rest (email, tokens, source IP) is not needed for the
-    check and does not belong in the processor's log group.
+    Three claims and nothing else: the groups, for the processor's own group
+    check; the ``sub``, which the session and its memory belong to; and the
+    ``email``, which with the ``sub`` resolves the caller's configuration-profile
+    scope (``allowedConfigVersions``) that the agents' document, log and trace
+    tools apply. That lookup reads the email when no ``SUB#`` pointer records the
+    caller, which is every unscoped user, so without it they would be refused.
+    The streaming route forwards the same three. The processor logs its event
+    through ``sanitize_event_for_logging``, which redacts ``identity`` whole; the
+    rest of the identity object (tokens, source IP) is still not forwarded.
 
     Returns ``None`` for identity-less (IAM-gated backend) invocations so the
     processor treats those the same way this resolver does.
@@ -130,7 +135,14 @@ def _forwarded_identity(event):
     if isinstance(groups, str):
         groups = [groups]
     # The sub is what the session and its conversation memory belong to.
-    return {"claims": {"cognito:groups": list(groups), "sub": _caller_sub(event)}}
+    email = str((identity.get("claims") or {}).get("email") or "")
+    return {
+        "claims": {
+            "cognito:groups": list(groups),
+            "email": email,
+            "sub": _caller_sub(event),
+        }
+    }
 
 
 def _caller_sub(event):
@@ -486,12 +498,14 @@ def handler(event, context):
         return response
 
     except ClientError as e:
-        error_msg = f"DynamoDB error: {str(e)}"
-        logger.error(error_msg)
-        # Return error as assistant message
+        logger.error(f"DynamoDB error: {e}", exc_info=True)
+        # Return error as assistant message. The code only: the message of an AWS
+        # error names this function's role and the table, and this is shown to the
+        # user in the chat.
+        code = e.response.get("Error", {}).get("Code") or "ClientError"
         return {
             "role": "assistant",
-            "content": f"Error: {error_msg}",
+            "content": f"Error: the chat history could not be saved ({code})",
             "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "isProcessing": False,
             "sessionId": str(session_id) if session_id else "",

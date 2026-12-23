@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m2" name="m2" namespace="urn:test:m2">
+  <businessKnowledgeModel id="bkm" name="score">
+    <variable id="bkm_v" name="score"/>
+    <encapsulatedLogic id="bkm_l" kind="PMML"><context id="ctx"/></encapsulatedLogic>
+  </businessKnowledgeModel>
+</definitions>

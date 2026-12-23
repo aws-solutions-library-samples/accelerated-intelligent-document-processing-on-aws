@@ -56,6 +56,72 @@ def _client():
     return client
 
 
+class TestDeployTerraformHostValues:
+    def _run(self, runner, result):
+        client = _client()
+        client.stack.deploy_terraform.return_value = result
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            return runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                ],
+            )
+
+    def test_a_reapply_that_could_not_run_exits_one(self, runner):
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                extension_reapply_error="the re-apply could not run (denied)",
+            ),
+        )
+        assert out.exit_code == 1, out.output
+        assert "the re-apply could not run (denied)" in out.output
+
+    def test_a_failed_reapply_result_exits_one(self, runner):
+        from idp_sdk._core.host_value_drift import ReapplyResult
+
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                extension_reapply=[
+                    ReapplyResult("x", "tfidp-feature-x", "failed", "AccessDenied")
+                ],
+            ),
+        )
+        assert out.exit_code == 1, out.output
+        assert "still hold the old values" in out.output
+
+    def test_left_stale_lines_print_as_warnings_not_refusals(self, runner):
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                host_value_lines=["Left stale: x reads UserPoolId"],
+                extension_reapply=[],
+            ),
+        )
+        assert out.exit_code == 0, out.output
+        assert "⚠ Left stale: x reads UserPoolId" in out.output
+        assert "✗" not in out.output
+
+
 class TestDeployTerraform:
     def test_default_module_is_the_regions_latest_pointer(self, runner):
         client = _client()
@@ -95,6 +161,8 @@ class TestDeployTerraform:
             "allow_replace_retained": False,
             "tags": None,
             "terraform_state": "local",
+            "cfn_stack_label": None,
+            "allow_stale_extensions": False,
         }
         client.stack.deploy.assert_not_called()
         # The deploy prints the application URL; compare it parsed, by host.
@@ -239,6 +307,33 @@ class TestDeployTerraform:
         assert result.exit_code == 0, result.output
         kwargs = client.stack.deploy_terraform.call_args.kwargs
         assert kwargs["terraform_state"] == expected
+
+    @pytest.mark.parametrize(
+        "extra, expected",
+        [
+            ([], None),
+            (["--terraform-no-label"], False),
+            (["--terraform-label"], True),
+        ],
+    )
+    def test_the_label_switch_reaches_the_sdk(self, runner, extra, expected):
+        client = _client()
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                    *extra,
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        kwargs = client.stack.deploy_terraform.call_args.kwargs
+        assert kwargs["cfn_stack_label"] is expected
 
     def test_an_unknown_state_backend_is_refused(self, runner):
         client = _client()

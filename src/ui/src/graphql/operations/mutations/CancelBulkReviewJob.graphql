@@ -9,7 +9,7 @@ mutation CancelBulkReviewJob($jobId: String!) {
     submittedFrom
     submittedTo
     reason
-    note
+    reviewNote
     resubmit
     requestedBy
     total

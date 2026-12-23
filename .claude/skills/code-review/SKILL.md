@@ -131,6 +131,10 @@ that runs a model.
 - [ ] A capability nothing limits yet is recorded as a `finding` in the manifest and
       in `PENDING_CONTROL_FINDINGS`, not left out
 
+### Cross-feature integration
+- [ ] Changed a file under an edge's `sides` in `scripts/tests/feature_edges.yaml`? → the other participants' sides still handle the contract, and the edge's `docs`, `stories` and `flows` still match
+- [ ] Added a coupling between features (another feature's featureId in a string, a host API operation an extension calls, a pipeline hook, a host grant keyed on `idp:feature-id`, an `idp_common` import from an extension)? → it is claimed by an edge in the map (`python3 -m pytest scripts/tests/test_feature_edges.py`)
+
 ## Documentation
 - [ ] New features documented in `docs/`
 - [ ] YAML frontmatter with `title` field
@@ -194,6 +198,7 @@ version, another language parsing the same JSON.
 ## Git Workflow
 - [ ] Branch from `develop` using prefix: `feature/`, `fix/`, `docs/`
 - [ ] Focused, single-issue changes
+- [ ] Every finding against this change's own diff (from the advisory AI review, a nested reviewer, a live test or my own check) is fixed in this PR before it merges, or refuted on the PR with a measurement. Only a defect that pre-dates the diff and lies outside its scope becomes a new issue (see ground rule 7 in [pr-review.md](../pr-review/SKILL.md))
 - [ ] Version bump if needed: `make version V=x.y.z` (PEP 440 compliant)
 
 ### Commit messages and PR descriptions are public and permanent

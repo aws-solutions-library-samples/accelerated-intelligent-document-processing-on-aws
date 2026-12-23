@@ -22,7 +22,7 @@ vi.mock('../../review-queues/review-api', async (importOriginal) => ({
   fetchReviewItem: (...a: unknown[]) => fetchReviewItem(...a),
 }));
 
-import { getDocument } from '../../../graphql/generated';
+import { completeReviewItem, getDocument } from '../../../graphql/generated';
 import { useProductionItemEdit } from '../production-item-edit-adapter';
 
 const DETAIL = { item: { objectKey: 'in/w2.pdf' }, sections: [], history: [] };
@@ -41,6 +41,27 @@ beforeEach(() => {
 });
 
 describe('the Production adapter', () => {
+  it('completes an item that asks nothing with no questionnaire argument', async () => {
+    // An API from before questionnaires refuses an argument it does not know: answers and
+    // channel must not be sent for an item without a questionnaire.
+    type Seed = NonNullable<Parameters<typeof useProductionItemEdit>[1]>;
+    const seed = {
+      detail: { ...DETAIL, item: { objectKey: 'in/w2.pdf', cycleId: 'c1' } },
+      document: { ObjectKey: 'in/w2.pdf', Pages: [], Sections: [] },
+    } as unknown as Seed;
+    graphql.mockImplementation(async ({ query }: { query: unknown }) =>
+      query === completeReviewItem ? { data: { completeReviewItem: { objectKey: 'in/w2.pdf' } } } : { data: {} },
+    );
+    const hook = renderHook(() => useProductionItemEdit('in/w2.pdf', seed));
+    await act(() => hook.result.current.complete(undefined));
+    const call = graphql.mock.calls.find(([a]) => (a as { query: unknown }).query === completeReviewItem)!;
+    expect(JSON.parse(JSON.stringify((call[0] as { variables: unknown }).variables))).toEqual({
+      objectKey: 'in/w2.pdf',
+      cycleId: 'c1',
+      reviewResult: 'accepted',
+    });
+  });
+
   it('Refresh reads the item, then the document', async () => {
     const hook = renderHook(() => useProductionItemEdit('in/w2.pdf'));
     await waitFor(() => expect(order).toContain('getDocument'));

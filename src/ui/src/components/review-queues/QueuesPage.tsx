@@ -14,7 +14,7 @@
 // Deleting a queue moves its items to the Default queue; the confirmation lists the routing
 // rules that name the queue, whose documents go to the Default queue from then on.
 import React, { useCallback, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { createIntl, defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 import { useCollection } from '@cloudscape-design/collection-hooks';
@@ -714,7 +714,7 @@ const QueuesPage = (): React.JSX.Element => {
         claimLeaseMinutes: row.ref.claimLeaseMinutes,
         eligibleAnnotators: row.ref.eligibleAnnotators,
         checklist: row.ref.checklist,
-        skipReasons: row.ref.skipReasons,
+        releaseReasons: row.ref.releaseReasons,
       });
     }
   };

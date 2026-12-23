@@ -16,15 +16,16 @@ Nothing detected any of those; each was found by hand, months later. This test i
 the detector. It deliberately asserts on the *config files*, because the failure
 mode is a config edit, not a code change.
 
-⚠️ **Two different things are called "integration" here, and only one of them is
-GitLab-only.** The GitLab ``integration_tests`` *stage* deploys a stack through
-CodePipeline and is deliberately GitLab-only, because it needs AWS credentials.
-The pytest ``integration`` *marker tier* — ``make test-integration`` — is a
-different suite that stage never invokes, and it runs in **no** CI at all. The
-two were conflated in this very docstring, which is how the tier came to be
+⚠️ **Two different things are called "integration" here.** The GitLab
+``integration_tests`` *stage* deploys a stack through CodePipeline and is
+deliberately GitLab-only, because it needs AWS credentials. The pytest
+``integration`` *marker tier* — ``make test-integration`` — is a different suite
+that stage never invokes. It runs in one GitLab job of its own,
+``integration_marked_tests``, nightly and advisory, and on no merge request in
+either CI. The two were once conflated, which is how the tier came to be
 uncovered while an exemption cited the stage as its coverage (#1307). See
-:func:`test_the_integration_pytest_tier_runs_in_no_ci`, which measures the
-absence, and ``scripts/sdlc/docs/CI_TEST_COVERAGE.md``.
+:func:`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job`,
+which measures where it runs, and ``scripts/sdlc/docs/CI_TEST_COVERAGE.md``.
 
 **The structural weakness of a hardcoded list, and what is done about it.** The
 first two incidents in that list — SRT and the dependency audit — were the ones
@@ -76,6 +77,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GITLAB = REPO_ROOT / ".gitlab-ci.yml"
 GITHUB_TESTS = REPO_ROOT / ".github/workflows/developer-tests.yml"
 GITHUB_SECURITY = REPO_ROOT / ".github/workflows/security-checks.yml"
+#: The dependency audit's own workflow: path-filtered and scheduled, which GitHub
+#: can only express per workflow. See test_dep_audit_runs_on_the_same_triggers_in_both_cis.
+GITHUB_DEP_AUDIT = REPO_ROOT / ".github/workflows/dep-audit.yml"
 #: Composite actions are part of the CI configuration — see :func:`_github_ci_text`.
 GITHUB_ACTIONS_DIR = REPO_ROOT / ".github/actions"
 MAKEFILE = REPO_ROOT / "Makefile"
@@ -117,6 +121,16 @@ SHARED_GATES = [
     # sides. Its version pins are asserted by
     # test_terraform_check_binaries_are_pinned_consistently.
     "make terraform-check",
+    # The workflows DMN engine's Maven build and JUnit suite, which the workflows
+    # stack's CodeBuild project otherwise runs for the first time during a
+    # deployment, where a failure rolls the stack back. Its own job on both sides,
+    # in a JDK 21 Maven image.
+    "make dmn-engine-test",
+    # The publish-time image build with real tools: one arm64 image per recipe,
+    # built twice and compared byte for byte, and every Python image's bytecode
+    # read back. Its own job on both sides, because it needs a Docker daemon: the
+    # runner's on GitHub, a docker-in-docker service on GitLab.
+    "make images-smoke",
 ]
 
 #: ``Makefile`` section headings every one of whose targets is scanned, because the
@@ -169,8 +183,19 @@ LIVE_STACK_SECTION_PREFIXES = ("Stack tests",)
 #: function, installed on a host stack as an extension, so it cannot run without
 #: one either (its ``DRY_RUN=1`` mode only builds the requests). 30 since
 #: ``stacktest-review-routing`` joined: it routes documents on a deployed stack and
-#: reads the execution history of every run it causes.
-LIVE_STACK_SECTION_TARGET_COUNT = 30
+#: reads the execution history of every run it causes. 31 since
+#: ``stacktest-continuum`` joined: it deploys a stack behind a proxy and runs AWS's
+#: managed penetration test against it, so it cannot run without a deployment.
+#: 32 since ``stacktest-terraform-no-cloudformation`` joined: it deploys the
+#: Terraform module under credentials denied every ``cloudformation:`` action,
+#: reads CloudTrail and destroys the deployment, so it needs live AWS of its own.
+#: 33 since ``stacktest-pii-tokenize`` joined: it pushes a document through a
+#: deployed host with the PII Anonymization extension installed and reads the
+#: Output and restricted buckets back, so it cannot run without one. 34 since
+#: ``stacktest-cfn-upgrade`` joined: it deploys a published release's stack and
+#: extension, upgrades both in place and deletes them, so it needs live AWS of its
+#: own.
+LIVE_STACK_SECTION_TARGET_COUNT = 34
 
 #: Name shapes that make a target a check wherever it lives. This is what stops
 #: :data:`GATE_SECTION_PREFIXES` from being a section-scoped hole: a ``check-*`` or
@@ -222,9 +247,14 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "so it is a release-validation tier (release-validation.md), not a gate."
     ),
     "terraform-scan-diff": (
-        "The second step of `make terraform-check` (in SHARED_GATES), which runs "
+        "A step of `make terraform-check` (in SHARED_GATES), which runs "
         "this same target, so both CIs run it there. Named on its own only so the "
         "scan diff can be run without re-validating every Terraform binary."
+    ),
+    "terraform-binary-tests": (
+        "A step of `make terraform-check` (in SHARED_GATES), which runs this same "
+        "target after filling the binary cache, so both CIs run it there. Named on "
+        "its own only so the binary tests can be re-run over a cache already filled."
     ),
     "terraform-replay-releases": (
         "The last step of `make terraform-check` (in SHARED_GATES), which runs this "
@@ -338,17 +368,18 @@ GATES_DELIBERATELY_OUT_OF_CI = {
     ),
     # --- needs credentials, network, or a human -------------------------------
     "test-integration-all": (
-        "Runs the integration-marked suites, which call live AWS. NO CI runs "
-        "them — not GitLab either. GitLab's `integration_tests` stage is a "
-        "different thing with a similar name: it triggers a CodePipeline stack "
-        "deploy (scripts/sdlc/integration_test_deployment.py) and never invokes "
-        "`pytest -m integration`. So the only thing that runs this tier is a "
-        "person typing the target, which is how 14 of its 23 tests came to be "
-        "failing for tooling reasons with nothing reporting it (#1307). That is "
-        "a genuine residual, not a duplicate; it stays out of CI because it "
-        "needs credentials GitHub has no OIDC role for, and because it bills "
-        "Bedrock per run. `test_the_integration_pytest_tier_runs_in_no_ci` "
-        "below measures the claim rather than asserting the stage name."
+        "Runs the integration-marked suites, which call live AWS. GitLab runs "
+        "them in ONE job, `integration_marked_tests`, on the nightly develop "
+        "schedule only and advisory (`allow_failure: true`), so neither CI runs "
+        "them on a merge request and GitHub never does: it needs AWS "
+        "credentials GitHub has no OIDC role for, and it bills Bedrock per run. "
+        "GitLab's `integration_tests` stage is a different thing with a similar "
+        "name: it triggers a CodePipeline stack deploy "
+        "(scripts/sdlc/integration_test_deployment.py) and never invokes "
+        "`pytest -m integration`; reading it as this tier's coverage is how 14 "
+        "of its 23 tests came to be failing with nothing reporting it (#1307). "
+        "`test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job` "
+        "below measures where it runs rather than asserting a job name."
     ),
     "check-retired-models": (
         "Asks Bedrock whether a model this repo offers has been retired. Needs AWS "
@@ -361,6 +392,14 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "unprotected for as long as that is the repository's actual setting — "
         "which it is, and which nobody working in the tree can change. What would "
         "make it gateable is the SETTING changing, not any work in this repo."
+    ),
+    "check-build-tools": (
+        "Reports the publishing toolchain installed on the machine it runs on "
+        "(Docker, buildx, the idp-publish builder, Node, uv); it reads nothing in the "
+        "tree, so its answer describes the runner rather than the change. The check "
+        "that matters runs wherever a publish does: check_prerequisites in "
+        "lib/idp_sdk/idp_sdk/_core/publish.py makes the same checks before any build "
+        "starts, and fails that job if the runner lacks them."
     ),
     "srt-fix": (
         "SRT's INTERACTIVE fix mode: it prompts, and edits files. Neither is "
@@ -418,7 +457,11 @@ def _github_ci_text() -> str:
     Globbed rather than listed so a second composite action is covered the day it
     is added.
     """
-    parts = [GITHUB_TESTS.read_text(), GITHUB_SECURITY.read_text()]
+    parts = [
+        GITHUB_TESTS.read_text(),
+        GITHUB_SECURITY.read_text(),
+        GITHUB_DEP_AUDIT.read_text(),
+    ]
     parts += [p.read_text() for p in sorted(GITHUB_ACTIONS_DIR.glob("*/action.yml"))]
     return "".join(parts)
 
@@ -436,6 +479,10 @@ def _pinned_tool_sources() -> list[tuple[str, str]]:
     ]
 
 
+#: A YAML path-filter key line; see :func:`_uncommented`.
+_PATH_FILTER_KEY = re.compile(r"^\s*(?:changes|paths|paths-ignore):(?:\s|$)")
+
+
 def _uncommented(text: str) -> str:
     """Drop whole-line comments and lines that only ``echo`` something.
 
@@ -445,9 +492,25 @@ def _uncommented(text: str) -> str:
     which a plain substring search reported as ``lint-cicd`` invoking the tree-
     mutating ``ruff-lint``. The CI configs likewise discuss gates in comments,
     including gates that have been removed.
+
+    A **path filter** is the third such place: GitLab's ``changes:`` and GitHub's
+    ``paths:``/``paths-ignore:`` lists name the dependency audit's scripts as
+    *inputs* to watch, not commands to run. Read as text they would satisfy every
+    "both CIs run this script" check with the run step deleted, so each such key
+    and the list under it is dropped too.
     """
     kept = []
+    filter_indent: int | None = None
     for line in text.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if filter_indent is not None:
+            if line.strip() and (indent <= filter_indent):
+                filter_indent = None
+            else:
+                continue
+        if _PATH_FILTER_KEY.match(line):
+            filter_indent = indent
+            continue
         stripped = line.lstrip().lstrip("-").lstrip()
         if stripped.startswith(("#", "@#")):
             continue
@@ -1555,7 +1618,7 @@ def test_every_ci_install_is_constrained_to_the_lock() -> None:
         later += [
             (f"{GITLAB.name}:{name}", line) for line in lines if line not in setup
         ]
-    for workflow in (GITHUB_TESTS, GITHUB_SECURITY):
+    for workflow in (GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT):
         for name, steps in _github_job_steps(workflow).items():
             later += [(f"{workflow.name}:{name}", step) for step in steps]
     reinstalls = [
@@ -1748,9 +1811,15 @@ def test_integration_tests_stay_gitlab_only() -> None:
     )
 
 
+#: The one CI job that runs the pytest `integration` marker tier: GitLab, on the
+#: nightly develop schedule (and a manual button on a develop push), advisory.
+INTEGRATION_TIER_JOB = "integration_marked_tests"
+
+
 @pytest.mark.unit
-def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
-    """The ``-m integration`` tier is run by no CI, and that must stay measured.
+def test_the_integration_pytest_tier_runs_only_in_its_nightly_gitlab_job() -> None:
+    """The ``-m integration`` tier runs in one GitLab job, nightly and advisory,
+    and nowhere else, and that must stay measured.
 
     The reason this is worth a test rather than a comment: the two things are
     easy to conflate by name. GitLab's `integration_tests` stage runs
@@ -1760,10 +1829,13 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
     23 tests were failing on tooling faults, and the first thing to notice was a
     release validation months later (#1307).
 
-    So: assert the absence directly, over every CI configuration and every
-    buildspec. If a CI starts running the tier, this test fails and the
-    `test-integration-all` exemption above must be rewritten — which is the
-    point. It is an inverted ratchet: the exemption is only honest while this
+    So: find every invocation directly, over every CI configuration and every
+    buildspec, and require that the only one is
+    :data:`INTEGRATION_TIER_JOB`, a GitLab job admitted on the scheduled
+    develop pipeline and as a manual button, never on a merge request, with
+    ``allow_failure: true``. If another job or a GitHub workflow starts running
+    the tier, this test fails and the `test-integration-all` registry entry above
+    must be rewritten, which is the point: that entry is only honest while this
     holds.
 
     ⚠️ **The universe is derived, not listed.** An absence measured over a
@@ -1799,8 +1871,9 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
     # Discovery returning nothing would make the assertion below vacuous, which
     # is how an absence check quietly stops checking anything.
     assert workflows, "no GitHub workflow discovered"
-    assert buildspecs, "no buildspec discovered"
-    for named in (GITHUB_TESTS, GITHUB_SECURITY):
+    # No buildspec is tracked any more (every CodeBuild build moved to publish
+    # time); one added later is read here without an edit.
+    for named in (GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT):
         assert named in workflows, (
             f"{named.name} is not in the discovered workflow set, so discovery "
             "has stopped reaching the files this suite reads elsewhere"
@@ -1827,19 +1900,50 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
         '-m "integration"',
         "-m 'integration'",
     )
+
+    def hits(text: str) -> list[str]:
+        return [needle for needle in invocations if needle in _uncommented(text)]
+
+    # Outside .gitlab-ci.yml, any invocation is an offender. Inside it, each job is
+    # read on its own, so the invocation is attributed to the job that holds it.
     found = {
-        p.relative_to(REPO_ROOT).as_posix(): [
-            needle for needle in invocations if needle in _uncommented(p.read_text())
-        ]
+        p.relative_to(REPO_ROOT).as_posix(): hits(p.read_text())
         for p in present
+        if p != GITLAB
     }
-    offenders = {path: hits for path, hits in found.items() if hits}
+    loaded = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))
+    for name, body in loaded.items():
+        if not isinstance(body, dict):
+            continue
+        lines = [
+            line
+            for key in ("before_script", "script", "after_script")
+            for line in _flatten(body.get(key))
+        ]
+        found[f".gitlab-ci.yml:{name}"] = hits("\n".join(lines))
+    offenders = {
+        where: needles
+        for where, needles in found.items()
+        if needles and where != f".gitlab-ci.yml:{INTEGRATION_TIER_JOB}"
+    }
     assert not offenders, (
-        "the pytest `integration` tier is now invoked from CI "
-        f"({offenders}). That is a real improvement, but the "
-        "`test-integration-all` entry in GATES_DELIBERATELY_OUT_OF_CI says the "
-        "opposite — rewrite it, and delete this test or invert it."
+        "the pytest `integration` tier is invoked from CI outside "
+        f"{INTEGRATION_TIER_JOB} ({offenders}). Rewrite the `test-integration-all` "
+        "entry in GATES_DELIBERATELY_OUT_OF_CI and this test to say where it runs."
     )
+    # Non-vacuity: the one job does run it, advisory, and never on a merge request.
+    job = loaded[INTEGRATION_TIER_JOB]
+    assert found[f".gitlab-ci.yml:{INTEGRATION_TIER_JOB}"] == ["test-integration"]
+    assert job["allow_failure"] is True
+    assert "make test-integration-all" in _flatten(job["script"])
+    admitting = [rule for rule in job["rules"] if rule.get("when") != "never"]
+    assert [rule.get("when") for rule in admitting] == ["on_success", "manual"]
+    assert '$CI_PIPELINE_SOURCE == "schedule"' in admitting[0]["if"]
+    assert '$CI_PIPELINE_SOURCE == "push"' in admitting[1]["if"]
+    for rule in job["rules"]:
+        assert "merge_request" not in rule.get("if", ""), rule
+    assert job["rules"][-1] == {"when": "never"}
+    assert INTEGRATION_TIER_JOB not in _github_ci_text()
 
 
 # --------------------------------------------------------------------------- #
@@ -2258,7 +2362,7 @@ def test_the_github_ui_deps_input_actually_installs_the_dependencies() -> None:
 
 
 @pytest.mark.parametrize(
-    "workflow", [GITHUB_TESTS, GITHUB_SECURITY], ids=lambda p: p.name
+    "workflow", [GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT], ids=lambda p: p.name
 )
 def test_github_gate_workflows_cancel_superseded_runs(workflow: Path) -> None:
     """GitHub's spelling of GitLab's ``interruptible: true`` on the gate jobs.
@@ -2312,3 +2416,300 @@ def test_the_gitlab_gate_jobs_are_interruptible(job: str) -> None:
         f"{job} is no longer interruptible, so a superseded MR pipeline's run of "
         "it goes to completion"
     )
+
+
+#: The out-of-CI entries whose reason is "a step of `make terraform-check`".
+TERRAFORM_CHECK_STEPS = sorted(
+    target
+    for target, reason in GATES_DELIBERATELY_OUT_OF_CI.items()
+    if "step of `make terraform-check`" in reason
+)
+
+
+def test_terraform_check_steps_are_registered() -> None:
+    """Non-vacuity for the parametrisation below."""
+    assert {
+        "terraform-binary-tests",
+        "terraform-scan-diff",
+        "terraform-replay-releases",
+    } <= set(TERRAFORM_CHECK_STEPS)
+
+
+@pytest.mark.parametrize("target", TERRAFORM_CHECK_STEPS)
+def test_a_terraform_check_step_is_invoked_by_terraform_check(target: str) -> None:
+    """Each of these is exempt from the both-CIs rule only because
+    `make terraform-check`, which both CIs run, runs it. Computed rather than
+    trusted: dropping the step from that recipe would take it out of both CIs
+    with every gate green, because the exemption would still read as true."""
+    assert f"$(MAKE) --no-print-directory {target}" in _recipe("terraform-check")
+
+
+#: The longest GitHub `Terraform Checks` run measured, in minutes (December 2026).
+TERRAFORM_CHECKS_LONGEST_MINUTES = 35.9
+
+
+@pytest.mark.unit
+def test_the_terraform_checks_timeout_leaves_margin_over_its_longest_run() -> None:
+    """At 40 minutes a 35.9-minute run left a slow runner or registry no margin, so
+    the job's timeout must hold its longest measured run with at least half again
+    to spare. GitLab's `terraform_checks` sets no timeout of its own, which takes
+    the project's default; if it gains one, it must match GitHub's."""
+    job = yaml.safe_load(GITHUB_TESTS.read_text())["jobs"]["terraform_checks"]
+    minutes = job["timeout-minutes"]
+    assert minutes >= 1.5 * TERRAFORM_CHECKS_LONGEST_MINUTES, minutes
+    gitlab = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))["terraform_checks"]
+    if "timeout" in gitlab:
+        assert gitlab["timeout"] in (f"{minutes}m", f"{minutes // 60}h"), gitlab
+
+
+# --------------------------------------------------------------------------- #
+# The dependency audit runs on a schedule and on a dependency change, in both CIs
+#
+# Its verdict depends on the tree AND on OSV's advisory database, which changes
+# without a commit. Run on every pipeline, a newly published advisory turned
+# unrelated pull requests red, so both CIs run it nightly and on a change that
+# can move the verdict. Two ways that goes wrong silently: a dependency file the
+# audit reads is missing from a path list (a vulnerable pin merges with no audit
+# run), or the two platforms' lists drift apart. Both are measured below.
+# --------------------------------------------------------------------------- #
+
+DEP_MANIFEST_SCRIPT = REPO_ROOT / "scripts" / "generate-dep-manifest.sh"
+DEP_AUDIT_SCRIPT = REPO_ROOT / "scripts" / "security" / "dep_audit.py"
+
+#: Configuration the generator's ``uv pip compile`` reads without naming it. Not
+#: tracked today, so discovery cannot find it; listed so adding one runs the audit.
+DEP_AUDIT_IMPLICIT_CONFIG = ("uv.toml",)
+
+#: Each platform's path list names its own CI definition of the audit, which is
+#: the one entry that differs between them by construction.
+DEP_AUDIT_SELF = {
+    "gitlab": ".gitlab-ci.yml",
+    "github": ".github/workflows/dep-audit.yml",
+}
+
+
+def _gitlab_dep_audit_rules() -> list[dict]:
+    rules = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))["dep_audit"]["rules"]
+    assert isinstance(rules, list) and rules, "dep_audit has no rules: list"
+    return rules
+
+
+def _github_dep_audit_triggers() -> dict:
+    loaded = yaml.safe_load(GITHUB_DEP_AUDIT.read_text(encoding="utf-8"))
+    # `on:` is a YAML 1.1 boolean, so safe_load keys it as True.
+    triggers = loaded.get(True, loaded.get("on"))
+    assert isinstance(triggers, dict), f"{GITHUB_DEP_AUDIT.name} has no on: mapping"
+    return triggers
+
+
+def _dep_audit_path_lists() -> dict[str, list[str]]:
+    """``{platform: path list}``. GitLab's MR and branch rules must carry one list."""
+    changes = [r["changes"] for r in _gitlab_dep_audit_rules() if "changes" in r]
+    assert len(changes) == 2, (
+        f"expected the MR rule and the branch rule to carry `changes:`, found "
+        f"{len(changes)}"
+    )
+    assert changes[0] == changes[1], "the MR and branch rules filter on different lists"
+    github = _github_dep_audit_triggers()["pull_request"]["paths"]
+    return {"gitlab": list(changes[0]), "github": list(github)}
+
+
+def _path_filter_matches(pattern: str, path: str) -> bool:
+    """Does ``pattern`` match ``path`` under the STRICTEST reading of both platforms?
+
+    GitLab matches `changes:` with Ruby's ``File.fnmatch`` and GitHub with its own
+    filter-pattern syntax. The two agree on ``*`` (one path segment) and on
+    ``**/`` spanning directories; they are documented less clearly on whether
+    ``**/`` matches zero directories and whether a wildcard reaches into a
+    dot-directory. This matcher answers "no" to both, so a file it accepts is
+    matched on either platform. That is why the lists name each file bare as well
+    as under ``**/``.
+    """
+    p_parts, s_parts = pattern.split("/"), path.split("/")
+
+    def match(i: int, j: int) -> bool:
+        if i == len(p_parts):
+            return j == len(s_parts)
+        if p_parts[i] == "**":
+            # One or more directories, none of them hidden, never zero.
+            return any(
+                match(i + 1, k)
+                for k in range(j + 1, len(s_parts))
+                if not any(seg.startswith(".") for seg in s_parts[j:k])
+            )
+        if j == len(s_parts):
+            return False
+        seg, pat = s_parts[j], p_parts[i]
+        if seg.startswith(".") and not pat.startswith("."):
+            return False
+        regex = "".join("[^/]*" if c == "*" else re.escape(c) for c in pat)
+        return re.fullmatch(regex, seg) is not None and match(i + 1, j + 1)
+
+    return match(0, 0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("pattern", "path", "expected"),
+    [
+        ("requirements*.txt", "requirements.txt", True),
+        ("requirements*.txt", "a/requirements.txt", False),
+        ("**/requirements*.txt", "a/b/requirements-dev.txt", True),
+        ("**/requirements*.txt", "requirements.txt", False),
+        ("**/requirements*.txt", ".hidden/requirements.txt", False),
+        ("**/.npmrc", "src/ui/.npmrc", True),
+        ("**/uv.lock", "lib/x/uv.lockfile", False),
+        ("scripts/security/dep_audit.py", "scripts/security/dep_audit.py", True),
+    ],
+)
+def test_the_strict_path_matcher(pattern: str, path: str, expected: bool) -> None:
+    """The matcher the coverage test relies on, pinned in both directions."""
+    assert _path_filter_matches(pattern, path) is expected
+
+
+def _files_the_dep_audit_reads() -> list[str]:
+    """Every tracked file the manifest generator or the audit reads, by discovery.
+
+    The patterns are read out of generate-dep-manifest.sh rather than restated:
+    ``repo_files("<pattern>")`` and the shell's ``':(glob)**/<pattern>'`` (any
+    depth, through ``git ls-files``) and ``repo_root.glob("<pattern>")`` (rooted).
+    Each discovery spelling is counted, so a lockfile found some fourth way fails
+    here instead of being missed.
+    """
+    text = DEP_MANIFEST_SCRIPT.read_text(encoding="utf-8")
+    any_depth = re.findall(r'repo_files\("([^"]+)"\)', text)
+    any_depth += re.findall(r"':\(glob\)\*\*/([^']+)'", text)
+    rooted = re.findall(r'repo_root\.glob\("([^"]+)"\)', text)
+    assert len(re.findall(r"repo_files\(", text)) == 1 + len(
+        re.findall(r'repo_files\("', text)
+    ), "repo_files() is called with something other than a string literal"
+    # One pathspec inside repo_files(), one in the shell's Node half.
+    assert text.count(":(glob)") == 1 + len(re.findall(r"':\(glob\)", text)), (
+        "generate-dep-manifest.sh has a git pathspec this discovery does not read; "
+        "extend _files_the_dep_audit_reads"
+    )
+    assert not re.search(r"\brglob\(|\bfind\s+\S", text), (
+        "generate-dep-manifest.sh discovers files with rglob or find; extend "
+        "_files_the_dep_audit_reads"
+    )
+    assert {"uv.lock", "requirements*.txt", "package-lock.json"} <= set(any_depth)
+    assert "lib/*/pyproject.toml" in rooted
+
+    specs = [f":(glob)**/{p}" for p in any_depth] + [f":(glob){p}" for p in rooted]
+    listed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", *specs],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")
+    files = sorted({f for f in listed if f})
+    files += [
+        str(DEP_MANIFEST_SCRIPT.relative_to(REPO_ROOT)),
+        str(DEP_AUDIT_SCRIPT.relative_to(REPO_ROOT)),
+        str(_dep_audit_module().ALLOWLIST.relative_to(REPO_ROOT)),
+    ]
+    return files
+
+
+def _dep_audit_module():
+    spec = importlib.util.spec_from_file_location("_parity_dep_audit", DEP_AUDIT_SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.unit
+def test_dep_audit_path_lists_cover_every_file_the_audit_reads() -> None:
+    """A file the audit reads that neither list matches can change with no run."""
+    files = _files_the_dep_audit_reads()
+    # Non-vacuity: the tree holds lockfiles and requirements files in many places.
+    assert len(files) > 20, f"discovery found only {files}"
+    for platform, paths in _dep_audit_path_lists().items():
+        unmatched = [
+            f for f in files if not any(_path_filter_matches(p, f) for p in paths)
+        ]
+        assert not unmatched, (
+            f"the {platform} dep_audit path list matches none of {unmatched}, so a "
+            "change to them would merge without the audit running"
+        )
+        # Read implicitly rather than discovered: `uv pip compile` takes its
+        # configuration from the directory it runs in, the repository root.
+        implicit = [
+            f
+            for f in DEP_AUDIT_IMPLICIT_CONFIG
+            if not any(_path_filter_matches(p, f) for p in paths)
+        ]
+        assert not implicit, (
+            f"the {platform} dep_audit path list does not match {implicit}, which "
+            "can change the versions the audit resolves"
+        )
+        assert DEP_AUDIT_SELF[platform] in paths, (
+            f"the {platform} path list does not name its own CI definition "
+            f"({DEP_AUDIT_SELF[platform]}), so a change to the job runs no audit"
+        )
+
+
+@pytest.mark.unit
+def test_dep_audit_path_lists_are_the_same_on_both_platforms() -> None:
+    lists = _dep_audit_path_lists()
+    gitlab = set(lists["gitlab"]) - {DEP_AUDIT_SELF["gitlab"]}
+    github = set(lists["github"]) - {DEP_AUDIT_SELF["github"]}
+    assert gitlab == github, (
+        f"only on GitLab: {sorted(gitlab - github)}; only on GitHub: "
+        f"{sorted(github - gitlab)}"
+    )
+
+
+@pytest.mark.unit
+def test_dep_audit_runs_on_the_same_triggers_in_both_cis() -> None:
+    """Nightly, on a dependency change, and on demand; on GitLab, one schedule a day."""
+    triggers = _github_dep_audit_triggers()
+    assert set(triggers) == {"pull_request", "schedule", "workflow_dispatch"}, (
+        f"{GITHUB_DEP_AUDIT.name} triggers on {sorted(triggers)}"
+    )
+    assert [entry.get("cron") for entry in triggers["schedule"]], "no cron schedule"
+    assert triggers["pull_request"].get("branches") == ["**"], (
+        "the pull_request trigger must select every base branch, as the other gate "
+        "workflows do"
+    )
+
+    rules = _gitlab_dep_audit_rules()
+    # The scheduled run: develop only, unconditional.
+    nightly = [
+        r
+        for r in rules
+        if r.get("if")
+        == '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"'
+    ]
+    assert len(nightly) == 1 and "changes" not in nightly[0], nightly
+    assert nightly[0].get("when", "on_success") != "never"
+    # The weekly schedules are excluded the way the nightly ux stories are, and
+    # before the nightly rule and the branch rule (a schedule also sets
+    # CI_COMMIT_BRANCH and evaluates `changes:` as true). The selector set is read
+    # from the ux stories' rules, so a new weekly schedule excluded there must be
+    # excluded here too.
+    ux_rules = yaml.safe_load(GITLAB.read_text(encoding="utf-8"))[
+        "ai_ux_test_stories_nightly"
+    ]["rules"]
+    weekly = [
+        r["if"]
+        for r in ux_rules
+        if r.get("when") == "never"
+        and str(r.get("if", "")).startswith('$CI_PIPELINE_SOURCE == "schedule" &&')
+    ]
+    assert len(weekly) >= 5, f"read only {weekly} from the ux stories' rules"
+    first_run_rule = rules.index(nightly[0])
+    excluded = [r["if"] for r in rules[:first_run_rule] if r.get("when") == "never"]
+    missing = sorted(set(weekly) - set(excluded))
+    assert not missing, f"dep_audit runs on these schedules too: {missing}"
+    # Any other schedule (another branch) is refused before the `changes:` rules.
+    catch_all = {"if": '$CI_PIPELINE_SOURCE == "schedule"', "when": "never"}
+    assert catch_all in rules, "a schedule on another branch would run the audit"
+    filtered = [i for i, r in enumerate(rules) if "changes" in r]
+    assert rules.index(catch_all) < min(filtered)
+    # No compare_to: on a push to develop it would compare develop with itself.
+    for rule in rules:
+        assert not isinstance(rule.get("changes"), dict), (
+            "dep_audit's changes: uses a mapping (compare_to); see the job's comment"
+        )

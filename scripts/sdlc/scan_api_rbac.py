@@ -104,9 +104,9 @@ CHECKS
       refusal and carrying on passes it). The behaviour is held by the unit tests
       in lib/idp_common_pkg/tests/unit/lambdas/test_agentcore_mcp_handler_scope.py
       and test_mcp_identity_interceptor.py.
-  M5  MCP clients — every client the `AgentCoreGateway` resource admits is
+  M5  MCP clients — every client the `AgentCoreGatewayG2` resource admits is
       declared in `mcp_clients:` with a kind; the interceptor's environment names
-      exactly the `user` clients, and `McpDefaultCredential` registers exactly the
+      exactly the `user` clients, and `McpDefaultCredentialG2` registers exactly the
       `registry` ones.
 
 EXIT CODES
@@ -358,6 +358,9 @@ SCOPE_PATTERNS = (
     "assert_document_in_scope",
     "assert_profile_in_scope",
     "refuse_if_scoped",
+    # The test-run form: each named run's recorded profile through
+    # `assert_profile_in_scope`, for the operations that take test run ids.
+    "assert_test_runs_in_scope",
 )
 
 # --- Function URL route checks (S6-S9) ---------------------------------------
@@ -713,9 +716,17 @@ def lambda_url_resources(template_text: str) -> dict[str, dict[str, str]]:
 
 
 def function_code_uri(template_text: str, logical_id: str) -> str:
-    """CodeUri of a serverless function resource ('' if not found)."""
+    """CodeUri of a serverless function resource ('' if not found).
+
+    An image function has no CodeUri; its code directory is
+    ``Metadata.IdpImage.source``, which is relative to the repository root, as the
+    root template's CodeUri values are.
+    """
     block = _resource_block(template_text, logical_id)
     m = re.search(r"^      CodeUri:\s*(\S+)", block, re.M)
+    if m:
+        return m.group(1)
+    m = re.search(r"^      IdpImage:\n        source:\s*(\S+)", block, re.M)
     return m.group(1) if m else ""
 
 
@@ -1743,7 +1754,7 @@ MCP_TOOL_REGISTRY = "src/lambda/agentcore_mcp_handler/tools/__init__.py"
 MCP_GATEWAY_MANAGER = "src/lambda/agentcore_gateway_manager/index.py"
 MCP_INTERCEPTOR = "src/lambda/mcp_identity_interceptor/index.py"
 MCP_INTERCEPTOR_FUNCTION = "McpIdentityInterceptorFunction"
-MCP_GATEWAY_RESOURCE = "AgentCoreGateway"
+MCP_GATEWAY_RESOURCE = "AgentCoreGatewayG2"
 
 #: What each half must call. Named functions, matched as call targets in the AST,
 #: so a mention in a comment or a string does not count.
@@ -1768,7 +1779,7 @@ MCP_INTERCEPTOR_CLIENT_ENV = {
 #: The kind whose clients are resolved from the credential registry, and the
 #: resource that registers a template client there.
 MCP_REGISTRY_KIND = "registry"
-MCP_REGISTRY_RESOURCE = "McpDefaultCredential"
+MCP_REGISTRY_RESOURCE = "McpDefaultCredentialG2"
 
 
 def _module_assignments(tree: ast.Module) -> dict[str, ast.AST]:

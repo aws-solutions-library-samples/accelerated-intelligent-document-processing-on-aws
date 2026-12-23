@@ -66,6 +66,8 @@ Test Studio submits its documents through the same pipeline as ordinary uploads 
 
 The two views are mutually exclusive by design — there is no combined view. On a stack that uses Test Studio regularly the test documents outnumber real uploads by an order of magnitude, so merging them would bury the uploads. The selection is not remembered between visits, so the list always opens on Production.
 
+The control is shown to the roles that have Test Studio: Admin, Author and Annotator. A Viewer or Reviewer who holds none of them sees the Production view only, and the API does not list Test Studio run documents to them or let them open one, its evaluation report or its ground truth (see [Test Studio run documents](rbac.md#test-studio-run-documents)).
+
 ### Review actions on selected documents
 
 Admins and Reviewers get a **Review** menu in the Document List's toolbar (Production
@@ -147,14 +149,34 @@ The **Upload Documents** panel accepts documents from two sources, selected with
 
 In both modes you can set an optional **folder prefix** and pick the **Configuration Profile** and **Configuration revision** used to process the document(s).
 
+Uploading is open to the **Admin** and **Author** groups, so the **Upload Documents** link is in their side navigation only. A Viewer, Reviewer or Annotator has no such link and cannot open the page; ask an Admin or Author to upload a document for you, or an Admin to give you the Author group. See the **Upload documents** row of the [Permission Matrix](rbac.md#permission-matrix).
+
 ![Upload Documents panel with a folder prefix, configuration profile and revision selected, and three files queued](../images/webui-upload.png)
+
+### Accepted file types
+
+**From my computer** accepts these file types:
+
+| Format | Extensions |
+|---|---|
+| PDF | `.pdf` |
+| PNG | `.png` |
+| JPEG | `.jpg`, `.jpeg` |
+| TIFF | `.tiff`, `.tif` |
+| Excel | `.xlsx`, `.xls` |
+| CSV | `.csv` |
+| Word | `.docx` |
+| Plain text | `.txt` |
+
+Legacy Word (`.doc`) is not accepted: re-save such a file as `.docx` first. PDF and image files are read by OCR; Word, Excel, CSV and plain-text files already hold their text, which is read directly (see [Page images](idp-fundamentals/digitization.md#step-1-page-images)). The **Upload Documents** page's help panel lists the same types.
 
 ### One-click config for samples
 
-Many bundled samples are tuned for a specific configuration preset in the [Configuration Library](configuration-profiles.md) (for example, the bank-statement sample pairs with the `bank-statement-sample` config). When you select such a sample:
+Many bundled samples are tuned for a specific configuration profile: either a preset in the [Configuration Library](configuration-profiles.md) (for example, the bank-statement sample pairs with the `bank-statement-sample` config) or a stack-managed profile every stack deploys (the lending package sample pairs with `lending-package-pipeline`). When you select such a sample:
 
-- If the associated configuration is **not yet imported**, a pre-checked **"Also import and use its configuration"** checkbox appears. Leaving it checked imports the preset from the library as a new (non-active) configuration profile and processes the sample with it. Uncheck it to process the sample under the currently selected profile instead.
-- If the associated configuration is **already imported**, that profile is preselected automatically.
+- If the associated profile **exists**, because the stack deployed it or you imported it earlier, it is preselected automatically.
+- If it is a library preset **not yet imported**, a pre-checked **"Also import and use its configuration"** checkbox appears. Leaving it checked imports the preset from the library as a new (non-active) configuration profile and processes the sample with it. Uncheck it to process the sample under the currently selected profile instead.
+- If it is a stack-managed profile your access does not include, it has no library copy to import, so the upload asks you to clear the checkbox and choose a profile you can use.
 - Samples with no associated configuration are simply uploaded under the selected profile.
 
 The bundled sample documents and their config associations are published to the deployment's ConfigurationBucket at deploy time (under `samples/`, described by `config_library/samples-manifest.json`).
@@ -169,7 +191,10 @@ beside it, left to right:
 - **Details | Source** — Source shows the original file in place of the page's panels;
   Details brings them back, as you left them.
 - **Reports** — read-only views, each in a dialog of the same width as the edit page's
-  Reports dialogs (Evaluation Report opens wider): **Summary**, **Evaluation Report**
+  Reports dialogs (Evaluation Report opens wider): **History** (the document's
+  [History](human-review.md#review-history): its **Timeline** of uploads, runs,
+  reviews and edits, the **Field Edits** of every section and its **Review
+  Results**, with their review notes), **Summary**, **Evaluation Report**
   (see [Evaluation report](#evaluation-report)), **Policy Rule Validation Summary**,
   **Estimated Cost** (the document's metering, priced, with the cost per page in the
   dialog's title; for the roles that may read the pricing, Admin, Author and Viewer) and
@@ -207,12 +232,14 @@ its details, beside **Review Owner** and **Review Completed By**: **Review queue
 the queue's name with the routing rule under it (**Routed by rule: …**, or **Routed
 by the default outcome**), and **Routing reason**, the reason that routing rule gave
 the reviewer, with this document's values in it. A long reason shows its beginning,
-with **Show more**.
+with **Show more**. Once a review has ended, the details also show **Review
+result**, **Review reason** and, for a reroute, **Review target**: the latest
+[review result](review-queues.md#review-results), without its note.
 
 An action your role can never perform is not shown. One your role may perform but that
 doesn't apply now is shown disabled, and hovering it says why: you are viewing a past
 version, the document is in a review queue or still processing, its configuration is
-still loading, it ran in BDA mode, or there is no report to show. Who may do what:
+still loading, it ran in Blueprint mode, or there is no report to show. Who may do what:
 
 | Action | Roles |
 |---|---|
@@ -220,7 +247,7 @@ still loading, it ran in BDA mode, or there is no report to show. Who may do wha
 | Estimated Cost | Admin, Author, Viewer (it reads the stack's pricing) |
 | Edit Page Grouping, Re-extract Sections, Reset Page Class, Skip All Reviews, Send to review, Start Review | Admin, Reviewer |
 | Edit Page Text | Admin (it saves the page text and reprocesses the document, and only Admins may do both) |
-| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author |
+| Use As Evaluation Baseline, Reprocess, Abort, Delete | Admin, Author (Use As Evaluation Baseline is not offered on a Test Studio run document, whose ground truth is its test set's) |
 | Troubleshoot | Admin, Author, Viewer |
 | Edit | Admin, Author, Reviewer; and Admins and Annotators on a document in a review queue |
 
@@ -376,7 +403,7 @@ match. **Save and Re-extract** first lists the sections it will extract again an
 you to confirm, then saves the grouping and re-extracts those sections; their classes are
 recorded as confirmed. If the grouping is saved but the re-extract fails, a dialog says
 so, with **Re-extract again**. It is unavailable when only the page order changed (there
-is nothing to re-extract), while a changed section has no class, and in BDA mode, where
+is nothing to re-extract), while a changed section has no class, and in Blueprint mode, where
 the pipeline's extraction does not run. The edit page's own **Process Changes** starts
 at policy rule validation when every section has its values, so it keeps the values too
 (see [What Process Changes runs](#what-process-changes-runs)).
@@ -387,7 +414,7 @@ progress; on the document page Edit Page Grouping is disabled with the reason, a
 server refuses a save anyway, the arrangement you made stays on the board with the
 message.
 
-In BDA mode Edit Page Grouping is disabled with the reason; see [BDA-mode documents](#bda-mode-documents-offer-data-only-editing).
+In Blueprint mode Edit Page Grouping is disabled with the reason; see [Blueprint-mode documents](#blueprint-mode-documents-offer-data-only-editing).
 
 Every page must end up in exactly one section, and a section with no pages blocks the
 save rather than vanishing — deleting a section discards its extracted values, so it
@@ -410,7 +437,7 @@ sections keep their values, and OCR and classification are not repeated.
 ![Document Details page for a six-page lending package, showing the Document Sections panel with each section's class, pages, low-confidence field count and status](../images/webui-document-sections.png)
 
 Admins and Reviewers can re-extract. It is disabled with the reason for a past version,
-for a document in a review queue or still processing, and in BDA mode: there, Bedrock
+for a document in a review queue or still processing, and in Blueprint mode: there, Bedrock
 Data Automation produced the values, and the workflow skips it for any document that
 still has sections, so a re-extracted section would come back with no values. To correct
 a value in any mode, use **Edit Data** in the section row's ⋮ menu: it opens the edit
@@ -424,7 +451,7 @@ selected in the Document List, open the **Reprocess** dialog.
 - **Start at** chooses the step the run begins with: **OCR (beginning)**,
   **Classification**, **Extraction**, **Assessment**, **Policy Rule Validation**,
   **Summarization** or **Evaluation** in Pipeline mode; the beginning, Policy Rule
-  Validation, Summarization or Evaluation in BDA mode. The run does that step and every
+  Validation, Summarization or Evaluation in Blueprint mode. The run does that step and every
   later step again, and keeps what the earlier steps produced. A step that is not
   available is greyed out with the reason: the document does not have the output of the
   earlier steps, it is being processed, or the configuration you chose allows the
@@ -443,18 +470,18 @@ selected in the Document List, open the **Reprocess** dialog.
 Reprocessing a document that waits in a review queue withdraws its review. See
 [Document Versions](document-versions.md#reprocessing) for what each start step clears.
 
-## BDA-mode documents offer data-only editing
+## Blueprint-mode documents offer data-only editing
 
-A document is in **BDA mode** when its configuration profile routes it to Bedrock Data
-Automation: the profile sets `use_bda` and a BDA project is linked to it. A profile that
-sets `use_bda` with no linked project processes in pipeline mode. The Web UI reads the
-profile's `use_bda` alone, so for such a profile it offers data-only editing although the
+A document is in **Blueprint mode** when its configuration profile routes it to its blueprint service (Bedrock Data
+Automation or Amazon Textract Insights): the profile sets `use_aws_blueprints` and a project of that service is linked to it. A profile that
+sets `use_aws_blueprints` with no linked project processes in pipeline mode. The Web UI reads the
+profile's `use_aws_blueprints` alone, so for such a profile it offers data-only editing although the
 server would accept the change. The Web UI reads the profile as it is now. The server
-reads `use_bda` from the configuration revision the document is pinned to, which is the
+reads `use_aws_blueprints` from the configuration revision the document is pinned to, which is the
 revision the requeued run is routed by, and reads the profile as it is now only for a
-document with no pinned revision. So after a profile's `use_bda` changes, the Web UI can
+document with no pinned revision. So after a profile's `use_aws_blueprints` changes, the Web UI can
 offer or withhold an edit that the server decides the other way for a document pinned to
-an earlier revision. For a BDA-mode document the Web UI disables, with the reason, the
+an earlier revision. For a Blueprint-mode document the Web UI disables, with the reason, the
 edits that change its structure or text:
 
 - **Edit Page Grouping**, on the document page's **More Actions** and on the edit page.
@@ -469,12 +496,12 @@ a document whose profile routes it to BDA, for every role including Admin, with 
 beginning `BDA_MODE:`, and nothing about the document is changed. A request with no
 section or page changes — field values already saved, and a run from policy rule
 validation on — is accepted. The same holds in a review queue: the page grouping of a
-BDA-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
-document whose profile sets `use_bda` with no BDA project linked takes section and page
+Blueprint-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
+document whose profile sets `use_aws_blueprints` with no BDA project linked takes section and page
 changes. If the profile or the document's pinned revision cannot be read, a section or
 page change is refused rather than assumed to be safe.
 
-The reason is how a BDA-mode document is reprocessed. Bedrock Data Automation decided the
+The reason is how a Blueprint-mode document is reprocessed. Bedrock Data Automation decided the
 section boundaries and the extracted values in the first place, and a structural or text
 edit clears the values of the sections it touches before the document is requeued. The
 workflow then skips Bedrock Data Automation for any document that still has at least one
@@ -482,12 +509,12 @@ section, whatever state that section's extraction data is in, and nothing else i
 BDA branch extracts values. So an edited section would come back with its values gone and
 nothing to replace them.
 
-⚠️ **The Web UI can only tell that a document is in BDA mode when it can read the
+⚠️ **The Web UI can only tell that a document is in Blueprint mode when it can read the
 document's configuration profile.** Users in none of the **Admin**, **Author** and
 **Viewer** groups — a **Reviewer**, for example, or a **Reviewer** who is also an
 **Annotator** — receive only a profile's class list, so for them these actions stay
 enabled, and the server then refuses the reprocess with the `BDA_MODE:` error, which the
-page shows; nothing is lost. A reviewer correcting a BDA-mode document should use **Edit
+page shows; nothing is lost. A reviewer correcting a Blueprint-mode document should use **Edit
 Data** on the section row, which writes the value without touching the structure. The
 page-grouping save keeps the extracted values and does not reprocess, and the server does
 not refuse it.
@@ -546,14 +573,37 @@ hold it.
 ### When they are unavailable
 
 Edit Page Text and Reset Page Class are disabled with the reason for a past version, for
-a document in a review queue or still processing, and in BDA mode: Bedrock Data
+a document in a review queue or still processing, and in Blueprint mode: Bedrock Data
 Automation produced the values, and the workflow skips it for any document that still
 has sections, so the affected sections would come back empty. **View Page Text** is
 always available and changes nothing.
 
+## Configuration Profiles and the profile page
+
+**Configuration › View/Edit Configuration** opens the **Configuration Profiles** page
+(`#/documents/config`). Its table, **Configuration Profiles (n)**, lists the profiles
+you can see; here you compare, activate (only here), import, create and delete
+profiles and open a profile's revision history. Opening a profile goes to its page,
+**Configuration: <profile>** (`#/documents/config/<profile>`), with the breadcrumbs
+**Configuration Profiles › Configuration: <profile>**. The profile page holds its
+tabs (**Processing Settings**, **Document Schema** and, where they apply, **Policy
+Schema** and **Routing Rules**), **Save changes**, the **Actions** menu and an **Active** badge when the
+profile is the active one. Unsaved changes are guarded: leaving the page, by a link or
+the browser's **Back**, asks first. A profile that is not there shows **Configuration
+profile not found**, with a link to Configuration Profiles. Creating, importing or
+saving edits as a new profile opens the new profile's page. A link in the earlier
+form, `?version=<profile>` with `tab=` and `highlight=`, opens the profile's page on
+the same tab. See
+[Managing Profiles via Web UI](configuration-profiles.md#managing-profiles-via-web-ui).
+
+The profile page, **Pricing** and **View / Edit Model Limits** switch views with one
+**View** drop-down: **Form View**, **JSON View** and **YAML View** (Form View first)
+on the profile page and Pricing, and **Table View**, **JSON View** and **YAML View**
+(Table View first) on Model Limits.
+
 ## Document Schema Builder
 
-The **Document Schema** tab on the Configuration page provides a visual **Schema Builder** for defining the document types (classes) and fields (attributes) that extraction produces — a JSON Schema Draft 2020-12 editor that requires no hand-editing of JSON. (The same builder powers the **Policy Schema** tab for rule validation.)
+The **Document Schema** tab on a profile's Configuration page provides a visual **Schema Builder** for defining the document types (classes) and fields (attributes) that extraction produces — a JSON Schema Draft 2020-12 editor that requires no hand-editing of JSON. (The same builder powers the **Policy Schema** tab for rule validation.)
 
 ![Schema Builder with the Payslip document type selected: the class list, its attributes, and the class inspector](../images/webui-schema-builder.png)
 
@@ -574,9 +624,25 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 
+### Policy rules that may hold document values
+
+On the **Policy Schema** tab, a policy rule that looks specific to one document
+(an amount, a date, an account, card, invoice or reference number, or a person's
+name, rather than a limit the policy states) is flagged: a warning badge on the
+rule, and in its inspector a notice listing the text that triggered it, with
+**Mark as reviewed**. A summary notice at the top of the tab counts the flagged
+rules, and an error notice says when the check could not run. The check is the
+same one Policy Discovery runs (see
+[Policy Discovery](policy-discovery.md#document-specific-rules)); it runs when the
+profile loads and after each save, and changes nothing. **Mark as reviewed** keeps
+the rule as it is and silences its flag; the mark is saved with the profile, and
+the flag returns when the rule's name or description changes. Policy Discovery
+jobs show their warnings (a sample upload, rules that may hold document values)
+in a warning notice on the job.
+
 ## Routing Rules Tab
 
-The **Routing Rules** tab on the Configuration page, after **Policy Schema**, holds
+The **Routing Rules** tab on a profile's Configuration page, after **Policy Schema**, holds
 the profile's routing table: the routing rules that decide whether a processed
 document is reviewed and in which review queue. It lists the routing rules in the
 order they are tried, with each one's id, label, conditions, outcome and **Enabled**
@@ -599,6 +665,10 @@ rule's label opens it.
   value.
 - Other roles see the table read-only and can open a routing rule to read it: only
   Admins can change routing rules.
+- The inputs include **Review result** (`accepted` or `rerouted`) and **Review
+  reason** (a key from the queue's reason lists, typed as text), which have a value
+  on the run after a completed review: a routing rule on them sends a rerouted
+  document to another queue (see [Inputs](review-routing.md#inputs)).
 - The tab warns when **Review Routing** is off for the profile (with **Open
   Processing Settings**, where the switch is), when the Default review queue is off
   (Admins), when a routing rule reads a policy rule result while policy rule
@@ -617,7 +687,7 @@ DMN format are described in [Review Routing](review-routing.md).
 
 ## Prompt Preview
 
-The **Preview prompts** button on the Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
+The **Preview prompts** button on a profile's Configuration page (beside **Refresh**) opens the prompt preview, which lets you see exactly what prompts are sent to the LLM for each processing step, with configuration-derived placeholders filled in using your actual class definitions and schemas.
 
 ![Prompt Preview for the classification step, with configuration-derived values highlighted in the task prompt](../images/webui-prompt-preview.png)
 
@@ -625,17 +695,19 @@ The **Preview prompts** button on the Configuration page (beside **Refresh**) op
 
 - **Step Selection**: Preview prompts for each classification call, Extraction, Confidence Assessment, or Summarization. The classification steps follow `classification.strategy`: under `combined` there is one, *Classification: split and classify together*; under `split_then_classify` there are two, *Classification: splitting (split then classify)* and *Classification: section classification (split then classify)*
 - **Class Selection**: For Extraction and Confidence Assessment, select a specific document class to see how its JSON Schema appears in the prompt
+- **Per-class Prompts**: When the selected class sets its own [`x-aws-idp-extraction-task-prompt`](extraction-and-confidence.md#per-class-extraction-prompt-overrides), the Extraction step shows that prompt, as the backend sends it: in place of the configured one, including the integrated-confidence templates, and with no bounding-box block appended. Under integrated confidence it also says when that prompt can leave the class's confidence to the standalone Assessment step (a second inference) or the class without model bounding boxes, and the Confidence Assessment step says when its prompt can still run for that class. A class's `x-aws-idp-extraction-system-prompt` is shown in Simple mode, the only mode that sends it; in Advanced mode the preview says the class sets one that is not used
+- **Per-class Model**: When the selected class sets its own [`x-aws-idp-extraction-model`](extraction-and-confidence.md#per-class-extraction-model-override), the Extraction step shows that model, marked as the class's own, because the backend uses it in place of `extraction.model`. Whether the **Tool Schema** tab appears follows that model too, since some models reject a forced tool. The Confidence Assessment step always shows `extraction.confidence.model`, which no class key replaces for that call
 - **Filled Placeholders**: Config-derived values (`{CLASS_NAMES_AND_DESCRIPTIONS}`, `{ATTRIBUTE_NAMES_AND_DESCRIPTIONS}`, `{DOCUMENT_CLASS}`) are replaced with actual values from your configuration
 - **Runtime Markers**: Document-specific placeholders (`{DOCUMENT_TEXT}`, `{DOCUMENT_IMAGE}`, etc.) are shown as highlighted yellow markers indicating where document content will be inserted at processing time
-- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when Schema Enforcement is on — the tool schema, so the total reflects everything your configuration puts on the wire
-- **Tool Schema**: With Extraction mode Simple and [Schema Enforcement](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default) on, a **Tool Schema** tab shows the `toolSpec` (tool name, description, input schema) the model is forced to call
-- **Agentic Schema Restatement**: With Extraction mode Advanced, the System Prompt tab includes the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) controls, shown as a labelled approximation of the generated schema
+- **Token Estimates**: Approximate token counts for the system prompt, task prompt and — when **Schema Enforcement: Forced Tool** is on — the tool schema, so the total includes the forced tool your configuration sends. In Advanced extraction mode the agent is sent its own built-in system prompt rather than `extraction.system_prompt`; the preview does not display that prompt or the schema of the agent's extraction tool, so it leaves both out of the total and says so. When [structured outputs](schema-enforcement.md) applies (Extraction mode Simple, `extraction.structured_output.enabled` on and a model that supports it), the request carries the class schema as an output format instead of a tool; the preview leaves that schema out of the total and says so in the note beside it, so the estimate is low by the schema's size; the section's `metadata.structured_output` records whether structured outputs was selected, and why it was skipped if it was
+- **Tool Schema**: With Extraction mode Simple and [Schema Enforcement: Forced Tool](extraction-and-confidence.md#forced-tool-use-extractionforced_tool--experimental-off-by-default) on, a **Tool Schema** tab shows the `toolSpec` (tool name, description, input schema) the model is forced to call. Where structured outputs applies it replaces the forced tool, so no tool is sent and the tab is not shown; the preview does not display the output-format schema that is sent instead
+- **Agentic System Prompt**: With Extraction mode Advanced, the System Prompt tab is labelled as built-in and says the agent's own system prompt is not displayed and `extraction.system_prompt` is not sent; the Raw System Template tab still shows what you typed, marked as not sent. The tab shows the `Expected Schema:` block that [`restate_schema_in_system_prompt`](extraction-and-confidence.md#dropping-the-duplicated-schema-restate_schema_in_system_prompt) appends to the built-in prompt, as a labelled approximation of the generated schema, and the token total counts that block
 - **Copy to Clipboard**: Copy rendered or raw prompt templates for use in external tools
 - **Substitution Details**: See the exact formatted class list or cleaned JSON Schema that gets inserted into the prompt
 
 ### How to Use
 
-1. Navigate to the Configuration page
+1. Open the profile's page from **Configuration › View/Edit Configuration**
 2. Choose **Preview prompts** in the editor's header, beside **Refresh**. It previews the values in the editor, saved or not, and opens over the **Processing Settings**, **Document Schema** and **Policy Schema** tabs
 3. Select a **Processing Step** from the dropdown: the classification step or steps your configured strategy makes (see above), Extraction, Confidence Assessment, or Summarization
 4. For Extraction or Confidence Assessment, select a **Document Class** to preview its schema in the prompt
@@ -768,7 +840,7 @@ For unattended or very large extractions, use the CLI instead — `idp-cli downl
 
 ## Document Versions
 
-The Document Details page includes a **Version History** panel listing every retained processing run of the document, newest first (with the current run badged). Re-uploading a document under the same key — or reprocessing it — no longer discards the prior results; each successful run is kept as an immutable version whose exact output bytes are pinned by S3 object version.
+The Document Details page includes a **Version History** panel listing every retained processing run of the document, newest first (with the current run badged). Re-uploading a document under the same key, or reprocessing it, keeps the prior results: each successful run is kept as an immutable version whose exact output bytes are pinned by S3 object version.
 
 From the panel you can, using each row's **⋮** menu:
 
@@ -782,7 +854,9 @@ See the [Document Versions guide](document-versions.md) for how versioning works
 
 ## Chat with Document
 
-The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The feature is only available after the document's status is **COMPLETE**.
+The "Chat with Document" feature is available at the bottom of the Document Detail view. It provides an interactive Q&A interface grounded in the text of the single document you are viewing — no other documents are considered. The panel is shown whatever the document's status, but it answers well only once the document's status is `COMPLETED`, because before then some or all of the page text may not exist yet.
+
+Chat answers from the document's extracted page text, kept in a per-document cache (`<document key>/summary/fulltext.txt` in the output bucket) so later turns do not re-read every page. The summarization step writes that cache while the document is processed; chat writes it only for a `COMPLETED` document that has no complete copy. A copy from before the document was last processed (for example before a re-upload or a page-text edit), or one missing pages, is rebuilt. While a document is still processing or held for review, a chat turn does not write the cached copy, because the text can still change; a current copy the summarization step has already written is still used. If a document has no readable page text, the chat says so instead of querying the model: the text is not available yet while the document is processing, and no text could be read once processing has ended in any final status. The streaming endpoint and the REST fallback behave the same way.
 
 ![Chat with the Document panel answering a question that compares the payslip and W-2 in a lending package](../images/webui-chat-with-document.png)
 
@@ -790,19 +864,40 @@ The "Chat with Document" feature is available at the bottom of the Document Deta
 
 Chat has its own dedicated configuration section (**Processing Settings tab → "Chat-with-Document Configuration"**) — it is **independent from summarization**. This is important because chat sends the entire document text to the model in a single prompt, so a large-context model (such as `us.anthropic.claude-opus-4-8:1m` — the default — or `us.anthropic.claude-sonnet-4-6:1m`) is usually the best choice, even if you've configured a smaller, cheaper model for summarization.
 
-The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema.
+The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema. The server accepts only those models and the profile's own chat model, and refuses any other model a request names (see [Document chat runs on an offered model](rbac.md#document-chat-runs-on-an-offered-model)).
+
+When the profile's `chat.model` is `LambdaHook`, every turn goes to the Lambda
+function named in `chat.model_lambda_hook_arn` (see
+[Lambda Hook Inference](lambda-hook-inference.md)). The panel then shows no model
+selector, the server ignores any model a request names, and the answer appears in
+one piece when the function returns rather than streaming in. `LambdaHook` is not
+offered in the selector for a profile on a Bedrock model, and a request naming it
+there is refused.
+
+### Turning chat off
+
+Set `chat.enabled` to `false` in a configuration profile to turn Chat with Document
+off for the documents that profile processed. The Document Detail screen then shows
+no chat panel, and a chat request that reaches the server anyway is refused with
+the message "Chat with Document is turned off in this document's configuration
+profile." Both read the profile's current configuration, as the model selector
+does. If the profile cannot be read, a chat turn is refused rather than answered
+with the default settings; when the profile has been deleted since the document
+was processed, the refusal names it.
 
 > **OpenAI GPT-5.x in chat:** `openai.gpt-5.4`, `openai.gpt-5.5`, and GPT-5.6 (`openai.gpt-5.6-sol` / `-terra` / `-luna`) are supported for Chat-with-Document and **stream** token-by-token like other models. They run on the `bedrock-mantle` Responses API (US regions only) and are tuned via `chat.reasoning_effort` rather than temperature/top_p. They are hidden from the model selector in EU-region deployments. Note: chat sends the document as **text** (extracted full text), so the PDF-document-block limitation that excludes GPT-5.x from Discovery does not apply here. See [OpenAI GPT-5.x Models](./openai-models.md).
 
 > **xAI Grok in chat:** `us.xai.grok-4.6` and `global.xai.grok-4.6` are supported for Chat-with-Document. They run on the standard Converse API and are tuned via `chat.reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`) rather than temperature/top_p, which Grok rejects. In EU-region deployments only the `global.` ID appears in the selector — there is no `eu.` Grok profile. A large-context model is recommended for chat; Grok's 500K window is ample, though not the largest offered (the `:1m` Claude variants and GPT-6 Astra's 1.05M window are bigger). See [xAI Grok Models](./grok-models.md).
 
-> **OpenAI GPT-6 Astra in chat:** `us.openai.gpt-6-astra` and `global.openai.gpt-6-astra` are supported for Chat-with-Document. Like Grok they run on the standard Converse API (**not** the bedrock-mantle path the GPT-5.x models use) and are tuned via `chat.reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`/`max`) rather than temperature/top_p, which Astra rejects with a 400. In EU-region deployments only the `global.` ID appears in the selector — there is no `eu.` Astra profile. Astra's 1.05M context window is the largest offered, which suits long chat sessions over big documents, but it is also the most expensive model available — its automatic prompt caching offsets much of the repeated-history cost. Note a long chat history can push a turn past 272K input tokens, where Astra's rate roughly doubles. See [OpenAI Models](./openai-models.md#gpt-6-astra-converse).
+> **OpenAI GPT-6 Astra in chat:** `us.openai.gpt-6-astra` and `global.openai.gpt-6-astra` are supported for Chat-with-Document. Like Grok they run on the standard Converse API (**not** the bedrock-mantle path the GPT-5.x models use) and are tuned via `chat.reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`/`max`) rather than temperature/top_p, which Astra rejects with a 400. In EU-region deployments only the `global.` ID appears in the selector — there is no `eu.` Astra profile. Astra's 1.05M context window is the largest offered and can accommodate large documents, but it is also the most expensive model available. A turn whose input passes 272K tokens is billed at a higher rate, double on input. See [OpenAI Models](./openai-models.md#gpt-6-astra-converse) for context limits and pricing.
 
 If a document is "too large for chat context window" — i.e. Bedrock returns an `Input Tokens Exceeded` error — pick a larger-context model in the Chat panel's Model selector and retry. For documents that are larger than any single-prompt model can fit, use the [Knowledge Base](./knowledge-base.md) feature instead.
 
 ### Chat history
 
-Your chat history is preserved while you remain on the Document Detail screen; leaving and returning erases it. Prompt caching is applied to the document contents across successive turns on the same document, so a turn that follows within five minutes can read them at the cache-read rate instead of the full input price. Its effect on latency has not been measured.
+The panel keeps earlier messages visible while you stay on the Document Detail screen; leaving and returning erases them. Each answer uses the current question and the document's extracted text. Include any details from earlier turns that the model should use.
+
+Prompt caching is applied to the document contents across successive turns on the same document, so a turn that follows within five minutes can read them at the cache-read rate instead of the full input price. Its effect on latency has not been measured.
 
 ### Streaming & live status
 
@@ -845,7 +940,9 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   beside **Refresh** chooses which. Each lists Queue, Items, Pending, Assigned and
   Annotators with an actions menu. Admins create (**Create queue**), edit and delete
   Production queues here, setting each one's name, priority, time limit, eligible
-  Annotators (who works the queue) and **Enabled** switch in its **Settings**.
+  Annotators (who works the queue) and **Enabled** switch in its **Settings**, whose
+  **Questionnaire** tab holds the queue's questions and what its items show (see
+  [Questionnaires](review-queues.md#questionnaires)).
   Which queue a document goes to is decided by the routing rules of its
   configuration profile (see [Routing Rules Tab](#routing-rules-tab)); with the
   built-in routing rules, a production document that raised confidence alerts, left
@@ -859,14 +956,14 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   **Routing rules that use this queue**. Deleting a queue moves its
   items to Default; Default itself can't be deleted. On each queue's page, Admins
   select items and **Assign** them to an Annotator, **Unassign** them, **Move** them
-  to another queue, or **Remove from queue** (the document completes with
-  its machine output).
+  to another queue with an optional review note, or **Skip review** (with a Skip
+  All Reviews reason: the document completes with its machine output).
 - **Home › Queues** lists the queues you're listed on. On a queue's page you can
   open any item read-only and **Claim** one nobody holds, which assigns it to you.
 - **Home › Tasks** lists everything assigned to you, both Production review items
   and Test Studio documents, with their document, source, queue and age. Selecting
-  one opens it. The **Tasks** badge counts them; completing or skipping an item
-  removes it from the list and the count straight away (**Skip** gives the item back
+  one opens it. The **Tasks** badge counts them; completing or releasing an item
+  removes it from the list and the count straight away (**Release** gives the item back
   to its queue, unassigned and not finished), and work assigned to you by an Admin
   appears within about 30 seconds.
 - **The edit page** is the same for every edit, whether you open a queue item from
@@ -896,7 +993,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   field link, gets the role's usual trail: Review Management for an Admin's queue item,
   Tasks for an Annotator, Test Studio for an Author's test set item, and the document
   page for a direct edit. The title is the document's name with its status in
-  parentheses, over the full object key; a queue item's **Review Reason** follows, then
+  parentheses, over the full object key; a queue item's **Review information** panel follows, then
   the **Document Editor** panel. Its own buttons are right of its title: **Show
   Evaluation** (where the document has an evaluation baseline), the **Section**
   dropdown, **Show Fields** (all fields, confidence alerts only, or evaluation mismatches
@@ -905,21 +1002,24 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   Reviewer on a direct edit, the item's holder on a queue item, Annotator or Admin;
   disabled with the reason otherwise, for example "Claim this item first"). They are hidden while the original file is shown.
   The page's actions are in one bar at the top, left to right: **Edit | View** (the original
-  file in the editor's place); **Reports** (**History**, field edits and review
-  activity; **Summary**; **Policy Rule Validation Summary**, the policy rules the
+  file in the editor's place); **Reports** (**History**, the document's
+  [History](human-review.md#review-history) with its Timeline, Field Edits and Review
+  Results; **Summary**; **Policy Rule Validation Summary**, the policy rules the
   document passed and failed with the reason for each; **Processing Report**; each in a
   dialog of the same width); **More Actions** (**Use As Evaluation
   Baseline**, for Admins and Authors); **Refresh** (read the document again, asking first when there
-  are unsaved edits); then **Skip** (queue items, for the assignee, with a reason), **Reject**
+  are unsaved edits); then **Release** (queue items, for the assignee, with a reason), **Reject**
   (Production queue items: ends the document as rejected, with a reason), **Cancel**
-  (leave, discarding unsaved edits after asking), **Save** and **Process Changes**. A
+  (leave, discarding unsaved edits after asking), **Save** and **Process Changes**
+  (**Submit** on a queue item whose queue has a questionnaire or doesn't let its
+  extracted data be edited; see [Answering a questionnaire](#answering-a-questionnaire)). A
   menu item that doesn't apply yet, such as Summary before a document is finished, or
   Policy Rule Validation Summary on a document that has no such report, is
   disabled with the reason on hover. The info icon opens a panel describing the screen. Process Changes
   processes the corrected document again from the step the changes need; the steps
   before it are not repeated. It finishes a queue item. What it asks first depends on
   where you are: on a Production queue item it opens **Finish the review**, where you
-  choose **Complete review** or **Send back** (see
+  choose **Complete review**, **Reroute** or **Send back** (see
   [Finishing a review](#finishing-a-review)); on a direct edit it saves the
   edits and asks you to confirm the reprocessing (**Confirm Reprocessing**, which lists
   the steps the run will do; see
@@ -935,7 +1035,7 @@ The pages are described in [review-queues.md](review-queues.md). In outline:
   the notice for an item nobody holds (*View only. Claim this item to work on it; it is
   then assigned to you and shows in Home › Tasks.*), or, for an Admin, **Take over** on
   an item assigned to someone else (*Assigned to {name}. Take over to edit it and process
-  its changes.*). Each alert under **Review Reason** is a link that moves to its field,
+  its changes.*). Each alert under **Review information** › **Show details (n)** is a link that moves to its field,
   and **Next alert** in its header steps through them (see
   [Why a document is in review](#why-a-document-is-in-review)). A direct edit also shows the evaluation
   baseline when the document has one: the class comparison, **Show Evaluation** to
@@ -957,9 +1057,9 @@ it, or a generated sentence when the routing rule has no reason (see
 
 | Where | What it shows |
 |---|---|
-| The **Review Reason** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it, then **Failed policy rules (n)**, then the alerts as chips. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages** |
+| The **Review information** panel, above the editor of a queue item | The routing notice (**Routed by rule: …**, or **Routed by the default outcome**), a yellow warning notice, with the reason under it. A document sent to review by hand has its **Sent to review** note in the same kind of notice. A long reason shows its beginning with **Show more**. **Show details (n)** holds **Failed policy rules (n)** and the alerts as chips, and n counts both; it opens expanded for an item no routing rule placed and nobody sent to review. The first three failed policy rules are listed, each with the reason policy rule validation gave; **Show all n failed policy rules** opens a dialog with **Policy rule**, **Policy**, **Reason** and **Pages**. The document's earlier review results, with their review notes, are in **Reports › History › Review Results** |
 | **Home › Tasks** and a queue's **Documents** table | The **Reason** column: the routing rule's reason, otherwise the first alert, then how many policy rules the document failed. A long reason is shortened, and choosing it shows the whole text |
-| **Reports › History › Review Activity** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
+| **Reports › History › Timeline** | **Routing rule: …** and **Routing reason: …** on the entry written when the document was placed |
 | The document page | **Review queue**, with the routing rule under the queue's name, and **Routing reason** (see [Document Details](#document-details)) |
 
 Both work-item tables have **Preferences** (the gear icon), with the page size and
@@ -971,8 +1071,13 @@ described in the [Annotator guide](review-queues.md#annotator-guide).
 **Process Changes** on a Production queue item saves your latest edits and opens
 **Finish the review**. The dialog asks **How does this review end?** and offers
 **Complete the review** (your corrections are kept and processing continues with
-them) and **Send back for reprocessing** (the document is processed again without
-this review, and can return to a review queue). There is no step to choose: the
+them), **Reroute** (completes the review with a reroute reason, so a routing rule
+can send the document to another queue or team; offered when the queue has reroute
+reasons) and **Send back for reprocessing** (the document is processed again
+without this review, and can return to a review queue). When the queue lists
+reasons for the ending, a reason is required, and each reroute reason shows its
+target. Every ending takes an optional **Review note**, recorded with the
+[review result](review-queues.md#review-results). There is no step to choose: the
 system decides where the run starts.
 
 **Steps of the run**, under the choice, shows what the ending you chose will run
@@ -982,15 +1087,28 @@ processing mode in order, each marked **Runs**, **Skipped** or **Not enabled**, 
 result*) when the page grouping was changed during the review. If the list cannot
 be read, the dialog says so with **Retry**, and the review can still be finished.
 
-- **Complete review** starts at **Apply Review Changes**, or at **Extraction** for
+- **Complete review** and **Reroute** start at **Apply Review Changes**, or at **Extraction** for
   the sections that were added or whose pages were changed, with Apply Review
   Changes after it. Policy rule validation, Review Routing, summarization and
   evaluation follow.
-- **Send back** starts at **Classification** (the beginning in BDA mode). The
-  dialog warns that the corrections and any page regrouping are discarded, and
-  takes an optional note for the review history.
+- **Send back** starts at **Classification** (the beginning in Blueprint mode). The
+  dialog warns that the corrections and any page regrouping are discarded.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
+
+### Answering a questionnaire
+
+A queue item whose queue has a questionnaire shows a **Questionnaire** panel beside
+the document, and its finishing button reads **Submit**, as it does on any item
+whose queue shows the extracted data **View only** or **Hidden**. Answers save as
+you go, and a question that depends on an earlier answer appears only when that
+answer calls for it. **Submit** with a required question unanswered names the
+questions and opens nothing; otherwise it opens **Finish the review**. A queue can
+also show the fields read-only (**View only**), the document without its fields
+(**Hidden**), or neither (**Document pages: Not shown**), and an item can show the
+results its document collected in earlier queues. A submitted item shows its result
+read-only. The panel, its controls and the queue settings are described in
+[Questionnaires](review-queues.md#questionnaires).
 
 ### What Process Changes runs
 
@@ -1269,6 +1387,11 @@ settings, bucket names, feature flags) beyond the ones shown above.
 4. Start the development server: `npm run start`
 5. Open [http://localhost:3000](http://localhost:3000) in your browser
 
+A deployed UI reads these values from `runtime-config.json` (see below) rather than
+from `.env`. The development server has no such file, so the UI falls back to
+`.env`; that fallback exists only in development, and a production build contains
+no value from `.env` or from its build environment (`make ui-build-only` checks this).
+
 ## Configuration Options
 
 The following parameters are configured during stack deployment:
@@ -1276,12 +1399,19 @@ The following parameters are configured during stack deployment:
 - `AdminEmail`: Email address for the admin user
 - `AllowedSignUpEmailDomain`: Optional comma-separated list of allowed email domains for self-service signup
 
-### Parameters baked into the UI at build time
+### Runtime configuration (`runtime-config.json`)
 
-Some CloudFormation parameters are read by the UI as build-time constants
-(`import.meta.env.VITE_*`), which Vite substitutes into the JavaScript bundle
-when CodeBuild runs `npm run build`. Changing one of these therefore requires the
-UI to be rebuilt before it takes effect in the browser:
+The UI bundle contains no value from your stack. When the page loads, the UI
+first fetches `runtime-config.json` from beside `index.html` (`/runtime-config.json`
+with CloudFront hosting, `/api/runtime-config.json` with API Gateway hosting) and
+reads the user pool, identity pool, API and streaming URLs, Region, settings
+parameter and sign-in options from it. The bundle itself is built once, when the
+release is published, and is the same for every stack; the stack's
+`WebUIDeployment` custom resource copies it into the Web UI bucket and writes the
+file from the stack's values. If the file is missing or invalid, the UI shows an
+error page naming the problem instead of a blank screen.
+
+Some CloudFormation parameters change the contents of that file:
 
 | Parameter | Affects |
 |-----------|---------|
@@ -1289,37 +1419,19 @@ UI to be rebuilt before it takes effect in the browser:
 | `ExternalIdPType` / `ExternalIdPName` | The federated "Sign in with …" button and Amplify's OAuth configuration |
 | `ExternalIdPAutoLogin` | Automatic redirect to the external IdP |
 | `EnableQuickStartWidget` | The Quick Start entry points in the UI. The chat routes read it at run time as well, and refuse Quick Start without a rebuild |
-| `WebUIHosting` | The SPA's asset base path (`/` vs `/api/`) and the OAuth redirect origin |
+| `WebUIHosting` | The OAuth redirect origin, and whether the deployment invalidates the CloudFront cache |
 | `CustomDomainUrl` | The OAuth redirect origin |
 
-Changing any of these on an existing stack triggers the UI rebuild
-automatically, so no manual step is needed. (Before v0.6.3 it did not — see the
-note below.) Everything else the UI shows is resolved at runtime and takes
-effect on the next page load without a rebuild.
+Each of these is a value in the stack's `WebUIDeployment` resource, so
+changing one on an existing stack rewrites `runtime-config.json` (and, under
+CloudFront hosting, invalidates it) during that update; no manual step is
+needed, and nothing is rebuilt: the UI is built once when the release is
+published, and the deployment only copies it and writes that file. Everything
+else the UI shows is resolved at runtime and takes effect on the next page load.
 
-If a UI-affecting parameter change ever appears not to have taken effect, you
-can rebuild manually:
-
-```bash
-STACK=<your-stack-name>
-aws codebuild start-build --project-name ${STACK}-webui-build
-# After the build succeeds, invalidate the CDN cache (CloudFront hosting only):
-DIST=$(aws cloudformation describe-stack-resources --stack-name "$STACK" \
-  --logical-resource-id CloudFrontDistribution \
-  --query 'StackResources[0].PhysicalResourceId' --output text)
-aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
-```
-
-Then hard-reload the page.
-
-> **Note for stacks updated before v0.6.3:** changing one of these parameters on
-> an existing stack used to leave the previously-built bundle in place, so the
-> change silently had no effect in the UI. Most visibly, adding
-> `AllowedSignUpEmailDomain` correctly enabled self-service signup in Cognito
-> while the login page went on hiding the **Sign Up** tab. No manual step is
-> needed to recover: upgrading to a new release changes the UI source location,
-> which rebuilds the bundle with your current parameter values. The manual
-> rebuild above is only needed if you want to fix it without upgrading.
+To see the values a stack's UI is using, open the `WebUIRuntimeConfigUrl` stack
+output in a browser. If a parameter change ever appears not to have taken
+effect, compare that file with the parameter, then hard-reload the page.
 
 ## Security Considerations
 

@@ -27,8 +27,8 @@ vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: g
 vi.mock('../../../api/auth-session', () => ({
   fetchSharedAuthSession: () => Promise.resolve({ tokens: { idToken: { payload: { 'cognito:username': 'admin' } } } }),
 }));
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
+vi.mock('react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router')>()),
   useNavigate: () => vi.fn(),
 }));
 vi.mock('../../../graphql/generated', async (importOriginal) => ({
@@ -213,5 +213,23 @@ describe('DocumentList Add to test set', () => {
 
     fireEvent.click(addButton()!);
     expect(screen.queryByText(/Adding 1 document to test set/)).toBeNull();
+  });
+});
+
+describe('DocumentList document source', () => {
+  // The Production / Test Studio control: offered to the roles that have Test Studio,
+  // since the API returns an empty Test Studio view to a Viewer or Reviewer.
+  const sourceControl = () => createWrapper().findSegmentedControl();
+
+  it('is offered to a role that has Test Studio', () => {
+    roleRef.current = { ...AUTHOR, hasTestStudio: true };
+    render(<DocumentList />, { wrapper: English });
+    expect(sourceControl()).not.toBeNull();
+  });
+
+  it('is not offered to a Viewer or Reviewer', () => {
+    roleRef.current = { ...AUTHOR, canWrite: false, hasTestStudio: false };
+    render(<DocumentList />, { wrapper: English });
+    expect(sourceControl()).toBeNull();
   });
 });

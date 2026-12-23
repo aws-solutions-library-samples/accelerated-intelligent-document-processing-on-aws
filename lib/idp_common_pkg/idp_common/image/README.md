@@ -16,9 +16,13 @@ This module handles image preparation for multimodal LLM prompts and OCR process
 | `resize_image(image_data, target_width, target_height, allow_upscale)` | Resize image bytes while preserving aspect ratio |
 | `prepare_image(image_source, target_width, target_height, allow_upscale)` | Load image from S3 URI or bytes, then resize |
 | `apply_adaptive_binarization(image_data)` | Apply adaptive binarization for OCR preprocessing |
-| `prepare_bedrock_image_attachment(image_data)` | Format image bytes as a Bedrock API content block — fits the image to Bedrock's per-image limit first |
-| `fit_image_to_bedrock_limit(image_data, max_encoded_bytes, max_dimension, log_fit)` | Downscale an image until its **base64-encoded** size and dimensions fit Bedrock's limits; returns `(bytes, ImageFit | None)` |
+| `prepare_bedrock_image_attachment(image_data)` | Format image bytes as a Bedrock API content block — fits the image to Bedrock's per-image limits first |
+| `fit_image_to_bedrock_limit(image_data, max_encoded_bytes, max_dimension, log_fit, max_aspect_ratio, image_label)` | Pad an image to inside the aspect ratio limit, then downscale it until its **base64-encoded** size and dimensions fit Bedrock's limits; returns `(bytes, ImageFit | None)` |
+| `aspect_ratio(width, height)` | Long side over short side, the figure `BEDROCK_IMAGE_MAX_ASPECT_RATIO` is compared with |
 | `fit_images_in_request(messages)` | Apply Bedrock's **many-image** dimension cap across a whole Converse request, in place; returns the number of images downscaled |
+| `fit_request_image_payload(messages, max_encoded_bytes)` | Hold a whole Converse request's images under Bedrock's **total request size**, in place, re-encoding them in bounded steps; raises `RequestImagePayloadTooLarge` naming the byte budget when it cannot; returns a `PayloadFit` or None |
+| `reduce_image_payload(images, max_encoded_bytes, images_per_request, fixed_encoded_bytes)` | The same bounded re-encode over a list of image bytes, measured on the `images_per_request` largest; never raises; returns `(new list, PayloadFit | None)` |
+| `request_image_encoded_bytes(messages)` | Base64-encoded bytes of the image and document payloads in one Converse request |
 | `count_request_image_blocks(messages)` | How many blocks in a Converse request count against the many-image threshold (`image` **and** `document`, at any `toolResult` depth) |
 | `max_dimension_for_image_count(image_count)` | The per-image dimension cap that applies to a request carrying `image_count` image blocks (8,000 px, or 2,000 px above 20) |
 | `bedrock_image_format(image_data)` | The Bedrock `format` string for these bytes (`jpeg`/`png`/`gif`/`webp`); raises `ValueError` otherwise |
@@ -95,6 +99,64 @@ naming the sizes if the image still does not fit after nine passes, so the failu
 attributable rather than Bedrock's generic error. Bytes PIL cannot read pass through
 unchanged; `prepare_bedrock_image_attachment` still raises its existing
 "Unsupported image format" for those.
+
+
+### A page beyond the aspect ratio limit is padded (#2435)
+
+Amazon Nova rejects an image whose long side is more than 20 times its short side
+(`The aspect ratio of the provided image must be a maximum of 20:1`), and every
+resize here preserves the ratio, so no downscale can fix it.
+`fit_image_to_bedrock_limit` therefore pads first (`_pad_to_aspect_ratio`): an image
+beyond `BEDROCK_IMAGE_MAX_ASPECT_RATIO` gets white added to the far end of its short
+side (the right of a tall page, the bottom of a wide one) until it is at 95% of the
+limit (`_ASPECT_PAD_MARGIN`), and only then do the byte and pixel fits run.
+
+- **Why the margin, and the top-up.** A proportional downscale rounds the short side
+  down with `int()`, which raises the ratio slightly: unpadded, a 161x3220 page,
+  exactly 20:1, capped at 2,000 px would come out 99x1999, which is 20.19:1. So the
+  fit loop checks every image it resizes and, if the ratio is past 95% of the limit,
+  pads it back to 95% before measuring its bytes. Whatever the function returns is
+  therefore either unchanged (within the limit, nothing to fit) or within 95% of the
+  limit, which also makes fitting it again a no-op — extraction and assessment fit a
+  page on load and again at attachment, and the second fit must not change what
+  `metadata.image_downscale` recorded.
+- **Padded at the size that will be sent.** An image longer than `max_dimension` is
+  downscaled to it first and padded at that size. Padding at full resolution would
+  build an image about L²/19 pixels in area: past Pillow's decompression-bomb limit
+  for a strip longer than about 58,000 px, which raises, and several times the
+  memory below it.
+- **Uniform, like the many-image cap.** It is applied for every model, because the
+  only images it touches are more than 19 times as long as they are wide, which no
+  ordinary page is, and a page within 20:1 that needs no downscale is not touched. Pass `max_aspect_ratio=None` to turn it off.
+- **No content is lost, and no resolution.** The long side is the side the 8,000 px
+  and 2,000 px caps and a model's own resize are measured on, so padding does not
+  change it.
+- **Formats and modes.** A JPEG page stays JPEG (quality 90); anything else is padded
+  as PNG, so a GIF or WEBP page comes back as PNG and the declared `format` must be
+  read from the bytes, which every caller here already does.
+  `_normalise_mode_for_resize` converts bilevel and palette pages (so LANCZOS is
+  used), rescales high-bit-depth greyscale into 8 bits (a direct conversion clips
+  every value above 255 to white and blanks the page): `I;16` always, `I` and `F`
+  when their values exceed 255, and `F` whose values all lie in 0..1 is scaled up
+  from a fraction of white. Any other mode goes to RGB (in CMYK, Pillow's "white" is
+  full ink). A transparent margin
+  is never produced.
+- **Always logged.** The padding is a `WARNING` even with `log_fit=False`, naming
+  `image_label` when the caller passes one. Extraction (`_load_document_images`)
+  and assessment (`process_document_section`) pass `"page <id>"`; the other callers
+  log the sizes and the ratio only. A top-up after a downscale is logged the same
+  way. The returned `ImageFit`'s `reason` names the padding (and a top-up), and
+  `passes` counts the downscale to `max_dimension` when one ran.
+- ⚠️ **Model-reported coordinates refer to the padded image.** A model asked for
+  bounding boxes on a padded page (`geometry.mode: llm` or `llm_grounded`) reports
+  them against the padded size; nothing maps them back.
+- **The figure is unverified.** 20:1 is what the Nova rejection states. The Converse
+  reference in botocore does not list an aspect ratio limit, and none has been
+  measured here.
+- **Not covered:** the discovery agent's own image compression
+  (`discovery_agent.py`), the embedding-based classifier's image preparation, and
+  the branch of `agentic_idp._prepare_prompt_content` that encodes a PIL image
+  prompt directly. None of them calls this function.
 
 ### A request with MORE THAN 20 images caps every image at 2,000 px (#994)
 
@@ -189,10 +251,12 @@ Two limits of this uniform clamp, stated plainly:
 
 Two residual gaps this does not close:
 
-- **Tool-result growth mid-loop.** A small agentic request starts at 5 attached
-  images; an agent that calls `view_image` 16 times in one conversation reaches 21
-  blocks, at which point the attached images are retroactively over the cap. The
-  doubling covers one extra copy per page, not an arbitrary number.
+- **Tool-result growth mid-loop is covered at the call, not here.** A small agentic
+  request starts at 5 attached images; an agent that calls `view_image` 16 times in
+  one conversation reaches 21 blocks, at which point the attached images are
+  retroactively over the cap. The doubling covers one extra copy per page, not an
+  arbitrary number, so `idp_common.utils.agent_request_size` applies
+  `fit_images_in_request` to every request the agent sends (#2601).
 - **Resumed agentic runs.** Sharding is skipped entirely when the run carries an
   `existing_data_model` or a `checkpoint_buffer`, so the whole section goes to one
   agent even with `max_concurrent_batches > 1`. The load-time estimate cannot see
@@ -200,12 +264,73 @@ Two residual gaps this does not close:
   `max_images_per_agent` still caps the attached count (at its default of 20; `0`
   means unlimited and removes that backstop), and the failure is a named
   `ExtractionImageRejected` rather than a wrong result.
-- **No total-payload guard.** The sweep bounds each image (5 MiB base64) and each
-  side (2,000 px), but nothing bounds the request's total bytes. #994 measured 29
-  pages at 27.7 MB rejected on payload alone, with the `Input is too long for
-  requested model` wording — so a long enough request crosses a limit again at any
-  per-image resolution. At roughly 0.35 MB per clamped page that is on the order of
-  60 pages in one request.
+
+### Total request size (#2567)
+
+The caps above bound each image; Bedrock also bounds the total size of one
+request, independently of its token count, and refuses a request over it with
+`Input is too long for requested model` — the wording it uses for a context-window
+overflow. So a long enough section crosses a limit at any per-image resolution,
+and a model with a larger window does not help.
+
+The figure comes from **one measurement, on one model in one Region**: 49 page
+images of one scanned document sent to `us.anthropic.claude-sonnet-5-5` in
+`us-east-1` at a fixed 1,544 x 2,000 px, varying only the JPEG quality. 31.1 MB of
+base64 image data and below was accepted, at the same input token count every
+time; 32.0 MB and above was rejected. #994's 29 pages of about 0.95 MB raw each
+(27.7 MB raw, about 36.9 MB base64) were rejected with the same wording, which is
+consistent with it. Amazon Nova documents a 25 MB total payload, which has not been
+measured here, and no other family or Region has been measured.
+
+`BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` is therefore 25,000,000 base64 bytes,
+applied to every family: at or under Nova's documented figure, and about 20% under
+the measured Claude rejection, which leaves room for the request's text (prompt,
+OCR text, schema), which the budget does not count. Re-measure before raising it.
+
+`fit_request_image_payload` runs in `BedrockClient.invoke_model` immediately after
+the many-image clamp, so it covers every stage that sends through the client:
+classification, assessment, summarization, discovery, few-shot examples and Simple
+extraction. A request within budget is measured without being copied. Over it, the
+request spine is copied and the copy's images go down a bounded ladder, one rung
+at a time, until they fit:
+
+1. JPEG quality 80, 70, 60, then 50 at full pixel size, which keeps every page's
+   token cost. On the measured document, quality 75 took 47.1 MB to 29.5 MB.
+2. At quality 50, downscales to 85%, 70%, then 55% of each image's size.
+
+Every rung re-encodes from the bytes the image arrived with, so losses do not
+compound; an image whose re-encoding is not smaller is kept as it was; and an image
+only ever shrinks, so the per-image and many-image caps still hold. A downscale that
+would take a page past the aspect-ratio padding margin is skipped for that page.
+`document` blocks count against the budget but are not re-encoded, and images
+Bedrock fetches from S3 are not counted, because their bytes are not in the request.
+
+A request still over budget after the last rung is **refused before it is sent**
+with `RequestImagePayloadTooLarge` (defined in `idp_common.utils.bedrock_utils`, so
+the matchers can recognise it without Pillow). Its message names the bytes, the
+budget and the last rung tried. It is matched by type, never by wording:
+`is_image_request_rejection` claims it, so no retry ladder spends its backoff on it,
+`is_image_count_rejection` claims it, so classification splits the window as it does
+for too many images, and `is_input_token_overflow` does not.
+
+Extraction also applies the budget at load time, in
+`ExtractionService._fit_page_image_payload`, so that each re-encoded page is
+recorded in `metadata.image_downscale` and so that the agentic (Strands) path, which
+does not go through the client, is covered. There it is measured on the pages **one
+request** attaches: the whole section in Simple mode, and in Advanced mode the shard
+planner's bound from `_agentic_images_per_request`, **not** doubled the way the
+many-image cap doubles it. The many-image cap doubles because clamping to 2,000 px
+costs little; re-encoding every page of every long section costs quality on requests
+that never reach the limit, and no accuracy A/B has been run for it. An agent whose
+`view_image` calls add pages to a long conversation can take a request over the
+budget after it was sized, so `idp_common.utils.agent_request_size` applies
+`fit_request_image_payload` to every request the agent sends, just before it is
+sent, and refuses one it cannot fit with the same `RequestImagePayloadTooLarge`
+(#2601). Within one call `reduce_image_payload` re-encodes each distinct image
+object once per rung, however many times the request carries it, because a
+conversation carries one page's bytes once per view of it. A load-time pool that
+cannot be brought under budget is logged, not refused, because the images may not
+be attached at all.
 
 ### Rendering filled-in PDF forms (#240, #1780)
 

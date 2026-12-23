@@ -229,6 +229,13 @@ def test_the_coupling_to_ai_mr_review_is_what_the_subclass_relies_on() -> None:
         "path",
         "body",
     ]
+    assert list(inspect.signature(review.Gitlab._request_url).parameters) == [
+        "self",
+        "method",
+        "url",
+        "path",
+        "body",
+    ]
     assert hasattr(review, "_NO_REDIRECT_OPENER")
     forge = gitlab_api.UxGitlab(
         "https://gitlab.example/api/v4", "group/proj", CREDENTIAL
@@ -242,11 +249,42 @@ def test_the_coupling_to_ai_mr_review_is_what_the_subclass_relies_on() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("ident", [True, "7", None])
+def test_current_user_refuses_an_id_that_is_not_an_integer(
+    gitlab: _FakeGitlab, ident: object
+) -> None:
+    gitlab.answer("GET", "/api/v4/user", {"id": ident, "username": "ux-bot"})
+    with pytest.raises(review.Failure, match="user id"):
+        _forge(gitlab).current_user()
+
+
+@pytest.mark.unit
 def test_current_user_asks_for_user_without_the_project_prefix(
     gitlab: _FakeGitlab,
 ) -> None:
     gitlab.answer("GET", "/api/v4/user", {"id": 7, "username": "ux-bot"})
     assert _forge(gitlab).current_user()["id"] == 7
+    (request,) = gitlab.requests
+    assert request["path"] == "/api/v4/user"
+    assert request["headers"]["private-token"] == CREDENTIAL
+
+
+@pytest.mark.unit
+def test_the_inherited_token_user_id_asks_for_user_through_the_subclass(
+    gitlab: _FakeGitlab,
+) -> None:
+    gitlab.answer("GET", "/api/v4/user", {"id": 7, "username": "ux-bot"})
+    forge = _forge(gitlab)
+    sent: list[str] = []
+    send = forge._send
+
+    def spy(method: str, url: str, **kwargs: Any) -> Any:
+        sent.append(url)
+        return send(method, url, **kwargs)
+
+    forge._send = spy  # type: ignore[method-assign]
+    assert forge.token_user_id() == 7
+    assert sent == [f"{forge.api_url}/user"]
     (request,) = gitlab.requests
     assert request["path"] == "/api/v4/user"
     assert request["headers"]["private-token"] == CREDENTIAL

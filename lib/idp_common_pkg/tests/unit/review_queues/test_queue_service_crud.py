@@ -27,7 +27,7 @@ from idp_common.review_queues.exceptions import (
 )
 from idp_common.review_queues.models import CallerContext
 from idp_common.review_queues.queue_defs import (
-    DEFAULT_SKIP_REASONS,
+    DEFAULT_RELEASE_REASONS,
     DEFAULT_TIME_LIMIT_MINUTES,
 )
 from idp_common.review_queues.service import ReviewQueueService
@@ -79,7 +79,7 @@ class TestCreate:
         assert (created.id, created.name, created.version) == ("claims", "Claims", 1)
         assert (created.priority, created.enabled) == (50, True)
         assert created.time_limit_minutes == DEFAULT_TIME_LIMIT_MINUTES
-        assert created.skip_reasons == list(DEFAULT_SKIP_REASONS)
+        assert created.release_reasons == list(DEFAULT_RELEASE_REASONS)
         assert service.store.queue_defs.read_current("claims") == created
 
     def test_the_fields_given_are_stored(self, service):
@@ -93,7 +93,7 @@ class TestCreate:
                     "priority": 80,
                     "checklist": ["Check the total"],
                     "rejectReasons": ["Illegible"],
-                    "skipReasons": ["Not mine"],
+                    "releaseReasons": ["Not mine"],
                     "timeLimitMinutes": 120,
                     "eligibleAnnotators": ["Ann@Example.com"],
                     "enabled": False,
@@ -109,7 +109,7 @@ class TestCreate:
         )
         assert created.checklist == ["Check the total"]
         assert created.reject_reasons == ["Illegible"]
-        assert created.skip_reasons == ["Not mine"]
+        assert created.release_reasons == ["Not mine"]
         assert created.time_limit_minutes == 120
         assert created.eligible_annotators == ["ann@example.com"]
         assert created.enabled is False
@@ -171,8 +171,14 @@ class TestUpdate:
 
         assert (updated.priority, updated.version) == (60, 2)
 
-    def test_what_is_left_out_keeps_enabled_and_the_skip_reasons(self, service):
-        _create(service, "claims", enabled=False, skip_reasons=["Not mine"])
+    def test_what_is_left_out_keeps_enabled_and_the_reason_lists(self, service):
+        _create(
+            service,
+            "claims",
+            enabled=False,
+            release_reasons=["Not mine"],
+            reject_reasons=["Illegible"],
+        )
 
         updated = service.update_queue(
             ADMIN, UpdateQueueArgs(id="claims", name="Claims 2")
@@ -180,7 +186,8 @@ class TestUpdate:
 
         assert updated.name == "Claims 2"
         assert updated.enabled is False
-        assert updated.skip_reasons == ["Not mine"]
+        assert updated.release_reasons == ["Not mine"]
+        assert updated.reject_reasons == ["Illegible"]
 
     def test_enabled_can_be_set_back(self, service):
         _create(service, "claims", enabled=False)

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m1" name="m1" namespace="urn:test:m1">
+  <businessKnowledgeModel id="bkm" name="run">
+    <variable id="bkm_v" name="run"/>
+    <encapsulatedLogic id="bkm_l" kind="Java">
+      <context id="ctx">
+        <contextEntry id="ce1"><variable id="cv1" name="class"/><literalExpression id="le1"><text>"java.lang.Runtime"</text></literalExpression></contextEntry>
+        <contextEntry id="ce2"><variable id="cv2" name="method signature"/><literalExpression id="le2"><text>"getRuntime()"</text></literalExpression></contextEntry>
+      </context>
+    </encapsulatedLogic>
+  </businessKnowledgeModel>
+  <decision id="d" name="d"><variable id="d_v" name="d"/><literalExpression id="e"><text>run()</text></literalExpression></decision>
+</definitions>

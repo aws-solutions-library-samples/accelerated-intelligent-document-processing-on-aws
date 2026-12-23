@@ -54,6 +54,9 @@ def resolver():
                 raise ImportError("Could not load process_changes_resolver/index.py")
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
+            # These suites count the tracking-table reads of the checks; the
+            # history entry a regroup records is test_process_changes_history.py's.
+            mod._HISTORY_STORE_CACHE["store"] = None
             return mod
 
 
@@ -988,7 +991,7 @@ class TestRegroupInReview:
         store.get_item.assert_not_called()
         service.update_document.assert_not_called()
 
-    # ----- a document processed in BDA mode ------------------------------------
+    # ----- a document processed in Blueprint mode ------------------------------------
 
     def test_a_bda_document_in_review_is_refused_with_the_bda_message(
         self, resolver, routing

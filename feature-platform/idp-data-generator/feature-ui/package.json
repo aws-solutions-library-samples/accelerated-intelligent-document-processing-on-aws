@@ -19,6 +19,11 @@
     "@vitejs/plugin-react": "^5.2.0",
     "aws-amplify": "^6.6.0",
     "typescript": "^5.5.0",
-    "vite": "^7.3.6"
+    "vite": "^7.3.8"
+  },
+  "overrides": {
+    "fast-xml-parser@^5.0.0": "5.12.1",
+    "semver@^6.0.0": "6.3.2",
+    "bowser@^2.0.0": "2.15.0"
   }
 }

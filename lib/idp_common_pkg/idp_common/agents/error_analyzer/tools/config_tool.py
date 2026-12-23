@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 from strands import tool
 
+from ...common.caller_context import authorize_profile
 from ..config import create_error_response, create_response
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,9 @@ def fetch_pipeline_configuration(config_version: str = "") -> Dict[str, Any]:
         from idp_common.config import get_config
 
         version = config_version.strip() or None
+        # Held to the caller's scope as getConfigVersion holds it: a scoped
+        # caller who names no profile is refused, since none can be matched.
+        authorize_profile(version)
         config = get_config(as_model=True, version=version)
         config_dict = config.to_dict()
 
@@ -111,6 +115,10 @@ def fetch_pipeline_configuration(config_version: str = "") -> Dict[str, Any]:
                 "summarization_enabled": summarization_enabled,
                 "stage_models": stage_models,
             }
+        )
+    except PermissionError as exc:
+        return create_error_response(
+            str(exc), config_version=config_version or "active", stage_models=[]
         )
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to load pipeline configuration: %s", exc)

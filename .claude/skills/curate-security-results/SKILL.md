@@ -1,6 +1,6 @@
 ---
 name: curate-security-results
-description: "Use when publishing the public-safe snapshot of the security tests (SRT, ZAP DAST, RBAC static and dynamic) into security/test-results/<version>/ with scripts/security/curate_results.py."
+description: "Use when publishing the public-safe snapshot of the security tests (SRT, ZAP DAST, RBAC static and dynamic, AWS Continuum) into security/test-results/<version>/ with scripts/security/curate_results.py."
 ---
 
 # Run Security Tests & Curate Results — Public-Safe Snapshots
@@ -21,6 +21,9 @@ make security-results STACK_NAME=<stack> REGION=<region>
 
 # Offline-only (SRT + RBAC static; ZAP + RBAC-dynamic stubbed "not run"):
 make security-results
+
+# Add the AWS Continuum record from a triaged export (see "The fifth test"):
+make security-results CONTINUUM_DIR=scratch/continuum/<run id> [CONTINUUM_TASK_HOURS_USED=<hours>]
 ```
 
 This wraps `scripts/security/run_security_tests.sh`: it runs each test, tees the
@@ -55,7 +58,8 @@ security/
         ├── srt.md
         ├── zap-dast.md
         ├── rbac-static.md
-        └── rbac-dynamic.md
+        ├── rbac-dynamic.md
+        └── continuum.md
 ```
 
 ## Why curated, never raw
@@ -108,6 +112,31 @@ construction** — but still eyeball the output before committing.
    generated markdown, not just the manifest.
 
 4. **Commit** `security/test-results/<version>/`.
+
+## The fifth test: AWS Continuum
+
+`make stacktest-continuum` (see [`run-stack-tests.md`](../run-stack-tests/SKILL.md) and tier L of
+[`release-validation.md`](../release-validation/SKILL.md)) is manual, costs money and exports
+exploit detail to `scratch/continuum/<run id>/`. It is never run by `make security-results`.
+The snapshot carries it only when `CONTINUUM_DIR=<export dir>` names a triaged export; without
+it `continuum.md` is the usual "not run" stub.
+
+`continuum.md` may contain only the run date, the task-hour cap and the hours used, whether
+the cap ended the job, counts by risk level and validation status, and one line per confirmed
+or not-validated finding giving a coarse category and its disposition. Titles, descriptions,
+endpoints, operation names, parameters, payloads and reproduction detail never reach it: the
+curator reads only enumerated fields and maps each to a closed vocabulary, rather than
+redacting free text. The one free-text field is the reason a maintainer writes for an accepted
+finding, which is limited to one line of 120 characters and redacted like the other output.
+
+Before running it, the triager writes `dispositions.json` beside the export, mapping each
+finding id to `{"status": "fixed", "pr": <number>}` or `{"status": "accepted", "reason": "..."}`.
+The curator validates that shape, rejects ids the export does not contain, and refuses to
+write anything (the whole run exits non-zero) while a finding that is not a false positive
+has no disposition, so nothing is published before triage. The export does not record the
+task hours used; pass `CONTINUUM_TASK_HOURS_USED` (or `--continuum-task-hours-used`) from the
+service console. Maintainers fix confirmed findings directly with neutral commit, PR and
+CHANGELOG text; do not paste export content into any of them.
 
 ## Gotchas
 

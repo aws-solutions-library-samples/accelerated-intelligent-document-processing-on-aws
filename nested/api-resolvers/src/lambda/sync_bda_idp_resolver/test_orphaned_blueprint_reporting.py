@@ -12,7 +12,7 @@ account-wide cleanup will find it.
 The sync's per-class status list cannot carry that: the orphan belongs to no class, and
 every consumer of that list *counts* it into "classes synced" and "classes failed", so
 an entry for a non-class would misreport a class as unsynced. It arrives on
-`BdaBlueprintService.orphaned_blueprint_arns` instead, and this resolver's job is to put
+`BlueprintService.orphaned_blueprint_arns` instead, and this resolver's job is to put
 it somewhere a user looks.
 
 That place is `message`, in every outcome branch, and the literal word `WARNING` in it
@@ -48,7 +48,7 @@ def _load_index():
 index = _load_index()
 
 
-def _event(direction="idp_to_bda"):
+def _event(direction="idp_to_bda", project_arn=PROJECT_ARN):
     """An Admin caller with an explicit project ARN.
 
     Admin skips the config-version scope lookup, and naming the ARN skips both the
@@ -61,7 +61,7 @@ def _event(direction="idp_to_bda"):
             "versionName": "default",
             "direction": direction,
             "syncMode": "replace",
-            "bdaProjectArn": PROJECT_ARN,
+            "bdaProjectArn": project_arn,
             "saveArn": False,
         },
         "identity": {"claims": {"cognito:groups": ["Admin"], "email": "a@example.com"}},
@@ -76,6 +76,8 @@ def bda_service(monkeypatch):
     ``ConfigurationManager`` and touches no DynamoDB.
     """
     monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    # PROJECT_ARN's Region: an explicit ARN must be in this deployment's Region.
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
 
     def _configure(*, statuses, orphans, sync_raises=None):
         service = MagicMock()
@@ -86,7 +88,7 @@ def bda_service(monkeypatch):
         else:
             service.create_blueprints_from_custom_configuration.return_value = statuses
         service.orphaned_blueprint_arns = orphans
-        return patch.object(index, "BdaBlueprintService", return_value=service)
+        return patch.object(index, "BlueprintService", return_value=service)
 
     return _configure
 
@@ -200,7 +202,7 @@ def test_a_sync_that_raised_still_reports_what_it_orphaned(bda_service):
         result = index.handler(_event(), None)
 
     assert result["success"] is False
-    assert "boom" in result["error"]["message"]
+    assert result["error"]["message"].startswith("Sync operation failed.")
     assert "cleanup_orphaned" in result["error"]["message"]
     assert "1 blueprint(s)" in result["error"]["message"]
 
@@ -211,7 +213,11 @@ def test_a_sync_that_raised_with_nothing_orphaned_says_nothing_extra(bda_service
     with bda_service(statuses=[], orphans=[], sync_raises=RuntimeError("boom")):
         result = index.handler(_event(), None)
 
-    assert result["error"]["message"] == "Sync operation failed: boom."
+    message = result["error"]["message"]
+    assert message.startswith("Sync operation failed. ")
+    assert "WARNING" not in message
+    # The exception text is logged, not returned: see test_sync_errors_and_arn.py.
+    assert "boom" not in message
 
 
 @pytest.mark.unit
@@ -292,7 +298,10 @@ def test_a_class_not_sent_to_bda_is_reported_as_a_class(bda_service):
 
     message = result["message"]
     assert result["success"] is True
-    assert "WARNING: 1 document class(es) were not sent to BDA" in message
+    assert (
+        "WARNING: 1 document class(es) were not sent to Amazon Bedrock Data Automation"
+        in message
+    )
     assert message.rstrip().endswith("Skipped: Notice: header")
     assert "Notice: header, Notice" not in message
     assert [w["type"] for w in result["warnings"]] == [
@@ -331,7 +340,7 @@ def test_a_class_not_sent_is_named_when_another_class_fails(bda_service):
         result = index.handler(_event(), None)
 
     assert result["bdaSyncStatus"] == "partial"
-    assert "were not sent to BDA" in result["message"]
+    assert "were not sent to Amazon Bedrock Data Automation" in result["message"]
     assert "Notice" in result["message"]
     assert result["message"].startswith("Successfully synchronized 1 document classes")
     assert result["processedClasses"] == ["Invoice"]
@@ -347,7 +356,41 @@ def test_a_class_not_sent_is_named_when_every_other_class_fails(bda_service):
 
     assert result["success"] is False
     assert "failed for all 1 document classes" in result["message"]
-    assert "were not sent to BDA" in result["message"]
+    assert "were not sent to Amazon Bedrock Data Automation" in result["message"]
     # The web UI shows `error.message` on this branch, not `message`.
-    assert "were not sent to BDA" in result["error"]["message"]
+    assert (
+        "were not sent to Amazon Bedrock Data Automation" in result["error"]["message"]
+    )
     assert "Notice" in result["error"]["message"]
+
+
+TEXTRACT_PROJECT_ARN = "arn:aws:textract:us-east-1:123456789012:project/9feca0fb6bc1"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "project_arn, service",
+    [
+        (PROJECT_ARN, "Amazon Bedrock Data Automation"),
+        (TEXTRACT_PROJECT_ARN, "Amazon Textract Insights"),
+    ],
+)
+@pytest.mark.parametrize(
+    "direction, wording",
+    [
+        ("idp_to_bda", "to the {} project"),
+        ("bda_to_idp", "from the {} project"),
+        ("bidirectional", "in both directions with the {} project"),
+    ],
+)
+def test_the_message_names_the_service_the_project_belongs_to(
+    bda_service, project_arn, service, direction, wording
+):
+    with bda_service(statuses=[{"class": "Invoice", "status": "success"}], orphans=[]):
+        result = index.handler(_event(direction, project_arn), None)
+
+    assert result["success"] is True
+    assert result["message"] == (
+        "Successfully synchronized 1 document classes " + wording.format(service)
+    )
+    assert "BDA" not in result["message"].replace("Bedrock Data Automation", "")

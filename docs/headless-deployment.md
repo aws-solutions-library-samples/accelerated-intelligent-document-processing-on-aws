@@ -26,9 +26,9 @@ The headless transformation strips the following resource groups from the templa
 
 ### Web UI Components
 
-- CloudFront distribution and origin access identity
-- WebUI S3 bucket and build pipeline
-- CodeBuild project for UI deployment
+- CloudFront distribution and origin access control
+- WebUI S3 bucket, and the custom resource that copies the prebuilt UI into it
+  (`WebUIDeployment`, with its function, role and log group)
 - Security headers policy
 
 ### UI API Layer
@@ -108,7 +108,7 @@ All core document-processing functionality is retained:
 
 ### Document Processing
 
-- ✅ Both processing modes of the unified workflow: BDA mode (`use_bda: true`) and Pipeline mode (Textract/Bedrock OCR + Bedrock classification/extraction)
+- ✅ Both processing modes of the unified workflow: Blueprint mode (`use_aws_blueprints: true`) and Pipeline mode (Textract/Bedrock OCR + Bedrock classification/extraction)
 - ✅ Complete pipeline (OCR, Classification, Extraction, Assessment, Summarization, Evaluation)
 - ✅ Step Functions workflows and Lambda processing
 - ✅ Custom prompt Lambda integration
@@ -134,6 +134,15 @@ All core document-processing functionality is retained:
   for the `aws sns subscribe` commands and the reasoning.
 - ✅ Lambda function logging and tracing
 - ✅ Step Functions execution logging
+
+### Images and upgrades
+
+- ✅ The image bootstrap (`ImageBootstrap`) and the stack's image repository:
+  every function except the bootstrap's own is a container image, and the bootstrap copies the release's
+  images into the repository before any function that runs one is created
+- ✅ The upgrade neutraliser (`UpgradeNeutraliser`), which keeps an in-place
+  upgrade from a release that packaged its functions as zip files from deleting
+  state that the renamed resources have adopted
 
 ### Integration
 
@@ -173,14 +182,16 @@ graph TB
 
 Headless deployment is available through [`idp-cli`](./idp-cli.md) and the [`idp-sdk`](./idp-sdk.md). Two paths are supported:
 
-1. **Pre-built published template** (Commercial regions only) — the CLI downloads the published `idp-main.yaml`, transforms it to headless in-place, uploads it to a temporary S3 location in your account, and deploys. No local build required.
+1. **Pre-built published template** (Commercial regions only) — the CLI downloads the published `idp-main.yaml`, transforms it to headless in-place, uploads it to your account's artifacts bucket, `idp-accelerator-artifacts-<account>-<region>` (created if it does not exist yet), and deploys. No local build required.
 2. **Build from source** (`--from-code .`) — required for **GovCloud** (templates are not published for GovCloud regions), and useful for development / testing in any region.
 
 ### Prerequisites
 
 - AWS CLI with credentials for the target account/region
+- For a pre-built `--headless` or `--govcloud` deploy (no `--from-code`): `sts:GetCallerIdentity`, plus `s3:ListBucket` (the bucket lookup) and `s3:PutObject` on the artifacts bucket. `s3:GetBucketPolicy` and `s3:PutBucketPolicy` are also attempted, to keep the `EnforceSSLOnly` statement in place, and only a warning is printed without them
+- Additionally, on an account where the artifacts bucket does not exist yet: `s3:CreateBucket` and `s3:PutBucketVersioning`, and there the two bucket-policy permissions are required
 - Python 3.12+ with the IDP CLI installed (`make setup-venv && source .venv/bin/activate`)
-- For `--from-code` builds only: AWS SAM CLI, Docker, Node.js >= 26, npm >= 10
+- For `--from-code` builds only: AWS SAM CLI, uv, Docker with the buildx plugin, Node.js >= 26, npm >= 10 (see [Dependencies](./deployment.md#dependencies); `make check-build-tools` reports all of them except the SAM CLI)
 
 ### Deploy in a Commercial Region (no local build)
 
@@ -210,9 +221,12 @@ idp-cli deploy \
   --wait
 ```
 
-### Deploy to GovCloud (always headless, always from source)
+### Deploy headless to GovCloud
 
-GovCloud **must** use `--headless` (UI services are unavailable) and **must** use `--from-code` (no public GovCloud templates are published). The CLI auto-detects GovCloud regions (`us-gov-*`) and applies the GovCloud configuration defaults (ARN partition fixes, GovCloud-compatible Bedrock models, GovCloud configuration presets):
+For a headless deployment in the supported GovCloud region, `us-gov-west-1`,
+use `--headless` and build from source with `--from-code .`. The CLI detects
+the GovCloud region and applies the GovCloud configuration defaults,
+including ARN partition fixes, compatible Bedrock models, and the GovCloud preset.
 
 ```bash
 idp-cli deploy \
@@ -375,6 +389,7 @@ The following features depend on the UI / UI REST API / Cognito stack and are th
 ## Troubleshooting
 
 - **"Region '…' is not supported for headless mode"** — When you use `--headless` without `--from-code` in a region that has no pre-published `idp-main.yaml`. Options: (a) use a supported region, (b) use `--from-code .`, or (c) supply `--template-url` explicitly.
+- **"Headless transformation failed: the template of release … declares transform format …"** — the published template comes from a later release than your `idp-cli`, whose transform would remove the wrong resources. Install the `idp-cli` of that release, or use `--from-code .` from its checkout. See [Headless and GovCloud deployments with an older idp-cli](./migration-v0618-to-v070.md#headless-and-govcloud-deployments-with-an-older-idp-cli).
 - **CloudFormation `AllowedValues` / `GraphQLApi.Arn` errors on headless stacks** — Ensure you are using a recent version of the CLI; earlier builds had issues that have been fixed (see CHANGELOG for `lending-package-sample-govcloud` ConfigurationMap and Discovery-resource removals).
 - **GovCloud model access** — Confirm Bedrock model access is enabled for the models listed in [GovCloud Deployment](./govcloud-deployment.md).
 

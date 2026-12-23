@@ -39,7 +39,7 @@ vi.mock('../UnauthRoutes', () => ({
   default: () => (authStatusRef.current === 'authenticated' ? null : <div>sign-in form</div>),
 }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   useLocation: () => ({ pathname: '/', search: '' }),
 }));
 

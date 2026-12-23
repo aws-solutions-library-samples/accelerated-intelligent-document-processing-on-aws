@@ -42,8 +42,11 @@ from .bulk_models import (
 )
 from .exceptions import ReviewValidationError
 from .legacy_skip import tracking_key
-from .models import ManualRequest, ReviewItemRecord
+from .models import ManualRequest, ReviewItemRecord, presentation
+from .results import document_results
+from .review_results import carried_for_manual_send
 from .review_skip import in_scope, is_test_studio
+from .routing import case_title_of, current_definition
 from .statuses import (
     FINISHED_HITL_STATUSES,
     LIVE_ITEM_STATES,
@@ -51,6 +54,7 @@ from .statuses import (
     ReviewStatus,
     is_legacy_review_pending,
 )
+from .tracker import RESULT_ATTRIBUTES, result_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +67,10 @@ MANUAL_HOLDING_TTL_SECONDS = 2 * 24 * 3600
 #: Metric of every Send to review outcome (dimension ``Outcome``).
 OUTCOME_METRIC = "SendToReviewOutcomes"
 _COMPLETED = "COMPLETED"
+
+
+def _int_or_none(value: Any) -> Optional[int]:
+    return None if value is None else int(value)
 
 
 def _iso(dt: datetime) -> str:
@@ -200,6 +208,7 @@ class SendToReviewService:
         now_iso = _iso(now)
         record = ReviewItemRecord(
             doc_key=key,
+            case_title=case_title_of(document, key),
             cycle_id=keys.new_cycle_id(now_ms),
             profile=getattr(document, "config_version", None)
             or row.get("ConfigVersion")
@@ -221,6 +230,9 @@ class SendToReviewService:
             announce_emails=list(default.member_emails),
             sweep_at_ms=now_ms + MANUAL_HOLDING_SWEEP_MS,
             expires_after=int(now.timestamp()) + MANUAL_HOLDING_TTL_SECONDS,
+            # The tracking row's TTL: the cycle's history is kept for the
+            # document's retention, never the provisional one above.
+            history_expires_after=_int_or_none(row.get("ExpiresAfter")),
             origin="manual",
             manual_request=ManualRequest(
                 reason=request.reason,
@@ -232,8 +244,14 @@ class SendToReviewService:
             ),
             placed_layout=layout_of(document),
             history_count=1,
+            # The finished review's results, when the document has not been queued
+            # again since (a Reprocess or re-upload starts from none).
+            recorded_results=carried_for_manual_send(old, row),
+            # So the next status object published is later than the last one.
+            status_sequence=old.status_sequence if old else 0,
+            **presentation(current_definition(self.store, default)),
         )
-        history = self.store.history_txn_item(
+        history = self.store.history_txn_items(
             key,
             record.cycle_id,
             SENT_EVENT,
@@ -243,7 +261,7 @@ class SendToReviewService:
                 **({"note": request.note} if request.note else {}),
                 "source": "ui",
             },
-            record.expires_after,
+            keys.history_ttl(record),
             now_ms=now_ms,
             now_iso=now_iso,
         )
@@ -273,6 +291,7 @@ class SendToReviewService:
                 machine_ref=None,
                 final_ref=None,
                 now=now,
+                results=document_results(document, self.store),
             )
             active = self._activate(record, document, now)
         except Exception:  # noqa: BLE001 — undone below, reported as FAILED
@@ -302,16 +321,24 @@ class SendToReviewService:
         return DocumentOutcome(object_key=key, outcome=BulkOutcome.SENT, kind="queue")
 
     def _mark_tracking(self, record: ReviewItemRecord) -> bool:
-        """Step 2: the commit point. ``False`` when the row no longer qualifies."""
+        """Step 2: the commit point. ``False`` when the row no longer qualifies.
+
+        The latest carried review result is shown on the row; with none carried,
+        an earlier one is removed.
+        """
         finished = {f":sf{i}": v for i, v in enumerate(FINISHED_HITL_STATUSES)}
+        result_set, result_remove = result_attributes(record)
+        result_values = {f":rr{i}": v for i, v in enumerate(result_set.values())}
+        sets = "".join(f", {name} = :rr{i}" for i, name in enumerate(result_set))
+        removes = "".join(f", {name}" for name in result_remove)
         try:
             self.tracking_table.update_item(
                 Key=tracking_key(record.doc_key),
                 UpdateExpression=(
                     "SET HITLStatus = :inrev, ReviewQueue = :q, ReviewCycleId = :c, "
-                    "ReviewStatusUri = :uri REMOVE HITLReviewedBy, HITLReviewedByEmail, "
-                    "ReviewDisposedAt, ReviewRejectReason, HITLPendingReview, "
-                    "HITLCompleted"
+                    f"ReviewStatusUri = :uri{sets} REMOVE HITLReviewedBy, "
+                    "HITLReviewedByEmail, ReviewDisposedAt, ReviewRejectReason, "
+                    f"HITLPendingReview, HITLCompleted{removes}"
                 ),
                 ConditionExpression=(
                     "attribute_exists(PK) AND ObjectStatus = :done AND "
@@ -329,6 +356,7 @@ class SendToReviewService:
                     ":na": "N/A",
                     ":empty": "",
                     **finished,
+                    **result_values,
                 },
             )
         except Exception as e:
@@ -358,6 +386,8 @@ class SendToReviewService:
             metering_json if len(metering_json) <= MAX_METERING_JSON else None
         )
         active.expires_after = calculate_ttl(self.retention_days, now=now)
+        if active.history_expires_after is None:
+            active.history_expires_after = active.expires_after
         active.version = fresh.version + 1
         self.store.replace_item(
             active,
@@ -386,7 +416,12 @@ class SendToReviewService:
         if prior is not None and prior.prior_hitl_completed is not None:
             sets.append("HITLCompleted = :pc")
             values[":pc"] = prior.prior_hitl_completed
-        removes = ["ReviewQueue", "ReviewCycleId", "ReviewStatusUri"]
+        removes = [
+            "ReviewQueue",
+            "ReviewCycleId",
+            "ReviewStatusUri",
+            *RESULT_ATTRIBUTES,
+        ]
         if prior is None or not prior.prior_hitl_status:
             removes.append("HITLStatus")
         expression = (

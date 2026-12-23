@@ -1,15 +1,20 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
+import mermaid from "astro-mermaid";
 import remarkGithubVideo from "./plugins/remark-github-video.mjs";
 import remarkRewriteDocsLinks from "./plugins/remark-rewrite-docs-links.mjs";
+import remarkInlineBenchmarkPlots from "./plugins/remark-inline-benchmark-plots.mjs";
 
 export default defineConfig({
   site: "https://aws-solutions-library-samples.github.io",
   base: "/accelerated-intelligent-document-processing-on-aws",
   markdown: {
-    remarkPlugins: [remarkGithubVideo, remarkRewriteDocsLinks],
+    remarkPlugins: [remarkGithubVideo, remarkRewriteDocsLinks, remarkInlineBenchmarkPlots],
   },
   integrations: [
+    // Renders ```mermaid fences. Must be registered before starlight, which
+    // otherwise processes the fence as a plain code block first.
+    mermaid({ theme: "neutral", autoTheme: true }),
     starlight({
       title: "GenAI IDP",
       description:
@@ -40,6 +45,47 @@ export default defineConfig({
             { label: "Hands-on Workshops", slug: "workshops" },
             { label: "Solution Profile", slug: "solution-profile" },
             { label: "Fit Check", slug: "fit-check" },
+          ],
+        },
+        {
+          label: "Get Started",
+          items: [{ label: "Get Started", slug: "get-started" }],
+        },
+        {
+          // Vendor-neutral theory of document processing: the five problem sets every
+          // IDP system solves, plus the datasets used to measure them. Pages link into
+          // the accelerator but are not about it.
+          label: "IDP Fundamentals",
+          items: [
+            { label: "How Document Processing Works", slug: "idp-fundamentals" },
+            { label: "Digitization (OCR)", slug: "idp-fundamentals/digitization" },
+            {
+              label: "Splitting and Section Classification",
+              slug: "idp-fundamentals/splitting-and-classification",
+            },
+            { label: "Key Information Extraction", slug: "idp-fundamentals/extraction" },
+            { label: "Confidence Assessment", slug: "idp-fundamentals/confidence-assessment" },
+            { label: "Rule Validation", slug: "idp-fundamentals/rule-validation" },
+            { label: "Benchmark Datasets", slug: "idp-fundamentals/benchmark-datasets" },
+          ],
+        },
+        {
+          // Measured configuration guidance, one page per problem set. Each page
+          // answers customer questions with an ablation table that the benchmark
+          // scripts fill in. Will replace benchmarking/studies.
+          label: "Benchmarks by Problem Set",
+          items: [
+            { label: "How We Benchmark Configurations", slug: "benchmark-guidance" },
+            { label: "Digitization (OCR)", slug: "benchmark-guidance/digitization" },
+            {
+              label: "Splitting and Section Classification",
+              slug: "benchmark-guidance/splitting-and-classification",
+            },
+            { label: "Key Information Extraction", slug: "benchmark-guidance/extraction" },
+            { label: "Confidence Assessment", slug: "benchmark-guidance/confidence-assessment" },
+            { label: "Token Use and Cost", slug: "benchmark-guidance/token-use" },
+            { label: "Marginal Cost of Error", slug: "benchmark-guidance/marginal-cost-of-error" },
+            { label: "Benchmark Datasets", slug: "benchmark-guidance/datasets" },
           ],
         },
         {
@@ -95,6 +141,7 @@ export default defineConfig({
           label: "Processing Modes",
           items: [
             { label: "BDA Mode Reference", slug: "pattern-1" },
+            { label: "Amazon Textract Insights", slug: "textract-insights" },
             { label: "Pipeline Mode Reference", slug: "pattern-2" },
             { label: "Discovery", slug: "discovery" },
             { label: "Policy Discovery", slug: "policy-discovery" },
@@ -108,6 +155,7 @@ export default defineConfig({
               label: "Extraction & Confidence",
               slug: "extraction-and-confidence",
             },
+            { label: "Schema Enforcement", slug: "schema-enforcement" },
             // Legacy guides consolidated into Extraction & Confidence (kept as
             // redirect stubs so old deep links still resolve).
             { label: "Extraction (moved)", slug: "extraction" },
@@ -143,28 +191,15 @@ export default defineConfig({
             { label: "Test Studio", slug: "test-studio" },
             { label: "Creating Custom Test Sets", slug: "creating-custom-test-sets" },
             { label: "MLflow Experiment Tracking", slug: "mlflow-integration" },
-            {
-              label: "Release Validation",
-              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
-              items: [{ autogenerate: { directory: "release-validation" } }],
-            },
           ],
         },
         {
           label: "Benchmarks & Performance",
+          // Configuration guidance only. The benchmark harness internals, the
+          // one-off studies and the per-release records are maintainer material
+          // and live in "Release Quality" below.
           items: [
-            { label: "Benchmarking Guide", slug: "benchmarking" },
             { label: "Configuration Guidance", slug: "benchmarking/config-guidance" },
-            {
-              label: "Release Audit Trail",
-              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
-              items: [{ autogenerate: { directory: "benchmarking/releases" } }],
-            },
-            {
-              label: "Studies",
-              // One-off, harness-measured investigations; README.md is the index.
-              items: [{ autogenerate: { directory: "benchmarking/studies" } }],
-            },
             { label: "Extraction Scaling Guide", slug: "extraction-scaling-guide" },
           ],
         },
@@ -335,8 +370,45 @@ export default defineConfig({
           ],
         },
         {
+          // Maintainer records of how each release was measured and validated.
+          // Grouped here by purpose only: every page keeps its slug, so the
+          // release-validation skill and `make benchmark-release` write to the
+          // same paths and existing links resolve.
+          label: "Release Quality",
+          items: [
+            { label: "Benchmarking Guide", slug: "benchmarking" },
+            {
+              label: "Release Audit Trail",
+              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
+              items: [{ autogenerate: { directory: "benchmarking/releases" } }],
+            },
+            {
+              label: "Release Validation",
+              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
+              items: [{ autogenerate: { directory: "release-validation" } }],
+            },
+            {
+              label: "Benchmark Studies",
+              // One-off, harness-measured investigations; README.md is the index.
+              items: [{ autogenerate: { directory: "benchmarking/studies" } }],
+            },
+          ],
+        },
+        {
           label: "Migration",
           items: [
+            {
+              label: "v0.6.18 → v0.7.0 Migration",
+              slug: "migration-v0618-to-v070",
+            },
+            {
+              label: "v0.6.17 → v0.6.18 Migration",
+              slug: "migration-v0617-to-v0618",
+            },
+            {
+              label: "v0.6.16 → v0.6.17 Migration",
+              slug: "migration-v0616-to-v0617",
+            },
             {
               label: "v0.6.15 → v0.6.16 Migration",
               slug: "migration-v0615-to-v0616",
@@ -357,6 +429,15 @@ export default defineConfig({
             },
           ],
         },
+        // AUTO-SIDEBAR-START
+        {
+          label: "New & Uncategorized",
+          items: [
+            { label: "Workflows Api", slug: "workflows-api" },
+            { label: "Workflows Design", slug: "workflows-design" },
+          ],
+        },
+        // AUTO-SIDEBAR-END
       ],
     }),
   ],

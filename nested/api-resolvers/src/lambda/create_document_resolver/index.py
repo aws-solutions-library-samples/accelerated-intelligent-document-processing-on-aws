@@ -13,7 +13,7 @@ from robust_list_deletion import calculate_shard, delete_list_entries_robust
 # Configure logging
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
 dynamodb = boto3.resource('dynamodb')

@@ -33,7 +33,7 @@ account of their own, and nothing is deployed to or billed against their account
 
 - **Getting started:** process a lending package end to end with the
   `lending-package-sample` configuration and review the results in the Web UI.
-- **BDA mode:** managed processing with Amazon Bedrock Data Automation blueprints.
+- **Blueprint mode:** managed processing with Amazon Bedrock Data Automation blueprints.
 - **Pipeline mode:** modular OCR → classification → extraction with Amazon
   Textract and Amazon Bedrock, and how to customize each step.
 - **Assessment, evaluation and human-in-the-loop review:** confidence scoring,

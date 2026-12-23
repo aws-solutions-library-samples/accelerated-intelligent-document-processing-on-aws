@@ -73,7 +73,7 @@ The `Literal` on `PipelineHook.onError` stops a bad value being WRITTEN through
 `IDPConfig`; it cannot retro-validate a record already in the table.
 
 `onError: fail` also cannot gate at a hook point the active processing mode never
-reaches: in BDA mode the state machine has no postOcr/postClassification/
+reaches: in Blueprint mode the state machine has no postOcr/postClassification/
 postExtraction state, so the dispatcher is never invoked there at all (#982).
 Because nothing runs at those points, nothing there can report the problem
 either — so the `preprocessing` invocation, which happens ahead of the routing
@@ -115,8 +115,9 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
-from hook_errors import HookFatalError
+from hook_errors import HookConfigUnreadable, HookFatalError
 from hook_point_reachability import unreachable_hook_points
+from review_results import event_fields_or_error as review_result_fields_or_error
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -127,12 +128,34 @@ _TRACKING_TABLE = os.environ.get("TRACKING_TABLE", "")
 # compressed-wrapper shape the step Lambdas use. Hooks that write the document
 # themselves and return a compressed reference need nothing here.
 _WORKING_BUCKET = os.environ.get("WORKING_BUCKET", "")
+# The review table, read for the results a run after a questionnaire review
+# carries references to (review_results.py). Empty on a stack with no queues.
+_HITL_TABLE = os.environ.get("HITL_TABLE_NAME", "")
 
 # The key a hook sets to hand a modified document to the next workflow step.
 # Deliberately NOT "document": no existing hook returns `updatedDocument`, so a
 # read-only hook that happens to echo its input under "document" cannot
 # accidentally start mutating the pipeline.
 _UPDATED_DOC_KEY = "updatedDocument"
+
+# The identity a hook result is held to, beside `id` (`document_id` on a
+# compressed wrapper): where the input is read from, where the outputs go, the
+# execution the tracking row names, and the test set and submission source that
+# decide which document list the row appears in. Equal to
+# idp_common.models.DOCUMENT_IDENTITY_FIELDS, which this function does not import
+# (see the module docstring); a test asserts the two stay equal.
+#
+# These are held on the BODY a later step loads, not only on the wrapper this
+# dispatcher returns: a compressed reference points at a body the hook stored
+# itself, so its wrapper alone proves nothing (see _check_update_identity).
+_DOCUMENT_IDENTITY_FIELDS = (
+    "input_bucket",
+    "input_key",
+    "output_bucket",
+    "workflow_execution_arn",
+    "test_set_id",
+    "submission_source",
+)
 
 # Identity fields a hook may never change. Rewriting these mid-pipeline would
 # corrupt the tracking-table row and the output S3 prefixes (both keyed off the
@@ -160,13 +183,21 @@ _MAX_INLINE_DOC_BYTES = 5 * 1024 * 1024
 #   $.document.use_bda          -> CheckProcessingMode Choice
 #   $.document.bda_project_arn  -> InvokeDataAutomationStep Parameters
 #
+# and the same values under their names since the rename (use_aws_blueprints,
+# blueprint_project_arn), which the state machine reads from the next release.
+#
 # Because they are not Document fields, a hook doing the natural
 # load -> mutate -> return round-trip through idp_common drops them. Losing
-# `use_bda` makes CheckProcessingMode fail the execution outright
+# the routing flag makes CheckProcessingMode fail the execution outright
 # ("Invalid path '$.document.use_bda'"), so the dispatcher carries them forward
 # from the inbound payload onto any hook-returned document. A hook that
 # deliberately sets one keeps its value; only absent keys are back-filled.
-_CONTROL_FIELDS = ("use_bda", "bda_project_arn")
+_CONTROL_FIELDS = (
+    "use_aws_blueprints",
+    "blueprint_project_arn",
+    "use_bda",
+    "bda_project_arn",
+)
 
 # S3 key prefix for compressed document state, matching what the step Lambdas
 # use (idp_common.models.Document.compress) and what the dispatcher's IAM policy
@@ -344,10 +375,13 @@ _lambda = _LazyClient(
 _s3 = _LazyClient(lambda: boto3.client("s3"))
 
 
-def _decompress_item(item: Dict[str, Any]) -> Dict[str, Any]:
+def _decompress_item(item: Dict[str, Any], strict: bool = False) -> Dict[str, Any]:
     """Inline mirror of idp_common.config.configuration_manager._decompress_item.
     Returns the config payload as a plain dict, regardless of whether the
     DDB row was stored compressed (gzip+base64) or inline.
+
+    ``strict`` raises :class:`HookConfigUnreadable` where the lenient form returns
+    ``{}``: a row that exists but cannot be decoded is not a row with no hooks.
     """
     storage = item.get("_config_storage")
     compressed = item.get("_compressed_config")
@@ -362,7 +396,16 @@ def _decompress_item(item: Dict[str, Any]) -> Dict[str, Any]:
                 return parsed
         except Exception as exc:  # noqa: BLE001
             logger.warning("Config decompress failed: %s", exc)
+            if strict:
+                raise HookConfigUnreadable(f"Config decompress failed: {exc}") from exc
             return {}
+        # Decoded, but not to an object.
+        if strict:
+            raise HookConfigUnreadable("Config decompress produced no object")
+        return {}
+    if storage == "compressed" and strict:
+        # Marked compressed with no body: a half-written row, not one with no hooks.
+        raise HookConfigUnreadable("Config row is marked compressed but has no body")
     return {
         k: v
         for k, v in item.items()
@@ -370,7 +413,9 @@ def _decompress_item(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
+def _resolve_active_version(
+    table: Any, pinned: Optional[str], strict: bool = False
+) -> Optional[str]:
     """Determine which config version's hooks the dispatcher should read.
 
     Order: explicit pin from the document → IsActive=true row → default.
@@ -386,6 +431,11 @@ def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
     registered hook while the workflow still succeeds: the exact
     growth-triggered failure in issue #599, observed live with the active row
     at scan position 33 of 35.
+
+    ``strict`` raises :class:`HookConfigUnreadable` when the scan itself fails,
+    instead of falling back to ``default``: a failed read says nothing about
+    which version is active, and guessing ``default`` skips the hooks of every
+    other version.
     """
     if pinned:
         return pinned
@@ -400,6 +450,9 @@ def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
         if pointer and pointer.get("ActiveVersion"):
             return str(pointer["ActiveVersion"])
     except Exception as exc:  # noqa: BLE001
+        # Not raised even under `strict`: the pointer is a cache, and the scan
+        # below reads the same answer from the profiles' IsActive flags, which
+        # activation always sets first, and raises if it fails.
         logger.warning("Active-profile pointer read failed (%s); scanning instead", exc)
     scan_kwargs: Dict[str, Any] = {
         "FilterExpression": "begins_with(Configuration, :p) AND IsActive = :t",
@@ -418,6 +471,8 @@ def _resolve_active_version(table: Any, pinned: Optional[str]) -> Optional[str]:
             scan_kwargs["ExclusiveStartKey"] = last_key
     except Exception as exc:  # noqa: BLE001
         logger.warning("Active-version scan failed: %s", exc)
+        if strict:
+            raise HookConfigUnreadable(f"Active-version scan failed: {exc}") from exc
         return _FALLBACK_VERSION
     # A full scan found no IsActive row. Distinct from the common no-op of
     # "the active version simply has no hooks for this point", so log it at
@@ -517,39 +572,69 @@ def _normalize_hook(h: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
-def _load_config_payload(table: Any, version: str) -> Dict[str, Any]:
-    """The whole Config#<version> payload as a plain dict ({} if unreadable).
+def _load_config_payload(
+    table: Any, version: str, strict: bool = False
+) -> Dict[str, Any]:
+    """The whole Config#<version> payload as a plain dict ({} if unreadable,
+    unless ``strict``).
 
     One GetItem. The `preprocessing` invocation makes two calls here — one for its
     own hooks via :func:`_read_hooks_from_config` and one for the unreachable-hook
     audit, which needs sections that read does not cover (see
     :func:`_unreachable_hook_report`). Every other hook point makes one.
+
+    ``strict`` raises :class:`HookConfigUnreadable` on a failed read or an
+    undecodable row. The dispatch path and the policy check read strictly, so an
+    unreadable row cannot be mistaken for one with no hooks; the unreachable-hook
+    audit reads leniently, because it reports and never gates.
     """
     try:
         resp = table.get_item(Key={"Configuration": f"Config#{version}"})
     except Exception as exc:  # noqa: BLE001
         logger.warning("Config row read failed for version=%s: %s", version, exc)
+        if strict:
+            raise HookConfigUnreadable(
+                f"Config row read failed for version={version}: {exc}"
+            ) from exc
         return {}
     item = resp.get("Item") or {}
     if not item:
+        # The fallback version when no profile is active: a row that does not exist
+        # cannot carry a gating hook, so its absence is an answer ("no hooks"), and
+        # a stack with no active profile and no default row keeps processing.
+        if strict and version != _FALLBACK_VERSION:
+            # A version that was named but has no row (deleted while a document
+            # pinned to it was in flight, say) says nothing about its hooks; it is
+            # not "no hooks registered".
+            raise HookConfigUnreadable(f"Config row for version={version} is absent")
         return {}
-    return _decompress_item(item)
+    return _decompress_item(item, strict=strict)
 
 
-def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, Any]]:
+def _hooks_from_payload(
+    payload: Dict[str, Any], point: str, strict: bool = False
+) -> List[Dict[str, Any]]:
     """The enabled, normalized hooks registered at `point` in a config payload.
 
     Two shapes:
       - flat points (`preprocessing`, `postprocessing`): a SINGLE inline hook —
         arn/args/onError/enabled live directly on the section (not a list).
       - post-step points: a `<section>.postHook` LIST.
+
+    ``strict`` raises :class:`HookConfigUnreadable` for a section or hook list of
+    the wrong shape, which the lenient form reads as "no hooks".
     """
     step = _HOOK_TO_STEP.get(point)
     if not step:
         logger.warning("Unknown hook point %s", point)
         return []
-    step_block = payload.get(step) or {}
+    # Absent means no hooks; any other non-object (``[]``, ``""``) is a wrong shape.
+    step_block = payload.get(step)
+    if step_block is None:
+        step_block = {}
     if not isinstance(step_block, dict):
+        if strict:
+            raise HookConfigUnreadable(f"Config section {step!r} is not an object")
         return []
 
     # Flat points: the section IS the single hook (flattened arn/args/...).
@@ -558,8 +643,12 @@ def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, A
         return [h] if h else []
 
     # Post-step points: a list under <section>.postHook.
-    raw = step_block.get("postHook") or []
+    raw = step_block.get("postHook")
+    if raw is None:
+        raw = []
     if not isinstance(raw, list):
+        if strict:
+            raise HookConfigUnreadable(f"Config {step}.postHook is not a list")
         return []
     valid = [n for n in (_normalize_hook(h) for h in raw) if n]
     valid.sort(key=lambda h: (h["order"], h["featureId"]))
@@ -567,17 +656,19 @@ def _hooks_from_payload(payload: Dict[str, Any], point: str) -> List[Dict[str, A
 
 
 def _read_hooks_from_config(
-    table: Any, version: str, point: str
+    table: Any, version: str, point: str, strict: bool = False
 ) -> List[Dict[str, Any]]:
     """Read the enabled, normalized hooks for `point` from Config#<version>."""
-    return _hooks_from_payload(_load_config_payload(table, version), point)
+    return _hooks_from_payload(
+        _load_config_payload(table, version, strict=strict), point, strict=strict
+    )
 
 
 def _coerce_bool(raw: Any) -> Optional[bool]:
     """A stored config flag as a bool, or None when it is not a boolean at all.
 
     Config rows are written with their values STRINGIFIED (see
-    ConfigurationRecord.to_dynamodb_item), so `use_bda` arrives as `"true"` or
+    ConfigurationRecord.to_dynamodb_item), so `use_aws_blueprints` arrives as `"true"` or
     `"false"` as often as a real bool. Returning None for anything else keeps the
     audit below silent rather than guessing a processing mode from a value it does
     not understand — a wrong guess would name the wrong set of hooks as inert.
@@ -604,13 +695,17 @@ def _resolve_use_bda(document: Any) -> Optional[bool]:
     The configuration is deliberately NOT a fallback. With the key absent from the
     document the Choice cannot select the BDA branch — it takes `Default`, and if
     the unresolvable path fails the execution outright then no branch runs at all —
-    so a config row saying `use_bda: true` would name hooks as unreachable that are
+    so a config row saying `use_aws_blueprints: true` would name hooks as unreachable that are
     in fact about to run. That is the wrong answer in the only situation the
     fallback could apply to (a hand-started execution or a redrive), so `None` and
     silence is the honest result.
     """
     if isinstance(document, dict):
-        return _coerce_bool(document.get("use_bda"))
+        # `use_bda` first: it is the field CheckProcessingMode reads in this
+        # release (see the queue processor), so it is the branch taken.
+        return _coerce_bool(
+            document.get("use_bda", document.get("use_aws_blueprints"))
+        )
     return None
 
 
@@ -623,7 +718,7 @@ def _unreachable_hook_report(
     Pipeline branch of the state machine: BDA performs OCR, classification and
     extraction inside one Bedrock Data Automation invocation, so there is no
     separate state to hook after. A hook registered at one of them under
-    `use_bda: true` is never invoked — and neither is its `onError: fail` gate,
+    `use_aws_blueprints: true` is never invoked — and neither is its `onError: fail` gate,
     which is the fail-open in #982. Nothing else can report it: the dispatcher is
     the only component that runs, and at those points it does not.
 
@@ -729,6 +824,175 @@ def _identity_matches(previous: Any, candidate: Any) -> Optional[str]:
     return None
 
 
+def _identity_value(value: Any) -> Optional[str]:
+    """An identity value for comparison: unset (None or empty) is one value.
+
+    The normalisation Document.decompress() applies, so the dispatcher and every
+    later step agree on what "the same identity" means."""
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
+def _body_identity(doc: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """The identity a later step will see in a full document dict.
+
+    Read the way Document.from_dict reads it: `id` falls back to `input_key` only
+    when the key is absent, and an absent field is unset."""
+    identity = {"id": _identity_value(doc.get("id", doc.get("input_key")))}
+    identity.update(
+        {f: _identity_value(doc.get(f)) for f in _DOCUMENT_IDENTITY_FIELDS}
+    )
+    return identity
+
+
+def _read_document_body(
+    s3_uri: Any,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Read the stored body a compressed reference points at.
+
+    Document.decompress() reads the KEY against the consumer's working bucket.
+    A returned reference has already been held to that bucket by
+    _validate_compressed_ref, and an inbound one names it, so reading the URI's
+    own bucket reads the body a later step will load."""
+    if not isinstance(s3_uri, str) or not s3_uri.startswith("s3://"):
+        return None, f"compressed document reference has invalid s3_uri: {s3_uri!r}"
+    bucket, _, key = s3_uri[len("s3://") :].partition("/")
+    try:
+        response = _s3.get_object(Bucket=bucket, Key=key)
+        body = json.loads(response["Body"].read())
+    except Exception as exc:  # noqa: BLE001
+        return None, f"could not read the document stored at {s3_uri}: {exc}"
+    if not isinstance(body, dict):
+        return None, f"the document stored at {s3_uri} is not an object"
+    return body, None
+
+
+def _run_identity(
+    previous: Any,
+) -> Tuple[Optional[Dict[str, Optional[str]]], Optional[str]]:
+    """The identity of the document the run is processing, from the inbound one.
+
+    An inline inbound document carries it. A compressed wrapper from
+    Document.compress() (or from this dispatcher) carries it too; one written by
+    an older release carries only `document_id`, and then its stored body is
+    read. Returns (identity, None), or (None, reason) when it cannot be known, in
+    which case no update can be checked and so none is taken."""
+    if not isinstance(previous, dict):
+        return None, "the inbound document is not an object"
+    if previous.get("compressed") is not True:
+        return _body_identity(previous), None
+    if all(f in previous for f in _DOCUMENT_IDENTITY_FIELDS):
+        identity = {"id": _identity_value(previous.get("document_id"))}
+        identity.update(
+            {f: _identity_value(previous[f]) for f in _DOCUMENT_IDENTITY_FIELDS}
+        )
+        return identity, None
+    body, reason = _read_document_body(previous.get("s3_uri"))
+    if reason or body is None:
+        return None, reason or "could not read the inbound document"
+    return _body_identity(body), None
+
+
+def _identity_differs(
+    run: Dict[str, Optional[str]], seen: Dict[str, Optional[str]], where: str
+) -> Optional[str]:
+    """None if every field in `seen` equals the run's, else a reason string."""
+    for f, value in seen.items():
+        if value != run.get(f):
+            if f == "id":
+                return (
+                    f"document identity changed in the {where}: "
+                    f"{run.get(f)!r} -> {value!r}"
+                )
+            return (
+                f"immutable field {f!r} changed in the {where}: "
+                f"{run.get(f)!r} -> {value!r}"
+            )
+    return None
+
+
+def _check_update_identity(
+    previous: Any, candidate: Dict[str, Any]
+) -> Tuple[Optional[Dict[str, Optional[str]]], Optional[str]]:
+    """Hold a hook's returned document to the run's identity.
+
+    Returns (run_identity, None) when the update keeps it, else (None, reason).
+    The identity is checked on what a later step will LOAD: the document itself
+    when it is inline, and the body at its URI when it is a compressed
+    reference, because that body is the hook's and the wrapper only describes
+    it. The body is read only after _validate_compressed_ref has bounded which
+    objects may be read. The wrapper the dispatcher returns then carries the
+    run's identity, which Document.decompress() checks the body against at
+    every later step (see _stamp_identity).
+    """
+    reason = _identity_matches(previous, candidate)
+    if reason:
+        return None, reason
+    compressed = candidate.get("compressed") is True
+    if compressed:
+        # First, so a reference that may not be read is refused unread.
+        reason = _validate_compressed_ref(candidate)
+        if reason:
+            return None, reason
+    run, reason = _run_identity(previous)
+    if reason or run is None:
+        return None, reason or "the run's document identity is unknown"
+    if not compressed:
+        # An inline document that omits a field keeps the run's value: the
+        # dispatcher writes this body, and _fill_inline_identity puts it there.
+        # A field it SETS, empty included, must be the run's.
+        present = {
+            f: v for f, v in _body_identity(candidate).items() if f in candidate
+        }
+        reason = _identity_differs(run, present, "document")
+        return (None, reason) if reason else (run, None)
+    # The reference's own fields, where it carries them; the body decides the
+    # rest, and the wrapper returned carries the run's identity either way.
+    on_wrapper = (
+        {"id": _identity_value(candidate["document_id"])}
+        if "document_id" in candidate
+        else {}
+    )
+    on_wrapper.update(
+        {
+            f: _identity_value(candidate[f])
+            for f in _DOCUMENT_IDENTITY_FIELDS
+            if f in candidate
+        }
+    )
+    reason = _identity_differs(run, on_wrapper, "reference")
+    if reason:
+        return None, reason
+    body, reason = _read_document_body(candidate.get("s3_uri"))
+    if reason or body is None:
+        return None, reason or "could not read the referenced document"
+    reason = _identity_differs(run, _body_identity(body), "stored document")
+    return (None, reason) if reason else (run, None)
+
+
+def _fill_inline_identity(
+    doc: Dict[str, Any], run: Dict[str, Optional[str]]
+) -> Dict[str, Any]:
+    """A copy of an inline document with every identity field it omits set to
+    the run's, so the body the dispatcher stores is the run's document."""
+    filled = dict(doc)
+    for field in ("id",) + _DOCUMENT_IDENTITY_FIELDS:
+        if field not in filled:
+            filled[field] = run[field]
+    return filled
+
+
+def _stamp_identity(resolved: Dict[str, Any], run: Dict[str, Optional[str]]) -> None:
+    """Put the run's identity on the wrapper the dispatcher returns, in place.
+
+    The update was already proven to carry it; on the wrapper it is what
+    Document.decompress() holds the stored body to at every later step."""
+    resolved["document_id"] = run["id"]
+    for field in _DOCUMENT_IDENTITY_FIELDS:
+        resolved[field] = run[field]
+
+
 def _validate_compressed_ref(ref: Dict[str, Any]) -> Optional[str]:
     """None if `ref` is a usable compressed-document wrapper, else a reason.
 
@@ -740,8 +1004,8 @@ def _validate_compressed_ref(ref: Dict[str, Any]) -> Optional[str]:
        working bucket — so an unconstrained URI is a key-injection vector: a
        hook could point at any object in the working bucket (e.g. another
        document's `sections/N/result.json`) and have the next step deserialize
-       it as this document. The identity check can't catch that, because it
-       compares the wrapper's `document_id` field, not the content at the URI.
+       it as this document. The identity check reads the body at the URI, and
+       relies on this constraint to bound which objects it may read.
 
     2. `sections` must be a list of STRING section ids: the workflow's
        ProcessSections Map iterates that list directly (ItemsPath
@@ -831,6 +1095,9 @@ def _compress_inline_document(
     status = doc.get("status")
     return {
         "document_id": doc_id,
+        # The identity Document.compress() puts on its wrapper too, which
+        # Document.decompress() checks the stored body against.
+        **{f: doc.get(f) for f in _DOCUMENT_IDENTITY_FIELDS},
         "s3_uri": f"s3://{_WORKING_BUCKET}/{key}",
         "timestamp": timestamp,
         "status": status if isinstance(status, str) else str(status or ""),
@@ -872,9 +1139,11 @@ def _resolve_updated_document(
             f"{type(candidate).__name__}"
         )
 
-    reason = _identity_matches(previous, candidate)
-    if reason:
-        return None, reason
+    run_identity, reason = _check_update_identity(previous, candidate)
+    if reason or run_identity is None:
+        return None, reason or "the run's document identity is unknown"
+    if candidate.get("compressed") is not True:
+        candidate = _fill_inline_identity(candidate, run_identity)
 
     prev_version = (
         previous.get("config_version") if isinstance(previous, dict) else None
@@ -885,6 +1154,14 @@ def _resolve_updated_document(
             return None, reason
         resolved = copy.deepcopy(candidate)
     else:
+        # The body a later step decompresses carries the run's references too,
+        # not the hook's: the same rule as the wrapper below.
+        candidate = copy.deepcopy(candidate)
+        inbound_refs = previous.get("review_results") if isinstance(previous, dict) else None
+        if inbound_refs:
+            candidate["review_results"] = inbound_refs
+        else:
+            candidate.pop("review_results", None)
         resolved, reason = _compress_inline_document(
             candidate, point, hook["featureId"]
         )
@@ -907,7 +1184,7 @@ def _resolve_updated_document(
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the
-    # document through idp_common. Without this, losing `use_bda` fails the
+    # document through idp_common. Without this, losing `use_aws_blueprints` fails the
     # execution at CheckProcessingMode.
     #
     # Same treatment for the wrapper fields the state machine reads via JSONPath
@@ -916,6 +1193,16 @@ def _resolve_updated_document(
     # need not, and an absent one fails the execution with States.Runtime rather
     # than degrading. Back-fill from the inbound document instead of rejecting —
     # the hook's intent is the content change, not the wrapper metadata.
+    # The review result references are the run's, not the hook's: a hook cannot
+    # add, drop or reorder them, exactly as it cannot change config_version
+    # above. Held to the inbound document's value (absent stays absent).
+    if isinstance(previous, dict):
+        refs = previous.get("review_results")
+        if resolved.get("review_results") != refs:
+            if refs:
+                resolved["review_results"] = refs
+            else:
+                resolved.pop("review_results", None)
     if isinstance(previous, dict):
         for field in _CONTROL_FIELDS + _REQUIRED_WRAPPER_FIELDS:
             if field in previous and field not in resolved:
@@ -925,6 +1212,7 @@ def _resolve_updated_document(
                     hook["featureId"],
                 )
                 resolved[field] = previous[field]
+    _stamp_identity(resolved, run_identity)
     return resolved, None
 
 
@@ -1011,25 +1299,85 @@ def _run_fields(execution_input: Any) -> Dict[str, Any]:
     }
 
 
+def _policy_check(
+    table: Any, point: str, version: Optional[str], event: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Answer one question for the state machine: does a gate live at `point`?
+
+    Invoked (with ``policyCheck: true``) only from the ``States.ALL`` catcher of a
+    post-step hook state, i.e. after the dispatch itself timed out, crashed or
+    could not read its configuration. In that state nothing says whether the
+    hooks ran, so the state machine needs to know whether any of them had
+    declared ``onError: fail``: if one did, the document must not go on as
+    though it had passed (a PII tokenizer at ``postOcr`` is the case that makes
+    this a disclosure rather than an inconvenience); if none did, routing
+    forward is the documented fail-open behaviour for an observer.
+
+    Reads strictly. A failure here propagates, the policy-check state retries it,
+    and exhausting the retries fails the execution: with the configuration
+    unreadable twice, assuming no gate was configured is the one answer that
+    can be wrong in the dangerous direction.
+
+    The inbound ``document`` is echoed unchanged, so the forward route can pass
+    through the point's ``Apply<Point>HookDocument`` state exactly as a hook
+    run that changed nothing would, and ``dispatchError`` (the error the hook
+    state caught) is echoed so the execution history keeps it.
+    """
+    if not version:
+        # A version that cannot be named is not "no gate configured": that is the
+        # one answer that can be wrong in the dangerous direction.
+        raise HookConfigUnreadable("No configuration version could be resolved")
+    hooks = _read_hooks_from_config(table, version, point, strict=True)
+    gating = [h["featureId"] for h in hooks if h["onError"] == "fail"]
+    if gating:
+        logger.error(
+            "Dispatch at %s did not complete and hooks %s declare onError=fail; "
+            "the execution will fail closed",
+            point,
+            gating,
+        )
+    return {
+        "hookPoint": point,
+        "policyCheck": True,
+        "configVersion": version,
+        "failClosed": bool(gating),
+        "failClosedHooks": gating,
+        "dispatchError": event.get("dispatchError"),
+        "document": event.get("document"),
+    }
+
+
 def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     point = event.get("hookPoint")
     inbound_document = event.get("document")
+    policy_check = event.get("policyCheck") is True
     if point not in _HOOK_TO_STEP:
+        if policy_check:
+            # A policy check must answer; a no-op carries no failClosed, which
+            # the Choice reads as "no gate".
+            raise HookConfigUnreadable(f"Unknown hookPoint {point!r} in a policy check")
         logger.warning("Unknown hookPoint=%s — returning empty result", point)
         return _noop(point, inbound_document)
     if not _CONFIG_TABLE:
+        if policy_check:
+            raise HookConfigUnreadable("CONFIGURATION_TABLE_NAME is not set")
         logger.info("CONFIGURATION_TABLE_NAME not set — no hooks dispatched")
         return _noop(point, inbound_document)
 
     table = _dynamodb.Table(_CONFIG_TABLE)
     document = inbound_document or {}
     pinned = document.get("config_version") if isinstance(document, dict) else None
-    version = _resolve_active_version(table, pinned)
+    # Strict: a failed read raises HookConfigUnreadable rather than reading as
+    # "no hooks", so an `onError: fail` gate cannot be skipped by a read error.
+    version = _resolve_active_version(table, pinned, strict=True)
+    if policy_check:
+        return _policy_check(table, point, version, event)
     if not version:
-        logger.info("No config version resolvable; returning no-hooks")
-        return _noop(point, inbound_document)
+        # As in the policy check: a version that cannot be named is not "no hooks
+        # registered", so a declared `onError: fail` gate is not skipped.
+        raise HookConfigUnreadable("No configuration version could be resolved")
 
-    hooks = _read_hooks_from_config(table, version, point)
+    hooks = _read_hooks_from_config(table, version, point, strict=True)
 
     # `preprocessing` is the only point ahead of the BDA/pipeline routing Choice,
     # so it is the only one guaranteed to run whichever branch this document
@@ -1070,6 +1418,19 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
     current_document: Any = inbound_document
     updated_by: List[str] = []
     run_fields = _run_fields(event.get("executionInput"))
+    # The results of the document's current processing, read from the review
+    # table now (never carried in the run), and only for a document that names
+    # some: every other hook event is unchanged.
+    # A read that still fails after its retries counts as each hook failing
+    # (below), so a hook's own onError policy decides: a `fail` gate fails the
+    # run rather than being skipped by the state's catch-all.
+    review_fields, review_error = review_result_fields_or_error(
+        inbound_document,
+        table_factory=lambda: _dynamodb.Table(_HITL_TABLE),
+        s3=_s3,
+        working_bucket=_WORKING_BUCKET,
+        table_name=_HITL_TABLE,
+    )
     for h in hooks:
         # Provide args both as the raw list and a flattened {key: value} map for
         # hook convenience. Values are strings; the hook parses as needed.
@@ -1088,8 +1449,19 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
             "args": args_list,
             "argsMap": args_map,
             **run_fields,
+            **review_fields,
         }
-        r = _invoke_hook(h, payload)
+        if review_error:
+            # Not invoked: a hook told nothing about results it is owed would act
+            # on an incomplete picture.
+            r = {
+                "featureId": h["featureId"],
+                "arn": h["arn"],
+                "ok": False,
+                "error": review_error,
+            }
+        else:
+            r = _invoke_hook(h, payload)
         if h.get("onErrorInvalid") is not None:
             # Visible in $.HookResults.<point> in the execution history, so the
             # disagreement between what the config declares and what the
@@ -1127,9 +1499,10 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
 
         if not r["ok"] and h["onError"] == "fail":
             # HookFatalError, NOT a bare RuntimeError: every post-step hook state
-            # catches States.ALL and routes FORWARD (a hook fault must not
-            # discard an otherwise-good document), which swallowed this policy
-            # whole — the pipeline continued as though the hook had succeeded
+            # catches States.ALL (now routed to the point's policy step, so a fault
+            # in a hook that only observes does not discard an otherwise-good
+            # document), and a bare error there swallowed this policy whole — the
+            # pipeline continued as though the hook had succeeded
             # (#919). The states now catch this name FIRST, ahead of States.ALL,
             # and route to a terminal Fail state. The name is load-bearing: it is
             # the `errorType` Step Functions matches, and it is spelled in

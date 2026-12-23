@@ -43,8 +43,13 @@ A registration is also checked against the hook points the target
 configuration's processing mode actually reaches — see :func:`_check_reachability`
 and hook_point_reachability.py, which is generated from the state machine
 definition. `postOcr`, `postClassification` and `postExtraction` do not exist in
-BDA mode, and a hook registered there with `onError: fail` is refused rather than
+Blueprint mode, and a hook registered there with `onError: fail` is refused rather than
 accepted as a gate that cannot gate (#982).
+
+An `unregisterFeatureHooks` call that names a `featureVersion` older than the
+`installedVersion` in the host's InstalledFeatures row is a stale removal from an
+upgrade's replaced release, and is acknowledged without touching any hook
+(feature_version_guard.py).
 """
 
 from __future__ import annotations
@@ -58,6 +63,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import boto3
+from feature_version_guard import installed_version, is_stale_removal, requested_version
 from hook_point_reachability import unreachable_hook_points
 from log_sanitizer import sanitize_event_for_logging
 
@@ -65,6 +71,9 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
 
 _CONFIG_TABLE = os.environ["CONFIGURATION_TABLE"]
+# The host's InstalledFeatures table, read only by the version guard of
+# unregisterFeatureHooks. Absent from an older template: the guard is then skipped.
+_INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 
 _HOOK_POINT_TO_STEP = {
     "preprocessing": "preprocessing",
@@ -237,7 +246,7 @@ def _validate_hook(h: Dict[str, Any]) -> Dict[str, Any]:
 def _coerce_bool(raw: Any) -> Optional[bool]:
     """A stored config flag as a bool, or None when it is not a boolean at all.
 
-    Config rows are written with their values STRINGIFIED, so `use_bda` arrives
+    Config rows are written with their values STRINGIFIED, so `use_aws_blueprints` arrives
     as `"true"`/`"false"` as often as a real bool. None for anything else, which
     makes the check below silent rather than guessing a processing mode — a wrong
     guess would refuse a registration that is perfectly valid.
@@ -262,7 +271,7 @@ def _check_reachability(
     `postExtraction` — exist only on the Pipeline branch of the state machine,
     because BDA performs OCR, classification and extraction inside one Bedrock
     Data Automation invocation. Registering a hook at one of them while the
-    target configuration sets `use_bda: true` produces a hook that is never
+    target configuration sets `use_aws_blueprints: true` produces a hook that is never
     invoked at all, and until now that was accepted in silence: the config record
     showed the hook, the UI showed the hook, and the execution history showed
     nothing, because the dispatcher was never called (#982).
@@ -280,10 +289,12 @@ def _check_reachability(
       to pipeline mode later" sequence for a hook that gates nothing.
 
     Registration-time checking cannot be the whole answer in either case, because
-    `use_bda` can change AFTER a hook is registered. The dispatcher re-checks on
+    `use_aws_blueprints` can change AFTER a hook is registered. The dispatcher re-checks on
     every execution and records what it finds in `$.HookResults.preprocessing`.
     """
-    use_bda = _coerce_bool(payload.get("use_bda"))
+    # `use_aws_blueprints` is the flag's name since Blueprint mode served two
+    # services; a row written before the rename still says `use_bda`.
+    use_bda = _coerce_bool(payload.get("use_aws_blueprints", payload.get("use_bda")))
     if use_bda is None:
         return []
     unreachable = unreachable_hook_points(use_bda)
@@ -302,7 +313,7 @@ def _check_reachability(
             continue
         detail = (
             f"hook point {point!r} does not exist in the {mode} processing mode "
-            f"of the active configuration (use_bda={use_bda}), so a hook "
+            f"of the active configuration (use_aws_blueprints={use_bda}), so a hook "
             f"registered there is never invoked"
         )
         if h["onError"] == "fail":
@@ -313,7 +324,7 @@ def _check_reachability(
                 f"hook with enabled=false if it is not wanted in this mode, move it "
                 f"to 'preprocessing' (the one point both processing modes reach), "
                 f"set onError to 'continue'/'skip-remaining' if it is advisory, or "
-                f"activate a configuration with use_bda=false."
+                f"activate a configuration with use_aws_blueprints=false."
             )
         message = (
             f"Hook {feature_id} registered at {point} will NOT run: {detail}. "
@@ -579,9 +590,37 @@ def _register(feature_id: str, hooks_in: List[Dict[str, Any]]) -> Dict[str, Any]
     return out
 
 
-def _unregister(feature_id: str) -> bool:
+def _is_stale(feature_id: str, requested: Any) -> bool:
+    """True when this removal names a release older than the registered one.
+
+    Read from the host's InstalledFeatures row. On an uninstall `unregisterFeature`
+    has already deleted that row, so this finds none and the removal proceeds; on
+    an upgrade's stale Delete it finds the newer release. See
+    feature_version_guard.py for every case that proceeds.
+    """
+    if requested is None:
+        return False
+    if not _INSTALLED_FEATURES_TABLE:
+        logger.warning(
+            "unregisterFeatureHooks(%s): INSTALLED_FEATURES_TABLE is not configured, "
+            "so featureVersion %r cannot be checked; carrying out the removal",
+            feature_id,
+            requested,
+        )
+        return False
+    installed = installed_version(
+        _dynamodb.Table(_INSTALLED_FEATURES_TABLE), feature_id, logger
+    )
+    return is_stale_removal(
+        "unregisterFeatureHooks", feature_id, requested, installed, logger
+    )
+
+
+def _unregister(feature_id: str, requested: Any = None) -> bool:
     if not feature_id:
         raise ValueError("featureId is required")
+    if _is_stale(feature_id, requested):
+        return True
     table = _dynamodb.Table(_CONFIG_TABLE)
     version = _resolve_active_version(table)
     config_key = f"Config#{version}"
@@ -610,5 +649,5 @@ def handler(event: Dict[str, Any], _context: Any) -> Any:
         payload = args.get("input", {}) or {}
         return _register(payload.get("featureId", ""), payload.get("hooks") or [])
     if field == "unregisterFeatureHooks":
-        return _unregister(args.get("featureId", ""))
+        return _unregister(args.get("featureId", ""), requested_version(args))
     raise ValueError(f"Unknown field: {field!r}")

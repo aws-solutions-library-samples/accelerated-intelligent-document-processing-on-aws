@@ -1065,6 +1065,39 @@ class TestGetMyProfileUsesBothKeys:
         assert profile["userId"] == "u-1"
         assert profile["allowedConfigVersions"] == ["tenant-a"]
 
+    @pytest.mark.parametrize("other_id", ["u-0other", "u-9other"])
+    def test_an_address_held_by_two_rows_shows_the_callers_own(
+        self, users_table, other_id
+    ):
+        """Cognito does not make ``email`` unique, so the address can hold a row per
+        account. The profile is read from the row recording this caller's sub, as
+        every scope check does, whichever row the index returns first (moto orders
+        them by key, so the two ids put the other account's row first and last)."""
+        index = _load_index()
+        users_table.put_item(
+            Item=dict(
+                ANNOTATOR_ITEM, allowedConfigVersions=["tenant-a"], cognitoSub=_SUB
+            )
+        )
+        users_table.put_item(
+            Item={
+                "PK": f"USER#{other_id}",
+                "SK": f"USER#{other_id}",
+                "userId": other_id,
+                "email": ANNOTATOR_ITEM["email"],
+                "persona": "Viewer",
+                "allowedConfigVersions": ["tenant-other"],
+                "cognitoSub": "sub-of-another-account",
+            }
+        )
+
+        profile = index.get_my_profile(
+            self._event({"email": ANNOTATOR_ITEM["email"], "sub": _SUB})
+        )
+
+        assert profile["userId"] == "u-1"
+        assert profile["allowedConfigVersions"] == ["tenant-a"]
+
     def test_neither_claim_answers_from_the_verified_groups(self, users_table):
         index = _load_index()
         users_table.put_item(Item=dict(ANNOTATOR_ITEM))

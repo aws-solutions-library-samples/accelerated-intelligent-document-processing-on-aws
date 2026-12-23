@@ -284,6 +284,25 @@ def restore_auth_flows(ctx):
 # ----------------------------------------------------------------------------
 # Generic Cognito user + token helpers
 # ----------------------------------------------------------------------------
+def template_capability_group_names(template_path=None):
+    """Every capability group ``template.yaml`` creates (``PiiRevealer``), sorted.
+
+    A capability group grants a permission on top of a role and is no role itself,
+    so :func:`template_group_names` leaves it out; this is its complement, from the
+    same extraction.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_rbac_manifest_generator",
+        _REPO_ROOT / "scripts" / "sdlc" / "generate_api_rbac_manifest.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    text = Path(template_path or _REPO_ROOT / "template.yaml").read_text()
+    return sorted(module.capability_group_names(text))
+
+
 def create_cognito_user(ctx, email, group, password):
     """Create a confirmed Cognito user with a permanent password and add it to
     a group. admin-create-user is tolerant of a pre-existing user: a caller with a

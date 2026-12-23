@@ -51,6 +51,10 @@ Applies to Lambda handlers under `src/lambda/` and to Python library code under
   same commit.
 - When `idp_common` behaviour changes, update the module README for that
   subpackage as well (see [documentation.md](documentation.md)).
+- Change a downstream review contract (`review/status.json`) only by adding
+  fields or enum values under a new `schema_version`, never by renaming or
+  removing a field. Change its JSON schema, its Pydantic model and their parity
+  test in the same commit.
 
 ## Must not
 - Import from `idp_sdk._core`. Use `from idp_sdk import IDPClient`. Ruff `TID251`
@@ -70,8 +74,11 @@ Applies to Lambda handlers under `src/lambda/` and to Python library code under
 - `make ruff-lint`, `make format` and `make typecheck`
 - `make check-filtered-scans`
 - `cd lib/idp_common_pkg && make test-unit`, then `make test`
+- `lib/idp_common_pkg/tests/unit/review_queues/test_status_object_schema.py`
 
 ## Sources
+- [lib/idp_common_pkg/idp_common/review_queues/README.md](../../lib/idp_common_pkg/idp_common/review_queues/README.md#review-status-contract):
+  the review status contract and its schema versions
 - [.claude/skills/backend-lambda/SKILL.md](../skills/backend-lambda/SKILL.md): the handler
   template, ruff and pyright settings, and the lazy-loading and mock-patch details
 - [.claude/skills/code-review/SKILL.md](../skills/code-review/SKILL.md): the Lambda and

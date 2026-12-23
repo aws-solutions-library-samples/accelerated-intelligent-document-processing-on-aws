@@ -1506,7 +1506,9 @@ class TestRerunConfirmation:
             assert f"• {name}" in pipeline["cleared"], (name, pipeline)
         for name in kept:
             if name == "Bedrock Data Automation results":
-                assert f"• {name}" in _inventory(result.output, "BDA mode")["kept"]
+                assert (
+                    f"• {name}" in _inventory(result.output, "Blueprint mode")["kept"]
+                )
             else:
                 assert f"• {name}" in pipeline["kept"], (name, pipeline)
                 assert f"• {name}" not in pipeline["cleared"]
@@ -1528,7 +1530,7 @@ class TestRerunConfirmation:
         prompt says so before the user confirms."""
         result = _decline(runner, "assessment")
 
-        assert "The step 'assessment' does not exist in BDA mode" in result.output
+        assert "The step 'assessment' does not exist in Blueprint mode" in result.output
         assert "• Assessment" in _inventory(result.output, "Pipeline mode")["cleared"]
 
     def test_each_mode_is_shown_once(self, runner):
@@ -1537,7 +1539,7 @@ class TestRerunConfirmation:
         result = _decline(runner, "evaluation")
 
         assert result.output.count("Pipeline mode") == 1
-        assert result.output.count("BDA mode") == 1
+        assert result.output.count("Blueprint mode") == 1
         assert result.output.count("What will be cleared and produced again") == 2
 
     def test_a_skipped_step_is_listed_as_kept(self, runner):
@@ -1567,7 +1569,7 @@ class TestRerunConfirmation:
             ("extraction", "pipeline", ("evaluation",)),
             ("extraction", "bda", ("evaluation",)),
         ]
-        for mode in ("Pipeline mode", "BDA mode"):
+        for mode in ("Pipeline mode", "Blueprint mode"):
             inventory = _inventory(result.output, mode)
             assert "• Made again" in inventory["cleared"]
             assert "• Read" in inventory["kept"]
@@ -1621,7 +1623,7 @@ def _decline(runner, step, *extra):
 def _inventory(output: str, mode: str) -> dict:
     """The cleared and kept lists the prompt printed under one mode's heading."""
     text = output[output.index(mode) :]
-    for other in ("Pipeline mode", "BDA mode"):
+    for other in ("Pipeline mode", "Blueprint mode"):
         if other != mode and other in text:
             text = text[: text.index(other)]
     cleared, _, kept = text.partition("What will be kept:")

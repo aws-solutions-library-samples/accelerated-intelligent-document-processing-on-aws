@@ -14,7 +14,7 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
@@ -72,6 +72,19 @@ describe('layout breadcrumbs', () => {
     const crumbs = crumbsAt('/documents/docs-samples%2Flending_package.pdf');
 
     expect(crumbs[crumbs.length - 1]).toBe('docs-samples/lending_package.pdf');
+  });
+
+  it('names the Configuration Profiles list', () => {
+    expect(crumbsAt('/documents/config')).toEqual(['Document Processing', 'Documents', 'Configuration Profiles']);
+  });
+
+  it('names a configuration profile after the list it is in', () => {
+    expect(crumbsAt('/documents/config/lending-package')).toEqual([
+      'Document Processing',
+      'Documents',
+      'Configuration Profiles',
+      'Configuration: lending-package',
+    ]);
   });
 
   it('still shows the Document List crumbs on the list', () => {

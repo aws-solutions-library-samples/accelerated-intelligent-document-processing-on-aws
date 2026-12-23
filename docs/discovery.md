@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Discovery Module
 
-The Discovery module is an intelligent document analysis system that automatically identifies document structures, field types, and organizational patterns to generate document processing configurations. Discovery works identically in both processing modes of the [unified pattern](architecture.md) — **BDA mode** (`use_bda: true`) and **Pipeline mode** (`use_bda: false`). When BDA mode is active, discovery also automates BDA blueprint creation and management.
+The Discovery module is an intelligent document analysis system that automatically identifies document structures, field types, and organizational patterns to generate document processing configurations. Discovery works identically in both processing modes of the [unified pattern](architecture.md) — **Blueprint mode** (`use_aws_blueprints: true`) and **Pipeline mode** (`use_aws_blueprints: false`). In Blueprint mode the classes discovery adds become BDA blueprints when the profile is next synced (see [BDA Integration](./pattern-1.md#bda-integration)).
 
 Demo video (Single Doc Discovery) (4m)
 
@@ -45,11 +45,8 @@ https://github.com/user-attachments/assets/b0bc5df0-cd8f-472c-98c6-299ac3a9bd43
   - [Processing Results](#processing-results)
   - [Class name normalization](#class-name-normalization)
 - [BDA Integration](#bda-integration)
-  - [Automated Blueprint Creation](#automated-blueprint-creation)
-  - [Intelligent Update Detection](#intelligent-update-detection)
-  - [BDA Schema Conversion](#bda-schema-conversion)
-  - [Blueprint Lifecycle Management](#blueprint-lifecycle-management)
   - [BdaIDP Sync Feature](#bdaidp-sync-feature)
+  - [BDA Schema Limitations](#bda-schema-limitations)
 - [Best Practices](#best-practices)
   - [Document Selection](#document-selection)
   - [Ground Truth Preparation](#ground-truth-preparation)
@@ -73,7 +70,7 @@ The Discovery module analyzes document samples to automatically identify:
 - **Document Classes**: Categorization and naming of document types
 - **Organizational Patterns**: How fields are grouped and related
 
-This analysis produces structured configuration templates that can be used to configure document processing workflows. The discovery process is the same regardless of whether you run in BDA mode or Pipeline mode — the only difference is that BDA mode adds automatic blueprint creation as a downstream step.
+This analysis produces structured configuration templates that can be used to configure document processing workflows. The discovery process is the same regardless of whether you run in Blueprint mode or Pipeline mode — the only difference is that in Blueprint mode a blueprint sync turns the discovered classes into blueprints. The sync is a separate step that you start, or that activating the profile starts; discovery does not run it.
 
 ### Key Features
 
@@ -89,7 +86,7 @@ This analysis produces structured configuration templates that can be used to co
 - **🌐 Multi-Format Support**: Handles PDF documents and various image formats
 - **⚡ Real-Time Processing**: Provides immediate feedback through the web interface
 - **📊 PDF Page Thumbnails**: Visual page preview with color-coded range highlighting in the browser
-- **🔗 BDA Blueprint Automation**: Automatic BDA blueprint creation when running in BDA mode
+- **🔗 BDA Blueprint Sync**: Discovered classes become BDA blueprints when a Blueprint-mode profile is synced
 - **📦 Multi-Document Collection Discovery**: Discover document classes from a collection of documents using embedding-based clustering (local or S3)
 
 ### Use Cases
@@ -122,7 +119,7 @@ This analysis produces structured configuration templates that can be used to co
 - Handles discovery jobs from the SQS queue
 - Orchestrates document analysis workflow using common services
 - Consistent job status management and error reporting
-- Triggers configuration updates (including BDA blueprint automation in BDA mode)
+- Triggers configuration updates (including BDA blueprint automation in Blueprint mode)
 
 **Classes Discovery Service (`lib/idp_common_pkg/idp_common/discovery/classes_discovery.py`):**
 - Core discovery engine for document analysis and structure identification
@@ -146,13 +143,13 @@ This analysis produces structured configuration templates that can be used to co
 
 **Configuration Table (DynamoDB):**
 - Discovered classes are stored as "custom" configuration classes
-- Shared across both BDA and Pipeline processing modes
+- Shared across both Blueprint and Pipeline processing modes
 
-**BDA Blueprint Automation (BDA mode only):**
+**BDA Blueprint Automation (Blueprint mode only):**
 - **Sync BDA/IDP Resolver** (`nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py`): Synchronizes blueprints between a configuration profile and a BDA project. It backs the `syncBdaIdp` operation, so it runs **only when a user asks for it** from the Configuration page — nothing triggers it on a configuration change. Supports `bda_to_idp`, `idp_to_bda`, `bidirectional` (the default) and `cleanup_orphaned` directions, and enforces Admin/Author plus configuration-profile scope server-side
-- **Blueprint Optimization Function** (`src/lambda/blueprint_optimization/index.py`): Iteratively refines a discovered class's BDA blueprint against a supplied ground-truth file. Invoked asynchronously by the discovery processor, and only when `use_bda` and `enable_blueprint_optimization` are both set, a ground-truth file was provided, and the document is a PDF
-- **BDA Blueprint Service** (`lib/idp_common_pkg/idp_common/bda/bda_blueprint_service.py`): Blueprint lifecycle management, schema conversion, and project synchronization
-- **Schema Converter** (`lib/idp_common_pkg/idp_common/bda/schema_converter.py`): Transforms discovery results to BDA-compatible schemas
+- **Blueprint Optimization Function** (`src/lambda/blueprint_optimization/index.py`): Iteratively refines a discovered class's BDA blueprint against a supplied ground-truth file. Invoked asynchronously by the discovery processor, and only when `use_aws_blueprints` and `enable_blueprint_optimization` are both set, a ground-truth file was provided, and the document is a PDF
+- **BDA Blueprint Service** (`lib/idp_common_pkg/idp_common/blueprints/service.py`): Blueprint lifecycle management, schema conversion, and project synchronization
+- **Schema Converter** (`lib/idp_common_pkg/idp_common/blueprints/schema_converter.py`): Transforms discovery results to BDA-compatible schemas
 
 ### Processing Flow
 
@@ -169,7 +166,7 @@ graph TD
     H --> I[Structure Extraction]
     I --> J[Configuration Generation]
     J --> K[Configuration Table Update]
-    K --> L{BDA Mode?}
+    K --> L{Blueprint Mode?}
     L -->|Yes| M[BDA Blueprint Automation]
     M --> N[Create/Update Blueprints]
     N --> O[Job Completion]
@@ -534,6 +531,8 @@ The pipeline returns a `MultiDocDiscoveryResult` containing:
 
 A noise document is a sample no discovered class covers. Add another document of the same type to the collection and run discovery again if you need a class for it.
 
+A cluster's agent keeps every document image it views in its conversation, including a second view of the same document, and sends all of them again with each request. Each request is held under the image-size budget that applies to every Amazon Bedrock request the solution sends (25,000,000 bytes of base64-encoded images): when a request is over it, the images sent with that request are re-encoded at lower JPEG quality, then at a smaller size, in a fixed number of steps. If the last step still does not fit, the request is not sent and that cluster fails with an error naming the byte budget. A model with a larger context window does not help, because Bedrock limits a request's size separately from its token count. `max_sample_size` limits how many different documents the agent views, not how often it views one again: lowering it helps when the documents' images are large, and when the error reports many more images than `max_sample_size`, the agent was viewing the same documents repeatedly and running discovery again may succeed.
+
 #### Web UI
 
 The Web UI includes a **Multi-Doc Discovery** tab in the Discovery panel. This tab allows you to:
@@ -587,17 +586,20 @@ documents.
 - `us.anthropic.claude-sonnet-5`
 - `us.anthropic.claude-sonnet-5-5` - 1M default context window. **Not available for Multi-Document Discovery
   cluster analysis** — see the note below
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (and their
+  `global.` forms) - 1M default context window, no `eu.` profile. **Not available
+  for Multi-Document Discovery cluster analysis** — see the note below
 
-> **⚠️ Two Claude models are not available for Multi-Document Discovery cluster
-> analysis**, although both work for every other Discovery mode: **Claude Opus
-> 5.5** and **Claude Sonnet 5.5**. Cluster analysis
+> **⚠️ Four Claude models are not available for Multi-Document Discovery cluster
+> analysis**, although all four work for every other Discovery mode: **Claude Opus
+> 5.5**, **Claude Sonnet 5.5**, **Claude Opus 5.6** and **Claude Sonnet 5.6**. Cluster analysis
 > (`discovery.multi_document.analysis_model_id`) is the one path that asks the agent
 > framework for structured output, and the framework retries with a **forced** tool
 > call when the model answers in prose instead of calling the tool — which is a
-> normal outcome, not an error. Both models reject a forced `toolChoice` with a 400,
+> normal outcome, not an error. All four reject a forced `toolChoice` with a 400,
 > so they would appear to work and then lose one cluster's analysis whenever the
 > retry happened to be needed. They are therefore absent from that one picklist, and
-> `idp-cli config-validate` rejects a hand-edited config that names either, since a
+> `idp-cli config-validate` rejects a hand-edited config that names any of them, since a
 > config can name a model the picklist does not list. Claude **Sonnet 5**, **Opus 5**
 > and **Haiku 5.5** all accept forcing and are offered — the restriction is per model
 > id, not per family.
@@ -737,7 +739,7 @@ discovery:
 The Discovery configuration is defined in the CloudFormation template with comprehensive UI schema support:
 
 ```yaml
-UpdateSchemaConfig:
+UpdateSchemaConfigG2:
   Type: AWS::CloudFormation::CustomResource
   Properties:
     ServiceToken: !Ref UpdateConfigurationFunctionArn
@@ -787,7 +789,7 @@ discovery:
 
 **Configuration Loading Priority:**
 1. Custom configuration from DynamoDB (if available)
-2. Mode-specific system defaults (`pattern-1.yaml` for BDA mode, `pattern-2.yaml` for Pipeline mode)
+2. Mode-specific system defaults (`pattern-1.yaml` for Blueprint mode, `pattern-2.yaml` for Pipeline mode)
 3. Built-in default configuration
 4. Environment variable fallbacks
 
@@ -807,9 +809,13 @@ discovery:
 **Accessing Discovery:**
 1. Navigate to the main application dashboard
 2. Click on the "Discovery" tab or panel
-3. Select a **Configuration Profile** to save discovered classes to, or click
-   **Create profile** to create one on the fly (the new profile inherits its
-   settings and existing document classes from a chosen source profile)
+3. Select a **Configuration Profile** to save discovered classes to, or, as an
+   Admin, click **Create profile** to create one on the fly (the new profile
+   inherits its settings and existing document classes from a chosen source
+   profile). An Author is offered only the profiles they may write: `default` and
+   stack-managed profiles can be changed by an Admin only, and only an Admin
+   creates a profile, so when no other profile exists the panel says so and an
+   Admin has to create one first
 4. Choose a **Save mode**:
    - **Add to existing schema** (default) — keeps the profile's existing document
      classes and adds/updates the discovered ones. A discovered class with the
@@ -832,6 +838,12 @@ discovery:
    - **Multi-Section Package** — define page ranges (manually or via ✨ Auto-detect) to discover multiple classes
 7. Click **"Start Discovery"** (or "Start Discovery (N sections)" for multi-section)
 8. Monitor progress in real-time in the Discovery Jobs table below
+
+Several discovery jobs can save into one profile at once, for example one per
+uploaded document or one per cluster of a multi-document run. They save one at a
+time: each holds the profile's discovery save lease while it writes, and a job
+that waits more than a minute for it fails and can be run again. See the
+[discovery module README](../lib/idp_common_pkg/idp_common/discovery/README.md#discovery-saves-into-one-profile-run-one-at-a-time).
 
 > **Note:** "Save mode" and "Create profile" apply to Single Document,
 > Multiple Documents (multi-doc clustering), and Policy Discovery alike. In
@@ -1142,760 +1154,23 @@ profile's document classes first, so nothing is carried forward.
 
 ## BDA Integration
 
-When running in **BDA mode** (`use_bda: true`), discovery provides additional automation for BDA blueprint management. This section covers BDA-specific features that are not active in Pipeline mode.
-
-### Automated Blueprint Creation
-
-When discovery completes in BDA mode, the system automatically:
-
-1. **Analyzes Discovery Results**: Processes the discovery output
-2. **Converts to BDA Schema**: Transforms field definitions to BDA-compatible format
-3. **Creates/Updates Blueprints**: Manages blueprint lifecycle in the BDA project
-4. **Versions Blueprints**: Automatically creates new versions when changes are detected
-5. **Integrates with Project**: Ensures blueprints are available for document processing
-
-**Blueprint Naming Convention:**
-```
-{StackName}-{DocumentClass}-{UniqueId}
-Example: IDP-W4Form-a1b2c3d4
-```
-
-**BDA Blueprint Automation Flow:**
-```mermaid
-graph TD
-    A[View/Edit Configuration UI] --> B[Save Changes]
-    B --> C[Configuration Update Event]
-    C --> D[BDA Discovery Lambda — Blueprint Service]
-    D --> E{Blueprint Exists?}
-    E -->|Yes| F[Check for Changes]
-    E -->|No| G[Create New Blueprint]
-    F -->|Changes Found| H[Update Blueprint]
-    F -->|No Changes| N[Skip Update]
-    G --> I[Schema Converter]
-    H --> I
-    I --> J[Generate BDA Schema]
-    J --> K[Create/Update in BDA]
-    K --> L[Create Blueprint Version]
-    L --> M[Update Project]
-    M --> N[Success Response]
-```
-
-### Intelligent Update Detection
-
-The system only updates blueprints when actual changes are detected:
-
-**Change Detection Logic:**
-- **Document Class Changes**: Name or description modifications
-- **Field Changes**: New fields, modified descriptions, or data type changes
-- **Group Changes**: Structural changes in field organization
-- **Schema Changes**: Any modification that affects BDA blueprint structure
-
-**Update Process:**
-```python
-# Example of intelligent update detection
-if blueprint_exists:
-    if self._check_for_updates(custom_class, existing_blueprint):
-        # Update existing blueprint
-        self.blueprint_creator.update_blueprint(
-            blueprint_arn=blueprint_arn,
-            stage="LIVE",
-            schema=json.dumps(blueprint_schema)
-        )
-        # Create new version
-        self.blueprint_creator.create_blueprint_version(
-            blueprint_arn=blueprint_arn,
-            project_arn=self.dataAutomationProjectArn
-        )
-    else:
-        logger.info("No updates needed - blueprint unchanged")
-```
-
-### BDA Schema Conversion
-
-**Field Type Mapping:**
-Discovery field types are automatically converted to BDA-compatible formats:
-
-| Discovery Type | BDA Schema Type | Description |
-|----------------|-----------------|-------------|
-| `string` | `string` | Text fields, names, addresses |
-| `number` | `number` | Numeric values, amounts |
-| `date` | `string` with date format | Date fields with validation |
-| `boolean` | `boolean` | Yes/no, checkbox fields |
-| `array` | `array` | Lists or repeated elements |
-
-**Group Conversion:**
-- **Normal Groups**: Converted to BDA object definitions
-- **Table Groups**: Converted to BDA array structures with item templates
-- **Nested Groups**: Supported through BDA schema references
-
-**Example Schema Conversion:**
-```json
-// Discovery Result
-{
-  "name": "W4Form",
-  "description": "Employee withholding certificate",
-  "groups": [
-    {
-      "name": "PersonalInfo",
-      "groupAttributes": [
-        {
-          "name": "FirstName",
-          "dataType": "string",
-          "description": "Employee first name from line 1"
-        }
-      ]
-    }
-  ]
-}
-
-// Generated BDA Schema
-{
-  "class": "W4Form",
-  "description": "Employee withholding certificate",
-  "definitions": {
-    "PersonalInfo": {
-      "type": "object",
-      "properties": {
-        "first-name": {
-          "type": "string",
-          "instruction": "Employee first name from line 1"
-        }
-      }
-    }
-  }
-}
-```
-
-### Blueprint Lifecycle Management
-
-**Creation Workflow:**
-1. **Discovery Completion**: Discovery results are generated and saved to the configuration table
-2. **Sync Request**: A user starts a sync from the Configuration page, reaching the Sync BDA/IDP Resolver. Nothing runs automatically on a configuration change
-3. **Blueprint Service**: Processes configuration and manages blueprint lifecycle
-4. **Schema Generation**: Converts discovery results to BDA schema format
-5. **Blueprint Creation**: Creates new blueprint in BDA service
-6. **Project Integration**: Associates blueprint with BDA project
-7. **Version Management**: Creates initial blueprint version
-
-**Update Workflow:**
-1. **Change Detection**: Compares new discovery results with existing blueprint
-2. **Schema Update**: Generates updated BDA schema if changes detected
-3. **Blueprint Update**: Updates existing blueprint with new schema
-4. **Version Creation**: Creates new blueprint version
-5. **Project Sync**: Ensures project references latest version
-
-**Project Association:**
-- Blueprints are automatically associated with the configured BDA project
-- Project ARN is specified during stack deployment
-- Multiple document classes can share the same BDA project
-- Projects always reference the latest blueprint version
-
-**Required Permissions:**
-```yaml
-BDABlueprintPermissions:
-  - bedrock:CreateBlueprint
-  - bedrock:UpdateBlueprint
-  - bedrock:CreateBlueprintVersion
-  - bedrock:ListBlueprints
-  - bedrock:GetBlueprint
-  - bedrock:DeleteBlueprint
-  - bedrock:InvokeBlueprintOptimizationAsync
-  - bedrock:GetBlueprintOptimizationStatus
-```
-
-**Monitoring:**
-- Blueprint creation/update activities are logged to CloudWatch
-- Schema conversion details are captured
-- Error conditions are clearly documented
-
-### Blueprint Optimization
-
-The Blueprint Optimization feature uses the BDA `InvokeBlueprintOptimizationAsync` API to automatically improve extraction accuracy for discovered document classes. When a discovery job includes a ground truth file, the system can optimize the BDA blueprint by comparing extraction results against the ground truth and refining the blueprint schema.
-
-#### How It Works
-
-1. **Blueprint Lookup**: The optimizer checks if a blueprint already exists for the discovered class in the BDA project. If found, it reuses the existing blueprint; otherwise, it creates a new one following the standard naming convention (`{StackName}-{ClassName}-{hash}`).
-2. **S3 Asset Preparation**: The sample document (PDF) and ground truth (JSON) S3 URIs are constructed from the discovery bucket.
-3. **Optimization Invocation**: The `InvokeBlueprintOptimizationAsync` API is called with the blueprint ARN, sample document, ground truth, and an output S3 prefix.
-4. **Status Polling**: The system polls `GetBlueprintOptimizationStatus` with exponential backoff (5s initial, 30s max, 15-minute timeout) until a terminal state is reached.
-5. **Results Evaluation**: The optimization results (stored at `{outputPrefix}/optimization_results.json`) contain before/after metrics. The system compares `exactMatch` and `f1` scores.
-6. **Schema Application**: If the optimized schema shows improvement, the blueprint is updated with the new schema, a new version is created, and the IDP class configuration is updated.
-
-#### Optimization Flow
-
-```mermaid
-graph TD
-    A[Discovery Completes with Ground Truth] --> B[Blueprint Optimization Lambda]
-    B --> C{Existing Blueprint?}
-    C -->|Yes| D[Reuse Existing Blueprint]
-    C -->|No| E[Create New Blueprint]
-    D --> F[Invoke Optimization API]
-    E --> F
-    F --> G[Poll for Completion]
-    G --> H{Result?}
-    H -->|Success| I[Fetch Results from S3]
-    H -->|ServiceError/ClientError| J[Report Failure]
-    H -->|Timeout| J
-    I --> K{Improved?}
-    K -->|Yes| L[Update Blueprint Schema]
-    K -->|No| M[Keep Original Schema]
-    L --> N[Create Blueprint Version]
-    N --> O[Update IDP Config]
-    O --> P[Report OPTIMIZATION_COMPLETED]
-    M --> P
-    J --> Q[Report OPTIMIZATION_FAILED]
-```
-
-#### UI Status Display
-
-The Discovery Panel shows optimization progress with dedicated status indicators:
-
-| Status | UI Label | Description |
-|--------|----------|-------------|
-| `OPTIMIZATION_IN_PROGRESS` | Optimizing | Optimization is running (blueprint creation, API invocation, polling) |
-| `OPTIMIZATION_COMPLETED` | Optimized | Optimization finished (improved or no improvement) |
-| `OPTIMIZATION_FAILED` | Optimization Failed | Optimization encountered an error |
-
-The Result column shows additional context:
-- **Improved**: Class name badge + accuracy improvement message (e.g., "exactMatch: 0.78 → 0.91")
-- **No improvement**: Message indicating original schema was kept
-- **Failed**: Expandable error details
-
-#### Components
-
-- **`BlueprintOptimizer`** (`lib/idp_common_pkg/idp_common/bda/blueprint_optimizer.py`): Core orchestrator — manages the full optimization lifecycle including blueprint lookup/creation, API invocation, polling, evaluation, and schema application.
-- **`blueprint_optimization` Lambda** (`src/lambda/blueprint_optimization/index.py`): Async Lambda handler invoked by the discovery processor. Writes job status to the tracking table (which the UI polls) and reports errors.
-- **`OptimizationResult`**: Dataclass returned by the optimizer with status, metrics, blueprint ARN, and optionally the optimized schema.
-
-#### Configuration
-
-Blueprint optimization is disabled by default. To enable it, set both `use_bda: true` and `enable_blueprint_optimization: true` in your configuration profile via the View/Edit Configuration UI or directly in the config YAML:
-
-```yaml
-use_bda: true
-enable_blueprint_optimization: true
-```
-
-When enabled, the optimizer uses:
-- The same BDA project as the main blueprint service (per configuration profile)
-- The same blueprint naming convention (`{StackName}-{ClassName}-{hash}`)
-- The discovery bucket for S3 input/output URIs
-- The `bedrock-data-automation` client with `boto3>=1.42.0` (bundled in the Lambda function's `requirements.txt`)
-
-#### IAM Permissions
-
-The Blueprint Optimization Lambda requires these additional Bedrock permissions (configured in `template.yaml`):
-
-```yaml
-- bedrock:InvokeBlueprintOptimizationAsync
-- bedrock:GetBlueprintOptimizationStatus
-```
-
-Resource ARN patterns:
-```yaml
-- arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*
-- arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint-optimization-invocation/*
-```
-
-#### Retry and Error Handling
-
-- **S3 Eventual Consistency**: The optimization results file may not be immediately available after the API reports success. The system retries up to 5 times with 2-second delays.
-- **Polling Timeout**: If optimization doesn't complete within 15 minutes, the result is `TIMED_OUT`.
-- **API Errors**: `ServiceError` and `ClientError` from the BDA API are captured and reported as `OPTIMIZATION_FAILED`.
-- **Blueprint Not Found**: If the blueprint stage doesn't match (must be `LIVE`), the API returns `ResourceNotFoundException`.
+In **Blueprint mode** (`use_aws_blueprints: true`), the document classes discovery
+produces become BDA blueprints. How that works is documented on the Blueprint mode
+page, under [BDA Integration](./pattern-1.md#bda-integration): what starts a blueprint
+sync, update detection, schema conversion, blueprint lifecycle management,
+blueprint optimization, the sync between blueprints and classes, and the schema
+limitations BDA imposes.
 
 ### BdaIDP Sync Feature
 
-The BdaIDP Sync feature provides bidirectional synchronization between BDA (Bedrock Data Automation) blueprints and IDP custom classes. This feature enables seamless integration between BDA's blueprint management system and IDP's document class configuration, with support for AWS Standard blueprints, optimized parallel processing, and configurable **Replace** or **Merge** sync modes.
+The bidirectional sync between BDA blueprints and IDP classes is described under
+[BdaIDP Sync Feature](./pattern-1.md#bdaidp-sync-feature) on the Blueprint mode page.
 
+### BDA Schema Limitations
 
-
-https://github.com/user-attachments/assets/6016614d-e582-4956-8c39-c189a52f63c6
-
-
-
-#### How BdaIDP Sync Works
-
-The sync feature operates through the `sync_bda_idp_resolver` Lambda function, which orchestrates the synchronization process:
-
-1. **Flexible Sync Directions**: Supports three synchronization directions:
-   - `bidirectional`: Syncs both directions (default, backward compatible)
-   - `bda_to_idp`: Syncs from BDA blueprints to IDP classes only
-   - `idp_to_bda`: Syncs from IDP classes to BDA blueprints only
-2. **Configurable Sync Modes**: Each direction supports two modes:
-   - `replace` (default): Full replacement — target is aligned to match source exactly. Items not in the source are removed.
-   - `merge`: Additive — source items are added to the target without removing existing items.
-3. **AWS Standard Blueprint Support**: Automatically converts AWS-managed blueprints to custom blueprints
-4. **Schema Transformation**: Converts between IDP JSON Schema format and BDA blueprint format
-5. **Change Detection**: Only updates when actual schema changes are detected
-6. **Cleanup Management**: Removes orphaned blueprints that no longer have corresponding IDP classes (replace mode only)
-7. **Parallel Processing**: Uses multi-threading for improved performance with configurable worker count
-
-#### Sync Process Flow
-
-```mermaid
-graph TD
-    A[Sync Request with Direction] --> B{Sync Direction?}
-    B -->|bda_to_idp or bidirectional| C[Phase 1: BDA to IDP Sync]
-    B -->|idp_to_bda or bidirectional| D[Phase 2: IDP to BDA Sync]
-    
-    C --> E[Retrieve BDA Blueprints]
-    E --> F{AWS Standard Blueprints?}
-    F -->|Yes| G[Convert AWS Blueprints in Parallel]
-    F -->|No| H[Load Custom Classes]
-    G --> I[Normalize AWS Blueprint Schema]
-    I --> J[Transform to IDP Format]
-    J --> K[Create Custom Blueprints]
-    K --> L[Remove AWS Blueprints from Project]
-    L --> M[Save New IDP Classes]
-    
-    D --> N[Load IDP Custom Classes]
-    N --> O[Retrieve Existing BDA Blueprints]
-    O --> P[Process Classes in Parallel]
-    P --> Q{Blueprint Exists?}
-    Q -->|Yes| R[Check for Changes with DeepDiff]
-    Q -->|No| S[Sanitize Property Names]
-    R -->|Changes Found| T[Sanitize Property Names]
-    R -->|No Changes| U[Skip Update]
-    S --> V[Transform to BDA Format]
-    T --> V
-    V --> W[Create/Update Blueprint]
-    W --> X[Create Blueprint Version]
-    X --> Y[Update Project]
-    Y --> Z[Cleanup Orphaned Blueprints]
-    Z --> AA[Save Modified Classes]
-    
-    M --> AB[Sync Complete]
-    AA --> AB
-    U --> AB
-```
-
-#### Key Sync Features
-
-**🔄 Flexible Sync Directions**
-- **Bidirectional** (default): Full two-way synchronization between BDA and IDP
-- **BDA to IDP**: One-way sync from BDA blueprints to IDP classes
-- **IDP to BDA**: One-way sync from IDP classes to BDA blueprints
-- Configurable via `sync_direction` parameter in API calls
-
-**🎯 Intelligent Change Detection**
-- Uses DeepDiff library to compare schemas and detect actual changes
-- Only triggers updates when meaningful differences are found
-- Prevents unnecessary blueprint versions and API calls
-- Compares transformed schemas to ensure accurate change detection
-
-**🧹 Automatic Cleanup**
-- Removes BDA blueprints that no longer have corresponding IDP classes
-- Maintains clean blueprint inventory in BDA projects
-- Prevents accumulation of obsolete blueprints
-- Only runs during `idp_to_bda` or `bidirectional` sync
-
-**📋 Schema Transformation**
-- Converts IDP JSON Schema (draft 2020-12) to BDA blueprint format (draft-07)
-- Handles field type mapping and structural differences
-- Preserves semantic meaning across format conversions
-- Bidirectional transformation support for both sync directions
-
-**🏢 AWS Standard Blueprint Management**
-- Automatically detects AWS-managed blueprints in BDA projects
-- Converts AWS Standard blueprints to custom blueprints
-- Normalizes AWS blueprint schemas to fix common issues
-- Creates corresponding IDP classes for AWS blueprints
-- Removes AWS blueprints from project after conversion
-
-**⚡ Parallel Processing**
-- Multi-threaded processing for improved performance
-- Configurable worker count via the `BDA_SYNC_MAX_WORKERS` environment variable (default: 5), for the CLI and SDK sync paths
-- Parallel blueprint creation and updates
-- Parallel AWS blueprint conversion
-- Thread-safe operations with proper locking mechanisms
-
-**🔧 Property Name Sanitization**
-- Automatically removes special characters from property names
-- Ensures BDA compatibility by sanitizing field names
-- Maintains mapping of original to sanitized names
-- Prevents blueprint creation failures due to invalid characters
-
-#### Sync Direction Configuration
-
-The sync direction can be specified when calling the sync operation:
-
-**API operation** (`POST /op/syncBdaIdp`; the shape below is the contract in `schema.graphql`):
-```graphql
-mutation SyncBdaIdp {
-  syncBdaIdp(direction: "bidirectional") {
-    success
-    message
-    processedClasses
-    direction
-  }
-}
-```
-
-**Python API:**
-```python
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
-
-# Initialize service
-service = BdaBlueprintService(
-    dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/my-project"
-)
-
-# Bidirectional sync (default)
-result = service.create_blueprints_from_custom_configuration(
-    sync_direction="bidirectional"
-)
-
-# BDA to IDP only (replace mode - removes IDP classes not in BDA)
-result = service.create_blueprints_from_custom_configuration(
-    sync_direction="bda_to_idp", sync_mode="replace"
-)
-
-# BDA to IDP only (merge mode - adds BDA classes, keeps existing IDP classes)
-result = service.create_blueprints_from_custom_configuration(
-    sync_direction="bda_to_idp", sync_mode="merge"
-)
-
-# IDP to BDA only (replace mode - removes BDA blueprints not in IDP)
-result = service.create_blueprints_from_custom_configuration(
-    sync_direction="idp_to_bda", sync_mode="replace"
-)
-
-# IDP to BDA only (merge mode - adds IDP classes to BDA, keeps BDA-only blueprints)
-result = service.create_blueprints_from_custom_configuration(
-    sync_direction="idp_to_bda", sync_mode="merge"
-)
-```
-
-**Sync Mode Behavior:**
-
-| Direction | Mode | Behavior |
-|-----------|------|----------|
-| `bda_to_idp` | `replace` (default) | IDP classes are replaced with BDA blueprints. Classes not in BDA are removed. |
-| `bda_to_idp` | `merge` | BDA blueprints are added to IDP. Existing IDP classes are kept. |
-| `idp_to_bda` | `replace` (default) | BDA blueprints are replaced with IDP classes. Orphaned blueprints are deleted. |
-| `idp_to_bda` | `merge` | IDP classes are pushed to BDA. Existing BDA-only blueprints are kept. |
-
-**Environment Configuration:**
-```bash
-# Configure maximum parallel workers (default: 5).
-# Read from the calling process, so this applies to `idp-cli config-sync-bda`
-# and the SDK. A sync started from the Web UI always uses the default.
-BDA_SYNC_MAX_WORKERS=10
-```
-
-#### AWS Standard Blueprint Conversion
-
-The sync feature includes automatic conversion of AWS Standard blueprints to custom blueprints:
-
-**Conversion Process:**
-1. **Detection**: Identifies AWS-managed blueprints (containing `aws:blueprint` in ARN)
-2. **Normalization**: Fixes common issues in AWS blueprint schemas:
-   - Adds missing `$schema` field (draft-07)
-   - Adds missing `type` fields to root and definitions
-   - Adds missing `instruction` fields to `$ref` properties
-   - Fixes array items with BDA-specific fields
-   - Fixes double-escaped quotes in instruction strings
-3. **Transformation**: Converts normalized BDA schema to IDP class format
-4. **Blueprint Creation**: Creates new custom blueprint from transformed schema
-5. **Project Update**: Removes AWS blueprint and adds custom blueprint to project
-6. **Configuration Save**: Saves new IDP class to configuration table
-
-**Schema Normalization Examples:**
-
-```python
-# Before normalization (AWS blueprint)
-{
-  "definitions": {
-    "Address": {
-      "properties": {
-        "street": {
-          "$ref": "#/definitions/Street"
-          # Missing instruction field
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "inferenceType": "explicit",  # Should not be in items
-            "instruction": "Item description"
-          }
-        }
-      }
-    }
-  }
-}
-
-# After normalization
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",  # Added
-  "type": "object",  # Added
-  "definitions": {
-    "Address": {
-      "type": "object",  # Added
-      "properties": {
-        "street": {
-          "$ref": "#/definitions/Street",
-          "instruction": "-"  # Added
-        },
-        "items": {
-          "type": "array",
-          "instruction": "-",  # Added
-          "inferenceType": "explicit",  # Moved to array level
-          "items": {
-            "type": "string"  # Cleaned up
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-**Parallel Conversion:**
-- AWS blueprints are converted in parallel using ThreadPoolExecutor
-- Configurable worker count (default: min(3, BDA_SYNC_MAX_WORKERS))
-- Thread-safe operations with proper locking
-- Skips blueprints that already have corresponding IDP classes
-
-#### Limitations and Constraints
-
-##### BDA Schema Limitations
-
-**Nested Objects Not Supported:**
-BDA currently has limitations with complex nested structures that affect sync operations:
-
-```json
-// ❌ NOT SUPPORTED: Nested objects within objects
-{
-  "employee": {
-    "type": "object",
-    "properties": {
-      "personalInfo": {
-        "type": "object",
-        "properties": {
-          "name": {"type": "string"},
-          "address": {"type": "string"}
-        }
-      }
-    }
-  }
-}
-
-// ✅ SUPPORTED: Flat object structure
-{
-  "employee": {
-    "type": "object",
-    "properties": {
-      "name": {"type": "string"},
-      "address": {"type": "string"},
-      "department": {"type": "string"}
-    }
-  }
-}
-```
-
-A top-level object like `employee` can be written inline, as above, or under `$defs` and referenced with `$ref`. BDA itself accepts only the second form, so the sync converts an inline object into a blueprint definition and a reference to it. The field keeps its name in the blueprint either way.
-
-**Arrays of Objects Within Objects Not Supported:**
-BDA does not accept an array of objects inside an object definition:
-
-```json
-// ❌ NOT SUPPORTED: An array of objects within an object definition
-{
-  "Employee": {
-    "type": "object",
-    "properties": {
-      "shifts": {
-        "type": "array",
-        "items": {"$ref": "#/$defs/Shift"}
-      }
-    }
-  }
-}
-
-// ✅ SUPPORTED: Top-level arrays
-{
-  "employees": {
-    "type": "array",
-    "items": {"$ref": "#/$defs/Employee"}
-  }
-}
-```
-
-An array of plain values, such as `{"type": "array", "items": {"type": "string"}}`, is kept inside an object definition, as long as no top-level array uses that object as its items. BDA rejects an array nested inside an array's items, so in an object such as `Employee` above, which `employees` uses as its items, an array of plain values is dropped too. Each dropped field is reported as a warning for the class.
-
-**Characters BDA does not accept in descriptions:**
-BDA rejects a whole blueprint when the class description or any field's description (which becomes the field's instruction) contains a character outside the set it accepts. That set is ASCII without `^`, `` ` ``, `{`, `}` and `~`, plus the accented Latin letters and a few symbols such as `€`, `£`, `°` and `©`. Typographic dashes, the left single quote (`‘`), the ellipsis, the no-break space, bullets, Greek, Cyrillic, CJK and emoji are all rejected. The right single quote and both curly double quotes are accepted.
-
-The sync therefore rewrites those characters in the blueprint it sends. Your configuration is not changed. Where an equivalent exists, the character is replaced: dashes become `-`, the left single quote and backticks become `'`, other curly quotes outside the set become straight quotes, `…` becomes `...`, unusual spaces become a plain space, a bullet becomes `-`, `×` becomes `x`, `→` becomes `->`, and `{` and `}` become `(` and `)`. Accented letters outside the set lose the accent, so `ý` becomes `y`. A character with no equivalent, such as a CJK character, `^` or `~`, is removed. Each removal is reported as an `unsupported_characters` warning for the class, and a description that is blank, or has nothing left after removal, becomes `-`.
-
-**Characters BDA does not accept in a class name:**
-The class name becomes the blueprint's `class`, which BDA limits to the same characters as descriptions and to 60 characters. The sync does not replace the characters there, because the class name is what comes back from BDA: a sync from BDA to IDP reads it as the class name. Instead, each character BDA does not accept is written as `_x` followed by its code point and `_`, so `Invoice — {EU}` reaches BDA as `Invoice _x2014_ _x007B_EU_x007D_`, and the accelerator turns it back into `Invoice — {EU}` when it reads the class from BDA, including in the results it stores for each document. A class name that only uses characters BDA accepts is sent unchanged. A class whose name is longer than 60 characters after this escaping fails to sync with a message that says so; shorten the name.
-
-**Integer fields:**
-BDA rejects a whole blueprint that declares `"type": "integer"` anywhere. The sync sends such a field as `number` and adds `(a whole number)` to its instruction, or `(whole numbers)` for a list of integers, so BDA is still told to return a whole number. Your configuration is not changed. A later sync from BDA to IDP reads the field back as `number`.
-
-**Classes with no fields BDA can hold:**
-BDA rejects a blueprint with no fields. A class that has no properties, such as one describing boilerplate pages, or whose every field is dropped for one of the reasons above, is therefore not sent to BDA. The sync names it in a warning, alongside the fields it dropped from it, and does not count it as synced; the rest of the sync goes ahead. The Web UI shows the warning in the sync message, `idp-cli config-sync-bda` and `config-activate` list the class as not sent, and the SDK returns it in `unsent_classes` (`bda_unsent_classes` from `activate`). In replace mode, a blueprint synced for that class earlier is removed. In merge mode it is kept, with the fields it had when it was last synced. To have BDA recognise such a document type, give the class at least one field BDA can represent.
-
-##### AWS Standard Blueprint Handling
-
-- AWS-provided blueprints (identifiable by `aws:blueprint` in ARN) are read-only
-- During `bda_to_idp` or `bidirectional` sync, AWS blueprints are automatically converted to custom blueprints, transformed into IDP classes, and removed from the BDA project after successful conversion
-- Conversion only occurs if no corresponding IDP class exists
-- Failed conversions are logged but don't stop the sync process
-
-#### Sync Performance
-
-**Multi-Threading Configuration:**
-
-```bash
-# Read from the calling process's environment; default 5
-BDA_SYNC_MAX_WORKERS=10
-
-# Processing breakdown:
-# - IDP to BDA sync: Uses max_workers threads
-# - AWS blueprint conversion: Uses min(3, max_workers) threads
-# - Thread-safe operations with locking mechanisms
-```
-
-⚠️ **This variable only applies to the CLI and SDK sync path, not to the Web
-UI's.** `BdaBlueprintService` reads it with `os.environ.get`, so it picks up
-whatever the calling process exports. That works for `idp-cli config-sync-bda`
-and for the `idp_sdk` config operations, which construct the service in-process
-— export it in your shell before running them. No CloudFormation template sets
-it, so the Web UI's **Sync to BDA** / **Sync from BDA** buttons run in
-`SyncBdaIdpResolverFunction` with the default of 5 and cannot be tuned without
-editing the template.
-
-**Performance Characteristics:**
-
-| Operation | Processing Mode | Default Workers | Typical Time |
-|-----------|----------------|-----------------|--------------|
-| IDP to BDA Sync | Parallel | 5 | 2-5s per class |
-| AWS Blueprint Conversion | Parallel | 3 | 3-7s per blueprint |
-| Change Detection | Sequential | N/A | <1s per class |
-| Schema Transformation | Sequential | N/A | <1s per class |
-
-**Optimization Tips:**
-- When syncing many classes from the CLI or SDK, export
-  `BDA_SYNC_MAX_WORKERS` at 10-20 before running. This has no effect on a sync
-  started from the Web UI
-- Monitor CloudWatch logs for thread execution times
-- Consider sync direction to avoid unnecessary operations
-- Use `idp_to_bda` when only updating blueprints from IDP changes
-- Use `bda_to_idp` when only importing AWS blueprints or BDA changes
-
-#### Best Practices for Sync
-
-**1. Choose Appropriate Sync Direction:**
-```python
-# After modifying IDP classes in UI
-service.create_blueprints_from_custom_configuration(
-    sync_direction="idp_to_bda"  # Only update BDA blueprints
-)
-
-# After adding AWS Standard blueprints to BDA project
-service.create_blueprints_from_custom_configuration(
-    sync_direction="bda_to_idp"  # Only import to IDP
-)
-
-# For complete synchronization
-service.create_blueprints_from_custom_configuration(
-    sync_direction="bidirectional"  # Full two-way sync
-)
-```
-
-**2. Use Simplified IDP Schemas:**
-
-Flatten complex structures — avoid nested objects and place arrays at the top level only:
-
-```json
-{
-  "properties": {
-    "employees": {
-      "type": "array",
-      "description": "List of employees",
-      "items": {"$ref": "#/$defs/Employee"}
-    }
-  },
-  "$defs": {
-    "Employee": {
-      "type": "object",
-      "properties": {
-        "name": {"type": "string"},
-        "id": {"type": "string"}
-      }
-    }
-  }
-}
-```
-
-**3. Pre-Sync Validation Checklist:**
-- ✅ No nested objects within object definitions
-- ✅ No arrays of objects within object definitions, and no arrays at all in an object used as a top-level array's items
-- ✅ All array properties have description or instruction fields
-- ✅ Field names follow BDA naming conventions (no special characters like &, /)
-- ✅ Schema uses supported data types (string, number, boolean)
-- ✅ Property names are less than 60 characters
-- ✅ No double-escaped quotes in instruction strings
-
-**4. Schema Design — Recommended Pattern:**
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "SimpleInvoice",
-  "type": "object",
-  "description": "Simple invoice document",
-  "properties": {
-    "invoiceNumber": {
-      "type": "string",
-      "description": "Invoice number"
-    },
-    "invoiceDate": {
-      "type": "string", 
-      "description": "Invoice date"
-    },
-    "lineItems": {
-      "type": "array",
-      "description": "Invoice line items",
-      "items": {"$ref": "#/$defs/LineItem"}
-    }
-  },
-  "$defs": {
-    "LineItem": {
-      "type": "object",
-      "properties": {
-        "description": {"type": "string", "description": "Item description"},
-        "quantity": {"type": "number", "description": "Item quantity"},
-        "unitPrice": {"type": "number", "description": "Unit price"},
-        "totalPrice": {"type": "number", "description": "Total price"}
-      }
-    }
-  }
-}
-```
-
-#### Troubleshooting Sync Issues
-
-**Common Error Patterns:**
-
-| Error | Cause | Solution |
-|-------|-------|----------|
-| `Skipping nested object property 'personalInfo'` | Nested objects not supported by BDA | Flatten the object structure into individual fields |
-| `Array property missing required 'instruction' field` | Missing metadata | Handled automatically (defaults to "-") |
-| `BDA schema validation failed` | Invalid schema format | Ensure schema follows BDA draft-07 requirements |
-| `Property name contains invalid characters` | Special characters in names | Automatically sanitized; check logs for name mapping |
-| `Failed to normalize AWS blueprint schema` | Unsupported AWS blueprint structures | Check AWS blueprint format; may need manual intervention |
-| `Thread execution error during parallel processing` | Parallel processing failure | Check CloudWatch logs. If you are syncing from the CLI or SDK, lower `BDA_SYNC_MAX_WORKERS`; a sync started from the Web UI is already at the default of 5, so retry it and read the thread logs instead |
-
-**Debugging Steps:**
-
-1. **Check CloudWatch Logs**: Review `sync_bda_idp_resolver` and `BdaBlueprintService` logs for detailed error messages, thread execution logs, and property name sanitization mappings.
-2. **Validate Schema Structure**: Use JSON Schema validators; look for nested objects/arrays in definitions; check for special characters in property names.
-3. **Test with Simplified Schema**: Start with a minimal test schema, verify sync works, then gradually add complexity.
-4. **Verify Sync Direction**: Confirm the correct direction for your use case; test each direction independently if issues occur.
+The schema structures and characters BDA does not accept, and what the sync does about
+each, are described under [BDA Schema Limitations](./pattern-1.md#bda-schema-limitations)
+on the Blueprint mode page.
 
 ## Best Practices
 
@@ -2003,7 +1278,7 @@ Solutions:
 - Review CloudWatch logs for specific error messages
 ```
 
-**Issue: BDA Blueprint Creation Fails (BDA mode only)**
+**Issue: BDA Blueprint Creation Fails (Blueprint mode only)**
 ```
 Symptoms: Discovery completes but BDA blueprints are not created/updated
 Causes:

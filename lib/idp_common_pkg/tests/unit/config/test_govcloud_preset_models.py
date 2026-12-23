@@ -58,9 +58,8 @@ _PRICING_PATH = _CONFIG_LIBRARY / "pricing.yaml"
 #: (key ``...test_govcloud_preset_models.py::GOVCLOUD_ALLOWED_MODELS``).
 GOVCLOUD_ALLOWED_MODELS = frozenset(
     {
-        "amazon.nova-pro-v1:0",
-        "amazon.nova-lite-v1:0",
-        "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "us-gov.anthropic.claude-sonnet-5-5",
+        "us-gov.anthropic.claude-haiku-5-5",
     }
 )
 
@@ -85,7 +84,7 @@ def _raw_preset() -> dict[str, Any]:
 
 def _merged_preset() -> dict[str, Any]:
     # pattern-2 is what update_configuration resolves for a Pipeline-mode preset
-    # (its get_pattern fallback), and this preset sets use_bda: false.
+    # (its get_pattern fallback), and this preset sets use_aws_blueprints: false.
     return merge_config_with_defaults(
         _raw_preset(), pattern="pattern-2", validate=False
     )

@@ -21,6 +21,7 @@ from idp_common.stepfunctions_history import (
     to_chronological,
 )
 
+from ...common.caller_context import authorize_document
 from ..config import get_ea_param
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,10 @@ def analyze_workflow_execution(document_id: str = "") -> Dict[str, Any]:
                 ],
             )
 
+        # The checks getStepFunctionExecution applies: the execution is the
+        # document's own, so the document's scope and Test Studio rules decide.
+        authorize_document(document_id)
+
         # Get execution ARN from document record
         execution_arn = _get_execution_arn_from_document(document_id)
         if not execution_arn:
@@ -128,6 +133,10 @@ def analyze_workflow_execution(document_id: str = "") -> Dict[str, Any]:
             recommendations=recommendations,
         )
 
+    except PermissionError as e:
+        return _build_response(
+            execution_status=None, analysis_summary=str(e), recommendations=[]
+        )
     except Exception as e:
         logger.error(
             f"Error analyzing workflow execution for document {document_id}: {e}"
@@ -157,8 +166,8 @@ def _get_execution_data(execution_arn: str) -> Dict[str, Any]:
     Pages are followed **backwards from the failure** rather than to the beginning of
     the history. One page is enough to contain the failure event, but the failing
     state's ``StateEntered`` is the earlier of the two and can sit outside it: the
-    unified workflow has 55 states and three inline ``Map`` states whose iterations
-    share one history, so at five to seven events per task invocation a document with
+    unified workflow has many dozens of states and three inline ``Map`` states whose
+    iterations share one history, so at five to seven events per task invocation a document with
     more than a couple of sections exceeds 100 events comfortably. Fetching the
     *whole* history instead would be thousands of events on a large document, most of
     them irrelevant, so the walk stops as soon as the state can be resolved and is

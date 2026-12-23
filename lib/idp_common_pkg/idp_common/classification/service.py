@@ -29,7 +29,18 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 import boto3
 from botocore.exceptions import ClientError
@@ -78,6 +89,7 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_PAGE_CONTENT_REGEX,
 )
 from idp_common.config.schema_utils import deref_schema
+from idp_common.document_attributes import prompt_block as attribute_prompt_block
 from idp_common.document_image_placeholder import (
     check_document_image_placeholder,
     section_prompt_can_be_sent,
@@ -90,6 +102,7 @@ from idp_common.utils import (
     extract_structured_data_from_text,
 )
 from idp_common.utils.few_shot_example_builder import build_few_shot_examples_content
+from idp_common.utils.ocr_markup import without_handwriting_markup
 from idp_common.utils.transient_errors import is_transient_error, reraise_if_transient
 
 logger = logging.getLogger(__name__)
@@ -101,6 +114,13 @@ logger = logging.getLogger(__name__)
 # attempt that errored or ran out of retries went wrong.
 UNCLASSIFIED_FAILED = "failed"
 UNCLASSIFIED_NO_CONTENT = "no_content"
+
+# The ``metadata["error"]`` of a page that OCR read as blank, classified with
+# ``modality.images`` off: the one wording every path that finds such a page uses.
+NO_CONTENT_IMAGES_OFF_MESSAGE = (
+    "No content available for classification: the page has no OCR text and page "
+    "images are not sent (modality.images is off)"
+)
 
 # ``metadata`` key on a page classification pinned to a document-name regex
 # class: the class the page had before the pin (see ``_pin_page_class``).
@@ -591,6 +611,60 @@ class UnusablePacketReply(ValueError):
     """
 
 
+class UnusableSegments(UnusablePacketReply):
+    """A packet reply that parsed as JSON and is not usable as segments.
+
+    Either the JSON was not an object holding a ``segments`` array (a bare array,
+    a string, a number), or every segment was rejected by
+    ``_parse_model_segments``: not an object, a required key missing, unreadable
+    or reversed page ordinals, a ``type`` that is not a string, or no page of the
+    document covered. Unlike an empty or cut-off reply this is a slip in the
+    reply's format, so the window loop re-prompts for it once, on the same budget
+    as a reply that is not JSON (#2695).
+    """
+
+    # Defaulted so the exception survives pickling and copying, which rebuild
+    # it from ``args`` (the message) alone.
+    def __init__(self, message: str, required_keys: Sequence[str] = ()):
+        super().__init__(message)
+        self.required_keys = tuple(required_keys)
+
+
+#: How much of a rejected segment's key names a warning may show. The names come
+#: from the model's reply, which can quote document text, so they are cut and
+#: capped, and the values are never logged. The bound is the one
+#: ``idp_common.utils`` applies to every value a classification log line takes
+#: from a reply.
+_LOGGED_KEY_NAME_CHARS = utils.LOGGED_REPLY_TEXT_CHARS
+_LOGGED_KEY_NAMES = utils.LOGGED_REPLY_VALUES
+
+
+def _required_segment_keys(require_class: bool) -> Tuple[str, ...]:
+    """The keys every segment of a packet reply must carry."""
+    return ("ordinal_start_page", "ordinal_end_page") + (
+        ("type",) if require_class else ()
+    )
+
+
+def _capped(names: List[str]) -> List[str]:
+    """Cut each name and cap how many a log line shows."""
+    return utils.logged_reply_values(names)
+
+
+def _logged_key_names(segment: Dict[str, Any]) -> List[str]:
+    """The key names of a rejected segment, cut and capped for a log line."""
+    return _capped([str(k) for k in segment])
+
+
+def _logged_class_names(classes: Iterable[Any]) -> List[str]:
+    """Class names a reply reported, cut and capped for a log line.
+
+    A class outside the vocabulary is text the model wrote, which can quote the
+    document, so it is bounded like a key name.
+    """
+    return _capped(sorted({str(c) if c else "(empty)" for c in classes}))
+
+
 class ClassificationService:
     """Service for classifying documents using various backends."""
 
@@ -604,6 +678,11 @@ class ClassificationService:
     # `classificationMethod` values, each of which bundled one of each.
     GRANULARITY_PAGE = "page"
     GRANULARITY_PACKET = "packet"
+
+    # What a packet call does when no page has text; see _packet_text_verdict.
+    PACKET_TEXT_SEND = "send"
+    PACKET_TEXT_BLANK = "blank"
+    PACKET_TEXT_REFUSE = "refuse"
 
     # ⚠️ `classification_method` is removed, and it refuses rather than
     # disappearing. Reading a removed attribute raises on its own; **assigning
@@ -920,12 +999,24 @@ class ClassificationService:
                 return doc_type.type_name
         return None
 
-    def _limit_pages_for_classification(self, document: Document) -> Document:
+    def _limit_pages_for_classification(
+        self, document: Document, blank_pages: Optional[Dict[str, bool]] = None
+    ) -> Document:
         """
         Limit the number of pages used for classification based on maxPagesForClassification setting.
 
+        Where a page whose OCR text is blank has nothing any call can see (see
+        :meth:`_blank_text_is_no_content`), such a page does not count toward the
+        limit: the sample runs from the first page until it holds N pages with
+        text. A blank page is labelled ``unclassified`` and cannot vote under
+        ``sectionSplitting: disabled``, so a sample of only blank pages gave every
+        page of the document ``unclassified``, pages with text included. Blank
+        pages inside the sample are classified as they are with no limit.
+
         Args:
             document: Original document
+            blank_pages: When given, filled with page id -> whether its text is
+                blank, for every page read to choose the sample.
 
         Returns:
             Document with limited pages for classification
@@ -954,7 +1045,9 @@ class ClassificationService:
                 document.pages.keys(),
                 key=lambda x: int(x) if x.isdigit() else float("inf"),
             )
-            limited_page_ids = sorted_page_ids[:max_pages]
+            limited_page_ids = self._sample_page_ids(
+                document, sorted_page_ids, max_pages, blank_pages
+            )
 
             # Create limited document
             limited_pages = {pid: document.pages[pid] for pid in limited_page_ids}
@@ -967,7 +1060,9 @@ class ClassificationService:
             )
 
             logger.info(
-                f"Limited classification to first {max_pages} pages out of {len(document.pages)} total pages"
+                f"Limited classification to the first {len(limited_page_ids)} "
+                f"pages (limit {max_pages}) out of "
+                f"{len(document.pages)} total pages"
             )
             return limited_document
 
@@ -976,6 +1071,84 @@ class ClassificationService:
                 f"Invalid maxPagesForClassification value: {self.max_pages_for_classification}, using ALL pages"
             )
             return document
+
+    def _blank_text_is_no_content(self) -> bool:
+        """Whether a page whose OCR text is blank has nothing any call can see.
+
+        True on the Bedrock backend with a real OCR backend when no call is sent
+        page images: the reading call (combined, or the splitting call) and,
+        under split-then-classify, section classification. ``ocr.backend:
+        none`` writes blank text for every page by design, so there blank text
+        says nothing about the page.
+        """
+        if self.backend != "bedrock":
+            return False
+        if str(self.config.ocr.backend or "").strip().lower() == "none":
+            return False
+        if self._resolve_modality()[1]:
+            return False
+        return not (
+            self.strategy == self.STRATEGY_SPLIT_THEN_CLASSIFY
+            and self._resolve_modality(stage=self.STAGE_SECTION_CLASSIFICATION)[1]
+        )
+
+    def _page_text_is_blank(self, page_id: str, text_uri: Optional[str]) -> bool:
+        """True only when the page's OCR text was read and is blank.
+
+        A page with no text URI, or whose read fails, is not known to be blank.
+        """
+        if not text_uri:
+            return False
+        try:
+            text = s3.get_text_content(text_uri)
+        except Exception as e:
+            logger.warning(
+                "Page %s: could not read its text (%s) to check it for "
+                "content; not treated as empty.",
+                page_id,
+                e,
+            )
+            return False
+        return not (text and text.strip())
+
+    def _sample_page_ids(
+        self,
+        document: Document,
+        page_ids: List[str],
+        max_pages: int,
+        blank_pages: Optional[Dict[str, bool]],
+    ) -> List[str]:
+        """The leading pages of ``page_ids`` that hold ``max_pages`` with text.
+
+        Every page when fewer than ``max_pages`` have text. Reads in rounds: the
+        first reads exactly the pages a sample with no blank page needs, so such
+        a document reads nothing beyond its sample; later rounds read up to
+        ``max_workers`` pages at once and may read past the last page chosen.
+        """
+        if not self._blank_text_is_no_content():
+            return page_ids[:max_pages]
+        with_text = 0
+        end = 0
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            while with_text < max_pages and end < len(page_ids):
+                size = max_pages - with_text
+                if end:
+                    size = max(size, self.max_workers)
+                chunk = page_ids[end : end + size]
+                verdicts = executor.map(
+                    lambda pid: self._page_text_is_blank(
+                        pid, document.pages[pid].parsed_text_uri
+                    ),
+                    chunk,
+                )
+                for page_id, blank in zip(chunk, verdicts):
+                    if with_text == max_pages:
+                        break
+                    end += 1
+                    with_text += not blank
+                    if blank_pages is not None:
+                        blank_pages[page_id] = blank
+        return page_ids[:end]
 
     def _apply_limited_classification_to_all_pages(
         self, original_document: Document, classified_document: Document
@@ -1386,6 +1559,7 @@ class ClassificationService:
                                 after_texts=context["after_texts"],
                                 before_images=context["before_images"],
                                 after_images=context["after_images"],
+                                document_attributes=document.attributes,
                             )
                         else:
                             future = executor.submit(
@@ -1394,6 +1568,7 @@ class ClassificationService:
                                 text_uri=page.parsed_text_uri,
                                 image_uri=page.image_uri,
                                 raw_text_uri=page.raw_text_uri,
+                                document_attributes=document.attributes,
                             )
                         futures[future] = page_id
 
@@ -1626,6 +1801,10 @@ class ClassificationService:
 
         if not text_content:
             return None
+
+        # Match the page text as it reads with ocr.mark_handwriting off: without
+        # the handwriting markers and legend that setting adds.
+        text_content = without_handwriting_markup(text_content)
 
         for doc_type in self.document_types:
             if (
@@ -2061,6 +2240,30 @@ class ClassificationService:
     # parameter with NO default. A default would let a new call site reinstate
     # the whole vocabulary by omission: no type error, no failing test, and the
     # only symptom a larger bill.
+
+    def _with_attribute_block(
+        self,
+        content: List[Dict[str, Any]],
+        attributes: Optional[Mapping[str, Any]],
+        stage: str,
+    ) -> List[Dict[str, Any]]:
+        """``content`` with the opted-in document attributes appended (#1851).
+
+        ``classification.prompt_attributes`` lists the keys; nothing is added for
+        an empty list (the default), a document carrying none of them, or the
+        splitting call, which sends no class information and so no attribute
+        that names one. Appended LAST, after every ``<<CACHEPOINT>>`` marker in
+        the prompt, so the cached prefix shared across documents is unchanged.
+        A validation retry extends this content, so it keeps the block. The text
+        is ``document_attributes.prompt_block``'s and is never logged.
+        """
+        keys = getattr(self.config.classification, "prompt_attributes", None) or []
+        if not keys or self._stage_withholds_class_vocabulary(stage):
+            return content
+        block = attribute_prompt_block(attributes, keys)
+        if not block:
+            return content
+        return [*content, {"text": block}]
 
     def _stage_withholds_class_vocabulary(self, stage: str) -> bool:
         """Whether ``stage`` must send no class vocabulary and no examples.
@@ -2793,9 +2996,13 @@ class ClassificationService:
         after_texts: Optional[List[str]] = None,
         before_images: Optional[List[bytes]] = None,
         after_images: Optional[List[bytes]] = None,
+        document_attributes: Optional[Mapping[str, Any]] = None,
     ) -> PageClassification:
         """
         Classify a single page using Bedrock LLMs.
+
+        ``document_attributes`` is the document's caller-supplied attributes
+        (#1851); only the keys ``classification.prompt_attributes`` lists are sent.
 
         Args:
             page_id: ID of the page
@@ -2894,11 +3101,7 @@ class ClassificationService:
             # has, because the page may well have content nobody looked at.
             page_is_empty = bool(text_uri) and not send_images and not load_errors
             if page_is_empty:
-                error_message = (
-                    "No content available for classification: the page has no "
-                    "OCR text and page images are not sent (modality.images is "
-                    "off)"
-                )
+                error_message = NO_CONTENT_IMAGES_OFF_MESSAGE
             elif load_errors:
                 error_message = "No content available for classification: " + (
                     "; ".join(load_errors)
@@ -2951,6 +3154,9 @@ class ClassificationService:
                 image_content,
                 stage=config["stage"],
             )
+        content = self._with_attribute_block(
+            content, document_attributes, config["stage"]
+        )
 
         logger.info(f"Classifying page {page_id} with Bedrock")
 
@@ -3044,8 +3250,12 @@ class ClassificationService:
                         reason = classification_data.get("classification_reason")
                         if isinstance(reason, str) and reason.strip():
                             classification_reason = reason.strip()
+                        # The keys and the class only: the values are the
+                        # model's text (a reason can quote the page).
                         logger.info(
-                            f"Parsed classification response as {detected_format}: {classification_data}"
+                            f"Parsed classification response as {detected_format}: "
+                            f"class {utils.logged_reply_value(doc_type)}, keys "
+                            f"{_logged_key_names(classification_data)}"
                         )
                     else:
                         # If parsing failed, try to extract classification directly from text
@@ -3072,8 +3282,10 @@ class ClassificationService:
                         )
                     else:
                         logger.warning(
-                            f"Unknown document type '{doc_type}' for page {page_id}, "
-                            f"valid types are: {', '.join(self.valid_doc_types)}"
+                            f"Unknown document type "
+                            f"{utils.logged_reply_value(doc_type)} for page "
+                            f"{page_id}, valid types are: "
+                            f"{', '.join(self.valid_doc_types)}"
                         )
                         # Still use the classification, it might be a new valid type
                     break
@@ -3082,9 +3294,9 @@ class ClassificationService:
                 invalid_value = doc_type or "(empty)"
                 if attempt < max_retries:
                     logger.warning(
-                        f"Invalid class '{invalid_value}' for page {page_id} "
-                        f"(attempt {attempt + 1}/{max_retries + 1}); re-prompting "
-                        f"with valid classes."
+                        f"Invalid class {utils.logged_reply_value(invalid_value)} for "
+                        f"page {page_id} (attempt {attempt + 1}/"
+                        f"{max_retries + 1}); re-prompting with valid classes."
                     )
                     attempt_content = self._build_validation_retry_content(
                         content, invalid_value
@@ -3097,7 +3309,13 @@ class ClassificationService:
                         f"{max_retries + 1} attempt(s); assigned fallback "
                         f"'{fallback}'."
                     )
-                    logger.error(f"Page {page_id}: {validation_error}")
+                    # Logged with the class cut; the stored error keeps it whole.
+                    logger.error(
+                        f"Page {page_id}: model returned invalid class "
+                        f"{utils.logged_reply_value(invalid_value)} after "
+                        f"{max_retries + 1} attempt(s); assigned fallback "
+                        f"'{fallback}'."
+                    )
                     doc_type = fallback
                     # The class is now ours, not the model's, so neither its
                     # confidence, its reasoning nor its ranked alternatives
@@ -3111,7 +3329,9 @@ class ClassificationService:
                 f"Time taken for classification of page {page_id}: {t1 - t0:.2f} seconds"
             )
 
-            logger.info(f"Page {page_id} classified as {doc_type}")
+            logger.info(
+                f"Page {page_id} classified as {utils.logged_reply_value(doc_type)}"
+            )
 
             # Create and return classification result
             metadata: Dict[str, Any] = {
@@ -3327,6 +3547,7 @@ class ClassificationService:
         text_uri: Optional[str] = None,
         image_uri: Optional[str] = None,
         raw_text_uri: Optional[str] = None,
+        document_attributes: Optional[Mapping[str, Any]] = None,
     ) -> PageClassification:
         """
         Classify a single page based on its text and/or image content.
@@ -3347,6 +3568,7 @@ class ClassificationService:
                 text_uri=text_uri,
                 image_uri=image_uri,
                 raw_text_uri=raw_text_uri,
+                document_attributes=document_attributes,
             )
         else:  # sagemaker
             return self.classify_page_sagemaker(
@@ -5219,37 +5441,25 @@ class ClassificationService:
         if send_images:
             return {}
 
-        def is_blank(page_id: str, text_uri: Optional[str]) -> bool:
-            if not text_uri:
-                return False
-            try:
-                text = s3.get_text_content(text_uri)
-            except Exception as e:
-                logger.warning(
-                    "Page %s: could not read its text (%s) to check it for "
-                    "content; not reported as empty.",
-                    page_id,
-                    e,
-                )
-                return False
-            return not (text and text.strip())
-
         # Under ``maxPagesForClassification`` the model path classifies only the
-        # first N pages and extrapolates, so only those are read and reported.
-        pages = list(self._limit_pages_for_classification(document).pages.items())
+        # sample and extrapolates, so only the sample is read and reported; a
+        # page read to choose it is not read again.
+        read: Dict[str, bool] = {}
+        pages = list(self._limit_pages_for_classification(document, read).pages.items())
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
             blank = list(
                 executor.map(
-                    lambda item: is_blank(item[0], item[1].parsed_text_uri), pages
+                    lambda item: (
+                        read[item[0]]
+                        if item[0] in read
+                        else self._page_text_is_blank(item[0], item[1].parsed_text_uri)
+                    ),
+                    pages,
                 )
             )
         return {
             page_id: {
-                "error": (
-                    "No content available for classification: the page has no "
-                    "OCR text and page images are not sent (modality.images is "
-                    "off)"
-                ),
+                "error": NO_CONTENT_IMAGES_OFF_MESSAGE,
                 "unclassified_reason": UNCLASSIFIED_NO_CONTENT,
                 "page_empty": True,
                 CLASS_BEFORE_PIN_KEY: UNCLASSIFIED_CLASS,
@@ -5509,6 +5719,17 @@ class ClassificationService:
     ) -> tuple[Dict[str, str], int]:
         """Format document pages as text, and report how many carry real text.
 
+        See :meth:`_read_page_text_coverage`, which this returns the first two
+        values of.
+        """
+        pages_content, pages_with_text, _ = self._read_page_text_coverage(document)
+        return pages_content, pages_with_text
+
+    def _read_page_text_coverage(
+        self, document: Document
+    ) -> tuple[Dict[str, str], int, int]:
+        """Format document pages as text, and count which carry real text.
+
         The count is what distinguishes "this packet has a few image-only pages"
         from "this packet has no text at all", and only the caller can decide
         which matters. Packet classification needs the distinction because a
@@ -5518,14 +5739,18 @@ class ClassificationService:
         backend set to ``none`` EVERY page is that placeholder, so a text-only
         packet call used to classify the whole packet from nothing at all and
         return a confident, meaningless answer. See the guard in
-        :meth:`_assert_packet_text_available`.
+        :meth:`_packet_text_verdict`.
 
         Returns:
-            ``(pages_content, pages_with_text)`` where ``pages_with_text``
-            counts pages whose text was actually loaded and non-empty.
+            ``(pages_content, pages_with_text, pages_unread)`` where
+            ``pages_with_text`` counts pages whose text was actually loaded and
+            non-empty, and ``pages_unread`` counts pages whose text could not be
+            looked at — no text URI, or a read that failed. A page in neither
+            count was read and is blank.
         """
         pages_content = {}
         pages_with_text = 0
+        pages_unread = 0
 
         for page_id, page in document.pages.items():
             # Fetch page text content from S3 if available
@@ -5538,6 +5763,7 @@ class ClassificationService:
                     )
                     # Continue with empty content
                     pages_content[page_id] = f"[Error loading page {page_id} content]"
+                    pages_unread += 1
                 else:
                     pages_content[page_id] = text
                     if text and text.strip():
@@ -5545,8 +5771,9 @@ class ClassificationService:
             else:
                 # Page has no text content
                 pages_content[page_id] = f"[No text content for page {page_id}]"
+                pages_unread += 1
 
-        return pages_content, pages_with_text
+        return pages_content, pages_with_text, pages_unread
 
     def _parse_model_segments(
         self,
@@ -5569,9 +5796,11 @@ class ClassificationService:
         With no window given, an ordinal is read as a page ID directly, which is
         what the unwindowed packet path has always assumed.
 
-        A segment missing any required field is skipped with a warning rather
-        than failing the document, and a segment whose range covers no page of
-        this document is dropped the same way: a model that invents page 40 of a
+        A segment missing any required field, or whose ``type`` is not a string,
+        is skipped with a warning rather than failing the document (the splitting
+        call, which asks for no class, drops such a ``type`` and keeps the range),
+        and a segment whose range covers no page of this document is dropped the
+        same way: a model that invents page 40 of a
         12-page packet should not take the other eleven segments down with it.
 
         Args:
@@ -5593,9 +5822,7 @@ class ClassificationService:
             least one page of ``document``.
         """
         parsed: List[Segment] = []
-        required_keys = ("ordinal_start_page", "ordinal_end_page") + (
-            ("type",) if require_class else ()
-        )
+        required_keys = _required_segment_keys(require_class)
 
         def resolve(ordinal: int) -> Optional[str]:
             if window_page_ids is None:
@@ -5605,35 +5832,65 @@ class ClassificationService:
                 return window_page_ids[ordinal - 1]
             return None
 
+        # The ordinals resolve() can map to a page: 1..N for a window, and the
+        # span of the document's integer page IDs without one.
+        resolvable: Tuple[int, int]
+        if window_page_ids is not None:
+            resolvable = (1, len(window_page_ids))
+        else:
+            numbered = [int(p) for p in document.pages if p.isdigit() and p.isascii()]
+            resolvable = (min(numbered), max(numbered)) if numbered else (1, 0)
+
         for i, segment in enumerate(raw_segments):
             if not isinstance(segment, dict):
                 logger.warning(f"Segment {i} is not an object; skipping")
                 continue
-            if not all(k in segment for k in required_keys):
-                logger.warning(f"Segment {i} is missing required fields")
+            missing = [k for k in required_keys if k not in segment]
+            if missing:
+                logger.warning(
+                    f"Segment {i} is missing required fields {missing}; keys "
+                    f"present: {_logged_key_names(segment)}; skipping"
+                )
                 continue
 
             try:
                 start_ordinal = int(segment["ordinal_start_page"])
                 end_ordinal = int(segment["ordinal_end_page"])
-            except (TypeError, ValueError):
+            # OverflowError: JSON's Infinity, or 1e400, is a float int() refuses.
+            except (TypeError, ValueError, OverflowError):
+                # By type only: the values are the model's text.
                 logger.warning(
                     f"Segment {i} has unreadable page ordinals "
-                    f"({segment.get('ordinal_start_page')!r}, "
-                    f"{segment.get('ordinal_end_page')!r}); skipping"
+                    f"({type(segment['ordinal_start_page']).__name__}, "
+                    f"{type(segment['ordinal_end_page']).__name__}); skipping"
                 )
                 continue
 
             if end_ordinal < start_ordinal:
                 logger.warning(
                     f"Segment {i} ends before it starts "
-                    f"({start_ordinal}-{end_ordinal}); skipping"
+                    f"({utils.logged_reply_value(start_ordinal)}-"
+                    f"{utils.logged_reply_value(end_ordinal)}); skipping"
                 )
                 continue
 
             doc_type = segment.get("type")
+            if doc_type is not None and not isinstance(doc_type, str):
+                # A list or object here used to raise from the vocabulary lookup
+                # below and fail the window without a re-prompt.
+                if require_class:
+                    logger.warning(
+                        f"Segment {i} has a type that is not a string "
+                        f"({type(doc_type).__name__}); skipping"
+                    )
+                    continue
+                # The splitting call never asked for a class, so drop it.
+                doc_type = None
             if doc_type is not None and doc_type not in self.valid_doc_types:
-                logger.warning(f"Unknown document type '{doc_type}', using anyway")
+                logger.warning(
+                    f"Unknown document type {_logged_class_names([doc_type])}, "
+                    f"using anyway"
+                )
 
             # Resolved exactly as on the page-level path, and through the same
             # function, because the two must not disagree about what counts as a
@@ -5661,18 +5918,27 @@ class ClassificationService:
                     valid_classes=self.valid_doc_types,
                 )
 
+            # The walk is clamped to the ordinals that can resolve, so its cost
+            # is the document's size and not the reply's numbers: an end page
+            # of 3e7 used to cost seconds, and a larger one could outlast the
+            # function. Ordinals outside that span resolve to nothing anyway.
+            lowest, highest = resolvable
             page_ids = [
                 page_id
                 for page_id in (
                     resolve(ordinal)
-                    for ordinal in range(start_ordinal, end_ordinal + 1)
+                    for ordinal in range(
+                        max(start_ordinal, lowest), min(end_ordinal, highest) + 1
+                    )
                 )
                 if page_id is not None and page_id in document.pages
             ]
             if not page_ids:
                 logger.warning(
-                    f"Segment {i} (ordinals {start_ordinal}-{end_ordinal}) covers "
-                    f"no page of this document; skipping"
+                    f"Segment {i} (ordinals "
+                    f"{utils.logged_reply_value(start_ordinal)}-"
+                    f"{utils.logged_reply_value(end_ordinal)}) covers no page of "
+                    f"this document; skipping"
                 )
                 continue
 
@@ -5698,42 +5964,126 @@ class ClassificationService:
 
         return parsed
 
-    def _packet_text_unavailable_error(
-        self, document: Document, pages_with_text: int
-    ) -> Optional[str]:
-        """Message to fail a packet call that would be sent with no text at all.
+    def _packet_text_verdict(
+        self, document: Document
+    ) -> tuple[str, Optional[str], Dict[str, str]]:
+        """Decide whether a packet call has text to send, before it is sent.
 
-        Packet classification sends text. When no page has any — the shape an
-        OCR backend of ``none`` produces — every page is substituted with
-        ``[No text content for page N]`` and the request still goes out, so the
-        model returns segments and classes derived from nothing. The result is a
-        document that completes green with fabricated boundaries, which is worse
-        than a failure because nothing downstream can tell it apart from a real
-        one.
+        Packet classification sends text. When no page has any, every page is
+        substituted with ``[No text content for page N]`` and the request would
+        still go out, so the model would return segments and classes derived from
+        nothing — a document that completes green with fabricated boundaries,
+        which nothing downstream can tell apart from a real one. So a text-only
+        packet with no text is never sent, and what happens instead depends on
+        why there is no text:
 
-        Returns ``None`` when the call can legitimately proceed: at least one
-        page has text, or (from Phase 2 onwards) images are being sent and the
-        packet call therefore has real content to look at even with no OCR.
+        - :data:`PACKET_TEXT_SEND` — at least one page has text, or images are
+          sent and the call has real content to look at even with no OCR text.
+        - :data:`PACKET_TEXT_BLANK` — a real OCR backend ran, every page's text
+          was read, and every page is blank: a blank fax, a white sheet. That is
+          a legitimate result, not a fault, and it is handled exactly as
+          page granularity handles a blank page with images off (see
+          ``classify_page_bedrock``): every page ``unclassified`` with a
+          no-content reason, and a ``classification_page_no_content`` warning
+          on the section. See :meth:`_blank_packet_document`.
+        - :data:`PACKET_TEXT_REFUSE`, with a message — ``ocr.backend`` is
+          ``none``, which produces no text by design, so this is a configuration
+          that cannot work; or some page's text could not be read at all (no
+          text URI, or a failed read), and a page nobody could read is not
+          known to be blank. Both fail the document, as before.
+
+        ``ocr.backend: none`` with ``modality.images: false`` stated explicitly is
+        refused earlier, at configuration load
+        (``IDPConfig.refuse_classification_with_no_content``); this is the
+        residual where ``images`` is inferred from the prompt.
+
+        Returns:
+            ``(verdict, message, pages_content)``. ``pages_content`` is the page
+            text the verdict was decided from, as
+            :meth:`_read_page_text_coverage` returns it. A caller that goes on to
+            send the packet passes it to :meth:`_packet_segments`, so each page's
+            text is read once and the request carries the same text the verdict
+            saw.
         """
-        if pages_with_text > 0:
-            return None
         if not document.pages:
-            return None
+            return self.PACKET_TEXT_SEND, None, {}
+        pages_content, pages_with_text, pages_unread = self._read_page_text_coverage(
+            document
+        )
+        if pages_with_text > 0:
+            return self.PACKET_TEXT_SEND, None, pages_content
 
         _, send_images = self._resolve_modality()
         if send_images:
             # Images carry the content; a packet call with images and no OCR
             # text is a legitimate image-only configuration.
-            return None
+            return self.PACKET_TEXT_SEND, None, pages_content
 
-        return (
-            f"Packet classification has no text to classify: none of the "
-            f"{len(document.pages)} pages has OCR text, and the classification "
-            f"prompt is text-only. This is what an OCR backend of 'none' "
-            f"produces. Either set the OCR backend to a real engine "
-            f"(Textract/Bedrock), or enable Classification > Modality > images "
-            f"so the page images are sent instead."
+        backend = str(self.config.ocr.backend or "").strip().lower()
+        if backend == "none":
+            message = (
+                f"Packet classification has no text to classify: none of the "
+                f"{len(document.pages)} pages has OCR text, and the classification "
+                f"prompt is text-only. This is what an OCR backend of 'none' "
+                f"produces. Either set the OCR backend to a real engine "
+                f"(Textract/Bedrock), or enable Classification > Modality > images "
+                f"so the page images are sent instead."
+            )
+            return self.PACKET_TEXT_REFUSE, message, pages_content
+        if pages_unread:
+            message = (
+                f"Packet classification has no text to classify: none of the "
+                f"{len(document.pages)} pages has OCR text, and the text of "
+                f"{pages_unread} of them could not be read (no OCR text output, or "
+                f"the read failed), so they are not known to be blank. The "
+                f"classification prompt is text-only. Check the OCR step's output "
+                f"for this document, or enable Classification > Modality > images "
+                f"so the page images are sent instead."
+            )
+            return self.PACKET_TEXT_REFUSE, message, pages_content
+        return self.PACKET_TEXT_BLANK, None, pages_content
+
+    def _blank_packet_document(
+        self, document: Document, forced_class: Optional[str] = None
+    ) -> Document:
+        """Classify a packet whose every page OCR read as blank, without a model call.
+
+        The outcome page granularity gives the same pages, reached the same way:
+        each page gets ``_create_unclassified_result`` with the no-content reason
+        and ``page_empty`` set, a document-name class pin is applied as
+        ``_pin_page_class`` applies it, sections come from the shared
+        ``_apply_section_splitting_strategy``, and
+        ``_record_unclassified_page_issues`` records the warning-severity
+        ``classification_page_no_content`` issue on each section. Nothing is
+        added to ``document.errors``, so the document completes rather than
+        failing; the issue is what says why it holds no data.
+        """
+        logger.warning(
+            "Packet classification: OCR (backend '%s') read all %d page(s) as "
+            "blank and page images are not sent, so there is nothing to classify. "
+            "Labelling the page(s) '%s' without a model call; a "
+            "classification_page_no_content issue is recorded on the section.",
+            self.config.ocr.backend,
+            len(document.pages),
+            forced_class or UNCLASSIFIED_CLASS,
         )
+        page_results = []
+        for page_id, page in document.pages.items():
+            result = self._create_unclassified_result(
+                page_id=page_id,
+                image_uri=page.image_uri,
+                text_uri=page.parsed_text_uri,
+                raw_text_uri=page.raw_text_uri,
+                error_message=NO_CONTENT_IMAGES_OFF_MESSAGE,
+                reason=UNCLASSIFIED_NO_CONTENT,
+            )
+            result.classification.metadata["page_empty"] = True
+            if forced_class:
+                result = self._pin_page_class(result, forced_class)
+            page_results.append(result)
+        document = self._apply_section_splitting_strategy(document, page_results)
+        self._record_unclassified_page_issues(document, page_results)
+        return self._update_document_status(document)
 
     def _packet_windows(self, sorted_page_ids: List[str]) -> List[List[str]]:
         """Split a packet's pages into the windows each packet call will see.
@@ -5817,9 +6167,29 @@ class ClassificationService:
         it now holds for an unwindowed one too. A model can return segments that
         share pages — a 1-5 segment followed by 2-2, 3-3, … — and each one used
         to become a section, so a page was extracted once per section it landed
-        in. One rule for both paths: a page belongs to exactly one segment, and
-        which one does not depend on whether the packet happened to be windowed.
+        in. One rule for both paths: a page belongs to exactly one segment.
+
+        **Except that a segment nested inside another of the same call keeps
+        the pages they share.** A reply can list a wide segment and, after it, the documents
+        inside it (1-6 then 2-6, 3-6, ...; or 1-9 then 2-2, 3-3, ...). Walked in
+        reply order the wide segment took every page, the nested ones kept none,
+        and the boundaries they reported were dropped, so the documents became
+        one section, while the same segments listed the other way round were
+        split. See :meth:`_page_owners`, which decides each page on its own.
+        Across windows the earlier window still wins.
+
+        **A segment with no pages is dropped, with a warning.** It holds nothing
+        to classify or extract, and the page-order sort below reads each
+        segment's first page.
         """
+        empty = sum(not s.page_ids for segments in window_segments for s in segments)
+        if empty:
+            logger.warning(
+                "Skipping %d segment(s) that cover no page of the document", empty
+            )
+            window_segments = [
+                [s for s in segments if s.page_ids] for segments in window_segments
+            ]
         if len(window_segments) == 1:
             overlapping = self._pages_claimed_twice(window_segments[0])
             if not overlapping:
@@ -5839,7 +6209,8 @@ class ClassificationService:
                 )
             logger.warning(
                 "The model returned overlapping segments: %d page(s) appear in "
-                "more than one segment (%s). Each page is kept in the first "
+                "more than one segment (%s). A segment lying wholly inside another "
+                "keeps its pages; otherwise each page is kept in the first "
                 "segment that reported it.",
                 len(overlapping),
                 overlapping[:20],
@@ -5849,19 +6220,23 @@ class ClassificationService:
         claimed_by: Dict[str, int] = {}
         source: Dict[str, Segment] = {}
         for window_index, segments in enumerate(window_segments):
-            for segment in segments:
+            owners = self._page_owners(segments)
+            for segment_index, segment in enumerate(segments):
                 # Whether the next page this segment keeps opens a document.
                 # True for its first page, as always. After a page lost to an
                 # EARLIER WINDOW it is False: that is the leading overlap, and
                 # the pages after it continue the document the earlier window
-                # already opened. After a page lost to an earlier segment of the
+                # already opened. After a page lost to another segment of the
                 # SAME call it is True again: the model reported a boundary
                 # here, and dropping it would fold two documents of one class
                 # into one section without any signal.
                 opens_document = True
                 for page_id in segment.page_ids:
-                    if page_id in verdicts:
-                        opens_document = claimed_by[page_id] == window_index
+                    if page_id in verdicts and claimed_by[page_id] != window_index:
+                        opens_document = False
+                        continue
+                    if page_id in verdicts or owners[page_id] != segment_index:
+                        opens_document = True
                         continue
                     claimed_by[page_id] = window_index
                     source[page_id] = segment
@@ -5933,6 +6308,39 @@ class ClassificationService:
         cap = max(1, (mid - 1) // 2) if mid >= 2 else 0
         overlap = max(0, min(packet_cfg.overlap_pages, cap))
         return window_page_ids[:mid], window_page_ids[mid - overlap :]
+
+    @staticmethod
+    def _page_owners(segments: List[Segment]) -> Dict[str, int]:
+        """Which of one call's segments keeps each page, by index into ``segments``.
+
+        Among the segments covering a page, one that strictly encloses another
+        of them is set aside: the segment inside it is the finer verdict about
+        that page. Of those left, the one reported first keeps the page. So a
+        reply listing a whole-packet segment with the documents inside it keeps
+        those documents wherever it listed them, and two segments that only
+        share some pages, or cover the same pages, still give a shared page to
+        the one reported first, unless that one also encloses another segment
+        covering the page.
+
+        Decided per page because no order of whole segments satisfies both rules
+        at once: in 1-5, 5-7, 4-5 the third must claim before the first, the
+        first was reported before the second, and the second before the third.
+        """
+        page_sets = [frozenset(segment.page_ids) for segment in segments]
+        covering: Dict[str, List[int]] = {}
+        for index, segment in enumerate(segments):
+            for page_id in segment.page_ids:
+                indices = covering.setdefault(page_id, [])
+                if not indices or indices[-1] != index:
+                    indices.append(index)
+        owners: Dict[str, int] = {}
+        for page_id, indices in covering.items():
+            owners[page_id] = next(
+                index
+                for index in indices
+                if not any(page_sets[other] < page_sets[index] for other in indices)
+            )
+        return owners
 
     @staticmethod
     def _pages_claimed_twice(segments: List[Segment]) -> List[str]:
@@ -6125,6 +6533,7 @@ class ClassificationService:
         document: Document,
         stage: str = STAGE_CLASSIFICATION,
         forced_class: Optional[str] = None,
+        pages_content: Optional[Dict[str, str]] = None,
     ) -> tuple[List[Segment], Dict[str, Any], List[str]]:
         """Run every packet window and merge the result into one segment list.
 
@@ -6132,6 +6541,9 @@ class ClassificationService:
         packet granularity: the two differ only in which prompt and model the
         stage resolves and whether a class comes back, both of which are
         properties of ``stage``.
+
+        ``pages_content`` is the page text :meth:`_packet_text_verdict` already
+        read; when it is not given, the text is read here.
 
         Returns:
             ``(segments, metering, errors)``. ``segments`` is empty only when
@@ -6149,7 +6561,8 @@ class ClassificationService:
             is_input_token_overflow,
         )
 
-        pages_content, _ = self._format_pages_with_coverage(document)
+        if pages_content is None:
+            pages_content, _ = self._format_pages_with_coverage(document)
         config = self._get_classification_config(stage)
         _, send_images = self._resolve_modality()
 
@@ -6678,19 +7091,20 @@ class ClassificationService:
         )
 
         try:
-            no_text_error = self._packet_text_unavailable_error(
-                document, self._format_pages_with_coverage(document)[1]
-            )
-            if no_text_error:
+            verdict, no_text_error, pages_content = self._packet_text_verdict(document)
+            if verdict == self.PACKET_TEXT_REFUSE:
                 logger.error(no_text_error)
                 return self._update_document_status(
                     document, success=False, error_message=no_text_error
                 )
+            if verdict == self.PACKET_TEXT_BLANK:
+                return self._blank_packet_document(document, forced_class)
 
             merged, metering, errors = self._packet_segments(
                 document,
                 stage=self.STAGE_CLASSIFICATION,
                 forced_class=forced_class,
+                pages_content=pages_content,
             )
 
             document.metering = utils.merge_metering_data(document.metering, metering)
@@ -6762,6 +7176,9 @@ class ClassificationService:
             # the same one that chose the prompt and the model.
             stage=config["stage"],
         )
+        content = self._with_attribute_block(
+            content, document.attributes, config["stage"]
+        )
 
         logger.info(
             "Invoking Bedrock for packet window %s (pages %s-%s, %d image(s))",
@@ -6787,7 +7204,10 @@ class ClassificationService:
         # A reply that is not JSON at all gets one re-prompt asking for the JSON
         # only, on this same loop and whatever the validation settings, so the
         # splitting call gets it too. It used to fail the window, and with it a
-        # one-window document, on the first such reply (#2035).
+        # one-window document, on the first such reply (#2035). A reply that is
+        # JSON but whose every segment was rejected is the same kind of slip and
+        # draws on the same single re-prompt (#2695), so a window makes at most
+        # one format re-prompt whichever way its replies were malformed.
         parse_retries = 1
 
         attempt_content = content
@@ -6860,7 +7280,36 @@ class ClassificationService:
                         f"the reply to the validation re-prompt was unusable ({e})"
                     )
                     break
-                raise utils.attach_failure_metering(e, window_metering)
+                # Only a reply of the wrong shape, or whose segments were all
+                # rejected, is re-prompted.
+                # An empty reply, one with no segments, and one cut off at
+                # max_tokens are not: nothing in them says what to ask for, or
+                # the re-prompt would be cut off the same way.
+                if not isinstance(e, UnusableSegments) or not parse_retries:
+                    raise utils.attach_failure_metering(e, window_metering)
+                parse_retries -= 1
+                logger.warning(
+                    "Packet window %s: the model's reply for document %s held "
+                    "no usable segment; re-prompting with the required keys.",
+                    window_label,
+                    document.id,
+                )
+                # Single-turn: the model never sees the reply that failed, so the
+                # instruction states the contract rather than citing the reply.
+                attempt_content = content + [
+                    {
+                        "text": (
+                            f"Every segment must be a JSON object carrying each "
+                            f"of these keys: {', '.join(e.required_keys)}. Its "
+                            f"start page must not come after its end page, and "
+                            f"both must fall within the {len(window_page_ids)} "
+                            f"page(s) shown, numbered from 1. Reply with only the "
+                            f"JSON object, in the format asked for above, with no "
+                            f"other text before or after it."
+                        )
+                    }
+                ]
+                continue
             except Exception as e:
                 from idp_common.utils.bedrock_utils import is_input_token_overflow
 
@@ -6897,7 +7346,7 @@ class ClassificationService:
                     "Packet window %s returned invalid class(es) %s (attempt %d/%d); "
                     "re-prompting with valid classes.",
                     window_label,
-                    bad,
+                    _logged_class_names(bad),
                     attempt + 1,
                     max_retries + 1,
                 )
@@ -6990,8 +7439,12 @@ class ClassificationService:
             if isinstance(item, dict) and isinstance(item.get("text"), str)
         )
 
-        classification_json = extract_json_from_text(classification_text)
+        # The splitting call is asked for ranges only — requiring a type here
+        # would reject every segment it correctly returns.
+        require_class = config.get("stage") != self.STAGE_SPLITTING
+
         try:
+            classification_json = extract_json_from_text(classification_text)
             classification_data = json.loads(classification_json)
         except json.JSONDecodeError as e:
             from idp_common.utils.bedrock_utils import is_output_token_truncation
@@ -7004,7 +7457,59 @@ class ClassificationService:
                     f"complete"
                 ) from e
             raise utils.attach_failure_metering(e, window_metering)
-        raw_segments = classification_data.get("segments", [])
+        except (ValueError, RecursionError) as e:
+            # Well-formed JSON the decoder still refuses: an integer longer than
+            # sys.get_int_max_str_digits() (4300 by default) raises a plain
+            # ValueError, and nesting deeper than the recursion limit raises
+            # RecursionError, from the extractor or from json.loads. Either used
+            # to fail the window unmetered and with no re-prompt. It is a slip in
+            # the reply's format, so it gets the format re-prompt, unless the
+            # reply was cut off, which a re-prompt would repeat. The message
+            # names the limit, never the reply's text.
+            from idp_common.utils.bedrock_utils import is_output_token_truncation
+
+            if is_output_token_truncation(response_with_metering):
+                raise unusable(
+                    f"Document {document.id}: the model's reply was cut off at "
+                    f"max_tokens ({config.get('max_tokens')}) before its JSON was "
+                    f"complete"
+                ) from e
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    f"The model's reply held JSON that could not be read "
+                    f"({type(e).__name__}: {str(e)[:120]})",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
+            ) from e
+
+        # JSON that is not an object holding a `segments` array (a bare array
+        # in a code fence, a string, a number) used to raise AttributeError or
+        # TypeError here and fail the window. It is the same slip as a reply
+        # whose every segment is rejected, so it gets the same re-prompt. So is
+        # an object with other keys and no `segments`: an unfenced bare array
+        # arrives here as its first element, because extract_json_from_text
+        # returns the first balanced `{...}` in the text.
+        if isinstance(classification_data, dict):
+            raw_segments = classification_data.get("segments")
+            # A falsy value (null, [], {}, "", 0) or an empty object is "no
+            # segments", below.
+            wrong_shape = (
+                bool(raw_segments) and not isinstance(raw_segments, list)
+            ) or ("segments" not in classification_data and bool(classification_data))
+        else:
+            raw_segments, wrong_shape = None, True
+        if wrong_shape:
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    f"The model's reply was JSON but not an object holding a "
+                    f"segments array (top level: "
+                    f"{type(classification_data).__name__}, segments: "
+                    f"{type(raw_segments).__name__})",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
+            )
 
         if not raw_segments:
             raise unusable("No segments found in the classification result")
@@ -7024,13 +7529,16 @@ class ClassificationService:
             document,
             forced_class=forced_class,
             window_page_ids=window_page_ids,
-            # The splitting call is asked for ranges only — requiring a type
-            # here would reject every segment it correctly returns.
-            require_class=config.get("stage") != self.STAGE_SPLITTING,
+            require_class=require_class,
         )
         if not segments:
-            raise unusable(
-                "Every segment the model returned was unusable (see warnings above)"
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    "Every segment the model returned was unusable (see warnings "
+                    "above)",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
             )
         return segments, window_metering
 
@@ -7159,6 +7667,10 @@ class ClassificationService:
         # failure in section classification raises it with its own (#2122).
         splitting_metering: Dict[str, Any] = {}
         try:
+            # The page text, once something has read it: the packet verdict
+            # reads every page, and the splitting call and section
+            # classification are handed what it read instead of reading again.
+            pages_content: Optional[Dict[str, str]] = None
             known = self._segments_from_document_shape(document)
             if known is not None:
                 # The document's shape is asserted, so the splitting call has
@@ -7173,7 +7685,42 @@ class ClassificationService:
                 )
                 segments, metering, errors = known, {}, []
             else:
-                segments, metering, errors = self._detect_boundaries(document)
+                verdict, no_text_error, pages_content = (
+                    self._packet_text_verdict(document)
+                    if self.granularity == self.GRANULARITY_PACKET
+                    else (self.PACKET_TEXT_SEND, None, None)
+                )
+                if verdict == self.PACKET_TEXT_BLANK:
+                    _, section_images = self._resolve_modality(
+                        stage=self.STAGE_SECTION_CLASSIFICATION
+                    )
+                    if not section_images:
+                        return self._blank_packet_document(document, forced_class)
+                    # Section classification would look at the page images, so
+                    # labelling the pages without it would discard evidence the
+                    # configuration asks for; but it needs segments, and the
+                    # text-only splitting call has nothing to find them from.
+                    verdict, no_text_error = (
+                        self.PACKET_TEXT_REFUSE,
+                        (
+                            f"Packet classification has no text to classify: OCR "
+                            f"(backend '{self.config.ocr.backend}') read all "
+                            f"{len(document.pages)} pages as blank, and the splitting "
+                            f"call is text-only, so it has nothing to find document "
+                            f"boundaries from. Section classification sends page "
+                            f"images, so the pages are not labelled without it. "
+                            f"Enable images for the splitting call "
+                            f"(classification.split_then_classify.splitting.llm."
+                            f"modality.images), or turn them off for section "
+                            f"classification to label blank pages 'unclassified'."
+                        ),
+                    )
+                if verdict == self.PACKET_TEXT_REFUSE:
+                    segments, metering, errors = [], {}, [str(no_text_error)]
+                else:
+                    segments, metering, errors = self._detect_boundaries(
+                        document, pages_content
+                    )
             splitting_metering = metering
             document.metering = utils.merge_metering_data(document.metering, metering)
             document.errors.extend(errors)
@@ -7212,6 +7759,7 @@ class ClassificationService:
                         document,
                         segments,
                         content_filter_fails_document=content_filter_fails_document,
+                        pages_content=pages_content,
                     )
                 )
                 document.metering = utils.merge_metering_data(
@@ -7311,7 +7859,7 @@ class ClassificationService:
         return [Segment(page_ids=[page_id]) for page_id in page_ids]
 
     def _detect_boundaries(
-        self, document: Document
+        self, document: Document, pages_content: Optional[Dict[str, str]] = None
     ) -> tuple[List[Segment], Dict[str, Any], List[str]]:
         """The splitting call: find where each document starts, with no class
         vocabulary.
@@ -7322,14 +7870,16 @@ class ClassificationService:
         form still makes N calls, but each one drops the class list, the
         descriptions and the few-shot examples, which is the dominant per-call
         cost at that granularity.
+
+        ``pages_content`` is the page text the packet verdict read, passed on so
+        the splitting call does not read it again; the page form ignores it.
         """
         if self.granularity == self.GRANULARITY_PACKET:
-            no_text_error = self._packet_text_unavailable_error(
-                document, self._format_pages_with_coverage(document)[1]
+            # The caller has already asked _packet_text_verdict whether there is
+            # text to send, and does not get here when there is none.
+            return self._packet_segments(
+                document, stage=self.STAGE_SPLITTING, pages_content=pages_content
             )
-            if no_text_error:
-                return [], {}, [no_text_error]
-            return self._packet_segments(document, stage=self.STAGE_SPLITTING)
         return self._detect_page_boundaries(document)
 
     def _detect_page_boundaries(
@@ -7493,6 +8043,7 @@ class ClassificationService:
         document: Document,
         segments: List[Segment],
         content_filter_fails_document: bool = False,
+        pages_content: Optional[Dict[str, str]] = None,
     ) -> tuple[List[Segment], Dict[str, Any], List[str], Dict[int, Dict[str, str]]]:
         """Section classification: one call per segment to decide its class.
 
@@ -7521,10 +8072,14 @@ class ClassificationService:
         the decision-model method only a failure its client reports as
         ``retry_later`` is transient; ``DecisionModelSectionLabeler`` raises those
         as ``TransientError``.
+
+        ``pages_content`` is page text the caller already read (the packet
+        verdict's); when it is not given, the text is read here.
         """
         config = self._get_classification_config(self.STAGE_SECTION_CLASSIFICATION)
         _, send_images = self._resolve_modality(stage=self.STAGE_SECTION_CLASSIFICATION)
-        pages_content, _ = self._format_pages_with_coverage(document)
+        if pages_content is None:
+            pages_content, _ = self._format_pages_with_coverage(document)
         section_cfg = (
             self.config.classification.split_then_classify.section_classification
         )
@@ -7576,8 +8131,15 @@ class ClassificationService:
                 if send_images
                 else []
             )
-            content = self._build_packet_content(
-                config["task_prompt"], paged_text, page_images, stage=config["stage"]
+            content = self._with_attribute_block(
+                self._build_packet_content(
+                    config["task_prompt"],
+                    paged_text,
+                    page_images,
+                    stage=config["stage"],
+                ),
+                document.attributes,
+                config["stage"],
             )
             return self._invoke_with_class_validation(
                 content=content,
@@ -7750,6 +8312,7 @@ class ClassificationService:
         confidence: Optional[float] = None
         candidates: List[Dict[str, Any]] = []
         reason: Optional[str] = None
+        logged_error = ""
         validation_error: Optional[str] = None
 
         for attempt in range(max_retries + 1):
@@ -7797,10 +8360,15 @@ class ClassificationService:
             validation_error = (
                 f"Model returned invalid class '{doc_type or '(empty)'}' for {label}"
             )
+            # Logged with the class cut; the returned error keeps it whole.
+            logged_error = (
+                f"Model returned invalid class "
+                f"{utils.logged_reply_value(doc_type or '(empty)')} for {label}"
+            )
             if attempt < max_retries:
                 logger.warning(
                     "%s (attempt %d/%d); re-prompting with valid classes.",
-                    validation_error,
+                    logged_error,
                     attempt + 1,
                     max_retries + 1,
                 )
@@ -7819,7 +8387,7 @@ class ClassificationService:
         fallback = self._fallback_class()
         logger.error(
             "%s after %d attempt(s); assigned fallback '%s'.",
-            validation_error,
+            logged_error,
             max_retries + 1,
             fallback,
         )

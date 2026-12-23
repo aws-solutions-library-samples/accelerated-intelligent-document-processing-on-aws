@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The reprocess dialog's "Sync To BDA" reminder follows the selected configuration
- * profile's `use_bda` flag, and only once that profile's configuration has loaded.
+ * The reprocess dialog's "Sync blueprints to project" reminder follows the selected
+ * configuration profile's Blueprint-mode flag (`use_aws_blueprints`, or `use_bda` from an
+ * older stack), and only once that profile's configuration has loaded. It names the
+ * Blueprint service the profile selects.
  *
  * `useConfiguration` is replaced by a stand-in with the real hook's timing: a new
  * profile loads asynchronously, the previous profile's configuration stays in place
@@ -23,11 +25,21 @@ const state = vi.hoisted(() => ({
 
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
-    versions: [{ versionName: 'bda-profile', isActive: true }, { versionName: 'pipeline-profile' }, { versionName: 'unreadable' }],
+    versions: [
+      { versionName: 'bda-profile', isActive: true },
+      { versionName: 'pipeline-profile' },
+      { versionName: 'unreadable' },
+      { versionName: 'legacy-profile' },
+      { versionName: 'switched-off-profile' },
+      { versionName: 'textract-profile' },
+    ],
     getVersionOptions: () => [
       { label: 'bda-profile (Active)', value: 'bda-profile' },
       { label: 'pipeline-profile', value: 'pipeline-profile' },
       { label: 'unreadable', value: 'unreadable' },
+      { label: 'legacy-profile', value: 'legacy-profile' },
+      { label: 'switched-off-profile', value: 'switched-off-profile' },
+      { label: 'textract-profile', value: 'textract-profile' },
     ],
   }),
 }));
@@ -63,7 +75,7 @@ vi.mock('../../run-plan/run-plan-api', () => ({ getReprocessOptions: async () =>
 
 import ReprocessDocumentModal from '../ReprocessDocumentModal';
 
-const REMINDER = /Sync To BDA/;
+const REMINDER = /Sync blueprints to project/;
 
 const dialog = (visible: boolean, configVersion: string) => (
   <ReprocessDocumentModal
@@ -86,10 +98,40 @@ const settle = (ms = 30) =>
   });
 
 beforeEach(() => {
-  state.configs = { 'bda-profile': { use_bda: true }, 'pipeline-profile': { use_bda: false } };
+  state.configs = {
+    'bda-profile': { use_aws_blueprints: true },
+    'pipeline-profile': { use_aws_blueprints: false },
+    'legacy-profile': { use_bda: true },
+    'switched-off-profile': { use_aws_blueprints: false, use_bda: true },
+    'textract-profile': { use_aws_blueprints: true, blueprint_service: 'textract-insights' },
+  };
 });
 
-describe('ReprocessDocumentModal — Sync To BDA reminder', () => {
+describe('ReprocessDocumentModal — Sync blueprints to project reminder', () => {
+  it('names Amazon Bedrock Data Automation for a profile that selects no service', async () => {
+    render(dialog(true, 'bda-profile'), { wrapper: English });
+    await settle();
+    expect(screen.getByText(/blueprints of the Amazon Bedrock Data Automation project/)).toBeInTheDocument();
+  });
+
+  it('names Amazon Textract Insights for a profile that selects it', async () => {
+    render(dialog(true, 'textract-profile'), { wrapper: English });
+    await settle();
+    expect(screen.getByText(/blueprints of the Amazon Textract Insights project/)).toBeInTheDocument();
+  });
+
+  it('shows the reminder for an older configuration that names the flag use_bda', async () => {
+    render(dialog(true, 'legacy-profile'), { wrapper: English });
+    await settle();
+    expect(screen.getByText(REMINDER)).toBeInTheDocument();
+  });
+
+  it('does not show it when use_aws_blueprints is off, whatever an earlier use_bda says', async () => {
+    render(dialog(true, 'switched-off-profile'), { wrapper: English });
+    await settle();
+    expect(screen.queryByText(REMINDER)).not.toBeInTheDocument();
+  });
+
   it('shows the reminder once a BDA-mode profile has loaded', async () => {
     render(dialog(true, 'bda-profile'), { wrapper: English });
     expect(screen.queryByText(REMINDER)).not.toBeInTheDocument();

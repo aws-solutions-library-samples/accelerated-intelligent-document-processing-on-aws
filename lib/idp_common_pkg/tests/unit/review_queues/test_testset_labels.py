@@ -210,6 +210,107 @@ class TestEditHistory:
         history = get_json(s3, baseline_key(SET, DOC, "1"))["_editHistory"]
         assert [e["editedBy"] for e in history] == ["a", "b", "c"]
 
+    def test_a_longer_trail_the_client_sent_is_discarded(self, env):
+        """The trail is server-owned: a list longer than the stored one, naming
+        other people, does not replace it."""
+        labels, s3, _, _ = env
+        put_label(s3, {"_editHistory": [{"editedBy": "a"}]})
+        labels.write_reviewed(
+            SET,
+            DOC,
+            "1",
+            {"_editHistory": [{"editedBy": "x"}, {"editedBy": "y"}]},
+            editor=LabelEditor(name="c"),
+            source="x",
+            require_existing=True,
+            skip_if_reviewed=False,
+        )
+        history = get_json(s3, baseline_key(SET, DOC, "1"))["_editHistory"]
+        assert [e["editedBy"] for e in history] == ["a", "c"]
+
+    def test_a_trail_the_client_sent_for_a_new_label_is_discarded(self):
+        saved = {"_editHistory": [{"editedBy": "x"}], "inference_result": {}}
+        append_edit_history(None, saved, ALICE, "x")
+        assert [e["editedBy"] for e in saved["_editHistory"]] == ["alice"]
+
+    def test_confirmations_do_not_push_a_change_out_of_the_trail(self, env):
+        """Past the cap, confirmations are dropped before an entry that records a
+        change, so confirming a label repeatedly cannot erase who changed it."""
+        labels, s3, _, _ = env
+        put_label(s3, {"inference_result": {"total": "1"}})
+        labels.write_reviewed(
+            SET,
+            DOC,
+            "1",
+            {"inference_result": {"total": "2"}},
+            editor=ALICE,
+            source="annotation-review",
+            require_existing=True,
+            skip_if_reviewed=False,
+        )
+        for i in range(60):
+            labels.write_reviewed(
+                SET,
+                DOC,
+                "1",
+                None,
+                editor=LabelEditor(name=f"confirmer{i}"),
+                source="test-set-confirmation",
+                require_existing=True,
+                skip_if_reviewed=False,
+            )
+        history = get_json(s3, baseline_key(SET, DOC, "1"))["_editHistory"]
+        assert len(history) == MAX_EDIT_HISTORY_ENTRIES
+        changes = [e for e in history if "baselineEdits" in e]
+        assert len(changes) == 1
+        assert changes[0]["editedBy"] == "alice"
+        assert changes[0]["baselineEdits"]["changedFields"] == ["total"]
+        assert history[-1]["editedBy"] == "confirmer59"
+
+    def test_a_repeated_confirmation_by_the_same_editor_is_not_appended(self, env):
+        labels, s3, _, _ = env
+        put_label(s3, {"inference_result": {"total": "1"}})
+        for editor, source in [
+            (ALICE, "test-set-confirmation"),
+            (ALICE, "test-set-confirmation"),
+            (ALICE, "annotation-review"),
+            (LabelEditor(name="bob"), "annotation-review"),
+            (LabelEditor(name="bob"), "annotation-review"),
+        ]:
+            labels.write_reviewed(
+                SET,
+                DOC,
+                "1",
+                None,
+                editor=editor,
+                source=source,
+                require_existing=True,
+                skip_if_reviewed=False,
+            )
+        history = get_json(s3, baseline_key(SET, DOC, "1"))["_editHistory"]
+        assert [(e["editedBy"], e["source"]) for e in history] == [
+            ("alice", "test-set-confirmation"),
+            ("alice", "annotation-review"),
+            ("bob", "annotation-review"),
+        ]
+
+    def test_a_trail_of_changes_alone_still_drops_its_oldest(self):
+        stored = [
+            {"editedBy": f"r{i}", "baselineEdits": {"changeCount": 1}}
+            for i in range(MAX_EDIT_HISTORY_ENTRIES)
+        ]
+        saved = {"inference_result": {"total": "2"}}
+        append_edit_history(
+            {"inference_result": {"total": "1"}, "_editHistory": stored},
+            saved,
+            ALICE,
+            "x",
+        )
+        history = saved["_editHistory"]
+        assert len(history) == MAX_EDIT_HISTORY_ENTRIES
+        assert history[0]["editedBy"] == "r1"
+        assert history[-1]["editedBy"] == "alice"
+
 
 # ---------------------------------------------------------- confidence curve
 

@@ -959,6 +959,7 @@ const RoutingLayout = ({
         queues={queues ?? []}
         classes={classes}
         policyClasses={policyClasses}
+        tableId={table.id}
         serverError={editing?.serverError ?? null}
         readOnly={readOnly}
         lastTest={lastTest}

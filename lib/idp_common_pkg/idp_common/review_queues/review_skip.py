@@ -16,6 +16,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Mapping, Optional, Tuple
 
+from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT
+
 from .bulk_models import BulkOutcome, DocumentOutcome, ReviewCaller
 from .exceptions import (
     ResubmitError,
@@ -39,7 +41,6 @@ Kind = Literal["queue", "legacy", "none"]
 
 #: Metric of every bulk per-document outcome (dimension ``Outcome``).
 OUTCOME_METRIC = "BulkReviewOutcomes"
-_TEST_DOCUMENT_ITEM_TYPE = "test-document"
 
 
 @dataclass
@@ -79,7 +80,7 @@ def in_scope(caller: ReviewCaller, row: Mapping[str, Any]) -> bool:
 
 
 def is_test_studio(row: Mapping[str, Any]) -> bool:
-    return bool(row.get("TestSetId")) or row.get("ItemType") == _TEST_DOCUMENT_ITEM_TYPE
+    return bool(row.get("TestSetId")) or row.get("ItemType") == ITEM_TYPE_TEST_DOCUMENT
 
 
 def _skipped_by_job(row: Mapping[str, Any], job_id: Optional[str]) -> bool:
@@ -148,10 +149,17 @@ def classify(
 
 
 def read_row(table: Any, object_key: str) -> Optional[dict[str, Any]]:
-    """The tracking row, read consistently (``None`` when it doesn't exist)."""
+    """The tracking row, read consistently (``None`` when it doesn't exist).
+
+    A folded review history is expanded into ``HITLReviewHistory``, whose last
+    entry ``_skipped_by_job`` reads.
+    """
+    from idp_common.stored_pages import expand_stored_review_history
+
     from .legacy_skip import tracking_key
 
-    return table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get("Item")
+    row = table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get("Item")
+    return None if row is None else dict(expand_stored_review_history(row))
 
 
 def _resubmit(deps: SkipDeps, object_key: str, job_id: Optional[str]) -> Optional[str]:
@@ -177,7 +185,7 @@ def skip_document(
     object_key: str,
     *,
     reason: str,
-    note: Optional[str] = None,
+    review_note: Optional[str] = None,
     resubmit: bool = True,
     job_id: Optional[str] = None,
     source: str = "ui",
@@ -189,7 +197,7 @@ def skip_document(
             caller,
             object_key,
             reason=reason,
-            note=note,
+            review_note=review_note,
             resubmit=resubmit,
             job_id=job_id,
             source=source,
@@ -207,7 +215,7 @@ def _skip(
     object_key: str,
     *,
     reason: str,
-    note: Optional[str],
+    review_note: Optional[str],
     resubmit: bool,
     job_id: Optional[str],
     source: str,
@@ -238,7 +246,7 @@ def _skip(
                 object_key,
                 item.cycle_id,
                 reason=reason,
-                note=note,
+                review_note=review_note,
                 source=source,
                 job_id=job_id,
             )
@@ -274,7 +282,7 @@ def _skip(
             username=caller.username or caller.email,
             user_email=caller.email,
             reason=reason,
-            note=note,
+            note=review_note,
             require_offered=True,
             require_raised=True,
             owner_rule=owner_rule,

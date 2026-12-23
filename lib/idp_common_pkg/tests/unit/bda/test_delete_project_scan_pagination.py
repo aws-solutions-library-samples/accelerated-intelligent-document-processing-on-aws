@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 _ARN = "arn:aws:bedrock:us-west-2:123456789012:data-automation-project/doomed"
 _OTHER_ARN = "arn:aws:bedrock:us-west-2:123456789012:data-automation-project/keep"
@@ -77,7 +77,7 @@ def service_with_table():
             "os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}
         ):
             with patch("boto3.resource"), patch("boto3.client"):
-                svc = BdaBlueprintService(dataAutomationProjectArn=_ARN)
+                svc = BlueprintService(dataAutomationProjectArn=_ARN)
         svc.blueprint_creator = MagicMock()
         resource = MagicMock()
         resource.Table.return_value = table

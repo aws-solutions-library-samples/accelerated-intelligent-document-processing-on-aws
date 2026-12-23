@@ -13,7 +13,7 @@
 // An action that is offered but does not apply now is disabled with its reason. The
 // reasons are checked in one order and the first that applies wins: a past version is
 // being viewed (H), the document is in a review queue (Q), it is still processing (P),
-// its configuration is loading (C), it is in BDA mode (B), then the action's own
+// its configuration is loading (C), it is in Blueprint mode (B), then the action's own
 // availability. The actions that call processChanges are, for a caller who is not an
 // Admin, also refused unless the caller holds the document's open review (O), as the
 // server refuses them.
@@ -24,8 +24,10 @@ import { ABORTABLE_STATUSES } from '../common/document-statuses';
 import { inReviewQueueEditReason, isHitlReviewFinished, isInReviewQueue, normalizeHitlStatus } from '../common/review-status';
 import { documentEditStatusMessages, isEditableStatus } from '../edit-screen/document-edit-status';
 import { actionReasonMessages } from './action-reasons';
+import { hookOnlyFeatureMessage } from '../common/hook-only-messages';
 
 export type DocumentActionId =
+  | 'history'
   | 'summary'
   | 'evaluation'
   | 'rule-validation'
@@ -54,6 +56,7 @@ type GatedAction = Exclude<DocumentActionId, 'edit'>;
 
 /** The API operations each action calls; its users must be admitted by every one. */
 export const ACTION_OPERATIONS: Record<GatedAction, { operations: string[] }> = {
+  history: { operations: ['listDocumentHistory'] },
   summary: { operations: ['getFileContents'] },
   evaluation: { operations: ['getFileContents'] },
   'rule-validation': { operations: ['getFileContents'] },
@@ -85,6 +88,7 @@ const ADMIN_AUTHOR: readonly AppGroup[] = ['Admin', 'Author'];
  * (`object_scoped_roles`, an Annotator's test sets) is not offered it here.
  */
 export const ACTION_GROUPS: Record<GatedAction, readonly AppGroup[]> = {
+  history: ALL_GROUPS,
   summary: ALL_GROUPS,
   evaluation: ALL_GROUPS,
   'rule-validation': ALL_GROUPS,
@@ -133,6 +137,11 @@ export interface GatedDocument {
   /** The document's metering has entries, so it has a cost to estimate. */
   hasCost?: boolean;
   executionArn?: string | null;
+  /**
+   * A Test Studio run submitted the document (getDocument's IsTestRunDocument).
+   * copyToBaseline refuses such a document, so Use As Evaluation Baseline is not offered.
+   */
+  isTestRunDocument?: boolean | null;
   sectionCount: number;
   pageCount: number;
   pagesWithText: number;
@@ -152,6 +161,11 @@ export interface GateInput {
   baselineRequestInFlight: boolean;
   /** Whether the Default review queue is on (``null``/absent = not known yet: the server decides). */
   defaultQueueEnabled?: boolean | null;
+  /**
+   * The active configuration profile is hook-only, so the error analyzer behind
+   * Troubleshoot, which has no hook path, is refused (absent = not hook-only).
+   */
+  activeProfileHookOnly?: boolean;
 }
 
 export interface ActionGate {
@@ -164,7 +178,7 @@ export type DocumentActionGates = Record<DocumentActionId, ActionGate> & {
   editInQueue: boolean;
   /** Whether Edit Page Grouping may change a section's class (a Reviewer-only user's lock). */
   canChangeClass: boolean;
-  /** Why Save and Re-extract can't run now (configuration, BDA mode, the review owner rule), for the board. */
+  /** Why Save and Re-extract can't run now (configuration, Blueprint mode, the review owner rule), for the board. */
   reextractBlockedReason?: string;
 };
 
@@ -189,7 +203,18 @@ const first = (...checks: [boolean, string | undefined][]): string | undefined =
  * without it, the English source text the exported reason constants hold.
  */
 export const documentActionGates = (input: GateInput, intl?: IntlShape): DocumentActionGates => {
-  const { roles, doc, displayed, isHistorical, holdsReview, bdaMode, configLoading, baselineRequestInFlight, defaultQueueEnabled } = input;
+  const {
+    roles,
+    doc,
+    displayed,
+    isHistorical,
+    holdsReview,
+    bdaMode,
+    configLoading,
+    baselineRequestInFlight,
+    defaultQueueEnabled,
+    activeProfileHookOnly,
+  } = input;
   // A reason in the UI's language; without `intl`, its English source text, the exported constant's value.
   const reason = (message: TypedMessageDescriptor<NoMessageValues>): string =>
     intl ? intl.formatMessage(message) : String(message.defaultMessage);
@@ -224,7 +249,9 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
   const editInQueue = inQueue && roles.canWorkReviewQueues;
 
   return {
-    // Reports. Summary is about the document as shown: a past version's summary is
+    // Reports. History is the document's, whichever version is shown.
+    history: gate('history'),
+    // Summary is about the document as shown: a past version's summary is
     // available whatever the live document is doing.
     summary: gate(
       'summary',
@@ -257,14 +284,18 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
     reextract: gate('reextract', H, Q, P, C, B, ...O, [doc.sectionCount === 0, reason(documentEditStatusMessages.noSections)]),
     'page-text': gate('page-text', H, Q, P, C, B, ...O, [doc.pagesWithText === 0, reason(actionReasonMessages.noPageText)]),
     'reset-class': gate('reset-class', H, Q, P, C, B, ...O, [doc.pageCount === 0, reason(actionReasonMessages.noPages)]),
-    baseline: gate(
-      'baseline',
-      H,
-      Q,
-      P,
-      [baselineRequestInFlight, reason(actionReasonMessages.baselineCopying)],
-      [!!baselineCopyBlockedReason(doc.evaluationStatus), baselineCopyBlockedReason(doc.evaluationStatus, intl)],
-    ),
+    // Not offered on a Test Studio run's document, which copyToBaseline refuses: its
+    // ground truth is the test set's, edited in Test Studio.
+    baseline: doc.isTestRunDocument
+      ? { shown: false }
+      : gate(
+          'baseline',
+          H,
+          Q,
+          P,
+          [baselineRequestInFlight, reason(actionReasonMessages.baselineCopying)],
+          [!!baselineCopyBlockedReason(doc.evaluationStatus), baselineCopyBlockedReason(doc.evaluationStatus, intl)],
+        ),
     'skip-all': gate(
       'skip-all',
       H,
@@ -283,7 +314,7 @@ export const documentActionGates = (input: GateInput, intl?: IntlShape): Documen
     delete: gate('delete', H),
     // Buttons.
     download: gate('download'),
-    troubleshoot: gate('troubleshoot'),
+    troubleshoot: gate('troubleshoot', [!!activeProfileHookOnly, reason(hookOnlyFeatureMessage('error_analyzer'))]),
     refresh: gate('refresh', H),
     'start-review': {
       shown: inGroups(roles, ACTION_GROUPS['start-review']) && pendingReview && !hasOwner,

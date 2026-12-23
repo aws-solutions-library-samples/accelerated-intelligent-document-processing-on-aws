@@ -163,7 +163,7 @@ describe('the edit page’s help panel under en', () => {
     const processChanges = item('Process Changes saves, then processes the changes:');
     expect(boldIn(processChanges)).toEqual(['Process Changes']);
     const reviewReason = item(
-      "A queue item's Review Reason lists why it is in review, worst first. Choose a reason, or Next alert, to move to its field.",
+      "A queue item's Review information says why it is in review: the routing rule and its reason first, then Show details for the failed policy rules and the alerts, worst first. Choose an alert, or Next alert, to move to its field.",
     );
     expect(boldIn(reviewReason)).toEqual(['Next alert']);
   });
@@ -172,7 +172,7 @@ describe('the edit page’s help panel under en', () => {
     renderWithIntl(<EditScreenToolsPanel />);
     expect(nestedItems(item('Process Changes saves, then processes the changes:'))).toEqual([
       'On a document opened from its page, it asks you to confirm and lists the steps of the run that follows. The steps before the one it starts at are not repeated.',
-      'On a queue item, it asks how the review ends and lists the steps of the run that follows. Complete the review keeps your corrections; a section whose pages you changed is extracted again first. Send back for reprocessing discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in BDA mode).',
+      'On a queue item, it asks how the review ends and lists the steps of the run that follows. Complete the review keeps your corrections; a section whose pages you changed is extracted again first. Send back for reprocessing discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in Blueprint mode).',
       'On a Test Studio document, it also writes the labels as reviewed ground truth. When no draft version of the set is open, it asks first and opens the next version, leaving the current one as it is.',
     ]);
     const queueItem = screen.getByText((_, el) => el?.tagName === 'LI' && ownText(el).startsWith('On a queue item,'));

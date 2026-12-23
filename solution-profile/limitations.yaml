@@ -117,13 +117,13 @@ limitations:
       - none
 
   - id: step-hooks-not-in-bda
-    title: Post-OCR, post-classification and post-extraction hooks do not run in BDA mode
+    title: Post-OCR, post-classification and post-extraction hooks do not run in Blueprint mode
     description: >-
-      BDA mode performs OCR, classification and extraction in one Bedrock Data
+      Blueprint mode performs OCR, classification and extraction in one Bedrock Data
       Automation invocation, so the workflow has no post-OCR, post-classification
       or post-extraction state and a hook registered there never runs, including
       one with onError fail. The solution refuses a fail-policy registration at
-      those points when the configuration has use_bda true, and lists every
+      those points when the configuration has use_aws_blueprints true, and lists every
       unreachable hook in each execution's preprocessing results. The
       preprocessing, post-rule-validation, post-summarization and postprocessing
       points run in both modes.
@@ -163,24 +163,24 @@ limitations:
     mitigations:
       - capability:classification
 
-  # ---------------------------------------------------------------- BDA mode
+  # ---------------------------------------------------------------- Blueprint mode
   - id: bda-mode-disabled-features
-    title: Features that do not apply in BDA mode
+    title: Features that do not apply in Blueprint mode
     description: >-
-      In BDA mode Bedrock Data Automation splits, classifies and extracts against
+      In Blueprint mode Bedrock Data Automation splits, classifies and extracts against
       the project's blueprints, so the pipeline-mode classification settings,
       prompts, few-shot examples, regex classification, the custom prompt Lambda
       and LambdaHook models for OCR, classification, extraction and assessment
       have no effect. In the web UI Edit Page Class, Save and Re-extract,
       Re-extract Sections, Edit Page Text, Reset Page Class and Edit Page Grouping
       are disabled; values are corrected with Edit Data. The Capacity Planning
-      page does not size BDA mode.
+      page does not size Blueprint mode.
     evidence:
       - docs/pattern-1.md#limitations
-      - docs/classification.md#classification-in-bda-mode-and-pipeline-mode
+      - docs/classification.md#classification-in-blueprint-mode-and-pipeline-mode
       - docs/configuration.md#regex-based-classification-pipeline-mode
       - docs/few-shot-examples.md
-      - docs/web-ui.md#bda-mode-documents-offer-data-only-editing
+      - docs/web-ui.md#blueprint-mode-documents-offer-data-only-editing
       - docs/capacity-planning.md#pipeline-mode-only
     impact: medium
     modes: [bda]
@@ -196,9 +196,9 @@ limitations:
       Classes synchronised to BDA blueprints cannot contain objects nested within
       objects or arrays of objects inside an object definition; top-level arrays
       and flat objects are accepted. A class schema that needs deeper structure
-      has to be flattened for BDA mode or processed in pipeline mode.
+      has to be flattened for Blueprint mode or processed in pipeline mode.
     evidence:
-      - docs/discovery.md#bda-schema-limitations
+      - docs/pattern-1.md#bda-schema-limitations
     impact: low
     modes: [bda]
     detect_with:
@@ -210,7 +210,7 @@ limitations:
   - id: language-script-support
     title: Language and script support depends on mode and OCR feature
     description: >-
-      BDA mode supports the languages BDA lists; when the docs last checked
+      Blueprint mode supports the languages BDA lists; when the docs last checked
       (2025-09-19) these were English, Portuguese, French, Italian, Spanish and
       German, and BDA does not support vertical text orientation. In pipeline mode
       Textract's coverage depends on the operation: plain text detection and
@@ -221,7 +221,7 @@ limitations:
       low-resource languages often need 5 to 10 times the 50 to 100 test documents
       typical for a high-resource language.
     evidence:
-      - docs/languages.md#bda-mode
+      - docs/languages.md#blueprint-mode
       - docs/languages.md#textract-backend-language-limitations
       - docs/languages.md#practical-implementation-approach
     impact: medium
@@ -234,6 +234,55 @@ limitations:
       - capability:fine-tuning
 
   # ------------------------------------------------------- regions, partitions
+  - id: log-groups-without-retention
+    title: Some log groups keep their logs indefinitely
+    description: >-
+      Declared log groups take LogRetentionDays, but eleven Lambdas that run only as
+      CloudFormation custom resources keep Lambda's automatically created
+      /aws/lambda/<function name> group, which has no retention: three in the main stack
+      (InitializeConcurrencyTableLambda, DashboardMergerFunction,
+      TestSetBucketNotificationFunction), five in the knowledge-base stack when it is
+      created (GetAdjustedStackNameFunction, GetSeedUrlsFunction,
+      S3VectorManagerFunction, CreateOSSIndexLambdaFunction, StartIngestionJobFunction,
+      of which the two vector-store functions are alternatives), and three in the
+      feature-platform stack (RegisterFeatureFunction, RegisterFeatureHooksFunction,
+      ApplyFeatureConfigPresetFunction). The reporting crawler also writes to the shared,
+      service-created /aws-glue/crawlers group. Each group appears once its function
+      first runs. To bound them, list the stack's groups with aws logs
+      describe-log-groups --log-group-name-prefix /aws/lambda/<StackName>- and run aws
+      logs put-retention-policy on each, and on /aws-glue/crawlers, after every stack
+      create or update that adds one.
+    evidence:
+      - scripts/tests/test_lambda_log_groups.py
+      - template.yaml
+      - nested/bedrockkb/template.yaml
+      - feature-platform/main-stack-extensions/template.yaml
+    impact: low
+    detect_with: [question:retention]
+    mitigations:
+      - none
+
+  - id: cli-monitor-no-deadline
+    title: idp-cli process --monitor has no deadline and exits 0 whatever the documents did
+    description: >-
+      The monitor loop runs until every document settles (completed, failed or awaiting
+      review) and has no timeout, so a document stuck in progress blocks it until it is
+      interrupted, and process and run-inference exit 0 even when documents failed. Take
+      the verdict from idp-cli status instead: idp-cli status --stack-name <stack>
+      --batch-id <id> --format json reports exit_code 0 when every document completed, 1
+      when one failed and 2 while any is still processing or awaiting review, and
+      status --wait polls until the batch settles; wrap either in a timeout for a
+      deadline. Early NOT_FOUND results right after upload are treated as queued for 60
+      seconds, and documents held for review count as settled, from v0.6.16.
+    evidence:
+      - docs/idp-cli.md#status
+      - lib/idp_sdk/idp_sdk/_core/progress_monitor.py
+      - lib/idp_cli_pkg/idp_cli/cli.py
+      - CHANGELOG.md
+    impact: low
+    mitigations:
+      - capability:idp-cli
+
   - id: deployment-regions
     title: Published templates exist for four commercial Regions
     description: >-
@@ -255,6 +304,29 @@ limitations:
     mitigations:
       - extension:model-region-availability
 
+  - id: upgrade-paths
+    title: In-place upgrades start at 0.5.16, and from 0.6.13 or earlier take two updates
+    description: >-
+      A stack upgrades to 0.7.0 in place from 0.6.14 or any later release with one
+      stack update, and from 0.5.16 through 0.6.13 with two, first to 0.6.16, because
+      the tracking table would otherwise gain two indexes in one update, which
+      DynamoDB refuses; idp-cli upgrade check, idp-cli deploy and the stack's own
+      preflight refuse that update before it changes anything. With extensions
+      installed, each extension is updated before the main stack, and a stack of the
+      customer's own that imports one of the changing main-stack exports must drop
+      the import first. An upgrade replaces every function, so automation that names
+      a function, a Lambda layer or a renamed custom resource must be updated.
+    evidence:
+      - docs/migration-v0618-to-v070.md#upgrade-order
+      - docs/migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates
+      - docs/migration-v0618-to-v070.md#what-changes-name-or-value
+      - docs/deployment.md#upgrading-from-a-release-whose-functions-were-zip-files
+    impact: medium
+    detect_with:
+      - question:operating-team
+    mitigations:
+      - capability:idp-cli
+
   - id: cross-region-inference-residency
     title: Cross-Region inference can process requests outside the stack's Region
     description: >-
@@ -263,10 +335,13 @@ limitations:
       US Regions, global. profiles in any commercial Region, and the BDA profile
       used by Canada stacks in two Canadian and three US Regions. In a Canada
       stack ca.amazon.nova-lite-v1:0 is the only catalogue model whose requests
-      stay in Canada.
+      stay in Canada. Claude Sonnet 5.6 and Claude Opus 5.6 have no EU or Canada
+      geo profile, so an EU stack is offered only their global. forms, and Opus 5.6
+      also requires a Bedrock data-retention mode on the account.
     evidence:
       - docs/canada-region-model-support.md#where-requests-are-processed
       - docs/eu-region-model-support.md#important-limitations
+      - lib/idp_common_pkg/idp_common/bedrock/README.md#claude-sonnet-56-and-claude-opus-56
     impact: high
     detect_with:
       - question:data-residency
@@ -283,7 +358,7 @@ limitations:
       planner has no quota keys for ca. profiles, multi-document discovery
       embeddings are not costed, and ca-west-1 receives the ca-central-1 model
       lists, from which four ids could not be called on 2026-10-13. The BDA OCR
-      backend is not available in ca-central-1 (BDA mode itself works there).
+      backend is not available in ca-central-1 (Blueprint mode itself works there).
     evidence:
       - docs/eu-region-model-support.md#important-limitations
       - docs/canada-region-model-support.md#known-limitations
@@ -343,11 +418,16 @@ limitations:
       The Terraform and OpenTofu module is experimental: the full stack has been
       applied, re-planned and destroyed in a development account, while the
       headless and GovCloud modules have been validated offline but not applied. A
-      failed apply is not rolled back, feature-platform extensions still install
-      as CloudFormation stacks, and AWS tools that read CloudFormation see only a
-      label stack.
+      failed apply is not rolled back, AWS tools that read CloudFormation see only a
+      label stack (or nothing, with the label turned off), and an extension that
+      registers Workflow API service principals can be installed as a Terraform
+      module only on a Terraform host, under its default deployment name. The opt-in extension Terraform runner refuses the Strands Decider
+      and the Test Set Generator, whose generated configuration still installs them
+      from a pipeline.
     evidence:
       - docs/terraform.md#differences-from-cloudformation-and-current-limitations
+      - docs/feature-platform-developer-guide.md#terraform-hosts---terraform
+      - docs/feature-platform.md#extensions-on-a-terraform-host
     status: experimental
     impact: low
     detect_with:

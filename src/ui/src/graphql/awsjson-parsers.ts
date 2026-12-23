@@ -107,6 +107,34 @@ export function parseWeightedOverallScoresFinite(json: unknown): Record<string, 
   return out;
 }
 
+/**
+ * A run's average weighted overall score: the resolver's ``avgWeightedOverallScore``
+ * when it is a finite number, otherwise the mean of the finite per-document scores,
+ * otherwise null.
+ *
+ * The resolver's mean comes first because it is stored with the headline figures,
+ * so it survives a run whose per-document scores were too large to store and were
+ * dropped (#2687); recomputing from the map alone gives null for such a run. The
+ * fallback covers a response without the field.
+ */
+export function averageWeightedScoreOf(run: { avgWeightedOverallScore?: unknown; weightedOverallScores?: unknown }): number | null {
+  const supplied = run.avgWeightedOverallScore;
+  if (typeof supplied === 'number' && Number.isFinite(supplied)) return supplied;
+  if (!run.weightedOverallScores) return null;
+  const values = Object.values(parseWeightedOverallScoresFinite(run.weightedOverallScores));
+  return values.length > 0 ? values.reduce((sum, score) => sum + score, 0) / values.length : null;
+}
+
+/**
+ * Whether a run carries any field metrics. A run whose field metrics were left out
+ * of the reply because of its size (#2687) has them as an empty map, which is
+ * truthy, so a presence check alone would draw an empty field comparison.
+ */
+export function hasFieldMetricEntries(run: { fieldMetrics?: unknown }): boolean {
+  const fm = run.fieldMetrics;
+  return Boolean(fm) && typeof fm === 'object' && Object.keys(fm as Record<string, unknown>).length > 0;
+}
+
 export function parseSplitClassificationMetrics(json: unknown): SplitClassificationMetrics {
   return safeParse<SplitClassificationMetrics>(json, {});
 }

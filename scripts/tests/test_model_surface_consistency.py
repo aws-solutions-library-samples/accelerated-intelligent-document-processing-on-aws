@@ -301,8 +301,8 @@ def _walk_enums(node: Any, path: str, acc: dict[str, set[str]]) -> None:
       **receives without choosing anything**. A parameter with no
       ``AllowedValues`` is completely unconstrained, so a dead model there is
       exactly the class this file's docstring calls "worse than a picklist entry",
-      and four tracked templates ship a model id in that shape today
-      (``GeneratorModelId``, ``BedrockModelId``, two ``TargetModelId``).
+      and tracked templates ship a model id in that shape (``BedrockModelId``,
+      ``TargetModelId``).
     """
     if isinstance(node, dict):
         for key, value in node.items():

@@ -20,3 +20,25 @@ os.environ.setdefault(
     "arn:aws:lambda:us-east-1:000000000000:function:chat-processor",
 )
 os.environ.setdefault("DATA_RETENTION_DAYS", "1")
+os.environ.setdefault("TRACKING_TABLE_NAME", "tracking-table")
+os.environ.setdefault("CONFIGURATION_TABLE_NAME", "config-table")
+
+import pytest  # noqa: E402
+
+#: The schema's chat models in these tests. The suite's fixtures name the first.
+OFFERED_MODELS = ["us.anthropic.claude-opus-4-8:1m", "us.amazon.nova-pro-v1:0"]
+
+
+@pytest.fixture(autouse=True)
+def _offered_chat_models():
+    """The configuration schema's chat models, without a DynamoDB read.
+
+    ``test_model_choice.py`` replaces this for the cases it decides on.
+    """
+    from unittest.mock import patch
+
+    with patch(
+        "idp_common.chat_models.load_offered_chat_models",
+        return_value=list(OFFERED_MODELS),
+    ) as offered:
+        yield offered

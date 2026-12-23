@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import boto3
+import pytest
 from _helpers import make_appsync_event
 
 _CATALOG_KEY = "config_library/catalog.json"
@@ -93,6 +94,7 @@ def test_lists_features_sorted_by_display_name(
         # OSS features ship with the host, so they are never region-scoped.
         "availableInRegion": True,
         "availableRegions": [],
+        "installTool": "cloudformation",
     }
 
 
@@ -335,3 +337,34 @@ def test_half_specified_region_entry_ignored(
     (feature,) = mod.handler(make_appsync_event("listCatalogFeatures"), None)
     assert feature["availableInRegion"] is False
     assert feature["availableRegions"] == ["us-west-2"]
+
+
+@pytest.mark.parametrize(
+    "tool, expected",
+    [
+        ("terraform", "terraform"),
+        ("cloudformation", "cloudformation"),
+        (None, "cloudformation"),
+    ],
+)
+def test_each_entry_says_how_this_host_installs_it(
+    monkeypatch, configuration_bucket, load_lambda, tool, expected
+):
+    _put_catalog(
+        configuration_bucket,
+        [
+            {
+                "featureId": "x",
+                "displayName": "X",
+                "latestVersion": "1.0.0",
+                "source": "oss",
+            }
+        ],
+    )
+    if tool is None:
+        monkeypatch.delenv("HOST_DEPLOYMENT_TOOL", raising=False)
+    else:
+        monkeypatch.setenv("HOST_DEPLOYMENT_TOOL", tool)
+    mod = _preload(monkeypatch, load_lambda, configuration_bucket=configuration_bucket)
+    (entry,) = mod.handler(make_appsync_event("listCatalogFeatures"), None)
+    assert entry["installTool"] == expected

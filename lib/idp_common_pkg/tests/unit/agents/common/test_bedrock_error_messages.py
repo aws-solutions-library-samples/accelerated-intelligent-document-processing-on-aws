@@ -191,9 +191,17 @@ class TestGetErrorInfo:
         assert info.is_transient is True
         assert info.retry_delay_seconds == 30
 
-    def test_the_unmapped_default_carries_the_original_text_for_debugging(self):
-        info = HANDLER.get_error_info(RuntimeError("novel failure"))
-        assert "novel failure" in info.technical_details
+    def test_the_unmapped_default_describes_the_error_without_its_text(self):
+        # The details are shown to the person chatting. An AWS error's text names
+        # the role and the account it was refused for, so the frontend gets the
+        # error's kind and the caller logs the text.
+        role = "arn:aws:sts::123456789012:assumed-role/ChatRole/fn"
+        info = HANDLER.get_error_info(RuntimeError(f"User: {role} is not authorized"))
+        assert info.technical_details == "an unexpected RuntimeError"
+
+    def test_an_unmapped_aws_error_is_described_by_its_code(self):
+        info = HANDLER.get_error_info(_client_error("SomeNewException"))
+        assert info.technical_details == "an AWS call returned SomeNewException"
 
     def test_the_table_entry_is_not_mutated_by_a_call(self):
         # ERROR_MAPPINGS is class-level and shared, so get_error_info must build a

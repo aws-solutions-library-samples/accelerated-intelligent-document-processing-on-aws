@@ -7,6 +7,8 @@ to retry; deterministic failures keep their own names and are not retried."""
 from __future__ import annotations
 
 import asyncio
+import io
+import ssl
 
 import botocore.exceptions
 import pytest
@@ -18,7 +20,25 @@ from tests.unit._botocore_errors import (
     service_error,
     xml_reply,
 )
+from tests.unit._transport_errors import (
+    CERTIFICATE_UNTRUSTED,
+    HOSTNAME_MISMATCH,
+    TLS_EOF,
+    raised_by_botocore,
+    transport_error,
+    transport_error_classes,
+)
+from tests.unit._transport_errors import (
+    TLS_WRONG_VERSION as _TLS_WRONG_VERSION,
+)
+from tests.unit._transport_errors import (
+    deterministic_transport_failures as _deterministic_transport_failures,
+)
 
+from idp_common.bedrock.model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    is_certificate_verification_failure,
+)
 from idp_common.utils.transient_errors import (
     _NOT_TRANSIENT_AT_TASK_LEVEL,
     _PINNED_BOTOCORE_RETRY_CODES,
@@ -517,21 +537,14 @@ class TestEachRuleInIsolation:
     def test_each_exception_type_by_isinstance_alone(self, base):
         """A subclass with an unknown NAME and a marker-free message: only the
         isinstance rule can catch it. botocore types format their message from
-        required kwargs, so each gets the kwargs its template needs."""
+        required kwargs, so each gets the fields its own template names."""
         odd = type("Odd", (base,), {})
-        kwargs = {
-            "ReadTimeoutError": {"endpoint_url": "u"},
-            "ConnectTimeoutError": {"endpoint_url": "u"},
-            "EndpointConnectionError": {"endpoint_url": "u"},
-            "ConnectionClosedError": {"endpoint_url": "u"},
-            "IncompleteReadError": {"actual_bytes": 1, "expected_bytes": 2},
-            "ResponseStreamingError": {"error": "e"},
-            "ProxyConnectionError": {"proxy_url": "u"},
-        }.get(base.__name__)
-        if base.__name__ == "NewConnectionError":  # urllib3: (conn, message) positional
+        if base.__module__ == "botocore.exceptions":
+            exc = transport_error(odd)
+        elif base.__name__ == "NewConnectionError":  # urllib3: (conn, message)
             exc = odd(None, "plain text")
         else:
-            exc = odd(**kwargs) if kwargs else odd("plain text")
+            exc = odd("plain text")
         assert "read timed out" not in str(exc).lower()
         assert is_transient_error(exc) is True
 
@@ -698,3 +711,127 @@ class TestTheThrottlingVocabularyIsDerivedFromBotocore:
             "toomanyrequestsexception",
             "transactioninprogressexception",
         ]
+
+
+def _transport_failures() -> dict[str, BaseException]:
+    """botocore's real TLS EOF plus one instance of every class in botocore's
+    transient transport tree, by name."""
+    failures: dict[str, BaseException] = {
+        "SSLError (TLS EOF, real client)": raised_by_botocore(TLS_EOF)
+    }
+    failures.update(
+        {cls.__name__: transport_error(cls) for cls in transport_error_classes()}
+    )
+    return failures
+
+
+_TRANSPORT_NAMES = sorted(_transport_failures())
+
+
+class TestBotocoreTransportVocabulary:
+    """The task-level classifier recognises botocore's whole transient transport set.
+
+    The Bedrock ladders retry botocore's two transient base classes
+    (``model_utils.BOTOCORE_TRANSIENT_TRANSPORT_ERRORS``, #2386). This classifier
+    listed some of their subclasses, so a failure in the rest — botocore's
+    ``SSLError`` for a TLS session that broke, a bare ``ConnectionError``, the
+    ``HTTPClientError`` botocore raises for any urllib3 failure it has no class for —
+    outlasted a ladder and was then reported as permanent, with no Step Functions
+    retry either. The universe is read off botocore's class tree
+    (``tests/unit/_transport_errors``), never from the tuple under test.
+    """
+
+    def test_the_universe_includes_the_classes_that_were_missing(self):
+        names = set(_transport_failures())
+        assert {"SSLError", "ConnectionError", "HTTPClientError"} <= names, names
+
+    @pytest.mark.parametrize("name", _TRANSPORT_NAMES)
+    def test_every_transient_transport_failure_is_transient(self, name):
+        error = _transport_failures()[name]
+        assert is_transient_error(error) is True
+        with pytest.raises(TransientError) as caught:
+            raise_if_transient(error, where="extraction")
+        assert caught.value.__cause__ is error
+
+    @pytest.mark.parametrize("name", _TRANSPORT_NAMES)
+    def test_found_through_a_wrapper(self, name):
+        error = _transport_failures()[name]
+        try:
+            try:
+                raise error
+            except Exception as inner:
+                raise RuntimeError("agent loop failed") from inner
+        except RuntimeError as wrapper:
+            assert is_transient_error(wrapper) is True
+
+    @pytest.mark.parametrize(
+        "low_level",
+        [CERTIFICATE_UNTRUSTED, HOSTNAME_MISMATCH],
+        ids=["untrusted-issuer", "hostname-mismatch"],
+    )
+    def test_a_certificate_that_failed_verification_is_not_transient(self, low_level):
+        """botocore raises the same ``SSLError`` for it, and it fails identically on
+        every attempt; ``is_certificate_verification_failure`` is the shared rule."""
+        error = raised_by_botocore(low_level)
+        assert type(error) is botocore.exceptions.SSLError
+        assert is_certificate_verification_failure(error)
+        assert is_transient_error(error) is False
+        raise_if_transient(error)  # returns: not re-raised as TransientError
+        try:
+            raise RuntimeError("agent loop failed") from error
+        except RuntimeError as wrapper:
+            assert is_transient_error(wrapper) is False
+
+    @pytest.mark.parametrize("name", sorted(_deterministic_transport_failures()))
+    def test_a_deterministic_failure_under_a_transient_base_is_not_transient(
+        self, name
+    ):
+        """Under botocore's transient bases but the same on every attempt: a TLS
+        negotiation the peer refused, a CA bundle path that names no file, and a
+        request botocore could not build (its ``httpsession.send`` re-raises ANY
+        exception as ``HTTPClientError``). The shapes are the ones measured from a
+        real client against a local socket."""
+        error = _deterministic_transport_failures()[name]
+        assert isinstance(error, BOTOCORE_TRANSIENT_TRANSPORT_ERRORS)
+        assert is_transient_error(error) is False
+        raise_if_transient(error)  # returns: not re-raised as TransientError
+        try:
+            raise RuntimeError("agent loop failed") from error
+        except RuntimeError as wrapper:
+            assert is_transient_error(wrapper) is False
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            raised_by_botocore(CERTIFICATE_UNTRUSTED),
+            raised_by_botocore(_TLS_WRONG_VERSION),
+        ],
+        ids=["certificate", "wrong-version"],
+    )
+    def test_the_deterministic_verdict_ends_the_walk(self, error):
+        """A transient ``__cause__`` below it does not make it transient."""
+        error.__cause__ = botocore.exceptions.ReadTimeoutError(endpoint_url="u")
+        assert is_transient_error(error.__cause__) is True
+        assert is_transient_error(error) is False
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            botocore.exceptions.HTTPClientError(error=OSError(65, "No route to host")),
+            # Both an OSError and a ValueError: the I/O layer, so the OSError wins.
+            botocore.exceptions.HTTPClientError(
+                error=io.UnsupportedOperation("not readable")
+            ),
+            raised_by_botocore(
+                ssl.SSLError(1, "[SSL: DECRYPTION_FAILED_OR_BAD_RECORD_MAC] bad mac")
+            ),
+        ],
+        ids=["http-client-oserror", "http-client-io-oserror", "unlisted-tls-reason"],
+    )
+    def test_what_the_deterministic_rule_does_not_name_stays_transient(self, error):
+        assert is_transient_error(error) is True
+
+    def test_the_tuple_carries_the_shared_bases(self):
+        """Mechanism, not only outcome: the bases are the ladders' own tuple."""
+        for base in BOTOCORE_TRANSIENT_TRANSPORT_ERRORS:
+            assert base in TRANSIENT_EXCEPTION_TYPES, base

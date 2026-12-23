@@ -13,18 +13,35 @@ options:
       features (knowledge base, MCP server, malware scanning, multi-tenant strict
       mode, VPC placement, web UI hosting) and the admin email, which receives a
       temporary password for the web UI and a separate alerts-subscription email that
-      must be confirmed before any alarm is delivered. Lambda container images are
-      built by AWS CodeBuild during the stack deployment, inside the customer's
-      account. CustomerManagedKmsKeyArn, settable only when the stack is created,
+      must be confirmed before any alarm is delivered. Every Lambda function is an
+      arm64 container image built when the release is published, and the stack
+      builds nothing: its ImageBootstrap custom resource copies the release's images
+      from the artifacts bucket into the stack's own Amazon ECR repository, and each
+      function pulls its image by digest. ExternalImageRepositoryUri (idp-cli deploy
+      --ecr-repository) names an ECR repository the customer owns instead, for a
+      publish that pushed its images there. An existing stack upgrades from 0.6.14
+      or later with one stack update, extensions first. CustomerManagedKmsKeyArn, settable only when the stack is created,
       encrypts the stack's data with the customer's own KMS key instead of one the
       stack creates, and with several deployments in one Region,
-      ManageApiGatewayAccountSettings is left true on only one of them.
+      ManageApiGatewayAccountSettings is left true on only one of them. Deploy a
+      version-pinned template, idp-main_<version>.yaml, listed under Templates in each
+      release's CHANGELOG section: the unversioned idp-main.yaml behind the Launch
+      Stack buttons, which idp-cli deploy also uses when given no --template-url,
+      always points at the newest release. For a profile whose version is a
+      development build with no published template, deploy the template of its
+      reviewed_for_version release, the release a person last checked the profile
+      against, or build the profile's own source.commit with idp-cli deploy
+      --from-code.
     evidence:
       - docs/deployment.md#option-1-one-click-cloudformation-console-deployment-recommended-for-first-time-users
       - docs/customer-managed-kms-key.md
+      - docs/deployment.md#how-the-stack-gets-its-images
+      - docs/migration-v0618-to-v070.md#upgrade-order
       - docs/monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role
       - README.md#quick-start
       - scripts/aws-release.sh
+      - CHANGELOG.md
+      - lib/idp_cli_pkg/idp_cli/cli.py
     status: ga
     regions: [us-west-2, us-east-1, eu-central-1, ca-central-1]
     partitions: [aws]
@@ -42,14 +59,23 @@ options:
       --from-code it deploys the published template of the Region; with --from-code it
       builds and publishes the templates from a local checkout into the deployer's own
       artifact bucket first, which is how a customised build or a Region without
-      published templates is deployed, and which needs Node.js 26 or later to build
-      the web UI. The same command takes --headless, --govcloud and the experimental
+      published templates is deployed. Publishing builds every Lambda image and the
+      web UI on the publishing host, so it needs Docker with the buildx plugin and
+      Node.js 26 or later there (make check-build-tools reports what is missing); from
+      an x86_64 host the two images whose build runs arm64 code are built in an AWS
+      CodeBuild build in the publishing account, or left out with
+      IDP_SKIP_DOCKERFILE_IMAGES=1. Before updating an existing stack it runs the
+      upgrade pre-flight that idp-cli upgrade check runs on its own, and with
+      extensions installed it re-applies each one whose host values the update
+      changes. The same command takes --headless, --govcloud and the experimental
       --terraform.
     evidence:
       - docs/idp-cli.md#deploy
       - docs/deployment.md#option-2-cli-based-deployment-recommended-for-automation
       - docs/deployment.md#option-a-idp-cli---from-code-recommended
       - docs/deployment.md#dependencies
+      - docs/deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder
+      - docs/migration-v0618-to-v070.md#check-the-upgrade-first
     status: ga
     partitions: [aws, aws-us-gov]
     time_to_deploy: 10-15 minutes, as the deployment guide and the CLI guide state
@@ -100,18 +126,29 @@ options:
     description: >-
       Stack parameter DeployInVPC with an existing VPC, at least 2 private subnets (and
       2 public subnets with NAT Gateways unless images and packages are mirrored) and
-      a Lambda security group places the Lambda functions and CodeBuild image builds
-      in the customer's VPC, reaching AWS services through gateway endpoints (S3,
-      DynamoDB) and interface endpoints (SQS, Step Functions, Lambda, CloudWatch, KMS,
-      SSM, STS, Bedrock Runtime, Textract, EventBridge, CodeBuild, ECR, Glue,
-      execute-api), which a provided script can create. Builds need a NAT Gateway, or
-      internally mirrored container images and Python packages where there is no
-      internet egress. BDA mode additionally needs a bedrock-data-automation-runtime
-      endpoint, which neither the endpoint list nor the script includes.
+      a Lambda security group places every Lambda function of the stack and its nested
+      stacks, including those that run only during a stack operation, in the
+      customer's VPC, reaching AWS services through gateway endpoints (S3, DynamoDB)
+      and interface endpoints (SQS, Step Functions, Lambda, CloudWatch, CloudWatch
+      Logs, KMS, SSM, STS, Bedrock Runtime, Textract, EventBridge, ECR API and
+      CloudFormation for the image bootstrap, execute-api and others), which the
+      provided endpoint tools create from one endpoint inventory. No image or web UI
+      is built in the stack, so no CodeBuild or ECR registry endpoint is needed.
+      Blueprint mode on Bedrock Data Automation additionally needs a
+      bedrock-data-automation-runtime endpoint, which both endpoint tools offer as an
+      optional endpoint, and the deploy-time Bedrock Data Automation OCR project needs
+      bedrock-data-automation unless EnableBDAOCRProject is false. Cognito, AWS
+      Marketplace and a few public hosts have no usable endpoint: the optional
+      EgressSubnetIds parameter places only the functions that must reach one
+      (Cognito user lookups, test-set downloads, the agent processors) on separate
+      subnets with a NAT or proxy route, so the Lambda subnets can have none.
     evidence:
       - docs/vpc-secured-mode.md
       - docs/vpc-secured-mode.md#required-vpc-endpoints
-      - docs/vpc-secured-mode.md#environments-without-internet-access
+      - docs/vpc-secured-mode.md#endpoint-inventory
+      - docs/deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created
+      - docs/deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint
+      - docs/deployment-private-network.md#every-function-runs-in-the-vpc
     status: ga
     partitions: [aws, aws-us-gov]
 
@@ -131,7 +168,7 @@ options:
     evidence:
       - docs/deployment-private-network.md
       - docs/deployment-private-network.md#two-deployment-models
-      - docs/deployment-private-network.md#cognito-idp-egress-browser-only-consideration
+      - docs/deployment-private-network.md#cognito-idp-egress
       - docs/apigateway-hosting.md#configuration
     status: ga
     partitions: [aws]
@@ -142,13 +179,19 @@ options:
     description: >-
       Each release publishes a Terraform module generated from the same CloudFormation
       templates, beside them in the same buckets, deployable from the customer's own
-      Terraform 1.7+ or OpenTofu 1.7+ configuration or with idp-cli deploy --terraform.
+      Terraform 1.7+ or OpenTofu 1.10+ configuration or with idp-cli deploy --terraform.
       The docs label it experimental: the full stack has been applied, re-planned with
       no changes and destroyed with both tools in a development account, while the
       headless and GovCloud modules are validated offline but have not been applied.
-      Differences include that a failed apply is not rolled back, physical resource
-      names differ, and feature-platform extensions still install as CloudFormation
-      stacks. idp-cli deploy --terraform can keep the state in a locked S3 bucket,
+      Differences include that a failed apply is not rolled back and physical resource
+      names differ. Every resource is a hashicorp/aws resource with no Cloud Control
+      call, so with the read-only label stack turned off the deployment makes no
+      CloudFormation call and deploys where a service control policy denies
+      cloudformation:*. Feature-platform extensions install on it as Terraform
+      modules of their own (idp-feature-cli deploy --terraform, or the configuration
+      the web UI generates), and with EnableExtensionTerraformRunner=true an Admin can
+      run the install from the web UI in an ECS Fargate task in the account.
+      idp-cli deploy --terraform can keep the state in a locked S3 bucket,
       tag every resource, and pin a published module version from the versions
       index, and an upgrade keeps the parameter values the deployment has.
     evidence:
@@ -157,7 +200,9 @@ options:
       - docs/terraform.md#keeping-the-state-in-s3
       - docs/terraform.md#the-versions-index
       - docs/terraform.md#upgrading
+      - docs/terraform.md#what-still-uses-cloudformation
       - docs/terraform.md#differences-from-cloudformation-and-current-limitations
+      - docs/feature-platform.md#extensions-on-a-terraform-host
     status: experimental
     regions: [us-west-2, us-east-1, eu-central-1, ca-central-1]
     partitions: [aws]
@@ -196,10 +241,17 @@ prerequisites:
     description: >-
       Every model the configuration names, plus the knowledge-base embedding model,
       must be callable from the stack's Region before documents are processed. The
-      shipped defaults call Amazon Nova 2 Lite, Nova Lite and Nova Pro, Claude Sonnet 5
-      (including its 1M-context variant), Claude Opus 4.8 (1M context), Claude Opus 4.6
-      (1M context), Claude Sonnet 4.6 and Claude Haiku 4.5, with Cohere Embed v4 for
-      multi-document discovery and Titan Text Embeddings V2 for the knowledge base. The
+      shipped defaults call Amazon Nova 2 Lite, Nova Lite and Nova Pro, Claude Sonnet 5,
+      Claude Opus 4.8, Claude Opus 4.6, Claude Sonnet 4.6 and Claude Haiku 4.5, with
+      Cohere Embed v4 for multi-document discovery and Titan Text Embeddings V2 for the
+      knowledge base. This item's model tags give each one's base model id, which is
+      what a model-availability check takes. The configuration calls most of them
+      through us. or global. cross-Region inference profiles. It calls Claude Sonnet 5
+      both as is and in its 1M-token context variant, and Opus 4.8 and Opus 4.6 only in
+      that variant, written with a
+      :1m suffix on the profile id (for example us.anthropic.claude-sonnet-5:1m); the
+      suffix is not part of the base model id, so check the base id, and the inference
+      profile separately. The
       GovCloud guide lists its own defaults, and the EU and Canada guides list the
       inference-profile mappings used there; Quick Start needs a Claude model for
       schema authoring.
@@ -210,6 +262,20 @@ prerequisites:
       - docs/eu-region-model-support.md
       - docs/canada-region-model-support.md
       - docs/knowledge-base.md#configuration
+    tags:
+      - "model:amazon.nova-2-lite-v1:0"
+      - "model:amazon.nova-lite-v1:0"
+      - "model:amazon.nova-pro-v1:0"
+      - "model:anthropic.claude-sonnet-5"
+      - "model:anthropic.claude-opus-4-8"
+      - "model:anthropic.claude-opus-4-6-v1"
+      - "model:anthropic.claude-sonnet-4-6"
+      - "model:anthropic.claude-haiku-4-5-20251001-v1:0"
+      - "model:cohere.embed-v4:0"
+      - "model:amazon.titan-embed-text-v2:0"
+      - "context-variant:anthropic.claude-sonnet-5:1m"
+      - "context-variant:anthropic.claude-opus-4-8:1m"
+      - "context-variant:anthropic.claude-opus-4-6-v1:1m"
     applies_to:
       - deployment:cloudformation
       - deployment:cli-deploy
@@ -224,7 +290,7 @@ prerequisites:
       High volumes need quota increases chiefly for Bedrock tokens and requests per
       minute per model, Textract transactions per second (typically 10-25 TPS by
       default), Lambda concurrent executions (1,000 by default), Step Functions state
-      transitions and BDA concurrent jobs in BDA mode. The stack itself limits
+      transitions and BDA concurrent jobs in Blueprint mode. The stack itself limits
       concurrent workflows to 100 by default (stack parameter MaxConcurrentWorkflows).
       The Capacity Planning page computes the Bedrock quotas a pipeline-mode volume
       needs, and malware scanning with CREATE_PLAN uses one of GuardDuty's 25 protected
@@ -276,14 +342,22 @@ prerequisites:
       deploy (including GuardDuty, and AppSync for upgrades from before 0.6.0), and is
       contained by a
       mandatory permissions boundary, a stack-name prefix on its IAM grants and a trust
-      policy limited to CloudFormation in the same account. The deploying credentials
-      also need ECR permissions for the image builds, and GuardDuty permissions when
-      malware scanning creates its own plan.
+      policy limited to CloudFormation in the same account. From 0.7.0 that role
+      grants no CodeBuild build, only the project lifecycle an upgrade of a stack
+      created before 0.7 needs, so redeploy it from the release before upgrading with
+      it. The deploying credentials need ECR permissions to create the stack's image
+      repository, and GuardDuty permissions when malware scanning creates its own
+      plan. Publishing from source is a separate identity:
+      iam-roles/publisher/IDP-Publisher-Role.yaml is a least-privilege publisher role
+      with no IAM write.
     evidence:
       - docs/deployment.md#administrator-access-requirements
       - docs/aws-services-and-roles.md#deployment-roles
       - iam-roles/cloudformation-management/README.md
       - iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml
+      - docs/migration-v0618-to-v070.md#the-deployment-service-role
+      - docs/aws-services-and-roles.md#publishing-from-source-not-part-of-a-deployed-stack
+      - iam-roles/publisher/README.md
       - docs/malware-scanning.md#enabling-it
     applies_to:
       - deployment:cloudformation
@@ -293,3 +367,481 @@ prerequisites:
       - deployment:vpc-secured
       - deployment:private-network
       - deployment:terraform
+
+# Every AWS service a deployment of the main stack uses: template.yaml and the
+# five stacks it nests (patterns/unified, nested/api-resolvers,
+# nested/multi-doc-discovery, nested/bedrockkb and
+# feature-platform/main-stack-extensions), read from both the resource types they
+# declare and the IAM actions they grant. `always` means a default deployment uses
+# it and no stack parameter removes it; `feature` means a stack parameter or a
+# configuration choice decides. `if_blocked` says what an account that denies the
+# service gets: `deploy` fails stack creation, `processing` deploys but cannot process
+# documents, `feature` loses only the capabilities in `needed_by`, `none` loses
+# nothing it relies on. A service sharing an IAM prefix with a deploy blocker (Bedrock
+# and Bedrock Data Automation both use `bedrock`) is blocked with it. Extensions installed later from the feature
+# catalog are separate stacks with their own services and are not listed here.
+aws_services:
+  - id: cloudformation
+    service: AWS CloudFormation
+    service_prefix: cloudformation
+    required: always
+    alternative: None. The stack, its nested stacks and its custom resources are deployed with it.
+    if_blocked: deploy
+    evidence: [template.yaml, docs/aws-services-and-roles.md]
+  - id: iam
+    service: AWS Identity and Access Management
+    service_prefix: iam
+    required: always
+    alternative: >-
+      None. The stack creates its own roles and policies. Where role creation is
+      restricted, deploy with the scoped service role in iam-roles/cloudformation-management
+      and an optional permissions boundary (PermissionsBoundaryArn).
+    if_blocked: deploy
+    evidence: [template.yaml, iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml]
+  - id: sts
+    service: AWS Security Token Service
+    service_prefix: sts
+    required: always
+    alternative: None. Role assumption and the Cognito identity pool's web-identity credentials depend on it.
+    if_blocked: deploy
+    evidence: [template.yaml, patterns/unified/template.yaml]
+  - id: s3
+    service: Amazon S3
+    service_prefix: s3
+    required: always
+    alternative: None. Input, output, working, configuration, reporting, web UI and logging buckets are core.
+    if_blocked: deploy
+    evidence: [template.yaml, docs/aws-services-and-roles.md]
+  - id: s3-vectors
+    service: Amazon S3 Vectors
+    service_prefix: s3vectors
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: >-
+      Set KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, or DocumentKnowledgeBase=DISABLED.
+      The knowledge base is on by default and S3 Vectors is its default vector store.
+    if_blocked: deploy
+    evidence: [nested/bedrockkb/template.yaml, template.yaml]
+  - id: dynamodb
+    service: Amazon DynamoDB
+    service_prefix: dynamodb
+    required: always
+    alternative: None. Tracking, configuration, concurrency, review and chat tables are core.
+    if_blocked: deploy
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: lambda
+    service: AWS Lambda
+    service_prefix: lambda
+    required: always
+    alternative: None. All compute is Lambda, including container-image functions and a Function URL for chat streaming.
+    if_blocked: deploy
+    evidence: [template.yaml, patterns/unified/template.yaml]
+  - id: step-functions
+    service: AWS Step Functions
+    service_prefix: states
+    required: always
+    alternative: None. The document processing workflow is a state machine.
+    if_blocked: deploy
+    evidence: [patterns/unified/template.yaml, template.yaml]
+  - id: sqs
+    service: Amazon SQS
+    service_prefix: sqs
+    required: always
+    alternative: None. The document queue and its dead-letter queue are core.
+    if_blocked: deploy
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: sns
+    service: Amazon SNS
+    service_prefix: sns
+    required: always
+    alternative: None. The alerts topic is always created.
+    if_blocked: deploy
+    evidence: [template.yaml]
+  - id: eventbridge
+    service: Amazon EventBridge
+    service_prefix: events
+    required: always
+    alternative: None. Document intake is driven by S3 events routed through EventBridge, and the reporting rollups run on schedule rules.
+    if_blocked: deploy
+    evidence: [template.yaml, patterns/unified/template.yaml]
+  - id: eventbridge-scheduler
+    service: Amazon EventBridge Scheduler
+    service_prefix: scheduler
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: Set DocumentKnowledgeBase=DISABLED. Only the knowledge base's periodic ingestion uses it.
+    if_blocked: deploy
+    evidence: [nested/bedrockkb/template.yaml]
+  - id: kms
+    service: AWS Key Management Service
+    service_prefix: kms
+    required: always
+    alternative: >-
+      None. Where key creation is restricted, give an existing key in
+      CustomerManagedKmsKeyArn when the stack is created.
+    if_blocked: deploy
+    evidence: [template.yaml, docs/customer-managed-kms-key.md]
+  - id: secrets-manager
+    service: AWS Secrets Manager
+    service_prefix: secretsmanager
+    required: always
+    alternative: None. One secret is always created; MCP and OIDC secrets are added when those options are on.
+    if_blocked: deploy
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: ssm
+    service: AWS Systems Manager (Parameter Store)
+    service_prefix: ssm
+    required: always
+    alternative: None. Stack settings and feature-platform parameters are stored in it.
+    if_blocked: deploy
+    evidence: [template.yaml, feature-platform/main-stack-extensions/template.yaml]
+  - id: cloudwatch
+    service: Amazon CloudWatch
+    service_prefix: cloudwatch
+    required: always
+    alternative: None. Alarms, dashboards and custom metrics are unconditional.
+    if_blocked: deploy
+    evidence: [template.yaml, patterns/unified/template.yaml, docs/monitoring.md]
+  - id: cloudwatch-logs
+    service: Amazon CloudWatch Logs
+    service_prefix: logs
+    required: always
+    alternative: None. Every function writes to its own log group.
+    if_blocked: deploy
+    evidence: [template.yaml, nested/api-resolvers/template.yaml]
+  - id: xray
+    service: AWS X-Ray
+    service_prefix: xray
+    required: feature
+    needed_by: [capability:error-analyzer]
+    alternative: Set EnableXRayTracing=false (it defaults to true); the error analyzer then works without traces.
+    if_blocked: feature
+    evidence: [template.yaml, docs/monitoring.md#x-ray-tracing]
+  - id: codebuild
+    service: AWS CodeBuild
+    service_prefix: codebuild
+    required: feature
+    needed_by: [deployment:cli-deploy]
+    alternative: >-
+      A deployed stack runs no CodeBuild build: images and the web UI are built when
+      the release is published. Publishing from source on an x86_64 host builds two
+      optional extension images in a CodeBuild build in the publishing account; publish
+      from an arm64 host, or set IDP_SKIP_DOCKERFILE_IMAGES=1 to leave those images and
+      their two extensions out. An in-place upgrade of a stack created before 0.7
+      deletes that stack's CodeBuild projects, so the deploying identity needs the
+      project delete action for that one update.
+    if_blocked: feature
+    evidence: [docs/aws-services-and-roles.md, docs/deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder, iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml]
+  - id: ecr
+    service: Amazon Elastic Container Registry
+    service_prefix: ecr
+    required: always
+    alternative: >-
+      None. Every Lambda function except the image bootstrap is a container image
+      pulled by digest from the stack's own repository, or from one the customer owns
+      (ExternalImageRepositoryUri).
+    if_blocked: deploy
+    evidence: [template.yaml, docs/deployment.md#how-the-stack-gets-its-images]
+  - id: ecs
+    service: Amazon Elastic Container Service
+    service_prefix: ecs
+    required: feature
+    needed_by: [deployment:terraform]
+    alternative: >-
+      Leave EnableExtensionTerraformRunner false (the default). Only the opt-in
+      extension Terraform runner of a Terraform host uses it; the Terraform
+      configuration the web UI generates installs extensions from the customer's own
+      pipeline instead.
+    if_blocked: feature
+    evidence: [feature-platform/main-stack-extensions/template.yaml, docs/feature-platform.md#extensions-on-a-terraform-host]
+  - id: api-gateway
+    service: Amazon API Gateway
+    service_prefix: apigateway
+    required: always
+    alternative: >-
+      None. The web UI reaches the backend through a REST API in every mode.
+      ApiGatewayVisibility=PRIVATE keeps it inside a VPC.
+    if_blocked: deploy
+    evidence: [nested/api-resolvers/template.yaml, docs/aws-services-and-roles.md]
+  - id: api-gateway-invoke
+    service: Amazon API Gateway (execute-api)
+    service_prefix: execute-api
+    required: feature
+    needed_by: [deployment:private-network]
+    alternative: >-
+      Nothing to change. The web UI's calls are authorised by the Cognito user pool, not
+      by IAM, so an account policy denying execute-api:Invoke does not affect them; the
+      action appears only in the private API's resource policy (ApiGatewayVisibility=PRIVATE).
+    if_blocked: none
+    evidence: [nested/api-resolvers/template.yaml]
+  - id: cloudfront
+    service: Amazon CloudFront
+    service_prefix: cloudfront
+    required: feature
+    needed_by: [capability:web-ui]
+    alternative: Set WebUIHosting=APIGateway to serve the web UI through API Gateway instead (CloudFront is the default).
+    if_blocked: deploy
+    evidence: [template.yaml, docs/apigateway-hosting.md]
+  - id: wafv2
+    service: AWS WAF
+    service_prefix: wafv2
+    required: feature
+    needed_by: [capability:web-ui]
+    alternative: >-
+      Leave WAFAllowedIPv4Ranges at its default 0.0.0.0/0, which creates no web ACL.
+      WAF is used only for an IP allowlist on the REST API.
+    if_blocked: deploy
+    evidence: [nested/api-resolvers/template.yaml]
+  - id: cognito-user-pools
+    service: Amazon Cognito (user pools)
+    service_prefix: cognito-idp
+    required: always
+    alternative: None. All web UI and API sign-in goes through the user pool; an external SAML or OIDC provider federates into it.
+    if_blocked: deploy
+    evidence: [template.yaml, docs/rbac.md]
+  - id: cognito-identity-pools
+    service: Amazon Cognito (identity pools)
+    service_prefix: cognito-identity
+    required: always
+    alternative: None. The identity pool's role signs the chat streaming calls.
+    if_blocked: deploy
+    evidence: [template.yaml]
+  - id: bedrock
+    service: Amazon Bedrock
+    service_prefix: bedrock
+    required: always
+    alternative: None. Classification, extraction, assessment and summarization call Bedrock models, and guardrails use it too.
+    if_blocked: processing
+    evidence: [patterns/unified/template.yaml, docs/aws-services-and-roles.md]
+  - id: bedrock-data-automation
+    service: Amazon Bedrock Data Automation
+    service_prefix: bedrock
+    required: always
+    alternative: >-
+      None at deploy time: in the aws partition the stack creates a BDA project during
+      deployment, and an access-denied error fails the deployment, although processing
+      uses BDA only when the configuration selects it (use_aws_blueprints or the bda OCR backend).
+      Allow the bedrock data-automation actions before deploying.
+    if_blocked: deploy
+    evidence: [patterns/unified/template.yaml, src/lambda/bda_ocr_project/index.py]
+  - id: bedrock-knowledge-bases
+    service: Amazon Bedrock Knowledge Bases
+    service_prefix: bedrock
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: Set DocumentKnowledgeBase=DISABLED (the knowledge base is on by default).
+    if_blocked: deploy
+    evidence: [nested/bedrockkb/template.yaml, template.yaml]
+  - id: bedrock-mantle
+    service: Amazon Bedrock (OpenAI-compatible Responses endpoint)
+    service_prefix: bedrock-mantle
+    required: feature
+    needed_by: [capability:bedrock-model-choice]
+    alternative: Choose no OpenAI GPT model in the configuration. The grant is always present but called only for those models.
+    if_blocked: processing
+    evidence: [patterns/unified/template.yaml, lib/idp_common_pkg/idp_common/bedrock/openai_responses.py]
+  - id: bedrock-agentcore
+    service: Amazon Bedrock AgentCore
+    service_prefix: bedrock-agentcore
+    required: feature
+    needed_by: [capability:agent-companion-chat, capability:mcp-server]
+    alternative: >-
+      Keep EnableMCP=false (the default) to create no AgentCore gateway. The analytics
+      agent's code interpreter is granted unconditionally; if it is blocked, only that
+      agent's code execution fails.
+    if_blocked: deploy
+    evidence: [template.yaml]
+  - id: textract
+    service: Amazon Textract
+    service_prefix: textract
+    required: always
+    needed_by: [capability:ocr-backends]
+    alternative: Set ocr.backend to bedrock or bda in the configuration; Textract is the default OCR backend and no stack parameter removes its grant.
+    if_blocked: processing
+    evidence: [patterns/unified/template.yaml, lib/idp_common_pkg/idp_common/config/system_defaults/base-ocr.yaml]
+  - id: opensearch-serverless
+    service: Amazon OpenSearch Serverless
+    service_prefix: aoss
+    required: feature
+    needed_by: [capability:knowledge-base]
+    alternative: Keep KnowledgeBaseVectorStore=S3_VECTORS (the default), which creates no collection.
+    if_blocked: deploy
+    evidence: [nested/bedrockkb/template.yaml]
+  - id: glue
+    service: AWS Glue
+    service_prefix: glue
+    required: always
+    needed_by: [capability:reporting-database]
+    alternative: >-
+      None: a stack without Glue access is not supported. Every deployment creates the
+      reporting database, its tables, a crawler and a security configuration, with no
+      condition and no parameter to turn them off, so stack creation fails.
+    if_blocked: deploy
+    evidence: [template.yaml, docs/reporting-database.md]
+  - id: athena
+    service: Amazon Athena
+    service_prefix: athena
+    required: always
+    needed_by: [capability:reporting-database, capability:agent-companion-chat, capability:test-studio, capability:mcp-server]
+    alternative: >-
+      A stack without Athena access is supported for document processing: the stack
+      declares no Athena resource, and nothing in deployment or the processing workflow
+      calls it (the reporting migration that runs at deploy time starts asynchronously
+      and reports success to CloudFormation either way). What stops working is the
+      reporting rollups, the analytics agent in chat and the MCP analytics tools, and the
+      split-classification and cost figures Test Studio reads through Athena; field
+      accuracy from the evaluation itself is unaffected.
+    if_blocked: feature
+    evidence: [template.yaml, nested/api-resolvers/template.yaml, nested/api-resolvers/src/lambda/test_results_resolver/index.py]
+  - id: guardduty
+    service: Amazon GuardDuty (Malware Protection for S3)
+    service_prefix: guardduty
+    required: feature
+    needed_by: [capability:malware-scanning]
+    alternative: Keep MalwareScanning=DISABLED (the default).
+    if_blocked: deploy
+    evidence: [template.yaml, docs/malware-scanning.md]
+  - id: ec2
+    service: Amazon EC2 (Amazon VPC)
+    service_prefix: ec2
+    required: feature
+    needed_by: [deployment:vpc-secured, deployment:private-network]
+    alternative: Leave DeployInVPC, ApiGatewayVisibility and DeployBastionHost at their defaults, which create no EC2 resources.
+    if_blocked: deploy
+    evidence: [template.yaml]
+  - id: sagemaker-mlflow
+    service: Amazon SageMaker (managed MLflow)
+    service_prefix: sagemaker-mlflow
+    required: feature
+    needed_by: [capability:test-studio]
+    alternative: Keep EnableMLflow=false (the default). It only logs test runs to a tracking server the customer already owns.
+    if_blocked: feature
+    evidence: [patterns/unified/template.yaml, docs/mlflow-integration.md]
+  - id: aws-marketplace
+    service: AWS Marketplace
+    service_prefix: aws-marketplace
+    required: always
+    alternative: >-
+      Subscribe to the third-party Bedrock models in advance, which first use would
+      otherwise do, and set EnableFeaturePlatform=false to drop the extension
+      entitlement checks.
+    if_blocked: processing
+    evidence: [patterns/unified/template.yaml, feature-platform/main-stack-extensions/template.yaml]
+  - id: service-quotas
+    service: Service Quotas
+    service_prefix: servicequotas
+    required: always
+    needed_by: [capability:capacity-planning]
+    alternative: None by parameter; blocking it breaks only Capacity Planning's quota view.
+    if_blocked: feature
+    evidence: [template.yaml, docs/capacity-planning.md]
+  - id: resource-groups-tagging
+    service: AWS Resource Groups Tagging API
+    service_prefix: tag
+    required: always
+    needed_by: [capability:reporting-database]
+    alternative: None by parameter; blocking it affects only the reporting rollup's cost attribution.
+    if_blocked: feature
+    evidence: [template.yaml, docs/aws-services-and-roles.md]
+
+# Which commands call AWS, for an action guard that asks a person before a live
+# step. Patterns are searched for in the whole command line. A command matching
+# no entry is live, and one matching both lists is live: the lists fail closed.
+# `effect` says what a live command does; a guard asks before every effect except
+# `read` at least. Read from the CLI's own help and source for this release.
+live_commands:
+  - id: cli-deploy
+    pattern: '\bidp-cli\s+(deploy|terraform\s+migrate-from-genai-idp-terraform)\b'
+    description: Create or update the stack (or move a Terraform deployment)
+    effect: deploy
+    evidence: [docs/idp-cli.md#deploy, lib/idp_cli_pkg/idp_cli/cli.py]
+  - id: cli-delete-stack
+    pattern: '\bidp-cli\s+(delete(\s|$)|remove-deleted-stack-resources\b)'
+    description: Delete the stack, or the resources a deleted stack left behind
+    effect: delete
+    evidence: [docs/idp-cli.md#delete, docs/idp-cli.md#remove-deleted-stack-resources]
+  - id: cli-delete-data
+    pattern: '\bidp-cli\s+(delete-documents|config-delete)\b'
+    description: Delete documents and their results, or a configuration profile
+    effect: delete
+    evidence: [docs/idp-cli.md#delete-documents, docs/idp-cli.md#config-delete]
+  - id: cli-process
+    pattern: '\bidp-cli\s+(process|run-inference|reprocess|rerun-inference|load-test|fit-check)\b'
+    description: Upload documents and run them through the workflow (including a Test Studio test set with --test-set, and load tests)
+    effect: process
+    evidence: [docs/idp-cli.md#process--run-inference, docs/idp-cli.md#reprocess--rerun-inference, docs/idp-cli.md#load-test, docs/idp-cli.md#fit-check]
+  - id: cli-config-upload
+    pattern: '\bidp-cli\s+config-upload\b'
+    description: Upload a configuration to a deployed stack as a new revision
+    effect: upload
+    evidence: [docs/idp-cli.md#config-upload]
+  - id: cli-update
+    pattern: '\bidp-cli\s+(config-activate|config-sync-blueprints|config-sync-bda|use-as-baseline|stop-workflows|abort-test-run|attributes|review-queues|tenancy|mcp)\b'
+    description: Change a deployed stack's configuration, baselines, workflows, queues, tenants or credentials (some subcommands only read; they are listed here so a guard asks)
+    effect: update
+    evidence: [docs/idp-cli.md#config-activate, docs/idp-cli.md#review-queues, docs/idp-cli.md#tenancy, docs/idp-cli.md#mcp-credentials]
+  - id: cli-invoke
+    pattern: '\bidp-cli\s+(discover|discover-multidoc|bootstrap|chat)\b'
+    description: Call Bedrock models on documents or prompts (bootstrap does so even without --stack-name)
+    effect: invoke
+    evidence: [docs/idp-cli.md#discover, docs/idp-cli.md#bootstrap, docs/idp-cli.md#chat]
+  - id: cli-publish
+    pattern: '\bidp-cli\s+publish\b'
+    description: Build the templates, images and web UI and upload them to S3 (from an x86_64 host, possibly through a CodeBuild build in the publishing account)
+    effect: upload
+    evidence: [docs/idp-cli.md#publish, docs/deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder]
+  - id: cli-upgrade
+    pattern: '\bidp-cli\s+(upgrade\s+(reapply-extensions|restore-shims)|terraform\s+(adopt-awscc|rewrite-dependencies))\b'
+    description: Re-apply installed extensions after a host update, remove an upgrade shim a failed rollback left, prepare a Terraform root configuration's state for the module without awscc, or remove the recorded dependencies that make its upgrade plan cycle
+    effect: update
+    evidence: [docs/migration-v0618-to-v070.md#after-a-failed-upgrade, docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value, docs/terraform.md#upgrading-from-a-module-that-used-awscc, docs/idp-cli.md#terraform-rewrite-dependencies, lib/idp_cli_pkg/idp_cli/upgrade.py]
+  - id: cli-read
+    pattern: '\bidp-cli\s+(status|list-batches|list-versions|download-results|config-download|config-list|config-revisions|test-result|test-compare|upgrade\s+check)\b'
+    description: Read status, results, configuration or test results from a deployed stack, or run the upgrade pre-flight (upgrade check creates and deletes a change set when given a template, and changes nothing in the stack)
+    effect: read
+    evidence: [docs/idp-cli.md#status, docs/idp-cli.md#download-results, docs/idp-cli.md#test-result, docs/migration-v0618-to-v070.md#check-the-upgrade-first]
+  - id: cli-generate-manifest-remote
+    pattern: '\bidp-cli\s+generate-manifest\b.*--(stack-name|s3-uri|test-set)\b'
+    description: Build a manifest by reading an S3 prefix or a stack's test set
+    effect: read
+    evidence: [docs/idp-cli.md#generate-manifest]
+  - id: feature-cli-live
+    pattern: '\bidp-feature-cli\s+(publish|publish-pack|deploy|deploy-pack|seller-service)\b'
+    description: Publish an extension's artifacts (building its images, and with --terraform its module), or deploy it as a stack or, with --terraform, as a Terraform module
+    effect: deploy
+    evidence: [docs/feature-platform-developer-guide.md#4-build--publish-artifacts, docs/feature-platform-developer-guide.md#terraform-hosts---terraform, lib/idp_feature_sdk/idp_feature_sdk/cli.py]
+  - id: starter-live
+    pattern: '\bmake\b.*\b(deploy|update-config|process-samples|evaluate|delete)\b'
+    description: The build starter's live targets; each prints its command and runs it only with CONFIRM=1
+    effect: other
+    evidence: [solution-profile/skills/idp-build/starter/Makefile]
+  - id: aws-cli
+    pattern: '(^|[\s;&|(])aws\s+[a-z]'
+    description: Any AWS CLI call; judge the subcommand itself
+    effect: other
+    evidence: [docs/deployment.md]
+offline_commands:
+  - id: cli-config-local
+    pattern: '\bidp-cli\s+(config-validate|config-create|config-routing-export|config-routing-import|validate-manifest)\b'
+    description: Validate, generate or convert configuration and manifest files locally
+    evidence: [docs/idp-cli.md#config-validate, docs/idp-cli.md#config-create, docs/idp-cli.md#validate-manifest, docs/idp-cli.md#config-routing-export-and-config-routing-import]
+  - id: cli-generate-manifest-local
+    pattern: '\bidp-cli\s+generate-manifest\b'
+    description: Build a manifest from a local directory (the remote forms are live)
+    evidence: [docs/idp-cli.md#generate-manifest]
+  - id: cli-help
+    pattern: '\bidp-cli\b.*(\s--help\b|\s--version\b)'
+    description: Print help or the version
+    evidence: [docs/idp-cli.md]
+  - id: feature-cli-local
+    pattern: '\bidp-feature-cli\s+(validate|show-schema|init|build)\b'
+    description: Validate, scaffold or build an extension locally
+    evidence: [docs/feature-platform-developer-guide.md, lib/idp_feature_sdk/idp_feature_sdk/cli.py]
+  - id: starter-offline
+    pattern: '\bmake\b.*\s(setup|check|init|help)\b'
+    description: The build starter's offline targets; make setup installs packages from the local checkout and pytest from the package index, but calls no AWS service
+    evidence: [solution-profile/skills/idp-build/starter/Makefile]
+  - id: infra-validate
+    pattern: '\b(cfn-lint|terraform\s+validate|tofu\s+validate|sam\s+validate\s+--lint)\b'
+    description: Validate infrastructure code offline
+    evidence: [docs/terraform.md]

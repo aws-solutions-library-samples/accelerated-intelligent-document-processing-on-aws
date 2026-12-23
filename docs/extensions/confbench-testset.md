@@ -46,7 +46,9 @@ https://github.com/user-attachments/assets/0b164e6d-c694-4127-8be9-45ec7fd41bee
 
 ## Why this is an extension, not a pre-deployed test set
 
-The accelerator pre-deploys four benchmark datasets on every stack deployment.
+The accelerator pre-deploys four benchmark datasets on every stack deployment, each of
+which can be turned off with its stack parameter (see
+[Choosing which test sets a stack deploys](../test-studio.md#choosing-which-test-sets-a-stack-deploys)).
 ConfBench is deliberately not one of them:
 
 | Dataset | Size |
@@ -169,6 +171,35 @@ Installing creates a Step Functions state machine. Starting a job runs:
 3. **Finalize** — count what actually landed in the bucket (rather than trusting
    counters), consolidate any per-variant failure reports, and register the test
    set as `COMPLETED`.
+
+While a job runs, the test set's Test Studio record carries the host's own
+`UPDATING` status: Test Studio shows it as **Updating...** and refuses to delete
+it, so a delete cannot remove files the ingest is still writing. Every worker
+pass refreshes the record's `statusUpdatedAt`. If the job stops without closing
+the record, nothing refreshes it, and once two hours pass with no refresh Test
+Studio marks the set `FAILED` the next time it lists test sets; the set can then
+be deleted. A job that fails at any step, including Finalize, marks the set
+`FAILED` straight away, unless Finalize had already registered it `COMPLETED`.
+
+The test set's record also names the job holding it, and the ingest writes only
+a set it holds; the hold ends when the job closes the set. An ingest does not
+start on a set that another job still holds, such as Test Studio adding
+documents to it: the extension answers with the set's Test Studio status (for
+example `UPDATING`), and you can start the ingest again once that job
+finishes. A set that is `DELETING` is one whose Test Studio delete has not
+finished; a delete that stopped partway leaves it there, so delete the set
+again before starting the ingest. If the ingest no longer holds the set when it finishes,
+because Test Studio marked the set `FAILED` after two hours without progress,
+or because the set was deleted, Finalize leaves the set as it is. The job is
+then marked `FAILED`, with the reason in its `lastError`, and the documents it
+transferred stay in the set's folder. Starting the ingest again transfers the
+selection again and registers the set. An ingest that was already running
+when the extension was updated to 0.1.5 ends this way too, because its set was
+claimed before the record named its job.
+
+The ingest functions can write only the Test Studio records of ConfBench's own
+test sets: their permission on the host's tracking table is limited by an IAM
+`dynamodb:LeadingKeys` condition to the partition keys `testset#confbench*`.
 
 Nothing waits on a CloudFormation response, so a long transfer cannot fail a
 stack operation. A failed job is retryable and leaves whatever already

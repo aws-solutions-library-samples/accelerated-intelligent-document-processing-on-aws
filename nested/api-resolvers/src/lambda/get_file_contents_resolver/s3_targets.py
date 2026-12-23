@@ -268,6 +268,198 @@ def assert_key_writable(key: str, *, logger=None) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Key shape, shared by every operation that builds or accepts an object key from
+# request arguments: the object-read path, the presigned-upload paths and the
+# test-set zip extractor. One rule rather than one per call site, because a key
+# shape one path refuses and another accepts is a route around the stricter one.
+# ---------------------------------------------------------------------------
+
+# Segments that make a key non-canonical: an empty one (from a leading `/`, a
+# trailing `/` or an internal `//`), or a relative-path segment. Each of these
+# names, to a human or to a normalising intermediary, a different key from the
+# one a prefix rule was evaluated against.
+NON_CANONICAL_SEGMENTS = frozenset({"", ".", ".."})
+
+# C0 control characters and DEL. None of them is a character a browser, the SDK
+# or the CLI puts in a file name, and a key carrying one renders differently in a
+# log line, a console and a listing from the bytes S3 stores.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def non_canonical_segment(key: str) -> bool:
+    """Whether ``key`` has an empty, ``.`` or ``..`` path segment."""
+    return any(segment in NON_CANONICAL_SEGMENTS for segment in key.split("/"))
+
+
+def assert_object_name(name: str, *, what: str = "fileName") -> None:
+    """Refuse a file name that is not a single, plain key segment.
+
+    For an argument that is meant to name one object inside a destination the
+    resolver chose: a path separator in it is a request to choose the destination
+    as well, which is the decision the argument exists to leave to the resolver.
+    Raises ``ValueError`` (HTTP 400): the argument is malformed, and saying so
+    discloses nothing about what exists.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{what} is required")
+    if "/" in name or "\\" in name:
+        raise ValueError(f"{what} must be a file name, not a path")
+    if name in NON_CANONICAL_SEGMENTS or _CONTROL_CHARACTERS.search(name):
+        raise ValueError(f"{what} is not a valid file name")
+
+
+def assert_relative_key(key: str, *, what: str = "key") -> None:
+    """Refuse a key that is not a canonical relative path.
+
+    Every segment non-empty and none of them ``.`` or ``..``; no backslash and no
+    control character anywhere. For keys a write path builds from request
+    arguments, and for paths taken from an archive. Raises ``ValueError``.
+    """
+    if not isinstance(key, str) or not key:
+        raise ValueError(f"{what} is required")
+    if non_canonical_segment(key) or "\\" in key or _CONTROL_CHARACTERS.search(key):
+        raise ValueError(f"{what} is not a canonical relative path")
+
+
+# `type/subtype`, optionally followed by `;` parameters. Each half is drawn from a
+# subset of the RFC 9110 token characters; a type outside it parses as `None`, which
+# both consumers treat as unknown (served as a download, or refused on upload).
+_MEDIA_TYPE_PART = r"[A-Za-z0-9!#$&^_.+-]+"
+_MEDIA_TYPE = re.compile(rf"^({_MEDIA_TYPE_PART})/({_MEDIA_TYPE_PART})$")
+
+
+def media_type(content_type: Optional[str]) -> Optional[str]:
+    """The lowercased ``type/subtype`` of ``content_type``, or ``None``.
+
+    ``None`` for anything that does not parse as one media type: a missing value,
+    trailing junk (``text/html,``), a list, whitespace inside the type. A caller
+    deciding how a browser will treat the bytes must treat ``None`` as "unknown",
+    never as "not one of the dangerous types": a browser sniffs a value it cannot
+    parse, so a near-miss of a blocked type is as dangerous as the type itself.
+    """
+    if not isinstance(content_type, str):
+        return None
+    match = _MEDIA_TYPE.match(content_type.split(";", 1)[0].strip())
+    if not match:
+        return None
+    return f"{match.group(1)}/{match.group(2)}".lower()
+
+
+# How a browser may be handed a stored object. An ALLOW-list, because the property
+# that matters is "rendering this cannot run script", and a list of types that CAN
+# is never complete: `text/xml`, `application/xml`, `image/svg+xml`, `text/xsl`,
+# `application/xhtml+xml`, `application/xslt+xml` and every `+xml` suffix all render
+# as active documents, and a new spelling would be served inline the day it appeared.
+#
+#   INLINE_SAFE_MEDIA_TYPES   rendered in-page by the document viewer: a PDF, a
+#                             raster image, plain or tabular text, JSON. None of
+#                             these executes anything when a browser displays it.
+#   DOWNLOAD_MEDIA_TYPES      document formats the pipeline accepts that a browser
+#                             does not render (Office files) plus the generic binary
+#                             type. Stored and served as they are, always as a
+#                             download.
+#
+# Anything else is stored as `application/octet-stream` by the upload paths and
+# served as an attachment by the read paths.
+INLINE_SAFE_MEDIA_TYPES = frozenset(
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/tiff",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "application/json",
+    }
+)
+DOWNLOAD_MEDIA_TYPES = frozenset(
+    {
+        "application/octet-stream",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/zip",
+    }
+)
+GENERIC_BINARY_TYPE = "application/octet-stream"
+
+# The one parameter kept on a stored or served type. Any other parameter is dropped,
+# because a browser does not read a Content-Type the way `media_type` does: a value
+# such as `text/plain;x,text/html` is read as `text/html`.
+_CHARSET_PARAMETER = re.compile(r"^\s*charset=([A-Za-z0-9._-]+)\s*$", re.IGNORECASE)
+
+
+def is_inline_safe(content_type: Optional[str]) -> bool:
+    """Whether a browser may be told to render ``content_type`` in-page."""
+    return media_type(content_type) in INLINE_SAFE_MEDIA_TYPES
+
+
+def safe_content_type(content_type: Optional[str]) -> str:
+    """The Content-Type to store or serve for an object declared as ``content_type``.
+
+    The declared type, reduced to ``type/subtype`` plus at most a ``charset``, when it
+    is one of :data:`INLINE_SAFE_MEDIA_TYPES` or :data:`DOWNLOAD_MEDIA_TYPES`;
+    :data:`GENERIC_BINARY_TYPE` for anything else, including a value that does not
+    parse. Both write paths store this rather than what the request named, and the
+    read path serves it, so no stored object reaches a browser labelled as a type
+    that runs script.
+    """
+    parsed = media_type(content_type)
+    if parsed not in INLINE_SAFE_MEDIA_TYPES and parsed not in DOWNLOAD_MEDIA_TYPES:
+        return GENERIC_BINARY_TYPE
+    _, _, parameters = str(content_type).partition(";")
+    charset = _CHARSET_PARAMETER.match(parameters) if parameters else None
+    if charset and parsed.startswith("text/"):
+        return f"{parsed}; charset={charset.group(1).lower()}"
+    return parsed
+
+
+def response_content_disposition(content_type: Optional[str]) -> str:
+    """``inline`` for an inline-safe type, ``attachment`` for everything else.
+
+    Always one or the other: with no disposition the browser decides from the
+    Content-Type alone, so declining to say ``inline`` is not saying ``attachment``.
+    """
+    return "inline" if is_inline_safe(content_type) else "attachment"
+
+
+def assert_destination_bucket(
+    bucket: str,
+    destination_names: Iterable[str],
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    logger=None,
+) -> None:
+    """Refuse ``bucket`` unless it is one of the buckets this operation writes.
+
+    ``destination_names`` are environment-variable names from
+    :data:`BUCKET_ENV_NAMES`. The deployment allow-list answers "is this bucket
+    ours"; this answers "is it one this operation is for". The difference matters
+    for a role that holds write on every bucket: without it, an upload operation
+    meant for documents can place objects in the Configuration bucket's library
+    and sample key spaces, or in a test set, which no operation is meant to write
+    from a browser.
+    """
+    permitted = resolve_allowed_buckets(env, names=destination_names)
+    if bucket in permitted:
+        return
+    if logger is not None:
+        logger.warning(
+            "Rejecting a write to bucket %r: not a destination of this operation (%s).",
+            bucket,
+            sorted(destination_names),
+        )
+    raise ResourceAccessDenied(
+        "Unauthorized: that location is reserved and cannot be written to."
+    )
+
+
 def assert_write_target_allowed(
     bucket: str,
     key: str,

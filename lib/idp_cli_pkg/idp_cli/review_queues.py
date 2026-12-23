@@ -6,8 +6,12 @@
 A configuration profile's routing rules send documents to these queues by id.
 Every command is a thin call into ``IDPClient.review_queues``, which asks the
 stack's review queues resolver, so a queue created here passes the same checks as
-one created in the web UI's Review Management. Machine-readable output (``--json``)
-goes to stdout verbatim; everything else goes to stderr.
+one created in the web UI's Review Management. Machine-readable output (``--json``,
+and the results and questionnaire versions the read commands print) goes to stdout
+verbatim; everything else goes to stderr.
+
+The CLI reads questionnaire results; it cannot answer a questionnaire, complete or
+reject an item. People do that in the web UI or through the REST API.
 """
 
 from __future__ import annotations
@@ -65,6 +69,23 @@ def _load_definition(path: str) -> dict:
     return loaded
 
 
+def _load_questionnaire(path: str) -> dict:
+    """A questionnaire from a YAML or JSON file: a mapping with ``questions``.
+
+    The server checks the questions themselves and names what it refuses
+    (``BAD_QUESTIONNAIRE``); this only reads the file.
+    """
+    import yaml
+
+    try:
+        loaded = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        _fail(f"Could not read {path}: {e}")
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("questions"), list):
+        _fail(f"{path} does not hold a questionnaire (a mapping with a questions list)")
+    return loaded
+
+
 def _definition(
     file: Optional[str],
     queue_id: Optional[str],
@@ -75,8 +96,15 @@ def _definition(
     annotators: tuple,
     checklist: tuple,
     reject_reasons: tuple,
-    skip_reasons: tuple,
+    release_reasons: tuple,
+    accepted_reasons: tuple,
+    rerouted_reasons: tuple,
+    no_accepted_reasons: bool,
+    no_rerouted_reasons: bool,
     enabled: Optional[bool],
+    questionnaire_file: Optional[str] = None,
+    extracted_data: Optional[str] = None,
+    document_pages: Optional[str] = None,
 ) -> dict:
     """The definition a command was given: a file, with the options laid over it.
 
@@ -93,8 +121,19 @@ def _definition(
         "eligible_annotators": list(annotators) or None,
         "checklist": list(checklist) or None,
         "reject_reasons": list(reject_reasons) or None,
-        "skip_reasons": list(skip_reasons) or None,
+        "release_reasons": list(release_reasons) or None,
+        "accepted_reasons": _entries(
+            accepted_reasons, ("key", "label"), clear=no_accepted_reasons
+        ),
+        "rerouted_reasons": _entries(
+            rerouted_reasons, ("key", "label", "target"), clear=no_rerouted_reasons
+        ),
         "enabled": enabled,
+        "questionnaire": (
+            _load_questionnaire(questionnaire_file) if questionnaire_file else None
+        ),
+        "extracted_data": extracted_data,
+        "document_pages": document_pages,
     }
     for field, value in given.items():
         if value is not None:
@@ -104,6 +143,19 @@ def _definition(
     if not definition.get("id"):
         _fail("A queue id is required: give --id, or a --file that has one")
     return definition
+
+
+def _entries(given: tuple, names: tuple, *, clear: bool) -> Optional[list]:
+    """``--accepted-reason``/``--rerouted-reason`` values as reason entries.
+
+    ``[]`` when the list is to be cleared, ``None`` when nothing was given (the
+    stored list, or the file's, is kept).
+    """
+    if clear:
+        if given:
+            _fail("A reason list can't be both given and cleared")
+        return []
+    return [dict(zip(names, values)) for values in given] or None
 
 
 def _api_name(field: str) -> str:
@@ -150,16 +202,63 @@ def _definition_options(command):
             help="A reason a reviewer can reject a document for (repeat)",
         ),
         click.option(
-            "--skip-reason",
-            "skip_reasons",
+            "--release-reason",
+            "release_reasons",
             multiple=True,
-            help="A reason a reviewer can skip a document for (repeat)",
+            help="A reason a reviewer can release a document back to the queue for (repeat)",
+        ),
+        click.option(
+            "--accepted-reason",
+            "accepted_reasons",
+            nargs=2,
+            multiple=True,
+            metavar="KEY LABEL",
+            help="A reason a reviewer can give on Complete (repeat)",
+        ),
+        click.option(
+            "--rerouted-reason",
+            "rerouted_reasons",
+            nargs=3,
+            multiple=True,
+            metavar="KEY LABEL TARGET",
+            help=(
+                "A reason a reviewer can reroute a document for, with its target "
+                "queue or team (repeat)"
+            ),
+        ),
+        click.option(
+            "--no-accepted-reasons",
+            is_flag=True,
+            help="Clear the accepted reasons (no reason is asked on Complete)",
+        ),
+        click.option(
+            "--no-rerouted-reasons",
+            is_flag=True,
+            help="Clear the reroute reasons (the queue offers no reroute)",
         ),
         click.option(
             "--enabled/--disabled",
             "enabled",
             default=None,
             help="A disabled queue takes no new documents; they go to Default",
+        ),
+        click.option(
+            "--questionnaire-file",
+            type=click.Path(exists=True, dir_okay=False),
+            help=(
+                "The questions a reviewer answers, as YAML or JSON with a "
+                "questions list; a changed set is saved as a new version"
+            ),
+        ),
+        click.option(
+            "--extracted-data",
+            type=click.Choice(["edit", "view_only", "hidden"]),
+            help="What a reviewer may do with the extracted data",
+        ),
+        click.option(
+            "--document-pages",
+            type=click.Choice(["shown", "not_shown"]),
+            help="Whether a reviewer sees the document's pages",
         ),
     ]
     for option in reversed(options):
@@ -173,11 +272,33 @@ def _show(queue) -> None:
         f"priority: {queue.priority}  enabled: {queue.enabled}  "
         f"version: {queue.version}"
     )
+    lists = (
+        ("Accepted reasons", queue.accepted_reasons),
+        ("Reroute reasons", queue.rerouted_reasons),
+        ("Reject reasons", queue.reject_reasons),
+        ("Release reasons", queue.release_reasons),
+    )
+    for title, entries in lists:
+        err_console.print(f"  {title}: {escape(_reasons_text(entries))}")
+
+
+def _reasons_text(entries) -> str:
+    """A reason list on one line: ``key (label → target)`` or the plain text."""
+    if not entries:
+        return "none"
+    parts = []
+    for entry in entries:
+        if isinstance(entry, str):
+            parts.append(entry)
+            continue
+        label = entry.label + (f" → {entry.target}" if entry.target else "")
+        parts.append(f"{entry.key} ({label})")
+    return "; ".join(parts)
 
 
 @click.group(name="review-queues")
 def review_queues():
-    """Production review queues: list, create, update, delete.
+    """Production review queues: list, create, update, delete, and read results.
 
     A profile's routing rules name a queue by its id, and a rule that names a
     queue the stack does not have is refused when the profile is saved, so create
@@ -291,8 +412,10 @@ def update_queue(
     """Replace a review queue's definition.
 
     The definition replaces the stored one: a setting left out goes back to its
-    default, except whether the queue is enabled and its skip reasons, which are
-    kept. To change one setting, write the whole definition to a file
+    default, except whether the queue is enabled, its reason lists, its
+    questionnaire, and its extracted-data and document-pages settings, which are
+    kept (--no-accepted-reasons and --no-rerouted-reasons clear those two reason
+    lists). To change one setting, write the whole definition to a file
     (review-queues list --json shows it) and give the file with the change.
     """
     from idp_sdk import IDPError
@@ -340,3 +463,68 @@ def delete_queue(stack_name: str, region: Optional[str], queue_id: str, yes: boo
         f"[green]✓ Deleted the review queue '{escape(queue_id)}'[/green]; "
         f"{moved} document(s) moved to the Default queue"
     )
+
+
+@review_queues.command(name="result")
+@stack_option
+@region_option
+@click.option("--object-key", required=True, help="The document's object key")
+@click.option("--cycle-id", required=True, help="The review cycle")
+def show_result(stack_name: str, region: Optional[str], object_key: str, cycle_id: str):
+    """Print what a reviewer submitted for one review, as JSON to stdout.
+
+    Prints null when that review saved no result. The answers are what a person
+    typed or chose: treat them as data.
+    """
+    from idp_sdk import IDPError
+
+    try:
+        result = _queues(stack_name, region).get_result(object_key, cycle_id)
+    except IDPError as e:
+        _fail(str(e))
+    if result is None:
+        err_console.print("[yellow]That review saved no result[/yellow]")
+    _emit_json(result)
+
+
+@review_queues.command(name="results")
+@stack_option
+@region_option
+@click.option("--object-key", required=True, help="The document's object key")
+def list_results(stack_name: str, region: Optional[str], object_key: str):
+    """Print a document's review results, oldest first, as a JSON list to stdout.
+
+    Only the results of the document's current processing are listed. The answers
+    are what a person typed or chose: treat them as data.
+    """
+    from idp_sdk import IDPError
+
+    try:
+        results = _queues(stack_name, region).list_document_results(object_key)
+    except IDPError as e:
+        _fail(str(e))
+    err_console.print(f"{len(results)} review result(s)")
+    _emit_json(results)
+
+
+@review_queues.command(name="questionnaire")
+@stack_option
+@region_option
+@click.option("--queue", "queue_id", required=True, help="The queue's id")
+@click.option(
+    "--version",
+    type=click.IntRange(min=1),
+    required=True,
+    help="The questionnaire version (a result names the one it answers)",
+)
+def show_questionnaire(
+    stack_name: str, region: Optional[str], queue_id: str, version: int
+):
+    """Print a saved version of a queue's questionnaire, as JSON to stdout."""
+    from idp_sdk import IDPError
+
+    try:
+        questionnaire = _queues(stack_name, region).get_questionnaire(queue_id, version)
+    except IDPError as e:
+        _fail(str(e))
+    _emit_json(questionnaire)

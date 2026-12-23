@@ -578,7 +578,7 @@ def test_selectable_model_enumeration_is_not_vacuous():
     # us.anthropic.claude-3-5-sonnet-20240620-v1:0, stopped being preset-sourced
     # when that model reached end of life and was removed from the five
     # ocr-benchmark presets.
-    assert "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0" in ids  # config_library
+    assert "us-gov.anthropic.claude-haiku-5-5" in ids  # config_library
 
 
 @pytest.mark.unit
@@ -794,6 +794,23 @@ def test_bda_skip_counter_is_priced_at_zero(shipped_reporter):
     special-casing counters in the warning code.
     """
     assert shipped_reporter._get_unit_cost("bda/documents-skip", "documents") == 0.0
+
+
+@pytest.mark.unit
+def test_textract_insights_pages_are_priced(shipped_reporter):
+    """Both Textract Insights metering keys the BDA results function emits price
+    at the published rates (Custom $40, Extraction $8.50 per 1,000 pages), and
+    the keys in that function's source are the ones priced here."""
+    source = (
+        Path(__file__).resolve().parents[5]
+        / "patterns/unified/src/bda_processresults_function/index.py"
+    ).read_text()
+    for service, price in (
+        ("textract-insights/documents-custom", 0.04),
+        ("textract-insights/documents-extraction", 0.0085),
+    ):
+        assert f'"TextractInsights/{service}"' in source
+        assert shipped_reporter._get_unit_cost(service, "pages") == price
 
 
 @pytest.mark.unit

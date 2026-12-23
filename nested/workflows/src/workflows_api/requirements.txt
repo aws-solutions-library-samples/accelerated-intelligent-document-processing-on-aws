@@ -1,0 +1,11 @@
+# idp_common with the extras of the IDP common base layer this function used
+# before it was a container image (boto3, pydantic and jsonschema come with it).
+../../../../lib/idp_common_pkg[docs_service,image,dmn]
+#
+# PyJWT and cryptography are not in those extras, and idp_common.cognito_id_token
+# needs them: the Cognito route verifies the caller's ID token itself. Pinned to the
+# versions lib/idp_common_pkg/uv.lock resolves for PyJWT[crypto]>=2.10.1 (the
+# idp_common `workflows` and `agents` extras); cryptography publishes a
+# manylinux aarch64 wheel, which is what the arm64 image installs.
+PyJWT[crypto]==2.15.0
+cryptography==50.0.0

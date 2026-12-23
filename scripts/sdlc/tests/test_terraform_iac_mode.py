@@ -64,6 +64,17 @@ def itd():
     return module
 
 
+REAL_ROLE_LOOKUP: list = []
+
+
+@pytest.fixture(autouse=True)
+def _role_lookup_stays_offline(cbd, monkeypatch):
+    """The reap reads whether the deploy role still exists; keep that off the
+    network. Tests that depend on the answer set their own."""
+    REAL_ROLE_LOOKUP.append(cbd._deploy_role_is_gone)
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+
+
 @pytest.fixture
 def run(cbd, tmp_path):
     return cbd.TerraformRun(
@@ -154,6 +165,8 @@ def test_main_refuses_before_any_sweep_publish_or_deploy(cbd, monkeypatch):
     monkeypatch.setenv("IDP_IAC", "terraform")
     monkeypatch.setenv("IDP_RUN_PROBES", "true")
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     published, notified = [], []
     monkeypatch.setattr(cbd, "publish_summary_to_s3", published.append)
@@ -261,6 +274,22 @@ def test_the_job_fails_on_a_refused_combination(itd, monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Publish
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("iac", ["cloudformation", "terraform"])
+def test_the_ci_publish_leaves_out_the_dockerfile_recipe_images(cbd, iac):
+    """No CI suite deploys their extensions, and from an x86_64 runner the publish
+    would otherwise build the decider in an AWS CodeBuild build on every run."""
+    argv = shlex.split(cbd.build_publish_command("b", "p", "us-east-1", iac))
+    assert argv[0] == "IDP_SKIP_DOCKERFILE_IMAGES=1"
+    assert argv[1:3] == ["idp-cli", "publish"]
+
+
+def test_the_transform_deploy_test_leaves_them_out_too():
+    source = (
+        Path(__file__).resolve().parents[1] / "transform_deploy_test.py"
+    ).read_text()
+    assert '"IDP_SKIP_DOCKERFILE_IMAGES=1 "\n            f"idp-cli deploy' in source
 
 
 def test_publish_adds_terraform_only_in_terraform_mode(cbd):
@@ -574,6 +603,7 @@ def faked_cleanup(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "run_command", _run)
     monkeypatch.setattr(cbd, "cancel_bedrock_ingestion_jobs", lambda s: None)
     monkeypatch.setattr(cbd, "_terraform_retained_resources", _retained)
+    monkeypatch.setattr(cbd, "_terraform_lambda_functions", lambda _t: [])
     monkeypatch.setattr(
         cbd,
         "_sweep_terraform_retained",
@@ -597,7 +627,9 @@ def test_a_failed_destroy_is_a_finding(cbd, faked_cleanup, run):
     faked_cleanup["delete_rc"] = 1
     findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
     assert any("idp-cli delete --terraform exited 1" in f for f in findings)
-    assert findings[-1] == "iam finding"
+    # The pre-stack's role is what a later reap of the state runs as.
+    assert "iam finding" not in findings
+    assert any("stk-iam" in f and "kept" in f for f in findings)
 
 
 def test_an_unread_state_is_a_finding_not_a_skipped_sweep(cbd, faked_cleanup, run):
@@ -772,6 +804,84 @@ def test_the_state_is_removed_only_after_a_clean_destroy(
     findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
     assert removed == ["stk"]
     assert any("cleanup_stale_terraform_deployments" in f for f in findings)
+
+
+def test_the_iam_prestack_is_deleted_only_once_the_state_is_confirmed_empty(
+    cbd, faked_cleanup, run, monkeypatch
+):
+    """The -iam pre-stack holds the deploy role a later reap assumes, so a run
+    whose state still stands keeps it: after a failed destroy, and after a
+    destroy whose state prefix could not be removed."""
+    cleaned = []
+    monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda s: cleaned.append(s) or [])
+    removal = {"result": None}
+    monkeypatch.setattr(cbd, "remove_terraform_state", lambda s, t: removal["result"])
+    run.state_bucket = "ci-bucket"
+
+    cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert cleaned == ["stk"]
+
+    cleaned.clear()
+    faked_cleanup["delete_rc"] = 1
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert cleaned == []
+    assert any("stk-iam" in f and "kept" in f for f in findings)
+
+    faked_cleanup["delete_rc"] = 0
+    removal["result"] = "state prefix not removed: boom"
+    findings = cbd.cleanup_terraform_deployment({"stack_name": "stk"}, run)
+    assert cleaned == []
+    assert any("stk-iam" in f and "kept" in f for f in findings)
+
+
+def test_a_reap_falls_back_to_the_callers_credentials_when_the_role_is_gone(
+    cbd, monkeypatch
+):
+    s3 = _FakeS3(
+        {
+            "terraform-runs/stk/main.tf": b"# main",
+            "terraform-runs/stk/terraform.tfstate": b"{}",
+            "terraform-runs/stk/run.json": json.dumps(
+                {"module_url": MODULE_URL, "role_arn": TF_ROLE_ARN}
+            ).encode(),
+        }
+    )
+    keys = [k for k in s3.objects if isinstance(k, str)]
+    monkeypatch.setattr(cbd, "ensure_terraform_binary", lambda: "/bin/terraform")
+    monkeypatch.setattr(cbd, "run_command", lambda cmd, *a, **k: _Result(cmd, 0))
+    roles = []
+
+    def _cleanup(result, terraform, iam=True, delete_timeout=None):
+        roles.append(terraform.role_arn)
+        result["delete_returncode"] = 0
+        return []
+
+    monkeypatch.setattr(cbd, "cleanup_terraform_deployment", _cleanup)
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: True)
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    assert roles == [None]
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    assert roles == [None, TF_ROLE_ARN]
+
+
+def test_only_a_missing_role_counts_as_gone(cbd):
+    from botocore.exceptions import ClientError
+
+    lookup = REAL_ROLE_LOOKUP[-1]
+
+    def _iam(code):
+        def get_role(RoleName):  # noqa: N803
+            if code:
+                raise ClientError({"Error": {"Code": code}}, "GetRole")
+            return {}
+
+        return SimpleNamespace(get_role=get_role)
+
+    assert lookup(TF_ROLE_ARN, iam=_iam("NoSuchEntity")) is True
+    assert lookup(TF_ROLE_ARN, iam=_iam("AccessDenied")) is False
+    assert lookup(TF_ROLE_ARN, iam=_iam(None)) is False
+    assert lookup(None) is False
 
 
 def test_the_reaper_leaves_iam_to_the_stack_sweep(cbd, faked_cleanup, run):
@@ -1628,6 +1738,8 @@ def test_main_runs_the_reaper_first_and_hands_its_runs_to_the_stack_sweep(
     cbd, monkeypatch
 ):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     calls = []
     for sweep in cbd.STARTUP_SWEEPS:
@@ -1660,6 +1772,8 @@ def test_main_runs_the_reaper_first_and_hands_its_runs_to_the_stack_sweep(
 
 def test_a_failed_state_listing_reaches_the_stack_sweep_as_unknown(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     seen = {}
     for sweep in cbd.STARTUP_SWEEPS:

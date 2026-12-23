@@ -2,24 +2,48 @@
   "$comment": [
     "Explained property differences for `make terraform-parity` (terraform/tools/parity.py).",
     "One entry per (CloudFormation type, property path) with its reason; a path covers",
-    "everything below it. Measured on the nested/multi-doc-discovery prototype run of",
-    "2026-11-05 (terraform/prototype/RESULTS.md). A full-stack comparison of 0.6.16 showed",
-    "representation differences that the normaliser in parity.py now handles (generated",
-    "queue names, key ARNs, empty VpcConfig, CloudFormation's own tags) and differences",
-    "not yet triaged; add an entry for one of those only once it is shown to be expected,",
-    "one at a time and each with its reason. An entry that explains nothing in a run is",
-    "reported stale."
+    "everything below it, and `[*]` in a path stands for any one element of a list the",
+    "tool pairs by key (`.Targets[Id=x]`). Entries were measured on full-stack",
+    "comparisons of two fresh deployments, where every other difference was",
+    "representation the normaliser in parity.py now handles. Add an entry only once a",
+    "difference is shown to be expected, one at a time and each with its reason. An",
+    "entry that explains nothing in a run is reported stale."
   ],
   "entries": [
     {
-      "type": "AWS::CodeBuild::Project",
-      "path": ".Artifacts.OverrideArtifactName",
-      "reason": "the provider writes CodeBuild's default (false) where CloudFormation stores nothing"
+      "type": "AWS::Cognito::UserPool",
+      "path": ".AdminCreateUserConfig.InviteMessageTemplate.SMSMessage",
+      "reason": "the translator writes Cognito's default SMS invitation text (DEFAULTS in terraform/translator/idp_tf/aws_mappers.py) because the provider would otherwise send an empty string, which Cognito rejects; CloudFormation stores nothing and Cognito uses the same default"
     },
     {
-      "type": "AWS::CodeBuild::Project",
-      "path": ".LogsConfig",
-      "reason": "the provider writes CodeBuild's default logging (CloudWatch on, S3 off) where CloudFormation stores nothing"
+      "type": "AWS::Lambda::Function",
+      "path": ".Environment.Variables.IDP_TF_RESOURCE_DIRECTORY",
+      "reason": "Terraform-only by design: the translator gives each function in TERRAFORM_DIRECTORY_READERS (terraform/translator/idp_tf/translate.py) the resource directory's location so idp_common can answer its CloudFormation resource lookups; a CloudFormation deployment has no directory and its functions ask CloudFormation"
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "path": ".Policies[PolicyName=terraform-resource-directory-read]",
+      "reason": "Terraform-only by design: the translator adds this inline policy to the role of each function in TERRAFORM_DIRECTORY_READERS, granting s3:GetObject on the resource directory object (and kms:Decrypt through S3), which the IDP_TF_RESOURCE_DIRECTORY variable points that function at"
+    },
+    {
+      "type": "AWS::Events::Rule",
+      "path": ".Targets[*].RetryPolicy.MaximumEventAgeInSeconds",
+      "reason": "the provider writes EventBridge's default maximum event age (86400 seconds) on a target with a retry policy, where CloudFormation stores only what the template sets; EventBridge applies the same default to both"
+    },
+    {
+      "type": "AWS::Cognito::UserPoolUser",
+      "path": ".UserAttributes[Name=sub]",
+      "reason": "Cognito assigns each user a new sub (a UUID) when it creates the user, so the admin user's sub differs between any two deployments; it is not configuration, and the template does not set it"
+    },
+    {
+      "type": "AWS::Glue::SecurityConfiguration",
+      "path": ".EncryptionConfiguration.CloudWatchEncryption",
+      "reason": "the hashicorp/aws provider requires the cloudwatch_encryption block on aws_glue_security_configuration and defaults its mode to DISABLED, so the module's configuration holds {CloudWatchEncryptionMode: DISABLED} where CloudFormation's, created without it, holds none; Glue reads an absent setting as not encrypted, the same as DISABLED, so the crawler's CloudWatch logs are encrypted by neither (measured on a probe pair created both ways, 2026-12-19). The template cannot name it instead: every property of AWS::Glue::SecurityConfiguration is replaced on change, and its name is fixed"
+    },
+    {
+      "type": "AWS::Glue::SecurityConfiguration",
+      "path": ".EncryptionConfiguration.JobBookmarksEncryption",
+      "reason": "the hashicorp/aws provider requires the job_bookmarks_encryption block on aws_glue_security_configuration and defaults its mode to DISABLED, so the module's configuration holds {JobBookmarksEncryptionMode: DISABLED} where CloudFormation's, created without it, holds none; Glue reads an absent setting as not encrypted, the same as DISABLED, so the crawler's job bookmarks are encrypted by neither (measured on a probe pair created both ways, 2026-12-19). The template cannot name it instead: every property of AWS::Glue::SecurityConfiguration is replaced on change, and its name is fixed"
     }
   ]
 }

@@ -25,7 +25,7 @@ const SOURCE = readFileSync(join(__dirname, '..', 'TestResults.tsx'), 'utf-8');
 
 describe('TestResults draft-labeling gating', () => {
   it('does not render the lowest-scores table for a run that scored nothing', () => {
-    expect(SOURCE).toMatch(/results\?\.weightedOverallScores && !results\.isDraftLabeling/);
+    expect(SOURCE).toMatch(/scoredDocumentCount > 0 && !results\.isDraftLabeling/);
   });
 
   it('withholds every accuracy input from the breakdown for a draft run', () => {

@@ -21,3 +21,55 @@
   border: 1px solid var(--sl-color-gray-4);
   margin: 1rem 0;
 }
+
+/* Wider content column on wide screens. Starlight's default (45rem) leaves charts and
+   wide tables cramped on large monitors; widen it in steps as the window grows. */
+@media (min-width: 90rem) {
+  :root {
+    --sl-content-width: 56rem;
+  }
+}
+@media (min-width: 110rem) {
+  :root {
+    --sl-content-width: 68rem;
+  }
+}
+
+/* Benchmark charts (inline SVG from benchmarks/harness/guidance_plots.py) scale with
+   the content column instead of staying at their drawn width. */
+.sl-markdown-content svg.viz {
+  width: 100%;
+  max-width: 60rem;
+  height: auto;
+}
+
+/* Benchmark strata tables (benchmarks/harness/render_guidance.py, strata_html): a
+   vertical rule before each metric group, so single-pass and agentic read as a pair.
+   Starlight's gray scale is defined per theme, so one rule serves light and dark. */
+.sl-markdown-content table.strata th.group,
+.sl-markdown-content table.strata td.group {
+  border-left: 2px solid var(--sl-color-gray-4);
+}
+.sl-markdown-content table.strata th {
+  text-align: center;
+}
+.sl-markdown-content table.strata caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  color: var(--sl-color-white);
+  padding-bottom: 0.25rem;
+}
+
+/* Benchmark pages: each question's settings and tables are collapsed under its answer
+   (render_guidance.py). A wide results table scrolls inside the block. */
+.sl-markdown-content details {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  overflow-x: auto;
+}
+.sl-markdown-content details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}

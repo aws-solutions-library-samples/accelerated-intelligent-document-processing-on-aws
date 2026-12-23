@@ -139,6 +139,10 @@ def _aggregate(index, scan_order, finish_order, run):
             for key in scan_order
         ]
     }
+    # The run's own record lists its documents; only those are scored.
+    table.get_item.return_value = {
+        "Item": {"Files": [key.split("/", 1)[1] for key in scan_order]}
+    }
     with (
         patch.object(index, "dynamodb") as dynamodb,
         patch.object(index, "_load_s3_json", side_effect=load),
@@ -221,6 +225,9 @@ def test_a_numeric_object_key_does_not_fail_the_run(env):
             },
         ]
     }
+    table.get_item.return_value = {
+        "Item": {"Files": [_doc_key(0).split("/", 1)[1], "123"]}
+    }
     with (
         patch.object(index, "dynamodb") as dynamodb,
         patch.object(index, "_load_s3_json", return_value=_payload(0)),
@@ -228,4 +235,7 @@ def test_a_numeric_object_key_does_not_fail_the_run(env):
         dynamodb.Table.return_value = table
         comparisons, *_ = index._load_comparison_results("run-1", "t")
     loaded = {c["_idp_source"]["doc_key"] for c in comparisons}
-    assert loaded == {_doc_key(0), Decimal("123")}
+    # The numeric record is not one of the run's documents (those are the string
+    # keys `run-1/<file>` its record lists), so it is skipped; what this test
+    # holds is that its presence does not fail the run's other documents.
+    assert loaded == {_doc_key(0)}

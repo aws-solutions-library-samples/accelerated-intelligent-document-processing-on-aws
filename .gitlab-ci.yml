@@ -23,7 +23,8 @@ default:
 #   - fast_checks: the whole no-AWS gate, as EIGHT parallel jobs on every push and
 #     every MR. Nothing in this stage depends on anything else in it, so they all
 #     carry `needs: []` and the stage costs its SLOWEST member rather than their
-#     sum.
+#     sum. The one exception is ai_review_gate, which waits for ai_mr_review on an
+#     MR pipeline because it checks that review's note.
 #   - deployment_validation / integration_tests: the real AWS deploy + probe
 #     suite. NIGHTLY (scheduled) plus a manual button — no longer triggered by an
 #     MR or a push to develop. See the note on integration_tests for what that
@@ -80,12 +81,13 @@ stages:
   # carry `needs: []`.
   - ux_review
   # Runs on a scheduled pipeline whatever happened upstream, so that a nightly
-  # which never reached the deploy stage is still reported. See
-  # nightly_notification.
+  # whose deploy left no result, or whose other jobs failed beside a reported
+  # deploy, is still reported. See nightly_notification.
   - notify
   # The nightly first-time-user stories (ai_ux_test_stories_nightly, then
-  # ai_ux_test_stories_digest). Last, so nightly_notification neither waits for
-  # them nor downloads what they write. Not gates.
+  # ai_ux_test_stories_digest) and the cross-feature edge sweep (edge_sweep).
+  # Last, so nightly_notification neither waits for them nor downloads what they
+  # write. Not gates.
   - ux_nightly
 
 # ---------------------------------------------------------------------------
@@ -144,10 +146,13 @@ stages:
   - uv pip install -c "$LOCK_CONSTRAINTS" typer rich boto3
   # `agents` for bedrock-agentcore: scripts/sdlc/tests/test_sandbox_network_probe.py
   # pins the code-interpreter SDK's default, as GitHub's install ([all]) already
-  # provides.
+  # provides. `terraform` for aws-sam-translator, which the host contract test's
+  # cycle check (scripts/tests/sam_cycles.py) imports directly, as GitHub's
+  # `make install-first-party` already provides; without it the translator arrived
+  # only as a dependency of cfn-lint.
   - uv pip install -c "$LOCK_CONSTRAINTS"
                    -e "lib/idp_common_pkg[test,evaluation,agents]"
-                   -e "lib/idp_sdk[test]"
+                   -e "lib/idp_sdk[terraform]"
                    -e "lib/idp_cli_pkg[test]"
                    -e "lib/idp_feature_sdk[test]"
   # Fail the build if any first-party package came from an index, not source.
@@ -170,7 +175,17 @@ stages:
 .node_setup: &node_setup
   - NODE_ARCH=$(case "$(uname -m)" in x86_64) echo x64;; aarch64|arm64) echo arm64;; *) echo x64;; esac)
   - echo "Runner arch $(uname -m) -> node $NODE_ARCH"
-  - curl -fsSL https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$NODE_ARCH.tar.xz | tar -xJ -C /usr/local --strip-components=1
+  - |
+    (
+      NODE_ARCHIVE=$(mktemp)
+      trap 'rm -f "$NODE_ARCHIVE"' EXIT
+      # Retry a dropped transfer into a file so tar never sees a partial download.
+      curl -fsSL --http1.1 --retry 3 --retry-all-errors --retry-max-time 360 \
+        --connect-timeout 15 --max-time 180 --output "$NODE_ARCHIVE" \
+        "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$NODE_ARCH.tar.xz"
+      xz -t "$NODE_ARCHIVE"
+      tar -xJf "$NODE_ARCHIVE" -C /usr/local --strip-components=1
+    )
   - node --version && npm --version
 
 # Paths whose change can actually affect a real stack deploy / its behavior.
@@ -335,6 +350,17 @@ unit_tests:
     KUBERNETES_MEMORY_REQUEST: "64Gi"
     KUBERNETES_MEMORY_LIMIT: "64Gi"
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
+    # Fail, rather than skip, scripts/sdlc/tests/test_failure_agent_session_scope.py
+    # when the CLI installed below is missing or is not the pinned version.
+    FAILURE_AGENT_REQUIRE_CLI: "1"
+    # Full history and every release tag, mirroring the fetch-depth: 0 of GitHub's
+    # scripts_coverage. The `scripts` suite run by `make coverage-all-cicd` below
+    # reads each bundled extension's released templates from the release tags
+    # (the FunctionName check in test_feature_stack_host_contract.py), and fails
+    # under CI when the clone holds none, rather than passing with nothing compared
+    # (#2820). That test also asserts these two settings.
+    GIT_DEPTH: 0
+    GIT_FETCH_EXTRA_FLAGS: "--prune --quiet --tags"
   tags:
     - arch:arm64
 
@@ -360,6 +386,12 @@ unit_tests:
     # block.
     - *node_setup
     - npm install -g basedpyright
+    # The pinned Claude Code CLI, for the same reason: the `scripts` suite runs the
+    # failure agent's real argv on it (test_failure_agent_session_scope.py), which
+    # skips without it. The spec is failure_agent.CLAUDE_CODE_NPM_SPEC, asserted equal
+    # by test_failure_agent.py. `claude --version` fails the job on a broken install.
+    - npm install -g "@anthropic-ai/claude-code@2.1.281"
+    - claude --version
     # PINNING, not availability — same reasoning as on `package_tests`: cfn-lint
     # arrives transitively via moto either way, and what the cfn-lint-gated
     # assertions in `lib/idp_sdk/tests/unit/` would otherwise run against is whatever
@@ -549,10 +581,17 @@ ui_tests:
 
 # The Terraform offline gate: translate template.yaml with terraform/translator,
 # then `init -backend=false` and `validate` the generated module with every pinned
-# Terraform and OpenTofu release. It deploys nothing and needs no AWS credentials;
-# it does need network access, for the binaries (verified against the published
-# SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
-# the providers. See scripts/terraform_check.py for what it does and does not prove.
+# Terraform and OpenTofu release, then plan it offline with each Terraform release
+# (`terraform test` against mock providers). It deploys nothing and needs no AWS
+# credentials; it does need network access, for the binaries (verified against the
+# published SHA256SUMS and the hashes committed in
+# scripts/terraform_binaries.lock.json) and the providers. See
+# scripts/terraform_check.py for what it does and does not prove.
+#
+# This is also the only job with those binaries, so `make terraform-check` runs the
+# tests that need a real Terraform here (`make terraform-binary-tests`), with a
+# missing binary or provider failing rather than skipping. Every other job
+# skips them.
 #
 # Its own job, mirroring GitHub's `terraform_checks`, so that a release host or
 # registry outage reds this job alone. No Node and no UI dependencies: the
@@ -572,7 +611,7 @@ terraform_checks:
     # Keep in step with TERRAFORM_*_VERSION / OPENTOFU_*_VERSION in the Makefile;
     # scripts/tests/test_ci_gate_parity.py fails if this, GitHub's
     # developer-tests.yml and the Makefile disagree.
-    TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.7.10 tofu@1.13.9"
+    TERRAFORM_CHECK_BINARIES: "terraform@1.7.5 terraform@1.17.1 tofu@1.10.10 tofu@1.13.9"
     TERRAFORM_CHECK_CACHE: "$CI_PROJECT_DIR/.cache/idp-terraform-check"
     # Full history, mirroring GitHub's fetch-depth: 0: `make
     # terraform-replay-releases` (inside terraform-check) reads the template tree
@@ -600,6 +639,136 @@ terraform_checks:
   script:
     - make terraform-check
 
+# The workflows DMN engine (Java): compile, run its JUnit suite and build the jar —
+# the same `mvn -B -q package` the workflows stack's CodeBuild project runs during
+# deployment, where a failing test rolls the stack back. Before this job nothing
+# built the engine before a deployment did, so a dependency bump that broke it
+# (one Jackson module moved without the others) merged green. Unfiltered, like
+# every fast_checks job, so Dependabot's Maven bumps run it. Mirrors GitHub's
+# `dmn_engine_checks`. No Python and no AWS: a JDK 21 Maven image plus make.
+dmn_engine_checks:
+  <<: *fast_check_job
+  image: public.ecr.aws/docker/library/maven:3-amazoncorretto-21
+  tags:
+    - arch:amd64
+
+  cache:
+    key:
+      prefix: dmn-engine-m2
+      files:
+        - nested/workflows/src/dmn_engine/pom.xml
+    paths:
+      - .cache/m2/
+
+  before_script:
+    - dnf install -y make
+
+  script:
+    - make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$CI_PROJECT_DIR/.cache/m2"
+
+# Docker for the jobs that build container images: a docker-in-docker service the
+# job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
+# each job. Two jobs use it, and only one of them can use it today. The service
+# runs privileged, which the runner must allow, and the `arch:amd64` and
+# `gov:amd64` runners do not: they start it without CAP_SYS_ADMIN, and dockerd
+# then exits at once on `mount: permission denied`. `images_smoke` therefore runs
+# on `sandbox:amd64`, which runs privileged pods, and everything below describes
+# that job. `govcloud_deploy` also names this service, but it runs on the
+# unprivileged `gov:amd64` runner, so its image build cannot work there today:
+# dockerd never starts, and the job fails in the toolchain check in
+# scripts/setup_build_tools.sh, before publish runs. That
+# needs a privileged GovCloud runner, which this file cannot provide.
+#
+# The daemon listens on the loopback interface only: on the Kubernetes executor
+# the job and its services share the pod's network namespace, so the job reaches
+# it there, while the pod's own address (which other pods can route to) has no
+# listener. TLS is off for that reason, set on the service itself because a job's
+# script cannot reach a service's environment. The command names `dockerd`
+# explicitly: given only flags, the image's entrypoint adds its own
+# `--host=tcp://0.0.0.0:2375`, which takes port 2375 first, and dockerd then exits
+# on `bind: address already in use` for the loopback listener. Nothing waits for
+# the service to accept connections, so `images_smoke` runs
+# `.wait_for_docker_daemon` below before using it. The bind mounts the image
+# build's Maven stage makes are resolved by the service's daemon, so they need the
+# job's build directory to be visible to the service as well.
+.docker_in_docker_service: &docker_in_docker_service
+  - name: public.ecr.aws/docker/library/docker:27.5-dind
+    alias: docker
+    command: ["dockerd", "--host=tcp://127.0.0.1:2375", "--tls=false"]
+    variables:
+      DOCKER_TLS_CERTDIR: ""
+
+# Waits for the docker-in-docker service above to answer `docker info`, and if it
+# has not after 60 seconds, prints the last `docker info` error and fails the job
+# with a message naming the DOCKER_HOST it tried. The failure is the wait's own,
+# rather than left to whatever Docker command follows it, and a daemon that comes
+# up after a few polls prints no stale error. POSIX sh, because the Docker CLI
+# image's shell is BusyBox ash. The wait is counted in polls of 2 seconds rather
+# than read from a clock, so 60 seconds is a lower bound on the wall-clock wait
+# and a slow `docker info` lengthens it. DOCKER_WAIT_TIMEOUT_SECONDS overrides
+# the 60. An empty value counts as unset and gives 60; any other value must be
+# a whole number of seconds, and anything else fails the job at once, because
+# `[ -ge ]` errors on a non-number, so the timeout branch is never taken and the
+# wait would never end. scripts/tests/test_docker_daemon_wait.py runs it with a
+# stub `docker`. Only `images_smoke` runs it: `govcloud_deploy`'s daemon cannot
+# start on its runner (see `.docker_in_docker_service`). Once that job has a
+# privileged runner it should add `- *wait_for_docker_daemon` after the
+# `apt-get install` line that installs the Docker CLI, not straight after its
+# DOCKER_HOST export, where `docker` is not yet installed.
+.wait_for_docker_daemon: &wait_for_docker_daemon
+  - |
+    docker_wait_timeout="${DOCKER_WAIT_TIMEOUT_SECONDS:-60}"
+    case "$docker_wait_timeout" in
+      *[!0-9]*)
+        echo "DOCKER_WAIT_TIMEOUT_SECONDS must be a whole number of seconds, not '$docker_wait_timeout'"
+        exit 1
+        ;;
+    esac
+    docker_waited=0
+    until docker info >/dev/null 2>docker-info.err; do
+      if [ "$docker_waited" -ge "$docker_wait_timeout" ]; then
+        cat docker-info.err
+        echo "Docker daemon at DOCKER_HOST=${DOCKER_HOST:-<unset>} did not become ready within ${docker_wait_timeout}s"
+        exit 1
+      fi
+      echo "waiting for dockerd at DOCKER_HOST=${DOCKER_HOST:-<unset>} (${docker_waited}s)"
+      sleep 2
+      docker_waited=$((docker_waited + 2))
+    done
+
+# The publish-time image build with real tools (`make images-smoke`): one arm64
+# image per recipe, built twice into different directories with the second build's
+# caches bypassed, compared byte for byte, and the bytecode of every Python image
+# read back. No AWS. The job image is the Docker CLI (with buildx) on Alpine, whose
+# python3 is CPython 3.12, the Lambda runtime's version; only uv is pip-installed,
+# because the image build's own code imports only the standard library and runs
+# uv for dependency resolution. COPY-only Dockerfiles
+# build for arm64 here without emulation. IMAGES_SMOKE_REQUIRE_DOCKER makes an
+# unreachable daemon a failure rather than a skip. The BuildKit image is pinned in
+# images/base-images.lock.json and lives on Docker Hub; the project variables
+# BUILDKIT_IMAGE (a mirror copy, as <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS
+# (PREFIX=REPLACEMENT, comma-separated) reach this job and govcloud_deploy as
+# environment variables and point every publish-time pull at a mirror, which keeps
+# the runners clear of Docker Hub's anonymous pull limits. Mirrors GitHub's
+# `images_smoke`. It runs on the `sandbox:amd64` runner, which runs privileged pods
+# (see the service above).
+images_smoke:
+  <<: *fast_check_job
+  image: public.ecr.aws/docker/library/docker:27.5-cli
+  services: *docker_in_docker_service
+  tags:
+    - sandbox:amd64
+  variables:
+    DOCKER_HOST: tcp://127.0.0.1:2375
+    IMAGES_SMOKE_REQUIRE_DOCKER: "1"
+  before_script:
+    - *wait_for_docker_daemon
+    - apk add --no-cache python3 py3-pip make git bash
+    - python3 -m pip install --break-system-packages 'uv==0.13.9'
+    - python3 --version && uv --version && docker buildx version
+  script:
+    - make images-smoke PYTHON=python3
+
 deployment_validation:
   variables:
     # code.aws.dev max pod size (32 CPU / 64Gi) for test speed
@@ -609,10 +778,20 @@ deployment_validation:
     KUBERNETES_MEMORY_LIMIT: "64Gi"
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "100Gi"
   stage: deployment_validation
+  # `needs: []`, here and on integration_tests: neither waits for fast_checks.
+  # Without it GitLab orders jobs by stage, so ANY red fast_checks job (lint, a
+  # unit test, or an advisory published that day with no code change) skipped
+  # the deploy and the scheduled run reported nothing about the stack at all.
+  # Those checks are independent of whether the stack deploys, and each one's
+  # verdict is still reported: the pipeline is red, and nightly_notification
+  # posts their causes beside the deploy's own result.
+  needs: []
   interruptible: true
-  # Pre-deploy IAM sanity check, on the same trigger as the deploy it validates:
-  # the nightly schedule, or a manual click. There is no point validating a role
-  # for a deploy that is not about to happen.
+  # IAM sanity check, on the same trigger as the deploy it validates: the
+  # nightly schedule, or a manual click. There is no point validating a role for
+  # a deploy that is not about to happen. It starts alongside the deploy rather
+  # than gating it (see the `needs` note above): a red check here is reported,
+  # and the deploy's own failure is the more specific evidence.
   #
   # ⚠️ This job going nightly does NOT take the check off merge requests. The same
   # script runs as the last step of `static_checks` above, where it costs seconds and
@@ -637,7 +816,7 @@ deployment_validation:
     - apt-get update -y
     - apt-get install curl unzip python3-pip -y
     # Install AWS CLI
-    - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
     - unzip awscliv2.zip
     - ./aws/install
     # Install PyYAML for template analysis
@@ -649,6 +828,14 @@ deployment_validation:
 
 integration_tests:
   stage: integration_tests
+  # Not after fast_checks, or deployment_validation: see the note on
+  # deployment_validation. A failed IAM check is reported, and the deploy still
+  # runs, because its own failure is the more specific evidence. GitLab has no
+  # per-rule `needs`, so this applies to the manual button too: on an MR or a
+  # develop push it can be pressed before fast_checks has passed. That is
+  # deliberate, as the deploy is evidence of its own; check the MR's other jobs
+  # before reading a green deploy as a green MR.
+  needs: []
   # Must exceed the pipeline monitor's longest max_wait — 260 min on the weekly
   # Terraform-migration run (MIGRATION_RUN_MONITOR_MAX_WAIT_SECONDS), 195 min on
   # the weekly variant-probe run, 135 min otherwise, in
@@ -751,6 +938,32 @@ integration_tests:
   #     beside IDP_RUN_PROBES, IDP_TEST_REGION, IDP_IAC=terraform or
   #     IDP_RUN_TERRAFORM_MIGRATION. Inactive until the schedule is created, and
   #     holds the same resource_group.
+  #   - the weekly Terraform no-CloudFormation schedule → auto, and NOT the
+  #     primary suite: the build runs scripts/sdlc/terraform_no_cloudformation_test.py
+  #     instead, which deploys the module the build published with
+  #     `idp-cli deploy --terraform --terraform-no-label` under credentials whose
+  #     session policy denies every cloudformation: action, re-plans under the
+  #     same deny, processes a document, checks CloudTrail for CloudFormation and
+  #     Cloud Control calls, and destroys it. The schedule carries
+  #     IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true, honoured on a schedule only
+  #     (terraform_no_cloudformation_requested) and refused beside IDP_RUN_PROBES,
+  #     IDP_TEST_REGION, IDP_IAC=terraform, IDP_RUN_TERRAFORM_MIGRATION or
+  #     IDP_RUN_TERRAFORM_UPGRADE. Inactive until the schedule is created, and
+  #     holds the same resource_group.
+  #   - the weekly CloudFormation-upgrade schedule → auto, and NOT the primary
+  #     suite: the build runs scripts/sdlc/cfn_upgrade_test.py instead, which
+  #     deploys the newest published release's CloudFormation template and its
+  #     docs-by-status extension, seeds them, checks that updating the main
+  #     stack first is refused, updates the extension and then the main stack
+  #     to the templates the build published, runs Step 3, checks the seed,
+  #     the extension and the upgrade shim, and deletes both stacks. The
+  #     schedule carries IDP_RUN_CFN_UPGRADE=true, honoured on a schedule only
+  #     (cfn_upgrade_requested) and refused beside IDP_RUN_PROBES,
+  #     IDP_TEST_REGION, IDP_IAC=terraform, IDP_RUN_TERRAFORM_MIGRATION,
+  #     IDP_RUN_TERRAFORM_UPGRADE or IDP_RUN_TERRAFORM_NO_CLOUDFORMATION, each of
+  #     which refuses it in turn.
+  #     Inactive until the schedule is created, and holds the same
+  #     resource_group.
   #   - any MR targeting develop                 → MANUAL button on the MR page
   #   - push to develop                          → MANUAL button on the pipeline
   #   - anything else                            → never
@@ -806,7 +1019,7 @@ integration_tests:
     - apt-get update -y
     - apt-get install zip unzip curl python3-pip -y
     # Install AWS CLI
-    - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
     - unzip awscliv2.zip
     - ./aws/install
     # Install boto3 for Python script
@@ -1159,11 +1372,30 @@ integration_tests:
       )
       if upgrade_run:
           status = "⏫ WEEKLY TERRAFORM UPGRADE RUN · " + status
+      # The weekly Terraform no-CloudFormation run, read the same way as the build
+      # reads it (terraform_no_cloudformation_requested).
+      no_cloudformation_run = (
+          os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
+          and os.environ.get("IDP_RUN_TERRAFORM_NO_CLOUDFORMATION", "").strip().lower() == "true"
+      )
+      if no_cloudformation_run:
+          status = "🚫 WEEKLY TERRAFORM NO-CLOUDFORMATION RUN · " + status
+      # The weekly CloudFormation-upgrade run, read the same way as the build
+      # reads it (cfn_upgrade_requested).
+      cfn_upgrade_run = (
+          os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
+          and os.environ.get("IDP_RUN_CFN_UPGRADE", "").strip().lower() == "true"
+      )
+      if cfn_upgrade_run:
+          status = "⏫ WEEKLY CLOUDFORMATION UPGRADE RUN · " + status
       # And the CloudFormation nightly: a schedule that is none of the above, so
       # every scheduled post in the channel names the run it is.
       cloudformation_run = (
           os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
-          and not (probe_run or region_run or terraform_run or migration_run or upgrade_run)
+          and not (
+              probe_run or region_run or terraform_run or migration_run or upgrade_run
+              or no_cloudformation_run or cfn_upgrade_run
+          )
       )
       if cloudformation_run:
           status = "☁️ NIGHTLY CLOUDFORMATION RUN · " + status
@@ -1254,7 +1486,7 @@ load_probe:
   before_script:
     - apt-get update -y
     - apt-get install zip unzip curl python3-pip -y
-    - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
     - unzip -q awscliv2.zip
     - ./aws/install
     - pip install boto3 rich
@@ -1312,6 +1544,249 @@ load_probe:
       - load-probe/
     expire_in: 90 days
 
+# ---------------------------------------------------------------------------
+# GovCloud: the --govcloud transform deploy test, in a REAL GovCloud account.
+#
+# Three jobs, not one, because of the GovCloud runners' credentials. The runner
+# vends them before the repository is cloned and they last ONE hour, with no way
+# to refresh. A whole run measured 61 minutes in us-gov-west-1 (about 45 of
+# publish + deploy, 3 of document processing, 8 of teardown), so one job would
+# lose its credentials before the end. Each job here gets its own hour:
+#
+#   govcloud_deploy   (manual button)  IAM pre-stack + `idp-cli deploy --govcloud`
+#   govcloud_test     (after deploy)   structural checks + one sample document
+#   govcloud_teardown (after test)     delete the stack named in the state file
+#
+# govcloud_notification uses the standard runner and the same SLACK_WEBHOOK_URL
+# workflow as commercial integration_tests. It posts one summary after cleanup
+# and links to the pipeline for the GovCloud job details.
+#
+# The stack name travels in transform-deploy-state.json, an artifact the deploy
+# job writes BEFORE creating anything, so the teardown job can reap a half-made
+# stack. Teardown refuses a state file naming any stack that is not this test's
+# own `idp-MMDD-HHMMSS-govcloud` shape, because it force-deletes what it reads.
+#
+# Requirements, all outside this file:
+#   - GOVCLOUD_CI_ROLE_ARN, a project CI/CD variable holding an `arn:aws-us-gov:`
+#     role ARN. Not committed: it embeds an account id, and
+#     scripts/check_account_ids.py fails on one in this public repository. With
+#     it unset these jobs are not created at all.
+#   - With a project-level commercial AWS_CREDS_TARGET_ROLE, add a second
+#     AWS_CREDS_TARGET_ROLE scoped to the govcloud environment with the same
+#     GovCloud ARN. Project variables take precedence over job variables.
+#   - That role's trust policy must allow the GovCloud runner fleet's jump role
+#     with `aws:PrincipalTag/GitLab:Group` AND `GitLab:Project` conditions
+#     (`GitLab:User` too, to limit it to named people), and both sts:AssumeRole
+#     and sts:TagSession. See the internal GovCloud runners page.
+#   - The person who clicks the button must be on the GovCloud access list. A
+#     project access token or bot account is refused before the clone.
+#
+# Not a gate: allow_failure on the manual button, and absent from SHARED_GATES.
+# Not on a schedule either, deliberately: integration_tests runs on EVERY
+# scheduled pipeline, so a GovCloud schedule would also start a commercial
+# deploy, and a schedule must be owned by a person on the access list.
+.govcloud_rules_manual: &govcloud_rules_manual
+  - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
+    when: never
+  - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+    when: manual
+    allow_failure: true
+  - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+    when: manual
+    allow_failure: true
+  - when: never
+
+.govcloud_job: &govcloud_job
+  stage: integration_tests
+  environment:
+    name: govcloud
+    action: access
+  # x86: the CI image and the AWS CLI installer below are both x86_64.
+  tags: ["gov:amd64"]
+  # A cancelled deploy or teardown leaves a stack behind; never auto-cancel.
+  interruptible: false
+  variables:
+    AWS_DEFAULT_REGION: us-gov-west-1
+    AWS_REGION: us-gov-west-1
+    AWS_CREDS_TARGET_ROLE: $GOVCLOUD_CI_ROLE_ARN
+    GOVCLOUD_STATE_FILE: transform-deploy-state.json
+  before_script:
+    # Project variables can override the YAML defaults. Pin both region
+    # variables in the job shell so the AWS CLI and boto3 use GovCloud.
+    - export AWS_DEFAULT_REGION=us-gov-west-1 AWS_REGION=us-gov-west-1
+    # Verify the exact configured role before creating or deleting resources.
+    - apt-get update -y
+    - apt-get install -y curl unzip
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+    - unzip -q awscliv2.zip && ./aws/install && rm -rf awscliv2.zip aws
+    - CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
+    - |
+      case "$GOVCLOUD_CI_ROLE_ARN" in
+        arn:aws-us-gov:iam::*:role/*) ;;
+        *) echo "GOVCLOUD_CI_ROLE_ARN must be a GovCloud IAM role ARN"; exit 1 ;;
+      esac
+      expected_account="${GOVCLOUD_CI_ROLE_ARN#arn:aws-us-gov:iam::}"
+      expected_account="${expected_account%%:*}"
+      expected_role="${GOVCLOUD_CI_ROLE_ARN##*/}"
+      case "$CALLER_ARN" in
+        "arn:aws-us-gov:sts::${expected_account}:assumed-role/${expected_role}/"*) ;;
+        *) echo "GovCloud runner credentials do not match GOVCLOUD_CI_ROLE_ARN"; exit 1 ;;
+      esac
+    - *python_setup
+  after_script:
+    - printf '%s\n' "$CI_JOB_STATUS" > "${CI_JOB_NAME}.status"
+
+govcloud_deploy:
+  <<: *govcloud_job
+  # Match the Lambda build runtime used by the commercial CodeBuild job.
+  image: public.ecr.aws/docker/library/python:3.12-bookworm
+  # Serialise GovCloud deploys: two runs in one account contend for the shared
+  # permissions boundary and the account's IAM mutating-call rate.
+  resource_group: govcloud_deploy
+  # Start as soon as it is clicked, not after fast_checks: a red gate there would
+  # otherwise skip this whole chain, and a deploy test does not depend on lint.
+  needs: []
+  # Bounded by the one-hour credentials regardless; this only stops a hung job.
+  timeout: 75m
+  rules: *govcloud_rules_manual
+  # publish builds the container images, which needs Docker and buildx: the
+  # docker-in-docker service, the distribution's Docker CLI, and the pinned buildx
+  # plugin that scripts/setup_build_tools.sh installs (checksum-verified). The
+  # variables are exported in the script because a job-level `variables:` would
+  # replace the anchor's whole map. The service cannot start on this job's
+  # unprivileged `gov:amd64` runner, so this image build does not work today; see
+  # the comment on `.docker_in_docker_service`.
+  services: *docker_in_docker_service
+  script:
+    - export DOCKER_HOST=tcp://127.0.0.1:2375
+    - apt-get install -y zip docker.io
+    # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
+    # on the matching Python runtime to resolve Lambda dependencies.
+    - python3.12 -m ensurepip --upgrade
+    - python3.12 -m pip --version
+    # publish --from-code builds the web UI (Node) and the templates (SAM).
+    # SAM is pinned to the version the measured GovCloud run used, in its own
+    # tool environment so it cannot move a locked dependency.
+    - *node_setup
+    - uv tool install 'aws-sam-cli==1.141.0'
+    - export PATH="$HOME/.local/bin:$PATH"
+    - sam --version
+    # Installs buildx, creates and starts the idp-publish builder, and fails on
+    # anything publish's own prerequisite check would refuse.
+    - bash scripts/setup_build_tools.sh required
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase deploy
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-deploy-result.json
+  artifacts:
+    when: always
+    paths:
+      - transform-deploy-state.json
+      - govcloud-deploy-result.json
+      - govcloud_deploy.status
+    expire_in: 1 week
+
+govcloud_test:
+  <<: *govcloud_job
+  timeout: 45m
+  needs: [govcloud_deploy]
+  # An unsuccessful validation is still visible and must reach teardown.
+  allow_failure: true
+  rules: &govcloud_followup_rules
+    - if: $GOVCLOUD_CI_ROLE_ARN == null || $GOVCLOUD_CI_ROLE_ARN == ""
+      when: never
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+    - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"
+    - when: never
+  script:
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase test
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-test-result.json
+  artifacts:
+    when: always
+    paths:
+      - govcloud-test-result.json
+      - govcloud_test.status
+    expire_in: 1 week
+
+govcloud_teardown:
+  <<: *govcloud_job
+  timeout: 45m
+  # The default on_success waits for the optional manual deploy to be played.
+  # Both upstream jobs allow failure so cleanup still runs after a failed test.
+  # The state file comes from the deploy job's artifacts.
+  needs: [govcloud_deploy, govcloud_test]
+  # Let the notification report a failed cleanup before failing the pipeline.
+  allow_failure: true
+  rules: *govcloud_followup_rules
+  script:
+    # No state file means the deploy job never started: nothing to delete.
+    - python3 scripts/sdlc/transform_deploy_test.py govcloud
+        --region us-gov-west-1 --phase teardown
+        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-teardown-result.json
+  artifacts:
+    when: always
+    paths:
+      - govcloud-teardown-result.json
+      - govcloud_teardown.status
+    expire_in: 1 week
+
+govcloud_notification:
+  stage: notify
+  needs: [govcloud_deploy, govcloud_test, govcloud_teardown]
+  # Use on_success so GitLab waits for the optional manual DAG to start.
+  # GitLab can run when: always as soon as a needed job is skipped (#496174).
+  rules: *govcloud_followup_rules
+  variables:
+    GIT_STRATEGY: empty
+  script:
+    - |
+      python3 - <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      from urllib.request import Request, urlopen
+
+      phases = ("deploy", "test", "teardown")
+      statuses = {}
+      for phase in phases:
+          marker = Path(f"govcloud_{phase}.status")
+          if marker.is_file():
+              status = marker.read_text().strip()
+              statuses[phase] = status if status in {"success", "failed", "canceled"} else "unavailable"
+      if not statuses:
+          print("No GovCloud job status artifacts; skipping notification")
+          raise SystemExit(0)
+
+      if statuses.get("teardown") == "success" and not Path("govcloud-teardown-result.json").is_file():
+          statuses["teardown"] = "skipped"
+      passed = all(statuses.get(phase) == "success" for phase in phases)
+      outcome = "PASS" if passed else "FAIL"
+      payload = {
+          "status": f"GovCloud integration tests ({outcome})",
+          "commit": os.environ["CI_COMMIT_SHA"][:8],
+          "job_url": os.environ["CI_PIPELINE_URL"],
+          "summary": "\n".join(
+              f"{phase.capitalize()}: {statuses.get(phase, 'unavailable')}" for phase in phases
+          ),
+      }
+      webhook = os.environ.get("SLACK_WEBHOOK_URL")
+      if webhook:
+          try:
+              request = Request(
+                  webhook,
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"},
+              )
+              with urlopen(request, timeout=15):
+                  print("GovCloud integration test result posted to Slack")
+          except (OSError, ValueError):
+              print("GovCloud Slack notification failed")
+      else:
+          print("SLACK_WEBHOOK_URL not set; skipping notification")
+
+      if statuses.get("teardown") not in {"success", "skipped"}:
+          raise SystemExit("GovCloud cleanup failed or did not report a status")
+      PY
 
 srt_security_review:
   stage: fast_checks
@@ -1320,8 +1795,10 @@ srt_security_review:
   # managed venv, no pip cache) can take 10-15 min; setup.py retries once, then
   # the scan itself runs 5-15 min. 50m leaves headroom for the worst case.
   # It's not "fast", but it needs no AWS and runs in PARALLEL with static_checks
-  # (needs: []), so it adds no wall-clock to the fast gate while still gating the
-  # expensive deploy.
+  # (needs: []), so it adds no wall-clock to the fast gate. It gates the
+  # pipeline, not the deploy: the scheduled deploy runs alongside it into the
+  # CI account (see the `needs` note on deployment_validation), and a finding
+  # here turns the run red and is posted beside the deploy's result.
   timeout: 50m
 
   # Use runner with more memory for SRT security scanning
@@ -1440,8 +1917,47 @@ pages:
 # every security job green. This job matches the repo's pinned Python and Node
 # dependency manifests against OSV and fails on HIGH/CRITICAL.
 #
-# Cheap and AWS-free like the other fast_checks jobs, so it runs on every push
-# and MR with needs: [] (in parallel, adding no wall-clock to the gate).
+# WHEN IT RUNS. The verdict depends on the dependency files in the tree AND on
+# OSV's advisory database, which changes without any commit. Run on every pipeline,
+# a newly published advisory turned unrelated MRs red. So it runs:
+#
+#   - on an MR, or a branch push, that changes something that can change its
+#     verdict: the `changes:` list below, which must stay identical to the
+#     `paths:` list in .github/workflows/dep-audit.yml
+#     (scripts/tests/test_ci_gate_parity.py asserts it). It is derived from what
+#     the audit reads — generate-dep-manifest.sh reads every tracked uv.lock,
+#     requirements*.txt and package-lock.json at any depth and
+#     lib/*/pyproject.toml, dep_audit.py reads the allowlist — plus package.json,
+#     every pyproject.toml and .npmrc, which it reads only through their
+#     lockfiles, uv.toml, which `uv pip compile` reads from the directory it runs
+#     in and which can change the versions it resolves, its own two scripts, and
+#     this file;
+#   - on the nightly schedule, on develop, whatever changed, so a new advisory
+#     against an unchanged tree is reported within a day. Not on the weekly
+#     variant-probe, region, Terraform or load-probe schedules: they are told
+#     apart from the nightly by their variables, the same way the
+#     ux_story_nightly rules do it, and one run a day is the point;
+#   - in a pipeline started by hand (Run pipeline), where GitLab evaluates
+#     `changes:` as true.
+#
+# Each name is listed bare as well as under `**/`: GitLab matches with Ruby's
+# File.fnmatch, whose documentation does not say whether `**/` matches zero
+# directories, and the repository root holds a package.json.
+#
+# ⚠️ No `compare_to`, on purpose. Without it an MR pipeline compares the MR with
+# its target branch, and a branch pipeline compares the push with the branch's
+# previous commit, so a merge pushed to develop that changes a manifest runs the
+# audit. `compare_to: refs/heads/develop` would compare develop with itself on
+# that push and never run there. A new branch, or a pipeline with no push event,
+# evaluates `changes:` as true, which is the safe direction. A feature branch's
+# later push that touches no manifest skips it, but a branch with an open MR runs
+# only the MR pipeline (see `workflow:`), and that compares the whole MR. A push
+# that creates no pipeline (`-o ci.skip`, a failed pipeline creation) is not
+# re-examined by the next one, so do not push a manifest change to develop with
+# `-o ci.skip`; the nightly run is what catches it if that happens.
+#
+# Cheap and AWS-free like the other fast_checks jobs, with needs: [] (in
+# parallel, adding no wall-clock to the gate).
 dep_audit:
   stage: fast_checks
   interruptible: true
@@ -1450,8 +1966,50 @@ dep_audit:
   timeout: 20m
 
   rules:
+    # The weekly schedules, before anything else: a scheduled pipeline also sets
+    # CI_COMMIT_BRANCH and evaluates `changes:` as true, so the branch rule below
+    # would otherwise run the audit on every one of them.
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_PROBES =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_TEST_REGION
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_IAC =~ /^\s*terraform\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: &dep_audit_inputs
+        - "requirements*.txt"
+        - "pyproject.toml"
+        - "uv.lock"
+        - "package.json"
+        - "package-lock.json"
+        - ".npmrc"
+        - "**/requirements*.txt"
+        - "**/pyproject.toml"
+        - "**/uv.lock"
+        - "**/package.json"
+        - "**/package-lock.json"
+        - "**/.npmrc"
+        - "uv.toml"
+        - "**/uv.toml"
+        - scripts/generate-dep-manifest.sh
+        - scripts/security/dep_audit.py
+        - scripts/security/dep_audit_allowlist.json
+        - .gitlab-ci.yml
     - if: $CI_COMMIT_BRANCH
+      changes: *dep_audit_inputs
 
   needs: []
 
@@ -1572,7 +2130,7 @@ ai_mr_review:
   # MRs most in need of one never get it.
   needs: []
 
-  variables:
+  variables: &ai_mr_review_variables
     # code.aws.dev EKS pod size (was gitlab.aws.dev runner tag size:large)
     KUBERNETES_CPU_REQUEST: "8"
     KUBERNETES_CPU_LIMIT: "8"
@@ -1607,7 +2165,7 @@ ai_mr_review:
     REVIEW_HARNESS_DIR: "/tmp/review-harness"
     REVIEW_HARNESS: "scripts/sdlc/ai_mr_review.py scripts/ux_runner/__init__.py scripts/ux_runner/redact.py scripts/hooks/check_commit_text.py"
 
-  before_script:
+  before_script: &claude_cli_setup
     - apt-get update -y
     - apt-get install curl git -y
     # Node 26, the major .node_setup pins (the floor check below stays at 22, the
@@ -1655,7 +2213,7 @@ ai_mr_review:
     # An MR that improves the reviewer is not exercised by its own pipeline; it
     # takes effect once merged. A target branch without the harness REFUSES rather
     # than running the MR's own copy, the same trade ai_ux_test makes.
-    - |
+    - &stage_review_harness |
       TARGET="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-develop}"
       git fetch -q origin "refs/heads/$TARGET"
       rm -rf "$REVIEW_HARNESS_DIR" && mkdir -p "$REVIEW_HARNESS_DIR"
@@ -1693,6 +2251,313 @@ ai_mr_review:
     paths:
       - ai-reviews/
     expire_in: 1 week
+
+# The merge gate for the AI review: it fails when the MR's head commit has no AI
+# review, and passes whenever one exists, whatever it says. The review stays
+# advisory: its verdict and findings are never read here, so the author decides
+# which findings to act on. What it adds is that every head merged into develop
+# was reviewed at all, which an automatic review on non-Draft pushes alone does
+# not give: GitLab starts no pipeline when an MR goes from Draft to ready, so an
+# MR that was a Draft for every push and is marked ready shortly before merging
+# was never reviewed.
+#
+# ⚠️ IT BLOCKS NOTHING UNTIL A MAINTAINER TURNS ON "Pipelines must succeed"
+# (Settings > Merge requests). Nothing in this file can. That setting also makes
+# every other MR job without `allow_failure: true` blocking, which is the point of
+# a gate. integration_tests and deployment_validation stay optional: their MR rules
+# are manual with `allow_failure: true`.
+#
+# How it runs:
+#   - non-Draft MR to develop: automatically, after ai_mr_review (needs, optional,
+#     because a Draft pipeline has no ai_mr_review). ai_mr_review is
+#     `allow_failure: true`, so its failure still lets this run.
+#   - Draft MR to develop: a MANUAL job that does not allow failure, so the
+#     pipeline is "blocked", and GitLab merges neither a Draft nor an MR with a
+#     blocked pipeline. After marking the MR ready, press it: if the head has no
+#     review it runs one (the same reviewer, setup and role as ai_mr_review), then
+#     checks again. Pressed while the MR is still a Draft, it fails and says so.
+#   - an MR to any other branch (a stacked MR): never; its diff is reviewed when
+#     the change reaches an MR to develop.
+#
+# A review counts only in a note GITLAB_REVIEW_TOKEN's own user wrote: a marker is
+# plain text, so one typed into a comment does not satisfy it. A withheld review
+# counts, because its note carries the marker: the review ran, only its text was
+# kept back. A head with an empty diff (already merged, or no changed files
+# against the merge base) gets a short "No changes to review" note carrying the
+# marker, so it can pass too. The common path is cheap: the check runs before the
+# CLI install, and the review runs only when it is missing. A push during a review
+# makes that review one of the new head: the new pipeline's gate passes on it,
+# and the old pipeline's gate, which asks about the old head, pays for another
+# review and still fails. Only the newest pipeline decides the merge.
+#
+# The check is the target branch's copy of the reviewer, staged as ai_mr_review
+# stages it, so an MR cannot change what this job checks by editing the script.
+# It can by editing this file: an MR pipeline runs the MR's own .gitlab-ci.yml.
+# This gate holds against forgetting, not against intent; a pipeline execution
+# policy is what would hold against an edit here. A target branch whose reviewer
+# predates --gate passes with a notice, which is only the case until this job's
+# own MR is merged.
+#
+# GitLab only. On GitHub a check blocks a merge only when branch protection or a
+# ruleset requires it, and neither develop nor main has one (CLAUDE.md, "Visible
+# is not blocking"), so a GitHub copy could only report.
+#
+# If the reviewer is down (a Bedrock outage, an expired token): retry this job
+# once it is back. Nothing else stands in for the review, by design.
+ai_review_gate:
+  stage: fast_checks
+  interruptible: true
+  timeout: 45m
+  tags:
+    - arch:amd64
+  rules:
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" && $CI_MERGE_REQUEST_TITLE =~ /^Draft:/
+      when: manual
+      allow_failure: false
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
+      when: on_success
+    - when: never
+  needs:
+    - job: ai_mr_review
+      optional: true
+      artifacts: false
+  variables: *ai_mr_review_variables
+  script:
+    - *stage_review_harness
+    - |
+      if ! grep -q -- "--gate" "$REVIEW_HARNESS_DIR/scripts/sdlc/ai_mr_review.py"; then
+        echo "The target branch's reviewer has no --gate yet, so this gate takes effect once it is merged there."
+        exit 0
+      fi
+      REVIEWER="python3 -I $REVIEW_HARNESS_DIR/scripts/sdlc/ai_mr_review.py --checkout $CI_PROJECT_DIR"
+      HEAD_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      status=0
+      $REVIEWER --gate --mr "$CI_MERGE_REQUEST_IID" --head "$HEAD_SHA" || status=$?
+      if [ "$status" -eq 0 ]; then exit 0; fi
+      if [ "$status" -ne 3 ]; then exit "$status"; fi
+      echo "No review for $HEAD_SHA yet: running it, then checking again."
+    - *claude_cli_setup
+    - |
+      REVIEWER="python3 -I $REVIEW_HARNESS_DIR/scripts/sdlc/ai_mr_review.py --checkout $CI_PROJECT_DIR"
+      HEAD_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+      $REVIEWER --require-aws-role "$REVIEW_ROLE_NAME" --assume-role-from AI_REVIEW_GITLAB_ROLE_ARN --mr "$CI_MERGE_REQUEST_IID" --force
+      $REVIEWER --gate --mr "$CI_MERGE_REQUEST_IID" --head "$HEAD_SHA"
+  artifacts:
+    when: always
+    paths:
+      - ai-reviews/
+    expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# The pytest `integration` marker tier, nightly: `make test-integration-all`,
+# which runs scripts/run_all_tests.py --integration over every registered root.
+# Those tests call Bedrock, Textract and the bedrock-mantle endpoint for real, and
+# use moto for S3 and DynamoDB. It is NOT integration_tests above, which deploys a
+# stack through CodePipeline and never runs `pytest -m integration`.
+#
+# IT DEPLOYS NOTHING AND CREATES NOTHING. No test in the tier creates an AWS
+# resource on this job's environment: the agentic extraction tests hold their S3
+# bucket in moto, the rule-discovery smoke test reads its PDF from the checkout,
+# and the two tests that would create resources are opt-in and stay off here
+# (IDP_REMOTE_ARM64_LIVE_BUCKET, which builds in CodeBuild and needs Docker with
+# buildx on the host, and IDP_STACK_NAME, which names a deployed stack; with it
+# unset the SDK's stack-bound tests skip and say so). So there is nothing to
+# clean up. See docs/testing.md for which tests run here and why the rest skip.
+#
+# ADVISORY FIRST: `allow_failure: true`, absent from test_ci_gate_parity.py's
+# SHARED_GATES, and it posts nothing; nightly_notification counts only jobs
+# without allow_failure. It is to be promoted to blocking after a week of green
+# runs (footnote ⁶ in scripts/sdlc/docs/CI_TEST_COVERAGE.md). GitLab-only, because
+# it needs the CI account's AWS credentials, as integration_tests does.
+#
+# Credentials are the job's own, minted by the runner fleet's credential vendor
+# for every job (the GitLab role in scripts/sdlc/cfn/credential-vendor.yml). Its
+# ModelsAndOcrForIntegrationTier policy is what this tier calls; until that
+# policy is on the live role, the calls fail with AccessDenied.
+# IDP_INTEGRATION_REQUIRE_MODEL_ACCESS=1 turns the OpenAI and global-profile
+# tests' availability skips into failures, because this account has those models
+# enabled, so an access error here is a missing grant rather than an account
+# without the model. CONFBENCH_NETWORK_TESTS=1 runs the ConfBench catalogue check
+# against the published dataset on HuggingFace.
+#
+# Triggers: the scheduled develop pipeline (not the weekly variant-probe, region,
+# Terraform or load-probe schedules, which run the same tree), and a manual button
+# on a push to develop. One run of the tier against the CI account took about 11
+# minutes when measured in December 2026, most of it collecting roots that hold no
+# integration test, so the 1-hour timeout is over five times that.
+integration_marked_tests:
+  stage: integration_tests
+  needs: []
+  interruptible: false
+  timeout: 1h
+  allow_failure: true
+  tags:
+    - arch:amd64
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_PROBES =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_TEST_REGION
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_IAC =~ /^\s*terraform\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop"
+      when: on_success
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "develop"
+      when: manual
+    - when: never
+  variables:
+    KUBERNETES_CPU_REQUEST: "8"
+    KUBERNETES_CPU_LIMIT: "8"
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    AWS_REGION: "us-east-1"
+    AWS_DEFAULT_REGION: "us-east-1"
+    PYTEST_WORKERS: "4"
+    IDP_INTEGRATION_REQUIRE_MODEL_ACCESS: "1"
+    CONFBENCH_NETWORK_TESTS: "1"
+  before_script:
+    - *python_setup
+    - python3 -c "import boto3; print(boto3.client('sts').get_caller_identity()['Arn'].split('/')[1])"
+  script:
+    - make test-integration-all
+  artifacts:
+    when: always
+    paths:
+      - test-reports/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# The nightly cross-feature edge sweep (scripts/sdlc/edge_sweep.py). For each edge
+# of scripts/tests/feature_edges.yaml that the commits merged to develop since the
+# last sweep touched, one Claude Code review following
+# .claude/skills/edge-sweep/SKILL.md; on the UTC weekday IDP_EDGE_SWEEP_FULL_WEEKDAY
+# names, every edge. The report is the job's artifact, edge-sweep/report.md.
+#
+# NOT A GATE, like ai_mr_review above: `allow_failure: true`, absent from
+# test_ci_gate_parity.py's SHARED_GATES, and it files no issue and posts no
+# comment. GitLab-only, because the review role's credential is here; a GitHub
+# copy would add a second schedule spending on the same tree.
+#
+# THE SLACK POST (scripts/sdlc/edge_sweep_slack.py). On the scheduled develop
+# pipeline only, the job posts the night's high findings, its other findings
+# counted, its coverage and its spend through EDGE_SWEEP_SLACK_WEBHOOK_URL, a
+# Slack Workflow Builder webhook. That variable is set at the edge-sweep
+# environment scope, which only this job declares (`action: prepare` records no
+# deployment), and the script removes it from its own environment before any
+# review starts, so no model session holds it. A Run pipeline posts nothing,
+# and a post that fails is one line in the log and changes no exit code.
+#
+# INERT UNTIL ENABLED. Every rule that admits it also requires IDP_EDGE_SWEEP=true,
+# set as a project variable at All scope or on the nightly schedule. It runs on the
+# scheduled develop pipeline (not the weekly variant-probe, region, Terraform or
+# load-probe schedules, which run the same tree) and on Run pipeline for develop.
+# IDP_EDGE_SWEEP_SCOPE=all on Run pipeline reviews every edge; an empty
+# IDP_EDGE_SWEEP_FULL_WEEKDAY turns the weekly full sweep off.
+#
+# The checkout's own copy of the sweep runs, as `python3 -I`, because no rule
+# admits a merge-request pipeline: on a scheduled or Run pipeline for develop the
+# checkout is develop, the branch the reviewer's harness is staged from. It reads
+# the map with the map gate's own module (scripts/tests/test_feature_edges.py),
+# which is why PyYAML and pytest are installed, at the versions uv.lock records.
+#
+# Credentials are ai_mr_review's: the same Bedrock-only role, assumed from the
+# job's own session with AI_REVIEW_GITLAB_ROLE_ARN and confirmed with STS before
+# any review runs, and the same pinned CLI and model. GITLAB_REVIEW_TOKEN is used
+# only to GET the earlier scheduled sweeps' edge-sweep/state.json, which says where
+# the last sweep stopped and holds each edge's last verdict and review text; it is
+# stripped from the model's environment. The edge
+# and dollar caps are set on the command line below, at the weekly full sweep's
+# values, so a busy night reviews every edge it touched rather than the script's
+# much smaller nightly defaults. The edge cap is `all`, every edge the map holds, so
+# the map can grow without a new number here; the dollar cap is 500 USD, well above
+# the 2.47 USD per edge a night measured, so a full sweep is not stopped by it. That
+# leaves the script's per-review timeout and its run deadline, which fires before
+# this job's timeout, as what bounds a full sweep. The deadline is 165 minutes:
+# the 3-hour timeout less about 15 minutes of setup, which at 15 minutes a review
+# and three at a time admits 11 waves, 33 reviews;
+# test_the_deadline_fits_a_full_sweep_of_the_map fails when the map outgrows the
+# deadline, and test_the_sweeps_deadline_fires_before_the_jobs_timeout when the
+# deadline outgrows the timeout. A day that touches no edge runs no model. Reviews run three at a time (--concurrency 3): a renewal of the review
+# role's session is signed with this job's own session, which expires too, so that
+# session bounds how long the run can review, and one at a time a full sweep ran
+# out of it. Three Claude Code sessions fit the job's pod.
+edge_sweep:
+  stage: ux_nightly
+  interruptible: false
+  timeout: 3h
+  allow_failure: true
+  environment:
+    name: edge-sweep
+    action: prepare
+  tags:
+    - arch:amd64
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_PROBES =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_TEST_REGION
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_IAC =~ /^\s*terraform\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
+      when: on_success
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $IDP_EDGE_SWEEP =~ /^\s*true\s*$/i
+      when: on_success
+    - when: never
+  variables:
+    CLAUDE_CODE_VERSION: "2.1.281"
+    ANTHROPIC_MODEL: "us.anthropic.claude-opus-5"
+    AWS_REGION: "us-east-1"
+    KUBERNETES_CPU_REQUEST: "8"
+    KUBERNETES_CPU_LIMIT: "8"
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "20Gi"
+    GIT_DEPTH: 0
+    REVIEW_ROLE_NAME: "idp-sdlc-GitLabReview"
+    IDP_EDGE_SWEEP_SCOPE: "changed"
+    IDP_EDGE_SWEEP_FULL_WEEKDAY: "sun"
+  before_script:
+    - *claude_cli_setup
+    - python3 -m pip install --quiet --disable-pip-version-check 'pyyaml==6.0.2' 'pytest==9.0.3'
+  script:
+    - >-
+      python3 -I scripts/sdlc/edge_sweep.py
+      --require-aws-role "$REVIEW_ROLE_NAME"
+      --assume-role-from AI_REVIEW_GITLAB_ROLE_ARN
+      --since-last-sweep
+      --scope "$IDP_EDGE_SWEEP_SCOPE"
+      --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
+      --max-edges all
+      --max-usd 500
+      --deadline-minutes 165
+      --concurrency 3
+      --artifact-dir edge-sweep
+  artifacts:
+    when: always
+    paths:
+      - edge-sweep/
+    expire_in: 30 days
 
 # ---------------------------------------------------------------------------
 # Advisory UX test of a merge request's web UI, with a narrated video added to
@@ -1822,8 +2687,9 @@ ux_test_build:
   script:
     - python3 scripts/ux_runner/ui_change.py --target-branch "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-develop}" --out ui-change.json
     # The env file is written before npm ci and the build, from the one variable
-    # this job needs. It holds no credential: the review stack's UI configuration, which the build
-    # inlines into the bundle anyway, and its bucket names. npm ci then runs every
+    # this job needs. It holds no credential: the review stack's UI configuration,
+    # which the build writes into build/runtime-config.json for the UI to read, and
+    # its bucket names. npm ci then runs every
     # src/ui dependency's lifecycle scripts, a malicious version the lockfile
     # already resolves included, since its integrity hashes check only that a
     # package is the one recorded; and the build runs vite with the MR's config.
@@ -1844,7 +2710,7 @@ ux_test_build:
         exit 0
       fi
       printf '%s' "$UX_TEST_UI_ENV" | base64 -d > src/ui/.env.production.local
-      (cd src/ui && without_job_secrets npm ci --prefer-offline --no-audit && without_job_secrets npm run build:only)
+      (cd src/ui && without_job_secrets npm ci --prefer-offline --no-audit && without_job_secrets npm run build:only && without_job_secrets npm run runtime-config:local -- build/runtime-config.json)
   artifacts:
     paths:
       - src/ui/build/
@@ -2139,11 +3005,6 @@ nightly_notification:
         echo "ℹ️ SLACK_WEBHOOK_URL not set — nothing to post"
         exit 0
       fi
-      if [ -f slack_posted.txt ]; then
-        echo "✅ integration_tests already posted this run's result — staying quiet"
-        exit 0
-      fi
-      echo "⚠️ No Slack post was made by integration_tests — posting the fallback"
       python3 - "$CI_PIPELINE_URL" "$CI_COMMIT_SHA" "$SLACK_WEBHOOK_URL" <<'PY'
       import json
       import os
@@ -2154,16 +3015,21 @@ nightly_notification:
       import urllib.parse
       import urllib.request
 
-      # Two distinct situations reach this job, and they need different words.
+      # Three distinct situations reach this job, and they need different words.
       #
+      #   * slack_posted.txt present — integration_tests posted its own result.
+      #     The deploy no longer waits for fast_checks, so another job can be
+      #     red on a run whose deploy passed; its post says nothing about that.
+      #     Those failures are posted here, with their causes, and when there are
+      #     none the job stays quiet rather than double-posting.
       #   * deployment_summary.txt present — integration_tests RAN and produced a
       #     summary, but its own post did not succeed (bad webhook, HTTP error,
       #     or the job was cancelled/timed out before finishing after_script).
       #     The summary is the valuable part, so send it.
-      #   * absent — the pipeline never reached the deploy stage. Nothing was
-      #     deployed and nothing was tested, and saying so plainly is the whole
-      #     job. WHICH job failed, and why, is read from the GitLab API rather
-      #     than guessed: GITLAB_REVIEW_TOKEN (api scope, every environment)
+      #   * absent — the deploy produced no result: it failed before writing
+      #     one, or was cancelled or skipped. Saying there is no test result
+      #     plainly is the whole job. WHICH job failed, and why, is read from
+      #     the GitLab API rather than guessed: GITLAB_REVIEW_TOKEN (api scope, every environment)
       #     already reaches this job, and the decisive lines of each failed job's
       #     log are what make the post actionable from Slack. Without the token,
       #     or when the API cannot be read, it falls back to the pipeline link.
@@ -2292,7 +3158,12 @@ nightly_notification:
               return response.read().decode("utf-8", errors="replace")
 
 
-      def read_causes():
+      def read_causes(exclude=()):
+          """(names, causes) of the failed blocking jobs, less `exclude`.
+
+          names is a list (empty when nothing failed) when the API was read, and
+          None when it could not be, with causes then saying why.
+          """
           token = os.environ.get("GITLAB_REVIEW_TOKEN")
           if not token:
               return None, "GITLAB_REVIEW_TOKEN is not set"
@@ -2309,7 +3180,9 @@ nightly_notification:
                       token,
                   )
               )
-              failed = blocking_failures(jobs)
+              failed = [
+                  job for job in blocking_failures(jobs) if job.get("name") not in exclude
+              ]
               names = [str(job.get("name", "?")) for job in failed]
               if len(jobs) >= 100:
                   names.append("first page only")
@@ -2338,7 +3211,7 @@ nightly_notification:
               detail = detail[:MAX_LINE]
               return None, f"{type(exc).__name__}: {detail}"
           if not sections:
-              return None, "the API listed no failed blocking job"
+              return [], "the API listed no failed blocking job"
           return names, "\n\n".join(sections)
 
 
@@ -2362,39 +3235,87 @@ nightly_notification:
                   "left standing. Check the job log and the retained-stack markers.\n\n"
                   + causes,
               )
+          no_result = (
+              "The deploy job left no deployment summary, so there is NO "
+              "integration test result for this run: it was cancelled or skipped, "
+              "or failed before it could write one. Open the integration_tests job "
+              "to see which."
+          )
           if names:
               return (
-                  "❌ FAILED BEFORE THE DEPLOY" + status_suffix(names),
-                  "This scheduled run did not reach the deploy stage, so NOTHING was "
-                  "deployed and no integration test ran. GitLab skipped the rest "
-                  "of the pipeline because of:\n\n" + causes,
+                  "❌ NO DEPLOY RESULT" + status_suffix(names),
+                  no_result + " These jobs also failed:\n\n" + causes,
               )
+          if names == []:
+              return "❌ NO DEPLOY RESULT", no_result + " No other job failed."
           return (
-              "❌ FAILED BEFORE THE DEPLOY",
-              "This scheduled run did not reach the deploy stage, so NOTHING was "
-              "deployed and no integration test ran. An earlier stage failed "
-              "and GitLab skipped the rest of the pipeline.\n\n"
-              "The failed job could not be read from the GitLab API "
-              f"({causes}). Open the pipeline to see which job failed — a "
-              "failure here is usually a check that is independent of the "
-              "deploy, including a dated expiry alarm or a newly published "
-              "advisory that can fire with no code change at all.",
+              "❌ NO DEPLOY RESULT",
+              no_result + "\n\nWhether any other job failed could not be read from "
+              f"the GitLab API ({causes}). Open the pipeline to see.",
+          )
+
+
+      def other_failures_message(names, causes):
+          """The status and body for jobs that failed beside a reported deploy."""
+          return (
+              "❌ OTHER CHECKS FAILED" + status_suffix(names),
+              "The deploy and its integration tests ran, and their result is "
+              "posted separately. These jobs also failed on this run, and the "
+              "pipeline is red because of them; a failure here can be a newly "
+              "published advisory or a dated expiry alarm with no code change "
+              "at all:\n\n" + causes,
           )
 
 
       def main():
           pipeline_url, sha, webhook = sys.argv[1:4]
           summary_path = pathlib.Path("deployment_summary.txt")
-          if summary_path.is_file():
+          if pathlib.Path("slack_posted.txt").is_file():
+              # The deploy's own result is in the channel already; report only
+              # what it cannot see.
+              names, causes = read_causes(exclude=("integration_tests",))
+              if names is None:
+                  # The deploy's post may read as the run's verdict, and the
+                  # pipeline can be red for another reason. Say it could not
+                  # tell rather than leaving that reading unchallenged.
+                  print(f"⚠️ Could not read the failed jobs ({causes})")
+                  status = "⚠️ OTHER CHECKS NOT READ"
+                  body = (
+                      "The deploy's result is posted separately. Whether any other "
+                      "job in this pipeline failed could not be read from the GitLab "
+                      f"API ({causes}); open the pipeline to see."
+                  )
+              elif not names:
+                  print("✅ integration_tests posted this run's result and no other job failed")
+                  return
+              else:
+                  status, body = other_failures_message(names, causes)
+          elif summary_path.is_file():
+              names, causes = read_causes(exclude=("integration_tests",))
               status = "⚠️ RESULT NOT DELIVERED"
+              # Other failures first, so the body cap trims the summary, not them.
+              if names:
+                  also = "These jobs also failed on this run:\n\n" + causes + "\n\n"
+              elif names is None:
+                  # As beside a posted deploy: the summary must not stand as the
+                  # run's verdict when the other jobs could not be read.
+                  also = (
+                      "Whether any other job failed could not be read from the "
+                      f"GitLab API ({causes}); open the pipeline to see.\n\n"
+                  )
+              else:
+                  also = ""
+              if names:
+                  status += status_suffix(names)
               body = (
                   "The deploy ran but its own Slack post did not succeed, so this is "
                   "a replacement carrying the summary it would have sent.\n\n"
+                  + also
                   + summary_path.read_text(errors="replace").strip()
               )
           else:
               names, causes = read_causes()
-              if not names:
+              if names is None:
                   # ⚠️ Visible in the job log: if this line appears on every nightly,
                   # the token cannot read job logs and the post is back to a link.
                   print(f"⚠️ Could not read the failed jobs ({causes}); posting the link")
@@ -2449,11 +3370,30 @@ nightly_notification:
           )
           if upgrade_run:
               status = "⏫ WEEKLY TERRAFORM UPGRADE RUN · " + status
+          # And the weekly Terraform no-CloudFormation run, read exactly as the
+          # post in integration_tests reads it.
+          no_cloudformation_run = (
+              os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
+              and os.environ.get("IDP_RUN_TERRAFORM_NO_CLOUDFORMATION", "").strip().lower() == "true"
+          )
+          if no_cloudformation_run:
+              status = "🚫 WEEKLY TERRAFORM NO-CLOUDFORMATION RUN · " + status
+          # And the weekly CloudFormation-upgrade run, read exactly as the post in
+          # integration_tests reads it.
+          cfn_upgrade_run = (
+              os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
+              and os.environ.get("IDP_RUN_CFN_UPGRADE", "").strip().lower() == "true"
+          )
+          if cfn_upgrade_run:
+              status = "⏫ WEEKLY CLOUDFORMATION UPGRADE RUN · " + status
           # And the CloudFormation nightly, read exactly as the post in
           # integration_tests reads it.
           cloudformation_run = (
               os.environ.get("CI_PIPELINE_SOURCE", "") == "schedule"
-              and not (probe_run or region_run or terraform_run or migration_run or upgrade_run)
+              and not (
+                  probe_run or region_run or terraform_run or migration_run or upgrade_run
+                  or no_cloudformation_run or cfn_upgrade_run
+              )
           )
           if cloudformation_run:
               status = "☁️ NIGHTLY CLOUDFORMATION RUN · " + status
@@ -2531,21 +3471,35 @@ nightly_notification:
 # reaches no other job; UX_TEST_STORIES and UX_TEST_STORIES_RUN stay at All
 # scope, because GitLab can leave a scoped variable undefined while it evaluates
 # rules.
+#
+# THE WEEKLY FULL SET. On the UTC weekday UX_TEST_STORIES_FULL_SET_WEEKDAY names,
+# read from the pipeline's creation time so every shard agrees, the same job runs
+# every tier (p0 and p1) instead of p0 alone, against the same review stack and
+# into the same digest; every other night runs p0. That night's shards keep to
+# the catalogue's full_set_deadline_minutes instead of deadline_minutes, so each
+# holds more flows. Setting the variable empty on the schedule turns it off. A
+# flow that runs only on that night has one observation a week, fewer than the
+# digest's comparison needs within the nights it reads, so its verdicts are
+# listed each week but it is not reported as a regression.
 # ---------------------------------------------------------------------------
 ai_ux_test_stories_nightly:
   stage: ux_nightly
   interruptible: false
   # About 6 min of install and docs index, then flows only while one can finish
-  # inside the catalogue's deadline_minutes (55), counted from the job's start.
-  timeout: 60m
+  # inside the deadline, counted from the job's start: the catalogue's
+  # deadline_minutes (55) on a p0 night, full_set_deadline_minutes (115) on the
+  # weekly full-set night. The timeout outlasts the longer of the two.
+  timeout: 120m
   allow_failure: true
   tags:
     - arch:amd64
-  # ceil(nightly flows / k), where k = floor((deadline_minutes - setup_minutes
+  # The larger of ceil(p0 flows / k(deadline_minutes)) and ceil(every tier's
+  # flows / k(full_set_deadline_minutes)), where k(d) = floor((d - setup_minutes
   # - reserve_minutes) / flow_minutes) is how many flows fit in one shard's time
-  # gate. The CI-jobs test recomputes both from the catalogue and fails when a
-  # p0 flow no longer fits.
-  parallel: 7
+  # gate (stories.flows_per_shard). On a p0 night the flows spread over every
+  # shard, fewer to each. The CI-jobs test recomputes both from the catalogue and
+  # fails when a flow of either set no longer fits.
+  parallel: 9
   rules: &ux_story_nightly_rules
     - if: $UX_TEST_STORIES && $UX_TEST_STORIES != "nightly"
       when: never
@@ -2558,6 +3512,10 @@ ai_ux_test_stories_nightly:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_MIGRATION =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_UPGRADE =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_TERRAFORM_NO_CLOUDFORMATION =~ /^\s*true\s*$/i
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_CFN_UPGRADE =~ /^\s*true\s*$/i
       when: never
     - if: $CI_PIPELINE_SOURCE == "schedule" && $IDP_RUN_LOAD_PROBE =~ /^\s*true\s*$/i
       when: never
@@ -2593,9 +3551,11 @@ ai_ux_test_stories_nightly:
     UX_HARNESS: *ux_story_harness
     UX_ENTRY: "scripts/sdlc/ai_ux_test_stories.py"
     # Under CI, --all is the nightly shard: a flow that gave up or ran out of
-    # steps runs once more at twice its step budget, inside the catalogue's
-    # job_usd and deadline.
-    UX_MODE_ARGS: "--all --shard $CI_NODE_INDEX/$CI_NODE_TOTAL --deploy-summary codebuild_logs.txt"
+    # steps runs once more at twice its step budget, inside the shard's dollar
+    # cap (its flows times flow_usd plus one extended_flow_usd, under the
+    # catalogue's job_usd ceiling) and its deadline.
+    UX_TEST_STORIES_FULL_SET_WEEKDAY: "sat"
+    UX_MODE_ARGS: "--all --full-set-weekday=$UX_TEST_STORIES_FULL_SET_WEEKDAY --shard $CI_NODE_INDEX/$CI_NODE_TOTAL --deploy-summary codebuild_logs.txt"
     UX_ARTIFACTS: "ux-test-stories/shard-$CI_NODE_INDEX"
   before_script: *ux_confined_setup
   # UX_HARNESS_SHA as in ai_ux_test_stories.

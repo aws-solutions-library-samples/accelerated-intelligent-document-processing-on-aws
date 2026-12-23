@@ -14,13 +14,16 @@ import type { FeatureContext } from './types';
 import { createApiClient } from './api';
 import ClaimsDashboardView from './ClaimsDashboardView';
 import RulesDiscoveryView from './RulesDiscoveryView';
+import { canUseRulesDiscovery, groupsFromIdToken } from './discoveryAccess';
 
 /**
  * Sample: Health Insurance Review. Two tabs:
  *   1. Claims Dashboard — lists processed claims with deterministic status
  *      and per-rule results (its own HTTP API over the ClaimsStatus table).
  *   2. Rules Discovery — drives the host's Rules Discovery flow to extract
- *      validation rules from a payer policy document (host AppSync mutations).
+ *      validation rules from a payer policy document (host operations, called
+ *      through the host REST client). Shown only to the roles the host admits
+ *      to them (discoveryAccess.ts).
  */
 const App: React.FC<FeatureContext> = ({
   featureApiEndpoint,
@@ -34,6 +37,22 @@ const App: React.FC<FeatureContext> = ({
   );
   const [discoveryBucket, setDiscoveryBucket] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState('claims');
+  // Unknown until the ID token is read, and the tab stays hidden until then.
+  const [discoveryAllowed, setDiscoveryAllowed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getAuthToken()
+      .then((token) => {
+        if (!cancelled) setDiscoveryAllowed(canUseRulesDiscovery(groupsFromIdToken(token)));
+      })
+      .catch(() => {
+        if (!cancelled) setDiscoveryAllowed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [getAuthToken]);
 
   // Config version the bundled preset was installed as.
   // One Configuration Profile per feature — an upgrade cuts a revision of it
@@ -41,12 +60,12 @@ const App: React.FC<FeatureContext> = ({
   const configVersion = 'sample-health-insurance-review';
 
   useEffect(() => {
-    if (!uiAccessAllowed) return;
+    if (!uiAccessAllowed || !discoveryAllowed) return;
     api
       .getConfig()
       .then((c) => setDiscoveryBucket(c.discoveryBucket))
       .catch(() => setDiscoveryBucket(null));
-  }, [api, uiAccessAllowed]);
+  }, [api, uiAccessAllowed, discoveryAllowed]);
 
   return (
     <Container
@@ -67,7 +86,7 @@ const App: React.FC<FeatureContext> = ({
           </Alert>
         )}
         <Tabs
-          activeTabId={activeTab}
+          activeTabId={discoveryAllowed ? activeTab : 'claims'}
           onChange={({ detail }) => setActiveTab(detail.activeTabId)}
           tabs={[
             {
@@ -77,17 +96,21 @@ const App: React.FC<FeatureContext> = ({
                 <ClaimsDashboardView api={api} enabled={uiAccessAllowed} />
               ),
             },
-            {
-              id: 'discovery',
-              label: 'Rules Discovery',
-              content: (
-                <RulesDiscoveryView
-                  discoveryBucket={discoveryBucket}
-                  configVersion={configVersion}
-                  enabled={uiAccessAllowed}
-                />
-              ),
-            },
+            ...(discoveryAllowed
+              ? [
+                  {
+                    id: 'discovery',
+                    label: 'Rules Discovery',
+                    content: (
+                      <RulesDiscoveryView
+                        discoveryBucket={discoveryBucket}
+                        configVersion={configVersion}
+                        enabled={uiAccessAllowed}
+                      />
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       </SpaceBetween>

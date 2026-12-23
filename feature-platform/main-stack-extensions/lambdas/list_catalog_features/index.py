@@ -64,6 +64,13 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
 _CONFIGURATION_BUCKET = os.environ.get("CONFIGURATION_BUCKET", "")
 _CATALOG_KEY = os.environ.get("CATALOG_KEY", "config_library/catalog.json")
 _HOST_REGION = os.environ.get("HOST_REGION") or os.environ.get("AWS_REGION", "")
+# How this host installs an extension: "terraform" on a host deployed with
+# Terraform (the HostDeploymentTool template parameter), else "cloudformation".
+_INSTALL_TOOL = (
+    "terraform"
+    if os.environ.get("HOST_DEPLOYMENT_TOOL") == "terraform"
+    else "cloudformation"
+)
 
 _s3 = boto3.client("s3")
 
@@ -171,6 +178,9 @@ def _to_catalog_feature(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         # button that dead-ends. Empty availableRegions = not region-scoped.
         "availableInRegion": available_in_region,
         "availableRegions": available_regions,
+        # How the Install and Update buttons install it on this host, so the UI
+        # can name the tool before it is clicked.
+        "installTool": _INSTALL_TOOL,
     }
 
 

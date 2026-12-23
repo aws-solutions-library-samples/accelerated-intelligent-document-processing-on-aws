@@ -67,6 +67,7 @@ from typing import Any, Mapping, Optional, Tuple
 
 import boto3
 import config_scope
+import s3_targets
 import testset_scope
 from s3_targets import ResourceAccessDenied
 
@@ -105,10 +106,6 @@ _SAFE_PROFILE_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 # check below is what bounds this axis instead, and it is enough, because the id is
 # only ever *matched* against `allowedTestSets` — never used to build a path.
 _TEST_SET_KEY_RE = re.compile(r"^([^/]+)/")
-
-# Segments that make a key non-canonical: an empty one (from a leading `/` or an
-# internal `//`), or a relative-path segment.
-_NON_CANONICAL_SEGMENTS = frozenset({"", ".", ".."})
 
 # The one refusal message, for every denial on either axis. Deliberately says nothing
 # about which bucket, key, profile or test set was asked for, and nothing about
@@ -180,13 +177,14 @@ def assert_canonical_key(key: str) -> None:
     ``_SAFE_PROFILE_RE`` on its profile segment and a near-miss check on its first
     segment — see :func:`scope_subject`.
     """
-    for segment in key.split("/"):
-        if segment in _NON_CANONICAL_SEGMENTS:
-            logger.warning(
-                "Refusing a read in a per-user-partitioned bucket for a key that is "
-                "not in canonical form (empty, '.' or '..' path segment)."
-            )
-            raise ValueError("Invalid S3 URI: key is not in canonical form")
+    # The segment rule is `s3_targets`', shared with the write paths, so a key shape
+    # a write refuses is one a read refuses too.
+    if s3_targets.non_canonical_segment(key):
+        logger.warning(
+            "Refusing a read in a per-user-partitioned bucket for a key that is "
+            "not in canonical form (empty, '.' or '..' path segment)."
+        )
+        raise ValueError("Invalid S3 URI: key is not in canonical form")
 
 
 def scope_subject(

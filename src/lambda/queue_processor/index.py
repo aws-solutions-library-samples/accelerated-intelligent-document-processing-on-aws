@@ -22,6 +22,7 @@ from idp_common.run_plan.mode import (
     BDA,
     PIPELINE,
     ProcessingMode,
+    record_mode_issue,
     resolve_processing_mode,
 )
 from idp_common.run_plan.models import RUN_PLAN_ATTRIBUTE, RunPlan, RunPlanError, decode
@@ -50,7 +51,7 @@ _RESUBMIT_TOKEN_RE = re.compile(r"^rsb-[0-9a-f]{32}$")
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
@@ -1186,17 +1187,18 @@ def check_circuit_breaker() -> tuple[bool, str]:
     under a queue already deep from a saturated gate, is where the two add up.
 
     **The classifier is conservative in the admitting direction**, and that is
-    worth knowing when reading an incident. Several genuinely transient
-    transport failures are judged terminal — ``botocore.exceptions.SSLError``, a
-    bare botocore ``ConnectionError``, an opaque ``HTTPClientError``, and the
-    ``Throttling`` / ``ThrottledException`` / ``RequestThrottled`` /
-    ``InternalFailure`` code spellings (DynamoDB itself returns
-    ``ThrottlingException`` and ``ProvisionedThroughputExceededException``, which
-    ARE recognised) — so they take the admitting branch. Widening the shared
-    vocabulary in ``idp_common.utils.transient_errors`` to cover them would
-    change retry behaviour for every task handler that consults it, which is not
-    this function's call to make. The bound below is what makes it tolerable:
-    unless the fault is single-shot, ``update_counter`` fails the message anyway.
+    worth knowing when reading an incident. It recognises botocore's whole
+    transient transport set — including a TLS session that broke
+    (``botocore.exceptions.SSLError``), a bare botocore ``ConnectionError`` and an
+    opaque ``HTTPClientError`` (#2386) — and botocore's throttling spellings
+    (#1132), but a code it does not know, such as ``InternalFailure``, takes the
+    admitting branch, as does a transport failure no retry fixes (a certificate
+    that failed verification, a refused TLS negotiation, a CA bundle path naming
+    no file). Widening the shared vocabulary in
+    ``idp_common.utils.transient_errors`` changes retry behaviour for every task
+    handler that consults it, which is not this function's call to make. The
+    bound below is what makes it tolerable: unless the fault is single-shot,
+    ``update_counter`` fails the message anyway.
 
     A *terminal* failure — ``AccessDeniedException``, ``ResourceNotFoundException``,
     a malformed request — **allows admission**, loudly. It cannot be retried
@@ -1472,6 +1474,25 @@ def start_workflow(
         )
         mode = ProcessingMode(PIPELINE, None, None, False)
 
+    # A profile that selects Blueprint mode with no BDA project linked runs in pipeline
+    # mode and completes normally, so record that on the document, where the
+    # Document Details panel shows it, rather than only in this function's log.
+    # Before serializing, so the steps that write the document carry it.
+    if mode.fell_back:
+        logger.warning(
+            f"Document {document.id}: configuration profile "
+            f"'{document.config_version}' sets use_aws_blueprints but no blueprint project is linked "
+            "to it, so the document is processed in pipeline mode"
+        )
+    current_issues = list(getattr(document, "processing_issues", None) or [])
+    mode_issues = record_mode_issue(
+        current_issues,
+        mode,
+        getattr(document, "config_version", None) or "default",
+    )
+    if mode_issues != current_issues:
+        document.processing_issues = mode_issues
+
     # Each run reports only its own usage (see docs/reporting-database.md). A
     # resubmitted document (processChanges, review finalize, the SDK rerun,
     # trigger_reprocessing) arrives carrying the usage of its earlier runs; move
@@ -1496,11 +1517,23 @@ def start_workflow(
             "No WORKING_BUCKET configured, sending uncompressed document to workflow"
         )
 
-    # Inject use_bda flag and bda_project_arn from config into document for state machine routing.
-    # The unified state machine uses $.document.use_bda to choose BDA vs pipeline branch,
-    # and $.document.bda_project_arn for the per-config-version BDA project.
-    compressed_document["use_bda"] = mode.mode == BDA
+    # Inject the routing fields the state machine reads: $.document.use_aws_blueprints
+    # chooses Blueprint mode or Pipeline mode, and $.document.blueprint_project_arn
+    # names the profile's project (on Bedrock Data Automation or Textract Insights).
+    #
+    # The same values also go under their names from before the rename (use_bda,
+    # bda_project_arn), and those are the ones the state machine reads in this
+    # release. A stack update replaces the state machine (pattern stack) before
+    # this function (main stack), so for that window the previous queue processor,
+    # which writes only the old names, starts executions on the new definition;
+    # reading the old names keeps them routable. The next release switches the
+    # state machine to the new names, which this function already writes, and the
+    # one after drops the old names.
+    blueprint_mode = mode.mode == BDA
+    compressed_document["use_aws_blueprints"] = blueprint_mode
+    compressed_document["use_bda"] = blueprint_mode
     if mode.bda_project_arn:
+        compressed_document["blueprint_project_arn"] = mode.bda_project_arn
         compressed_document["bda_project_arn"] = mode.bda_project_arn
 
     event: Dict[str, Any] = {"document": compressed_document}

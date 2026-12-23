@@ -30,7 +30,7 @@ from idp_sdk._core.fit_check.scripts import count_scripts, observed_non_latin
 FIXTURES = Path(__file__).parent / "fixtures" / "fit_check"
 
 SIMPLE = {
-    "use_bda": False,
+    "use_aws_blueprints": False,
     "ocr_backend": "textract",
     "ocr_features": ["TABLES", "LAYOUT", "SIGNATURES"],
     "extraction_mode": "simple",
@@ -114,7 +114,7 @@ def test_the_row_limit_is_a_simple_mode_limit():
     assert refs.SIMPLE_ROW_LIMIT not in _refs(
         detectors.detect_table_rows(doc, advanced)
     )
-    assert detectors.detect_table_rows(doc, dict(SIMPLE, use_bda=True)) == []
+    assert detectors.detect_table_rows(doc, dict(SIMPLE, use_aws_blueprints=True)) == []
 
 
 @pytest.mark.unit
@@ -186,7 +186,7 @@ def test_scripts_are_counted_from_letters_only():
     [
         (dict(SIMPLE, ocr_features=[]), True),
         (dict(SIMPLE, ocr_features=["FORMS"]), True),
-        (dict(SIMPLE, use_bda=True), True),
+        (dict(SIMPLE, use_aws_blueprints=True), True),
         (SIMPLE, False),  # TABLES/LAYOUT/SIGNATURES cover the broadest set
         (dict(SIMPLE, ocr_features=[], ocr_backend="bedrock"), False),
     ],

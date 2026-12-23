@@ -261,11 +261,18 @@ class TestClassesDiscoveryIntegration:
         assert "text" in content[1]
         assert "forms data" in content[1]["text"]
 
-        # Verify configuration was updated
-        service_with_mocks._mock_table.put_item.assert_called_once()
-        put_item_args = service_with_mocks._mock_table.put_item.call_args[1]
-
-        assert put_item_args["Item"]["Configuration"] == "Config#test-version"
+        # Verify configuration was updated, once, under the profile's discovery
+        # save lease (taken by the first put, released by the delete).
+        puts = [c[1] for c in service_with_mocks._mock_table.put_item.call_args_list]
+        assert [p["Item"]["Configuration"] for p in puts] == [
+            "DiscoverySaveLease#test-version",
+            "Config#test-version",
+        ]
+        put_item_args = puts[1]
+        service_with_mocks._mock_table.delete_item.assert_called_once()
+        assert service_with_mocks._mock_table.delete_item.call_args[1]["Key"] == {
+            "Configuration": "DiscoverySaveLease#test-version"
+        }
         # Decompress the saved item to inspect config data (compressed storage format)
         from idp_common.config.configuration_manager import ConfigurationManager
 

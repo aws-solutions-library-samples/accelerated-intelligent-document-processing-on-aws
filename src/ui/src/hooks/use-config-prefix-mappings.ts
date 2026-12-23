@@ -233,6 +233,9 @@ const useConfigPrefixMappings = () => {
       objectKey: string,
       metadataProfile?: string | null,
       metadataRevision?: number | null,
+      // The document attributes the upload will carry (#1851), so the preview
+      // applies the attribute mappings ingest will apply.
+      attributes?: Record<string, unknown> | null,
     ): Promise<ConfigAssignmentPreview | null> => {
       if (!objectKey) return null;
       try {
@@ -242,6 +245,7 @@ const useConfigPrefixMappings = () => {
             objectKey,
             metadataProfile: metadataProfile || undefined,
             metadataRevision: metadataRevision ?? undefined,
+            attributes: attributes && Object.keys(attributes).length ? JSON.stringify(attributes) : undefined,
           },
         });
         const response = result.data.resolveConfigPrefixMapping;

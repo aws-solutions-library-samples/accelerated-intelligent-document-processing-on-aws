@@ -39,6 +39,7 @@ DISTINCTIVE_HITL_LITERALS = frozenset(
         "Review Completed",
         "Review Skipped",
         "in_review",
+        "not_reviewed",
     }
 )
 

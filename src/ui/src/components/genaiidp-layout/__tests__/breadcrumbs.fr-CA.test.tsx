@@ -10,7 +10,7 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 

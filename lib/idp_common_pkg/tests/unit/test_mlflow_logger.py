@@ -254,9 +254,9 @@ class TestExtractConfigParams:
         assert params["ocr.backend"] == "textract"
 
     def test_use_bda(self):
-        config = {"use_bda": False}
+        config = {"use_aws_blueprints": False}
         params, _, _ = mlflow_logger._extract_config_params(config)
-        assert params["use_bda"] == "False"
+        assert params["use_aws_blueprints"] == "False"
 
     def test_classification_settings(self):
         """The settings that make one experiment distinguishable from another.
@@ -518,13 +518,13 @@ class TestHandler:
             config={
                 "Config": {
                     "classification": {"model": "nova-lite", "temperature": "0.0"},
-                    "use_bda": False,
+                    "use_aws_blueprints": False,
                 }
             }
         )
         result = mlflow_logger.handler(event, {})
         body = json.loads(result["body"])
-        # test_run_id + classification.model + classification.temperature + use_bda
+        # test_run_id + classification.model + classification.temperature + use_aws_blueprints
         assert body["params_logged"] == 4
 
     @patch.dict(

@@ -107,9 +107,11 @@ def overlay_pricing_rows(
       earlier, and a default row deleted in the editor reappears.
 
     Entries are matched on ``name`` and units on ``name`` within an entry, the
-    keys the cost readers price by. Those readers build a name-keyed dict, so of
-    two rows with the same name the **last** one prices; a saved row is therefore
-    applied to the last default entry, and the last unit within it, of that name.
+    keys the cost readers price by. Those readers (``build_pricing_map``, the
+    control-plane rollup and the web UI's ``toPricingLookup``) combine the units
+    of entries that share a name, the **last** row winning for a unit more than
+    one of them lists; a saved row is therefore applied to the last default entry,
+    and the last unit within it, of that name, which is the one that prices.
     Saved rows are applied in order, so when a name repeats in them the later row
     wins for each unit it names. A saved entry the defaults lack is added once.
 
@@ -644,7 +646,7 @@ def template_sections(pattern: str = "pattern-2") -> List[str]:
     """The section names ``generate_config_template`` accepts for ``pattern``.
 
     A section is a top-level key of the pattern's system defaults holding a mapping
-    or a list, in the order the defaults declare them; ``notes`` and ``use_bda`` are
+    or a list, in the order the defaults declare them; ``notes`` and ``use_aws_blueprints`` are
     scalars and are not sections.
     """
     return [
@@ -897,6 +899,7 @@ def _strip_prompts(data: Any) -> Any:
 def validate_config(
     config: Dict[str, Any],
     pattern: str = "pattern-2",
+    region: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Validate a configuration against system defaults and Pydantic models.
@@ -904,6 +907,11 @@ def validate_config(
     Args:
         config: Configuration dictionary to validate
         pattern: Pattern to validate against
+        region: The Region of the stack the configuration is for. When given, a
+            model ID whose cross-Region inference-profile prefix that Region cannot
+            call (an ``eu.`` profile for ``us-east-1``) is an error; see
+            ``model_region_findings``. When omitted that check does not run,
+            because nothing says where the configuration will be used.
 
     Returns:
         Dictionary with validation results:
@@ -1014,12 +1022,21 @@ def validate_config(
 
     # Enhanced validation checks
     _validate_model_ids(merged, result)
+    if region:
+        # Judged against the file as submitted, in the current format, so a field
+        # the file names under a pre-0.9 key is still the file's own.
+        from idp_common.config.migrations import migrate_config
+
+        _validate_model_regions(
+            merged, result, region, migrate_config(deepcopy(config))
+        )
     _validate_max_tokens(merged, result)
     # The prompt checks judge what is sent: prompt comments ({# ... #}) are removed
     # before a prompt reaches a model, so a placeholder or <<CACHEPOINT>> written
     # only inside a comment must not count. The stored text is not changed.
     sent_prompts = strip_prompt_comments_in_config(merged)
     _validate_task_prompt_placeholders(sent_prompts, result)
+    _validate_class_extraction_prompt_placeholders(sent_prompts, result)
     _validate_confidence_prompt_as_sent(validated, merged, result)
     _validate_document_image_placeholders(validated, sent_prompts, result)
     _validate_schema_fields(config.get("classes", []), result)
@@ -1043,7 +1060,9 @@ def validate_config(
     _validate_prompt_cache_prefix(sent_prompts, result)
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
+    _validate_multi_doc_analysis_not_hook(merged, result)
     _validate_pipeline_hook_reachability(merged, result)
+    _validate_hook_only(validated, result)
 
     return result
 
@@ -1120,7 +1139,7 @@ def _validate_pipeline_hook_reachability(
     `postOcr`, `postClassification` and `postExtraction` exist only on the
     Pipeline branch of the state machine — BDA does OCR, classification and
     extraction in one invocation, so there is no separate step to hook after. A
-    config with ``use_bda: true`` and a hook at one of those points describes a
+    config with ``use_aws_blueprints: true`` and a hook at one of those points describes a
     hook that never runs: the dispatcher is not invoked there, so nothing
     executes, nothing fails, and nothing reaches the execution history (#982).
 
@@ -1137,6 +1156,23 @@ def _validate_pipeline_hook_reachability(
             result["errors"].append(finding["message"])
         else:
             result["warnings"].append(finding["message"])
+
+
+def _validate_hook_only(validated: Any, result: Dict[str, Any]) -> None:
+    """Reject a hook-only profile that selects a model call with no hook path.
+
+    One error per offending setting, from the same rules the save path refuses by
+    (``idp_common.config.hook_only``). Nothing is checked unless the profile
+    sets ``model_routing.require_lambda_hook``.
+    """
+    from .hook_only import hook_only_violations
+
+    violations = hook_only_violations(validated)
+    if not violations:
+        return
+    result["valid"] = False
+    for violation in violations:
+        result["errors"].append(f"Hook-only profile: {violation.message}")
 
 
 def _load_valid_bedrock_models() -> set:
@@ -1213,7 +1249,7 @@ def _load_valid_bedrock_models() -> set:
 # Every model-ID field outside classification that names a Bedrock model
 # ``config_library/pricing.yaml`` prices, as a dotted path into the merged config.
 # Classification is read per call by ``_classification_calls``, and the per-class
-# overrides are read in ``_validate_model_ids``. Three model fields are deliberately
+# overrides are read in ``_validate_model_ids``. Four model fields are deliberately
 # absent, each for its own reason:
 #
 # - ``classification.split_then_classify.section_classification.embeddings.model``
@@ -1221,7 +1257,9 @@ def _load_valid_bedrock_models() -> set:
 #   pricing.yaml prices the Cohere Embed v4 profiles the defaults resolve to, but
 #   both fields also take Titan Multimodal Embeddings, which the embeddings client
 #   supports and pricing.yaml does not list, so checking either would refuse a
-#   supported configuration.
+#   supported configuration. ``evaluation.semantic_method.model_id`` names the
+#   SEMANTIC fields' embedding model, whose default is a Titan Text Embeddings
+#   model pricing.yaml does not list either.
 # - The per-class ``x-aws-idp-evaluation-model-name`` is the name of the Stickler
 #   model class the evaluator builds, not a Bedrock model.
 #
@@ -1252,49 +1290,17 @@ _CATALOG_MODEL_FIELDS: Tuple[str, ...] = (
 )
 
 
-def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -> None:
+def _model_id_targets(merged_config: Dict[str, Any]) -> List[tuple]:
+    """(label, value) for every model ID ``merged_config`` names.
+
+    Each classification call the active strategy makes, every path in
+    ``_CATALOG_MODEL_FIELDS``, the per-class extraction, extraction-escalation and
+    confidence-escalation overrides, and the ``model`` of any field's
+    LLM-comparator method-config. Values are returned as stored, so an empty or
+    non-string value is the caller's to skip. Shared by ``_validate_model_ids``,
+    ``_validate_model_regions`` and the configuration save path
+    (``model_region_findings``), so all three read the same set of fields.
     """
-    Validate Bedrock model IDs against pricing.yaml.
-
-    Checks every model ID the config names: each classification call the active
-    strategy makes, every path in ``_CATALOG_MODEL_FIELDS``, the per-class
-    extraction, extraction-escalation and confidence-escalation overrides, and the
-    ``model`` of any field's LLM-comparator method-config. An ID
-    is compared as written, so surrounding whitespace or upper case is reported
-    like any other typo — the Bedrock client sends it on unchanged.
-
-    A model may be named by ARN rather than by bare model ID — GovCloud
-    requires an account-scoped inference-profile ARN, and provisioned-throughput
-    or application-inference-profile deployments are ARN-only everywhere. ARNs
-    are reduced to the model ID they name before the catalog lookup.
-
-    Three outcomes for a value that doesn't match the catalog:
-
-    - **Bare model ID → error.** That's a typo; nothing else it could be.
-    - **ARN whose resolved resource has model-ID *shape*** (contains a ``.``
-      and isn't a UUID) **→ error.** It looks like a model ID and still doesn't
-      match, so the likely cause is a typo in the ARN's resource-id, partition
-      or account. It is also, by construction, a model with no
-      ``config_library/pricing.yaml`` entry — so cost reporting would be broken
-      for it regardless. To use a model newer than this release, add it to
-      ``config_library/pricing.yaml`` (see ``.claude/skills/add-model/SKILL.md``,
-      which requires that entry anyway).
-    - **ARN whose resolved resource is opaque** (an application-inference-profile
-      UUID, a provisioned-model name — no ``.``, or UUID-shaped) **→ warning.**
-      Its underlying model can't be determined without a Bedrock API call, so
-      it's unverifiable, not wrong.
-
-    Note this whole function is a no-op when ``config_library/pricing.yaml``
-    isn't on disk: ``_load_valid_bedrock_models`` returns an empty set and we
-    return early. So the strict paths above only fire from a repository
-    checkout — the CLI/SDK run from source, and CI — not from a
-    pip-installed ``idp_common`` in a Lambda.
-    """
-    valid_models = _load_valid_bedrock_models()
-    if not valid_models:
-        # Can't validate - skip silently
-        return
-
     from idp_common.config.schema_constants import (
         EVALUATION_METHOD_LLM,
         X_AWS_IDP_CONFIDENCE_ESCALATION_MODEL,
@@ -1356,6 +1362,54 @@ def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -
         ):
             targets.append((f"Class '{class_name}' {key}", cls.get(key)))
         llm_judge_models(cls, "", class_name)
+
+    return targets
+
+
+def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -> None:
+    """
+    Validate Bedrock model IDs against pricing.yaml.
+
+    Checks every model ID the config names: each classification call the active
+    strategy makes, every path in ``_CATALOG_MODEL_FIELDS``, the per-class
+    extraction, extraction-escalation and confidence-escalation overrides, and the
+    ``model`` of any field's LLM-comparator method-config. An ID
+    is compared as written, so surrounding whitespace or upper case is reported
+    like any other typo — the Bedrock client sends it on unchanged.
+
+    A model may be named by ARN rather than by bare model ID — GovCloud
+    requires an account-scoped inference-profile ARN, and provisioned-throughput
+    or application-inference-profile deployments are ARN-only everywhere. ARNs
+    are reduced to the model ID they name before the catalog lookup.
+
+    Three outcomes for a value that doesn't match the catalog:
+
+    - **Bare model ID → error.** That's a typo; nothing else it could be.
+    - **ARN whose resolved resource has model-ID *shape*** (contains a ``.``
+      and isn't a UUID) **→ error.** It looks like a model ID and still doesn't
+      match, so the likely cause is a typo in the ARN's resource-id, partition
+      or account. It is also, by construction, a model with no
+      ``config_library/pricing.yaml`` entry — so cost reporting would be broken
+      for it regardless. To use a model newer than this release, add it to
+      ``config_library/pricing.yaml`` (see ``.claude/skills/add-model/SKILL.md``,
+      which requires that entry anyway).
+    - **ARN whose resolved resource is opaque** (an application-inference-profile
+      UUID, a provisioned-model name — no ``.``, or UUID-shaped) **→ warning.**
+      Its underlying model can't be determined without a Bedrock API call, so
+      it's unverifiable, not wrong.
+
+    Note this whole function is a no-op when ``config_library/pricing.yaml``
+    isn't on disk: ``_load_valid_bedrock_models`` returns an empty set and we
+    return early. So the strict paths above only fire from a repository
+    checkout — the CLI/SDK run from source, and CI — not from a
+    pip-installed ``idp_common`` in a Lambda.
+    """
+    valid_models = _load_valid_bedrock_models()
+    if not valid_models:
+        # Can't validate - skip silently
+        return
+
+    targets = _model_id_targets(merged_config)
 
     for label, model_id in targets:
         if not model_id or not isinstance(model_id, str):
@@ -1424,6 +1478,111 @@ def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -
             f"Verify the model name is correct and ensure it's enabled in the Bedrock console. "
             f"Check config_library/pricing.yaml for valid model IDs."
         )
+
+
+#: Embedding-model fields, judged by the Region check although the catalog check
+#: leaves them out: they carry geography prefixes like any other model field
+#: (``us.cohere.embed-v4:0``), and the reason they are absent from
+#: ``_CATALOG_MODEL_FIELDS`` (Titan Multimodal Embeddings has no pricing entry) is
+#: about the catalog, not about where a profile can be called from.
+_REGION_ONLY_MODEL_FIELDS: Tuple[str, ...] = (
+    "classification.split_then_classify.section_classification.embeddings.model",
+    "discovery.multi_document.embedding_model_id",
+)
+
+
+def _region_targets(config: Dict[str, Any]) -> List[tuple]:
+    """``_model_id_targets`` plus the embedding fields the Region check reads."""
+    targets = _model_id_targets(config)
+    for path in _REGION_ONLY_MODEL_FIELDS:
+        *parents, leaf = path.split(".")
+        targets.append((path, _dict_at(config, *parents).get(leaf)))
+    return targets
+
+
+def model_region_findings(
+    merged_config: Dict[str, Any], region: Optional[str], written: Any
+) -> List[str]:
+    """One message per model field ``written`` sets to an ID ``region`` cannot call.
+
+    A cross-Region inference profile is callable only from its geography's source
+    Regions, so a configuration naming ``eu.amazon.nova-2-lite-v1:0`` for a stack in
+    ``us-east-1`` fails every call with ``ValidationException: The provided model
+    identifier is invalid``. Which prefixes a Region can call is
+    ``idp_common.regional_models.CALLABLE_GEOGRAPHIES``, the table the deploy-time
+    picklist filter applies. ``global.`` profiles, unprefixed ids, and any Region
+    outside that table produce nothing, as does an empty ``region``.
+
+    The fields are read from ``merged_config``, so only the classification calls
+    the active strategy makes are judged, but a field is judged only when
+    ``written`` (the configuration or delta as submitted, in the current format)
+    sets that same field to that same value. Everything else in ``merged_config``
+    came from defaults the submitter did not choose, and locally those are the
+    shipped ``us.`` system defaults, which a deployed EU stack never uses: its
+    ``default`` profile was rewritten to ``eu.`` ids at deploy time. Matching by
+    value instead of by field would judge, and name, every default that happens to
+    hold a value the file mentions anywhere, even in a description.
+
+    An ARN is reduced to the model ID it names first, as ``_validate_model_ids``
+    does; an application-inference-profile ARN reduces to an opaque id with no
+    prefix and is not judged.
+    """
+    from idp_common.regional_models import uncallable_geography
+
+    if not region or not isinstance(written, dict):
+        return []
+    # (label, value) pairs the submission itself sets. Per-class labels come from
+    # the submitted classes; a dotted label is also looked up by path, because the
+    # submission alone may not select the strategy its classification call uses.
+    submitted = {
+        (label, value)
+        for label, value in _region_targets(written)
+        if isinstance(value, str)
+    }
+    findings: List[str] = []
+    for label, model_id in _region_targets(merged_config):
+        if not model_id or not isinstance(model_id, str):
+            continue
+        if (label, model_id) not in submitted:
+            *parents, leaf = label.split(".")
+            if label.startswith("Class ") or (
+                _dict_at(written, *parents).get(leaf) != model_id
+            ):
+                continue
+        prefix = uncallable_geography(resolve_model_id_from_arn(model_id), region)
+        if prefix is None:
+            continue
+        findings.append(
+            f"{label} names {model_id}, a '{prefix}' cross-Region inference "
+            f"profile, which cannot be called from {region}: every call fails "
+            f"with ValidationException (invalid model identifier). Use the "
+            f"profile for this Region's geography, a 'global.' profile, or the "
+            f"unprefixed model ID."
+        )
+    return findings
+
+
+def _validate_model_regions(
+    merged_config: Dict[str, Any],
+    result: Dict[str, Any],
+    region: Optional[str],
+    written: Any,
+) -> None:
+    """Refuse a model ID whose geography prefix ``region`` cannot call.
+
+    An error rather than a warning, like a retired model: every call made with
+    such an id fails, in every Region of the stack's geography. A configuration
+    can still process documents today while naming one in a field its mode never
+    calls (``chat.model``, the rule-validation models while rule validation is
+    off), and that configuration is now refused, as the catalog check already
+    refuses an unknown id in the same field. The check runs only when the caller
+    names the stack's Region (``validate_config(region=...)``); with none, nothing
+    here is known about where the configuration will run, and nothing is reported.
+    """
+    findings = model_region_findings(merged_config, region, written)
+    if findings:
+        result["valid"] = False
+        result["errors"].extend(findings)
 
 
 def _looks_like_uuid(value: str) -> bool:
@@ -1648,6 +1807,24 @@ def _validate_multi_doc_discovery_forced_tool(
             "intermittently rather than consistently. Choose another Anthropic or Nova "
             "model."
         )
+
+
+def _validate_multi_doc_analysis_not_hook(
+    merged_config: Dict[str, Any], result: Dict[str, Any]
+) -> None:
+    """Error when ``discovery.multi_document.analysis_model_id`` is ``LambdaHook``.
+
+    The cluster analysis agent has no hook path, so that value is sent to Bedrock
+    as a model id and every analysis fails (#2778). The same rule refuses a
+    profile save that sets it (``ConfigurationManager``) and a multi-document
+    discovery job whose profile has it (``startMultiDocDiscovery``).
+    """
+    from idp_common.config.lambda_hook_coverage import multi_doc_analysis_hook_refusal
+
+    refusal = multi_doc_analysis_hook_refusal(merged_config)
+    if refusal:
+        result["valid"] = False
+        result["errors"].append(refusal)
 
 
 def _dict_at(root: Any, *path: str) -> Dict[str, Any]:
@@ -1953,7 +2130,9 @@ def _validate_task_prompt_placeholders(
     Required placeholders by prompt:
     - ocr.task_prompt: {DOCUMENT_IMAGE}
     - classification: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}
-    - extraction.task_prompt: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}
+    - extraction.task_prompt: {DOCUMENT_TEXT} or {DOCUMENT_IMAGE}, and the same of
+      every class's x-aws-idp-extraction-task-prompt
+      (``_validate_class_extraction_prompt_placeholders``)
     - extraction.confidence.task_prompt: {EXTRACTION_RESULTS}, and at least one of
       {DOCUMENT_TEXT}, {OCR_TEXT_CONFIDENCE} or {DOCUMENT_IMAGE}
     - summarization.task_prompt: {DOCUMENT_TEXT}, {EXTRACTION_RESULTS}
@@ -2067,6 +2246,58 @@ def _validate_task_prompt_placeholders(
                 result["errors"].append(error_message.replace("{path}", path))
 
 
+def _validate_class_extraction_prompt_placeholders(
+    merged_config: Dict[str, Any], result: Dict[str, Any]
+) -> None:
+    """Apply the ``extraction.task_prompt`` placeholder rule to every class prompt.
+
+    A class's ``x-aws-idp-extraction-task-prompt`` replaces the configured
+    extraction prompt for that class on every extraction path (Simple, single-pass
+    Advanced and both sharded Advanced routes), so it needs the same
+    ``{DOCUMENT_TEXT}`` or ``{DOCUMENT_IMAGE}`` placeholder: without one, the
+    class's extraction requests carry no document content. The error names the
+    class.
+
+    An error, like the configured-prompt rule it mirrors, and for the same reason
+    it is safe to raise: ``validate_config`` runs in ``idp-cli config-validate``,
+    the SDK's validate operation and the validation ``config-upload`` performs
+    before storing. Loading a configuration that is already stored does not run it,
+    so a stored configuration keeps loading.
+
+    ``merged_config`` is the comment-stripped configuration, so a placeholder
+    written only inside a ``{# ... #}`` comment does not count, exactly as for the
+    configured prompt. An empty class prompt (including one that was only a
+    comment) is skipped, because the runtime then falls back to the configured
+    prompt, which the rule above already judges.
+    """
+    from idp_common.config.schema_constants import (
+        ID_FIELD,
+        X_AWS_IDP_DOCUMENT_TYPE,
+        X_AWS_IDP_EXTRACTION_TASK_PROMPT,
+    )
+
+    required_any = ("{DOCUMENT_TEXT}", "{DOCUMENT_IMAGE}")
+    for cls in merged_config.get("classes") or []:
+        if not isinstance(cls, dict):
+            continue
+        prompt = cls.get(X_AWS_IDP_EXTRACTION_TASK_PROMPT)
+        if not isinstance(prompt, str) or not prompt:
+            continue
+        if any(p in prompt for p in required_any):
+            continue
+        cid = cls.get(ID_FIELD) or cls.get(X_AWS_IDP_DOCUMENT_TYPE) or "?"
+        result["valid"] = False
+        result["errors"].append(
+            f"class {cid} {X_AWS_IDP_EXTRACTION_TASK_PROMPT} must include "
+            "{DOCUMENT_TEXT} or {DOCUMENT_IMAGE} placeholder. This prompt replaces "
+            "extraction.task_prompt for the class, so without these placeholders "
+            "the LLM will not receive document content for this class, resulting "
+            "in silent extraction failures. Either add at least one required "
+            f"placeholder or remove {X_AWS_IDP_EXTRACTION_TASK_PROMPT} to use the "
+            "configured extraction prompt."
+        )
+
+
 def _validate_fallback_class(validated: Any, result: Dict[str, Any]) -> None:
     """Warn when ``classification.fallback_class`` names no configured class.
 
@@ -2129,17 +2360,17 @@ def _validate_page_order(validated: Any, result: Dict[str, Any]) -> None:
 
     The page numbers are read from the OCR text classification already has, so the
     setting does nothing with no OCR text (``ocr.backend: none``) and nothing in
-    BDA mode, where the pipeline's classification step does not run. Neither is
+    Blueprint mode, where the pipeline's classification step does not run. Neither is
     an error: the documents are still classified, in scan order. The first case
     also records a ``classification_page_order_not_applied`` warning on every
     multi-page document, which is the cost worth knowing before saving it.
     """
     if validated.classification.document_shape.pageOrder != "printed_page_numbers":
         return
-    if validated.use_bda:
+    if validated.use_aws_blueprints:
         result["warnings"].append(
             "classification.document_shape.pageOrder is 'printed_page_numbers', "
-            "but use_bda is true and BDA mode does not run the classification step "
+            "but use_aws_blueprints is true and Blueprint mode does not run the classification step "
             "that reads page numbers, so pages keep their scan order."
         )
     elif str(validated.ocr.backend).lower() == "none":

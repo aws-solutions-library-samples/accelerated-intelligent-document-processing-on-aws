@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { I18n } from 'aws-amplify/utils';

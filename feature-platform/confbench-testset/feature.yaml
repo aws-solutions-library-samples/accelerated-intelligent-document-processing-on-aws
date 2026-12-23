@@ -18,14 +18,15 @@
 # Published with the accelerator's Feature Platform SDK. The SDK is first-party
 # (lib/idp_feature_sdk) and is NOT on PyPI — install it from the local checkout
 # (see docs/dependency-confusion.md):
-#   pip install -e lib/idp_feature_sdk                  # (run from the repo root)
+# (publish also needs the checkout's SDK, so install the three together):
+#   pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk   # (from the repo root)
 featureId: confbench-testset
 # "Test Set - " prefix so the test-set extensions (this and "Test Set
 # Generator") sort adjacently in the Extensions nav and catalog, which order
 # entries alphabetically by displayName. The featureId stays `confbench-testset`
 # — it is the stable identity used by IAM tags, registration, and artifact keys.
 displayName: "Test Set - ConfBench"
-version: 0.1.3
+version: 0.1.11
 description: |
   Deploy the amazon/ConfBench benchmark dataset — 75 verified FCC invoices with
   up to 21 Augraphy noise-degradation variants each (1,346 documents, 32.71 GB

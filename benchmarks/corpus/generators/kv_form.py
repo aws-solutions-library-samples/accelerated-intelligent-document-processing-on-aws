@@ -199,7 +199,7 @@ def build(fields=25, out="kv.pdf"):
         _yaml.safe_dump(
             {
                 "notes": "Benchmark class for the kv_form generator (auto-emitted).",
-                "use_bda": False,
+                "use_aws_blueprints": False,
                 "classes": [_class_schema(list(gt))],
             },
             fh,

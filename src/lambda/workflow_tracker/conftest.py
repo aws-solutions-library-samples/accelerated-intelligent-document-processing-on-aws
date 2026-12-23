@@ -49,6 +49,9 @@ def _repo_root() -> Path:
 _REAL_BY_PATH = {
     _CANONICAL_SANITIZER: "lib/idp_common_pkg/idp_common/utils/log_sanitizer.py",
     "idp_common.utils.metering": "lib/idp_common_pkg/idp_common/utils/metering.py",
+    # The item-size refusal test: stdlib-only, and a stub's truthy answer would
+    # read every write error as one.
+    "idp_common.stored_pages": "lib/idp_common_pkg/idp_common/stored_pages.py",
 }
 
 for _name, _relative in _REAL_BY_PATH.items():

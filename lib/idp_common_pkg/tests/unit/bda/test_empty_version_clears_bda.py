@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 
 @pytest.mark.unit
@@ -14,9 +14,9 @@ class TestEmptyVersionClearsBda:
 
     @pytest.fixture
     def service(self):
-        """Create BdaBlueprintService instance for testing."""
-        with patch("idp_common.bda.bda_blueprint_service.ConfigurationManager"):
-            service = BdaBlueprintService(dataAutomationProjectArn="test-project-arn")
+        """Create BlueprintService instance for testing."""
+        with patch("idp_common.blueprints.service.ConfigurationManager"):
+            service = BlueprintService(dataAutomationProjectArn="test-project-arn")
             service.blueprint_name_prefix = "test-stack"
             return service
 
@@ -36,7 +36,7 @@ class TestEmptyVersionClearsBda:
             },
         ]
 
-    @patch("idp_common.bda.bda_blueprint_service.BDABlueprintCreator")
+    @patch("idp_common.blueprints.service.BDABlueprintCreator")
     def test_empty_version_clears_bda_blueprints(
         self, mock_blueprint_creator, service, existing_blueprints
     ):
@@ -99,7 +99,7 @@ class TestEmptyVersionClearsBda:
         ]
         assert set(actual_calls) == set(expected_calls)
 
-    @patch("idp_common.bda.bda_blueprint_service.BDABlueprintCreator")
+    @patch("idp_common.blueprints.service.BDABlueprintCreator")
     def test_empty_version_no_existing_blueprints(
         self, mock_blueprint_creator, service
     ):
@@ -126,7 +126,7 @@ class TestEmptyVersionClearsBda:
         mock_creator_instance.delete_blueprint.assert_not_called()
         mock_creator_instance.update_project_with_custom_configurations.assert_not_called()
 
-    @patch("idp_common.bda.bda_blueprint_service.BDABlueprintCreator")
+    @patch("idp_common.blueprints.service.BDABlueprintCreator")
     def test_version_with_classes_preserves_matching_blueprints(
         self, mock_blueprint_creator, service, existing_blueprints
     ):

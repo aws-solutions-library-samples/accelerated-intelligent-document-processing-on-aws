@@ -109,7 +109,7 @@ class FakeStack:
             priority=77,
             checklist=["Checked totals"],
             reject_reasons=["Custom reject"],
-            skip_reasons=["Custom skip"],
+            release_reasons=["Custom skip"],
             time_limit_minutes=240,
             eligible_annotators=[EXISTING],
             enabled=enabled,
@@ -463,7 +463,7 @@ def test_an_admins_change_to_settings_an_update_keeps_is_not_undone():
 
     def admin_disables():
         stack.default = stack.default.model_copy(
-            update={"enabled": False, "skip_reasons": ["Changed meanwhile"]}
+            update={"enabled": False, "release_reasons": ["Changed meanwhile"]}
         )
 
     stack.on_list = admin_disables
@@ -471,7 +471,7 @@ def test_an_admins_change_to_settings_an_update_keeps_is_not_undone():
     _run(stack)
 
     assert stack.default.enabled is False
-    assert stack.default.skip_reasons == ["Changed meanwhile"]
+    assert stack.default.release_reasons == ["Changed meanwhile"]
 
 
 def test_a_listing_that_drops_existing_annotators_fails_the_check():

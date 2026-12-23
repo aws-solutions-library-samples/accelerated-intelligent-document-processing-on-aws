@@ -20,8 +20,9 @@ from decimal import Decimal
 
 import boto3
 
+from idp_common.config.configuration_manager import ConfigurationValidationError
 from idp_common.synthesis import bootstrap as bootstrap_mod
-from idp_common.synthesis import engine, schema_bridge
+from idp_common.synthesis import engine, generator_model_id, schema_bridge
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -305,7 +306,7 @@ def _process_job(job_id, body):
         doc_count=int(body.get("docCount", 3)),
         quality_threshold=int(body.get("threshold", 7)),
         augment=bool(body.get("augment", False)),
-        model_id=body.get("modelId") or os.environ.get("GENERATOR_MODEL_ID"),
+        model_id=generator_model_id(body.get("modelId")),
         example_doc_keys=body.get("exampleDocKeys", []),
         scenario=body.get("scenario") or "",
     )
@@ -363,7 +364,13 @@ def _process_job(job_id, body):
             bootstrap_mod.merge_class_into_version(
                 schema, target_version, config_manager=config_manager
             )
-        except bootstrap_mod.ProtectedProfileError as e:
+        except (
+            bootstrap_mod.ProtectedProfileError,
+            ConfigurationValidationError,
+        ) as e:
+            # A refusal (a stack-managed profile, or a hook-only profile the class
+            # would break, #2611) cannot succeed on redelivery: fail the job with
+            # its message, do not retry, and release the claim.
             _status(job_id, "FAILED", error=str(e))
             return False
         message = f"Config version '{target_version}' created (tier={tier})"

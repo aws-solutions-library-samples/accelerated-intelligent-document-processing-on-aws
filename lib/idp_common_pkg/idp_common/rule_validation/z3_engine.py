@@ -58,6 +58,7 @@ def _build_translator_config(idp_z3_cfg: "Z3RuleTranslatorConfig"):
         system_prompt=idp_z3_cfg.system_prompt,
         task_prompt_template=idp_z3_cfg.task_prompt,
         few_shot_examples=idp_z3_cfg.few_shot_examples or [],
+        model_lambda_hook_arn=idp_z3_cfg.model_lambda_hook_arn,
     )
 
 
@@ -71,6 +72,7 @@ def _build_extraction_config(idp_z3_cfg: "Z3ValueExtractionConfig"):
         max_tokens=idp_z3_cfg.max_tokens,
         system_prompt=idp_z3_cfg.system_prompt,
         task_prompt_template=idp_z3_cfg.task_prompt,
+        model_lambda_hook_arn=idp_z3_cfg.model_lambda_hook_arn,
     )
 
 

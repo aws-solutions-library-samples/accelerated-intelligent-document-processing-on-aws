@@ -64,11 +64,11 @@ describe('the edit page’s mode', () => {
     expect(decide('in_review', OTHER, item)).toEqual({ mode: 'direct', lock: 'in-review-elsewhere' });
   });
 
-  describe('a finished queue review: direct, with its review activity', () => {
+  describe('a finished queue review: direct (its activity is in the document History)', () => {
     it.each(['complete', 'rejected'])('%s', (status) => {
       const state = status === 'complete' ? 'COMPLETE' : 'REJECTED';
-      expect(decide(status, ADMIN, read(state))).toEqual({ mode: 'direct', reviewActivity: HISTORY });
-      // A failed read does not matter here: direct, with no queue history.
+      expect(decide(status, ADMIN, read(state))).toEqual({ mode: 'direct' });
+      // A failed read does not matter here.
       expect(decide(status, ADMIN, failed('Internal error'))).toEqual({ mode: 'direct' });
       expect(decide(status, OTHER)).toEqual({ mode: 'direct' });
     });

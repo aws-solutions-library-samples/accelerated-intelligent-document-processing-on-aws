@@ -39,6 +39,8 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import random
+import string
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -578,8 +580,20 @@ def test_no_default_image_set_survives_in_the_module(index):
 # --------------------------------------------------------------------------- #
 
 
+_POLL_STACK_ID = (
+    "arn:aws:cloudformation:us-east-1:123456789012:stack/"
+    "idp-PATTERNSTACK-EXAMPLE/11111111-2222-3333-4444-555555555555"
+)
+
+#: What the poller reports for the Create ``_poll_event`` describes.
+_CREATED_ID = "idp-PATTERNSTACK-EXAMPLE-DockerBuildRun"
+
+
 def _poll_event():
     return {
+        "RequestType": "Create",
+        "StackId": _POLL_STACK_ID,
+        "LogicalResourceId": "DockerBuildRun",
         "ResourceType": "Custom::CodeBuildRun",
         "CrHelperData": {"build_id": "proj:11111111-2222-3333-4444-555555555555"},
         "ResourceProperties": {"ExpectedImages": _IMAGES},
@@ -616,7 +630,7 @@ def test_the_poller_hands_the_build_start_time_to_the_verification(index, monkey
 
     monkeypatch.setattr(index, "_verify_ecr_images_available", _spy)
 
-    assert index.poll_create_or_update(_poll_event(), None) is True
+    assert index.poll_create_or_update(_poll_event(), None) == _CREATED_ID
     assert seen["build_start_time"] == started
 
 
@@ -633,7 +647,7 @@ def test_the_poller_tolerates_a_build_with_no_start_time(index, monkeypatch):
 
     monkeypatch.setattr(index, "_verify_ecr_images_available", _spy)
 
-    assert index.poll_create_or_update(_poll_event(), None) is True
+    assert index.poll_create_or_update(_poll_event(), None) == _CREATED_ID
     assert seen["build_start_time"] is None
 
 
@@ -661,7 +675,7 @@ def test_an_exhausted_scan_wait_lets_the_poller_succeed(index):
         "IN_PROGRESS"
     )
 
-    assert index.poll_create_or_update(_poll_event(), None) is True
+    assert index.poll_create_or_update(_poll_event(), None) == _CREATED_ID
 
 
 # --------------------------------------------------------------------------- #
@@ -876,7 +890,7 @@ def test_a_build_environment_variable_is_not_logged_on_the_success_path(index, c
         "COMPLETE"
     )
 
-    assert index.poll_create_or_update(_poll_event(), None) is True
+    assert index.poll_create_or_update(_poll_event(), None) == _CREATED_ID
 
     logged = _poller_log_text(caplog)
     assert logged
@@ -996,13 +1010,17 @@ def test_a_rollback_with_every_image_present_starts_no_build(
 
 
 def test_the_poller_completes_a_rollback_that_started_no_build(index, clients):
-    event = {
-        "ResourceType": "Custom::CodeBuildRun",
-        "CrHelperData": {index.BUILD_SKIPPED_KEY: "rollback-reused-existing-images"},
-        "ResourceProperties": {"ExpectedImages": _IMAGES},
-    }
+    event = dict(
+        _update_event(),
+        LogicalResourceId="DockerBuildRun",
+        PhysicalResourceId="idp-PATTERNSTACK-EXAMPLE_DockerBuildRun_7UZV3D04",
+        CrHelperData={index.BUILD_SKIPPED_KEY: "rollback-reused-existing-images"},
+    )
 
-    assert index.poll_create_or_update(event, None) is True
+    assert (
+        index.poll_create_or_update(event, None)
+        == "idp-PATTERNSTACK-EXAMPLE_DockerBuildRun_7UZV3D04"
+    )
     clients.codebuild.batch_get_builds.assert_not_called()
 
 
@@ -1070,6 +1088,22 @@ def test_an_unreadable_stack_status_builds(index, clients):
     clients.codebuild.start_build.assert_called_once()
 
 
+def test_an_update_through_the_terraform_bridge_never_reads_the_stack(index, clients):
+    """The bridge sends ``.../stack/<name>/terraform``: there is no stack to ask
+    and no rollback, so the update builds without calling CloudFormation, which
+    a service control policy may deny to every principal."""
+    clients.cfn.describe_stacks.side_effect = _client_error("AccessDenied")
+    event = dict(
+        _update_event(),
+        StackId="arn:aws:cloudformation:us-east-1:123456789012:stack/idp/terraform",
+    )
+
+    index.create_or_update(event, None)
+
+    clients.cfn.describe_stacks.assert_not_called()
+    clients.codebuild.start_build.assert_called_once()
+
+
 def test_the_multi_doc_resource_type_keeps_polling_a_queued_build(index, clients):
     """A build still queued after Lambda's 15 minutes is polled, not failed.
 
@@ -1089,3 +1123,110 @@ def test_the_multi_doc_resource_type_keeps_polling_a_queued_build(index, clients
     }
 
     assert index.poll_create_or_update(event, None) is None
+
+
+# --------------------------------------------------------------------------- #
+# the physical id: an Update keeps it, so CloudFormation sends no Delete
+#
+# crhelper reports the poll function's return value as the physical id, and
+# generates a random one when that value is ``True``. A poller answering ``True``
+# therefore reported a new id on every Update, which CloudFormation and the
+# Terraform bridge read as a replacement followed by a Delete of the old id; for
+# ``Custom::ECRRepositoryCleanup`` that Delete empties the repository.
+# --------------------------------------------------------------------------- #
+
+
+def _crhelper_reported_id(returned, event):
+    """The id crhelper sends for a poll function that returned ``returned``.
+
+    ``resource_helper.py`` (crhelper 2.0.12), ``CfnResource._cfn_response``::
+
+        if not self.PhysicalResourceId and "PhysicalResourceId" in event.keys():
+            self.PhysicalResourceId = event['PhysicalResourceId']
+        elif not self.PhysicalResourceId or self.PhysicalResourceId is True:
+            self.PhysicalResourceId = self.generate_physical_id(event)
+
+    and ``generate_physical_id`` joins the stack name, the logical id and eight
+    random characters with ``_``. Replicated here because ``crhelper`` is stubbed
+    in this suite, as ``_crhelper_truncate`` is.
+    """
+    if not returned and "PhysicalResourceId" in event:
+        return event["PhysicalResourceId"]
+    if not returned or returned is True:
+        return "_".join(
+            [
+                event["StackId"].split("/")[1],
+                event["LogicalResourceId"],
+                "".join(random.choice(string.ascii_uppercase) for _ in range(8)),
+            ]
+        )
+    return str(returned)
+
+
+_PREVIOUS_ID = "idp-PATTERNSTACK-EXAMPLE_DockerBuildRun_7UZV3D04"
+
+
+def _finished_poll(index, monkeypatch, event):
+    """Run the poller to completion over a build that succeeded."""
+    index.CODEBUILD_CLIENT.batch_get_builds.return_value = {
+        "builds": [_succeeded_build(datetime.now(timezone.utc))]
+    }
+    monkeypatch.setattr(index, "_verify_ecr_images_available", lambda *a, **k: True)
+    return index.poll_create_or_update(event, None)
+
+
+@pytest.mark.parametrize(
+    "resource_type", ["Custom::CodeBuildRun", "Custom::DockerBuild"]
+)
+def test_an_update_reports_the_id_it_was_sent(index, monkeypatch, resource_type):
+    event = dict(
+        _poll_event(),
+        RequestType="Update",
+        ResourceType=resource_type,
+        PhysicalResourceId=_PREVIOUS_ID,
+    )
+    returned = _finished_poll(index, monkeypatch, event)
+    assert _crhelper_reported_id(returned, event) == _PREVIOUS_ID
+
+
+def test_a_create_reports_the_stack_and_logical_id(index, monkeypatch):
+    event = _poll_event()
+    first = _crhelper_reported_id(_finished_poll(index, monkeypatch, event), event)
+    second = _crhelper_reported_id(_finished_poll(index, monkeypatch, event), event)
+    assert first == second == _CREATED_ID
+
+
+def test_the_ecr_cleanup_update_keeps_its_id(index):
+    """Its Delete purges the repository, so a new id here would empty it."""
+    event = {
+        "RequestType": "Update",
+        "StackId": _POLL_STACK_ID,
+        "LogicalResourceId": "EcrRepositoryCleanup",
+        "PhysicalResourceId": "idp-PATTERNSTACK-EXAMPLE_EcrRepositoryCleanup_AB12CD34",
+        "ResourceType": "Custom::ECRRepositoryCleanup",
+        "CrHelperData": {"repository_name": _REPOSITORY},
+        "ResourceProperties": {"RepositoryName": _REPOSITORY},
+    }
+    returned = index.poll_create_or_update(event, None)
+    assert (
+        _crhelper_reported_id(returned, event)
+        == "idp-PATTERNSTACK-EXAMPLE_EcrRepositoryCleanup_AB12CD34"
+    )
+
+
+def test_the_id_rule_matches_the_vendored_cfnresponse_default(index):
+    """One rule for both kinds of handler: ``terraform/bridge/cfnresponse.py``."""
+    spec = importlib.util.spec_from_file_location(
+        "bridge_cfnresponse_under_test",
+        _INDEX_PATH.parents[3] / "terraform" / "bridge" / "cfnresponse.py",
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    create = {"StackId": _POLL_STACK_ID, "LogicalResourceId": "R"}
+    for event in (
+        create,
+        dict(create, PhysicalResourceId="kept"),
+        {"LogicalResourceId": "R"},
+    ):
+        assert index.physical_id(event) == module.stable_physical_id(event)

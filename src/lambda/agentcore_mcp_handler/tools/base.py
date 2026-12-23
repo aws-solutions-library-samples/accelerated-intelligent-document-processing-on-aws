@@ -5,7 +5,8 @@
 
 import os
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, Optional
+from contextvars import ContextVar
+from typing import Any, Callable, Dict, Iterable, Optional
 
 #: Message for a request naming a batch none of whose documents the caller may see,
 #: identical to the one for a batch that does not exist, so a refusal does not say
@@ -20,6 +21,50 @@ NO_CALLER = {
     "success": False,
     "error": "Unauthorized: the caller of this request could not be verified.",
 }
+
+
+#: The Lambda context of the invocation a tool runs in, set by the handler, so the
+#: request id an error reply names is the one this invocation's log lines carry.
+REQUEST_CONTEXT: ContextVar[Any] = ContextVar("mcp_request_context", default=None)
+
+
+def unexpected_error_text(exc: BaseException, *, operation: str) -> str:
+    """The reply text for an exception a tool did not expect.
+
+    The text of an AWS SDK exception names the role, the account and the resource
+    a call was refused on, and none of that is written for the MCP client, whose
+    model reads the reply. The detail and traceback are logged under the request
+    id, and the reply carries the generic message with that id.
+    """
+    from idp_common.api_adapter import caller_safe_error_message
+
+    return caller_safe_error_message(
+        exc, operation=operation, context=REQUEST_CONTEXT.get()
+    )
+
+
+def tool_error_text(
+    exc: BaseException,
+    *,
+    operation: str,
+    caller_facing: Iterable[str] = (),
+) -> str:
+    """The reply text for an exception a tool caught, chosen by what it is.
+
+    A ``ValueError`` is a refusal of the caller's input and keeps its message, as
+    :func:`idp_common.api_adapter.caller_error_text` decides. An exception whose
+    message is exactly one of ``caller_facing`` keeps it too: those are messages
+    composed from the caller's own arguments, such as :data:`BATCH_NOT_FOUND` for
+    the batch id they named, so the message is compared whole rather than by the
+    exception's class, which the SDK also raises with stack resource names. Any
+    other exception is unexpected and gets :func:`unexpected_error_text`.
+    """
+    from idp_common.api_adapter import caller_error_text
+
+    message = str(exc)
+    if message in set(caller_facing):
+        return message
+    return caller_error_text(exc, operation=operation, context=REQUEST_CONTEXT.get())
 
 
 class IDPTool(ABC):

@@ -111,6 +111,11 @@ ends the conversation.
    deployed with — it becomes active straight away. Otherwise the agent asks
    before making it the active profile, because the active profile is what every
    new document on the stack is processed with.
+
+   While `default` is [hook-only](lambda-hook-inference.md#hook-only-profiles),
+   attaching several files or a zip is refused, even when the active profile is
+   not hook-only, because the new `quickstart-…` profile has nothing stored yet and
+   so follows `default`. A single attached document is not refused when it starts.
 5. **Save and choose processing options.** When you approve the schema, the agent
    saves it as a new configuration profile. For that profile it then decides three
    things from your description and any examples, and tells you in one sentence
@@ -118,20 +123,24 @@ ends the conversation.
 
    | What the agent decides | Its choices | The setting it writes |
    |---|---|---|
-   | How many documents a file holds | one (an invoice, a W-2, a statement) · several (a loan packet, a bundle of forms) · one per page (a stack of scanned receipts) | **Section splitting** under Classification › *Advanced — known document shape*: `disabled`, `llm_determined` or `page` |
+   | How many documents a file holds | one (an invoice, a W-2, a statement) · several (a loan packet, a bundle of forms) · one per page (a stack of scanned receipts) | **Section splitting** under Classification › *Advanced - known document shape*: `disabled`, `llm_determined` or `page` |
    | Whether a document can hold a long table | yes (a bank statement, a transaction log, an invoice with pages of line items) · no | **Extraction mode** under Extraction: `advanced` or `simple` |
    | Whether to summarize each document | off unless you ask for summaries | **Enabled** under *Summarization (Optional)*: `true` or `false` |
 
    It asks one plain question only when it can't tell, such as *"Does each file
    hold one invoice, or can one file hold several documents?"* Simple extraction
-   reads a document in one pass and can stop partway through a long list of rows;
-   the advanced engine keeps every row, and takes longer and costs more per
-   document, which is why it's used only where tables run long. If processed
-   documents come out split wrongly or with rows missing, or you change your mind
-   about summaries, tell Quick Start and it changes the setting; then process the
-   documents again. Other extraction settings, such as models and prompts, are not
-   something Quick Start changes: they're under **Extraction** on the Configuration
-   page.
+   reads a document in one pass and can stop partway through a long list of rows.
+   In the [v0.6.16 benchmarks](benchmarking/config-guidance.md#3-scaling-limits-by-document-size),
+   advanced extraction kept every row through the largest tested table of 3,200
+   rows, and was the cheaper mode from about 100 rows. Those figures were
+   measured with Claude Sonnet 4.6, the benchmark's control model, not the
+   shipped default. On short documents advanced extraction is slower and costs
+   more, so Quick Start uses simple extraction for short documents and forms.
+   If processed documents come out split wrongly or with rows missing, or you
+   change your mind about summaries, tell Quick Start and it changes the setting.
+   Then process the documents again. Other extraction settings, such as models
+   and prompts, are not something Quick Start changes: they're under
+   **Extraction** on the Configuration page.
 6. **Activate.** The agent then **activates** the new profile and confirms it's
    ready. As with attached documents, it
    activates straight away only on a stack with no profile of its own yet;
@@ -166,6 +175,14 @@ and its mention, the guided tour's last step, and the floating panel, and both c
 routes refuse a Quick Start message, so it cannot be reached by calling the API
 directly either. `idp-cli bootstrap` does not go through the chat routes and still
 works.
+
+Quick Start is also off while the active configuration profile is hook-only
+(`model_routing.require_lambda_hook: true`), because its agent calls Bedrock
+directly and cannot use a LambdaHook. The UI hides it in the same places, and both
+chat routes refuse a Quick Start message with a reply saying the active profile is
+hook-only. Activating a profile that is not hook-only brings it back. `idp-cli
+bootstrap --model-lambda-hook-arn` still works, since it sends its model calls to
+the hook. See [Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
 
 ---
 

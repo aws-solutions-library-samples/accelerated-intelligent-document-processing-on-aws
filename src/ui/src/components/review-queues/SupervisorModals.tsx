@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: MIT-0
 //
 // Confirmation modals for the Admin actions on production review items: unassign,
-// move and remove from queue. Assigning uses AssignModal.
+// move (with a review note) and Skip review (a Skip All Reviews reason and a review
+// note, on the shared ReasonModal). Assigning uses AssignModal.
 import React, { useEffect, useState } from 'react';
 import type { SelectProps } from '@cloudscape-design/components';
 import { Box, Button, FormField, Modal, Select, SpaceBetween, Textarea } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { ReviewItem } from '../../graphql/generated/operation-types';
+import ReasonModal, { MAX_NOTE_LENGTH } from '../common/ReasonModal';
+import { SKIP_ALL_REASONS } from '../common/review-status';
 import { documentName } from './review-api';
 
 type Count = { readonly count: number };
@@ -34,11 +37,12 @@ const messages = defineMessages<{
   removeMany: Count;
   note: NoMessageValues;
   noteDescription: NoMessageValues;
+  noteTooLong: { readonly max: number };
 }>({
   cancel: {
     id: 'reviewQueues.supervisorModals.cancel',
     defaultMessage: 'Cancel',
-    description: 'Button of the Unassign, Move to another queue and Remove from queue dialogs that closes the dialog without acting.',
+    description: 'Button of the Unassign and Move to another queue dialogs that closes the dialog without acting.',
   },
   unassign: {
     id: 'reviewQueues.supervisorModals.unassign',
@@ -107,35 +111,43 @@ const messages = defineMessages<{
   },
   removeTitle: {
     id: 'reviewQueues.supervisorModals.removeTitle',
-    defaultMessage: 'Remove from queue',
-    description: 'Title of the dialog that takes review items out of review.',
+    defaultMessage: 'Skip review',
+    description:
+      'Title of the dialog that skips the review of review items (Skip review): they leave review and complete with their machine results, not reviewed.',
   },
   remove: {
     id: 'reviewQueues.supervisorModals.remove',
-    defaultMessage: 'Remove',
-    description: 'Button of the Remove from queue dialog that takes the items out of review.',
+    defaultMessage: 'Skip review',
+    description: 'Button of the Skip review dialog that takes the items out of review, not reviewed.',
   },
   removeOne: {
     id: 'reviewQueues.supervisorModals.removeOne',
     defaultMessage:
-      'Remove {document} from review. The document completes with its machine results and leaves review. Draft corrections are not applied, and an assigned Annotator is told.',
-    description: 'Body of the Remove from queue dialog for one item. {document} is its file name.',
+      'Skip the review of {document}. The document completes with its machine results and its review status says not reviewed. Draft corrections are not applied, and an assigned Annotator is told.',
+    description: 'Body of the Skip review dialog for one item. {document} is its file name.',
   },
   removeMany: {
     id: 'reviewQueues.supervisorModals.removeMany',
     defaultMessage:
-      'Remove {count, plural, one {# item} other {# items}} from review. The document completes with its machine results and leaves review. Draft corrections are not applied, and an assigned Annotator is told.',
-    description: 'Body of the Remove from queue dialog for several items. {count} is how many.',
+      'Skip the review of {count, plural, one {# item} other {# items}}. Each document completes with its machine results and its review status says not reviewed. Draft corrections are not applied, and an assigned Annotator is told.',
+    description: 'Body of the Skip review dialog for several items. {count} is how many.',
   },
   note: {
     id: 'reviewQueues.supervisorModals.note',
-    defaultMessage: 'Note',
-    description: "Label of the Remove from queue dialog's field for an optional note about why the items are removed.",
+    defaultMessage: 'Review note',
+    description:
+      "Label of the Move to another queue dialog's field for an optional review note about why the items are moved. It is kept with the review result.",
   },
   noteDescription: {
     id: 'reviewQueues.supervisorModals.noteDescription',
-    defaultMessage: "Optional. Kept in the item's history.",
-    description: 'Description of the Note field of the Remove from queue dialog.',
+    defaultMessage: 'Optional. Kept with the review result; later reviewers and downstream systems can read it.',
+    description: 'Description of the Review note field of the Move to another queue dialog.',
+  },
+  noteTooLong: {
+    id: 'reviewQueues.supervisorModals.noteTooLong',
+    defaultMessage: 'Keep the note to {max, number} characters.',
+    description:
+      'Error under the Review note field of the Move to another queue dialog when the note is too long. {max} is the most characters.',
   },
 });
 
@@ -203,26 +215,29 @@ export interface QueueOption {
 interface MoveItemModalProps extends BaseProps {
   /** Every system-wide queue; the items' current queue is left out. */
   queues: readonly QueueOption[];
-  onConfirm: (queueId: string) => void;
+  onConfirm: (queueId: string, reviewNote: string | undefined) => void;
 }
 
 export const MoveItemModal = ({ items, loading, onDismiss, onConfirm, queues }: MoveItemModalProps): React.JSX.Element => {
   const intl = useIntl();
   const [choice, setChoice] = useState<SelectProps.Option | null>(null);
+  const [note, setNote] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const visible = items.length > 0;
   useEffect(() => {
     if (!visible) return;
     setChoice(null);
+    setNote('');
     setSubmitted(false);
   }, [visible]);
+  const noteTooLong = note.length > MAX_NOTE_LENGTH;
   const current = new Set(items.map((i) => i.queue));
   const options = queues
     .filter((q) => !(current.size === 1 && current.has(q.id)))
     .map((q) => ({ label: q.name, value: q.id, description: q.name === q.id ? undefined : q.id }));
   const submit = () => {
     setSubmitted(true);
-    if (choice?.value) onConfirm(choice.value);
+    if (choice?.value && !noteTooLong) onConfirm(choice.value, note.trim() || undefined);
   };
   return (
     <Modal
@@ -250,46 +265,46 @@ export const MoveItemModal = ({ items, loading, onDismiss, onConfirm, queues }: 
             placeholder={intl.formatMessage(messages.chooseQueue)}
           />
         </FormField>
+        <FormField
+          label={intl.formatMessage(messages.note)}
+          description={intl.formatMessage(messages.noteDescription)}
+          constraintText={`${note.length}/${MAX_NOTE_LENGTH}`}
+          errorText={noteTooLong ? intl.formatMessage(messages.noteTooLong, { max: MAX_NOTE_LENGTH }) : undefined}
+          stretch
+        >
+          <Textarea value={note} rows={2} onChange={({ detail }) => setNote(detail.value)} />
+        </FormField>
       </SpaceBetween>
     </Modal>
   );
 };
 
-interface RemoveItemModalProps extends BaseProps {
-  onConfirm: (note: string) => void;
+interface SkipReviewModalProps extends BaseProps {
+  onConfirm: (reason: string, reviewNote: string | undefined) => void;
 }
 
-export const RemoveItemModal = ({ items, loading, onDismiss, onConfirm }: RemoveItemModalProps): React.JSX.Element => {
+/** Skip review: a Skip All Reviews reason and a review note, on the shared reason dialog. */
+export const SkipReviewModal = ({ items, loading, onDismiss, onConfirm }: SkipReviewModalProps): React.JSX.Element => {
   const intl = useIntl();
-  const [note, setNote] = useState('');
-  const visible = items.length > 0;
-  useEffect(() => {
-    if (visible) setNote('');
-  }, [visible]);
   return (
-    <Modal
-      visible={visible}
-      onDismiss={onDismiss}
+    <ReasonModal
+      visible={items.length > 0}
       header={intl.formatMessage(messages.removeTitle)}
-      footer={
-        <Footer
-          onDismiss={onDismiss}
-          onConfirm={() => onConfirm(note.trim())}
-          label={intl.formatMessage(messages.remove)}
-          loading={loading}
-        />
-      }
+      reasons={SKIP_ALL_REASONS}
+      noteLabel="reviewNote"
+      confirmLabel={intl.formatMessage(messages.remove)}
+      loading={loading}
+      dismissDisabled={loading}
+      onDismiss={onDismiss}
+      onConfirm={(reason, reviewNote) => {
+        if (reason) onConfirm(reason, reviewNote);
+      }}
     >
-      <SpaceBetween size="m">
-        <Box>
-          {items.length === 1
-            ? intl.formatMessage(messages.removeOne, { document: documentName(items[0].objectKey) })
-            : intl.formatMessage(messages.removeMany, { count: items.length })}
-        </Box>
-        <FormField label={intl.formatMessage(messages.note)} description={intl.formatMessage(messages.noteDescription)} stretch>
-          <Textarea value={note} rows={2} onChange={({ detail }) => setNote(detail.value)} />
-        </FormField>
-      </SpaceBetween>
-    </Modal>
+      <Box>
+        {items.length === 1
+          ? intl.formatMessage(messages.removeOne, { document: documentName(items[0].objectKey) })
+          : intl.formatMessage(messages.removeMany, { count: items.length })}
+      </Box>
+    </ReasonModal>
   );
 };

@@ -15,9 +15,29 @@ from types import SimpleNamespace
 
 import pytest
 
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
 pytestmark = pytest.mark.unit
 
 MANAGER = Path(__file__).resolve().parent / "index.py"
+
+
+class _Sent(list):
+    """``(status, physical id)`` of every response the contract sent."""
+
+    def __init__(self, harness):
+        super().__init__()
+        self.harness = harness
+
+    def _rows(self):
+        return [(r.status, r.physical_id) for r in self.harness.responses]
+
+    def __eq__(self, other):
+        return self._rows() == other
+
+    def __repr__(self):
+        return repr(self._rows())
 
 
 @pytest.fixture
@@ -65,12 +85,8 @@ def manager(monkeypatch):
     monkeypatch.setattr(module, "services", fake_services)
     own = {"scope": None}
     monkeypatch.setattr(module, "admin_scope", lambda _claims: own["scope"])
-    sent = []
-    monkeypatch.setattr(
-        module.cfnresponse,
-        "send",
-        lambda _e, _c, status, _data, physical, **_kw: sent.append((status, physical)),
-    )
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
+    sent = _Sent(harness)
     yield SimpleNamespace(
         module=module,
         calls=calls,
@@ -79,6 +95,7 @@ def manager(monkeypatch):
         sent=sent,
         built=built,
         made=made,
+        harness=harness,
     )
     sys.modules.pop("mcp_manager_index", None)
 
@@ -260,16 +277,16 @@ def test_the_acting_admin_is_recorded_by_email(manager):
 # --- the registry-removal custom resource ------------------------------------------
 
 
-def cfn(request_type):
-    return {
-        "RequestType": request_type,
-        "ResponseURL": "https://example.invalid/response",
-        "StackId": "arn:aws:cloudformation:us-east-1:111122223333:stack/s/1",
-        "RequestId": "r",
-        "LogicalResourceId": "McpCredentialsCleanup",
-        "ResourceType": "Custom::McpCredentialsCleanup",
-        "ServiceToken": "arn:aws:lambda:us-east-1:111122223333:function:f",
-    }
+def cfn(request_type, physical_id=None, stack_id=testing.STACK_ID):
+    if physical_id is None and request_type != "Create":
+        physical_id = "mcp-credentials-cleanup"
+    return testing.event(
+        request_type,
+        physical_id=physical_id,
+        logical_id="McpCredentialsCleanup",
+        resource_type="Custom::McpCredentialsCleanup",
+        stack_id=stack_id,
+    )
 
 
 def test_deleting_the_cleanup_resource_revokes_every_credential(manager):
@@ -513,3 +530,59 @@ def test_the_asynchronous_paths_do_not_use_the_api_clients(manager):
     manager.module.handler({"source": "aws.events"}, context)
     assert [b.get("api", False) for b in manager.built] == [False, False]
     assert all(callable(b["defer"]) for b in manager.built)
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_follows_the_table(manager, row, adopted):
+    status, stack_id, kind = row
+    manager.harness.status = status
+    pid = cr.physical_id_with("mcp-credentials-cleanup", adopted=adopted)
+    manager.module.handler(cfn("Delete", physical_id=pid, stack_id=stack_id), None)
+    assert manager.sent == [("SUCCESS", pid)]
+    action = testing.expected_action(
+        kind, adopted, cr.DeleteAction.DESTROY_UNLESS_RENAMED
+    )
+    # remove_created is None: only DESTROY revokes.
+    revoked = action is cr.DeleteAction.DESTROY
+    assert [c[0] for c in manager.calls] == (["revoke_all"] if revoked else []), (
+        kind,
+        adopted,
+    )
+
+
+def test_the_cleanup_delete_of_a_renamed_resource_revokes_nothing(manager):
+    """What the old code did: its Delete revoked every credential an Admin
+    had issued, and their secrets with them, when an update renamed the resource."""
+    manager.harness.status = "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+    manager.module.handler(cfn("Delete"), None)
+    assert manager.calls == []
+
+
+def test_an_unreadable_stack_status_revokes_nothing(manager):
+    manager.harness.status = None
+    manager.module.handler(cfn("Delete"), None)
+    assert manager.calls == [] and manager.sent == [
+        ("SUCCESS", "mcp-credentials-cleanup")
+    ]
+
+
+@pytest.mark.parametrize(
+    "resources,cleanup", testing.CLEANUP_ROWS, ids=lambda v: getattr(v, "value", None)
+)
+def test_a_cleanup_delete_revokes_only_when_mcp_was_removed(
+    manager, monkeypatch, resources, cleanup
+):
+    """Switching MCP off removes the resource and revokes; a rename revokes nothing."""
+    manager.harness.status = "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+    monkeypatch.setattr(cr, "classify_cleanup", lambda _event: cleanup)
+    manager.module.handler(cfn("Delete"), None)
+    action = testing.expected_action(
+        cr.DeleteKind.UPDATE_CLEANUP,
+        False,
+        cr.DeleteAction.DESTROY_UNLESS_RENAMED,
+        cleanup,
+    )
+    assert [c[0] for c in manager.calls] == (
+        ["revoke_all"] if action is cr.DeleteAction.DESTROY else []
+    )

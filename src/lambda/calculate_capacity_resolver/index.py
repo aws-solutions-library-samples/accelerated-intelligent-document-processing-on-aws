@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import logging
 import os
 from typing import Any, Dict, List
 
 import boto3
 from log_sanitizer import sanitize_event_for_logging
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def _caller_in_groups(event, allowed):
@@ -133,6 +137,18 @@ def sanitize_response(response: Dict) -> Dict:
     }
 
 
+def _logged_reference(context: Any, what: str, error: Any) -> str:
+    """Log ``error`` in full and return the generic text the caller sees for it.
+
+    The text of an invoke failure or of the calculator's own crash names this
+    function's role, the calculator's ARN or interpreter detail, so it stays in the
+    log, under the request id the caller is given.
+    """
+    request_id = getattr(context, "aws_request_id", None) or "unknown"
+    logger.error(f"[RESOLVER] ERROR (request {request_id}): {what}: {error}")
+    return f"{what}. Request ID: {request_id}"
+
+
 def build_error_response(error_message: str) -> Dict[str, Any]:
     """
     Build a complete error response that matches the GraphQL CapacityResult schema exactly.
@@ -176,7 +192,7 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         # Redacted before logging: an AppSync event carries `identity.claims`, so
         # the Cognito sub, email and group list of every caller would otherwise be
         # written to CloudWatch on every invocation.
-        print(
+        logger.info(
             "[RESOLVER] Received event: "
             f"{json.dumps(sanitize_event_for_logging(event), default=str)[:1000]}"
         )
@@ -195,15 +211,15 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
 
         # Get the input from GraphQL arguments
         input_data = event.get('arguments', {}).get('input', '{}')
-        print(f"[RESOLVER] Input data type: {type(input_data).__name__}, length: {len(str(input_data))}")
+        logger.info(f"[RESOLVER] Input data type: {type(input_data).__name__}, length: {len(str(input_data))}")
         
         # Get the calculate_capacity function name from environment
         calculate_capacity_function = os.environ.get('CALCULATE_CAPACITY_FUNCTION_NAME')
         if not calculate_capacity_function:
-            print("[RESOLVER] ERROR: Calculate capacity function not configured")
+            logger.error("[RESOLVER] ERROR: Calculate capacity function not configured")
             return build_error_response('Calculate capacity function not configured')
         
-        print(f"[RESOLVER] Invoking function: {calculate_capacity_function}")
+        logger.info(f"[RESOLVER] Invoking function: {calculate_capacity_function}")
         
         # Invoke the calculate_capacity Lambda function
         lambda_client = boto3.client('lambda')
@@ -217,16 +233,19 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                 })
             )
         except Exception as invoke_error:
-            print(f"[RESOLVER] Lambda invoke error: {invoke_error}")
-            return build_error_response(f'Failed to invoke capacity calculator: {str(invoke_error)}')
+            return build_error_response(
+                _logged_reference(
+                    context, "Failed to invoke capacity calculator", invoke_error
+                )
+            )
         
         status_code = response.get('StatusCode')
-        print(f"[RESOLVER] Lambda response status: {status_code}")
+        logger.info(f"[RESOLVER] Lambda response status: {status_code}")
         
         # Check for Lambda function errors (e.g., timeout, out of memory)
         if 'FunctionError' in response:
             error_type = response.get('FunctionError', 'Unknown')
-            print(f"[RESOLVER] FunctionError detected: {error_type}")
+            logger.error(f"[RESOLVER] FunctionError detected: {error_type}")
             
             try:
                 payload_raw = response['Payload'].read()
@@ -234,37 +253,40 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             except Exception:
                 payload = {}
             
+            # The calculator failed without answering (a timeout, an unhandled
+            # exception). Its errorType is a class name and is kept; its message
+            # and stack trace go to the log only.
             error_msg = f'Lambda function error: {error_type}'
             if payload and isinstance(payload, dict):
-                if 'errorMessage' in payload:
-                    error_msg += f' - {payload["errorMessage"]}'
-                elif 'errorType' in payload:
+                if 'errorType' in payload:
                     error_msg += f' ({payload["errorType"]})'
                 if 'stackTrace' in payload:
-                    print(f"[RESOLVER] Stack trace: {payload['stackTrace']}")
-            
-            print(f"[RESOLVER] ERROR: {error_msg}")
-            return build_error_response(error_msg)
+                    logger.info(f"[RESOLVER] Stack trace: {payload['stackTrace']}")
+            return build_error_response(
+                _logged_reference(context, error_msg, payload)
+            )
         
         # Parse the response payload
         try:
             payload_raw = response['Payload'].read()
-            print(f"[RESOLVER] Raw payload length: {len(payload_raw)}")
+            logger.info(f"[RESOLVER] Raw payload length: {len(payload_raw)}")
             payload = json.loads(payload_raw) if payload_raw else None
         except json.JSONDecodeError as je:
-            print(f"[RESOLVER] JSON decode error: {je}")
-            return build_error_response(f'Invalid JSON from capacity calculator: {str(je)}')
+            return build_error_response(
+                _logged_reference(context, "Invalid JSON from capacity calculator", je)
+            )
         except Exception as pe:
-            print(f"[RESOLVER] Payload read error: {pe}")
-            return build_error_response(f'Failed to read response: {str(pe)}')
+            return build_error_response(
+                _logged_reference(context, "Failed to read response", pe)
+            )
         
         if payload is None:
-            print("[RESOLVER] Payload is None")
+            logger.info("[RESOLVER] Payload is None")
             return build_error_response('Empty response from capacity calculator')
         
-        print(f"[RESOLVER] Payload type: {type(payload).__name__}")
+        logger.info(f"[RESOLVER] Payload type: {type(payload).__name__}")
         if isinstance(payload, dict):
-            print(f"[RESOLVER] Payload keys: {list(payload.keys())}")
+            logger.info(f"[RESOLVER] Payload keys: {list(payload.keys())}")
         
         if status_code == 200:
             # Parse body if present (HTTP API Gateway format)
@@ -275,37 +297,43 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
                         body_data = json.loads(body_str)
                     else:
                         body_data = body_str
-                    print(f"[RESOLVER] Parsed body, success={body_data.get('success')}")
+                    logger.info(f"[RESOLVER] Parsed body, success={body_data.get('success')}")
                 except (json.JSONDecodeError, TypeError) as e:
-                    print(f"[RESOLVER] Error parsing body: {e}")
-                    return build_error_response(f'Error parsing response body: {str(e)}')
+                    return build_error_response(
+                        _logged_reference(context, "Error parsing response body", e)
+                    )
             else:
                 # Direct invocation format
                 body_data = payload
-                print(f"[RESOLVER] Using payload directly, success={body_data.get('success') if isinstance(body_data, dict) else 'N/A'}")
+                logger.info(f"[RESOLVER] Using payload directly, success={body_data.get('success') if isinstance(body_data, dict) else 'N/A'}")
             
             # Validate and sanitize the response to match GraphQL schema exactly
             if not isinstance(body_data, dict):
-                print(f"[RESOLVER] body_data is not a dict: {type(body_data)}")
+                logger.info(f"[RESOLVER] body_data is not a dict: {type(body_data)}")
                 return build_error_response(f'Invalid response type: {type(body_data).__name__}')
             
             # Sanitize all fields to match GraphQL schema
             sanitized = sanitize_response(body_data)
-            print(f"[RESOLVER] Returning sanitized response, success={sanitized.get('success')}")
+            logger.info(f"[RESOLVER] Returning sanitized response, success={sanitized.get('success')}")
             return sanitized
         else:
-            error_msg = f'Capacity calculation service returned status {status_code}'
-            if payload and isinstance(payload, dict) and 'errorMessage' in payload:
-                error_msg += f' - {payload["errorMessage"]}'
-            print(f"[RESOLVER] ERROR: {error_msg}")
-            return build_error_response(error_msg)
+            # The status only; the payload's message stays in the log, as for the
+            # FunctionError branch above.
+            return build_error_response(
+                _logged_reference(
+                    context,
+                    f'Capacity calculation service returned status {status_code}',
+                    payload,
+                )
+            )
             
     except PermissionError:
         # Authorization denial must propagate so the dispatcher returns
         # 403/Unauthorized — NOT be swallowed into a 200 build_error_response.
         raise
     except Exception as e:
-        print(f"[RESOLVER] Unhandled exception: {type(e).__name__}: {str(e)}")
         import traceback
         traceback.print_exc()
-        return build_error_response(f'Internal error: {str(e)}')
+        return build_error_response(
+            _logged_reference(context, f"Internal error ({type(e).__name__})", e)
+        )

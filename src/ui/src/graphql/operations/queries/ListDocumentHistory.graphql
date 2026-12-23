@@ -1,0 +1,16 @@
+query ListDocumentHistory($objectKey: String!, $kind: DocumentHistoryKind, $limit: Int, $nextToken: String) {
+  listDocumentHistory(objectKey: $objectKey, kind: $kind, limit: $limit, nextToken: $nextToken) {
+    entries {
+      id
+      at
+      event
+      actor
+      source
+      cycleId
+      runId
+      legacy
+      details
+    }
+    nextToken
+  }
+}

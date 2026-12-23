@@ -139,12 +139,60 @@ def routed_by_text(routed_by: Optional[Dict]) -> str:
 
 
 def review_cell(doc: Dict) -> str:
-    """A document's review status, with its queue when one is recorded."""
+    """A document's review status, with its queue and latest review result."""
     status = doc.get("review_status")
     if not status:
         return "—"
     queue = doc.get("review_queue")
-    return f"{status} ({queue})" if queue else status
+    cell = f"{status} ({queue})" if queue else status
+    result = doc.get("review_result")
+    return f"{cell} · {result}" if result else cell
+
+
+#: The latest review result's fields, as ``status --format json`` names them.
+REVIEW_RESULT_KEYS = (
+    "review_result",
+    "review_reason",
+    "review_reason_label",
+    "review_target",
+    "review_note",
+    "reviewed_by",
+    "reviewed_at",
+)
+
+
+def review_result_fields(review) -> Dict:
+    """A ``ReviewInfo``'s review result as display fields; empty without one.
+
+    ``review_note`` and ``review_results`` are set on single-document status
+    only (the SDK reads them from the review status object). The queue the
+    latest review ended in is the document's ``review_queue``; each earlier
+    result carries its own ``review_queue``.
+    """
+    if review is None or review.review_result is None:
+        return {}
+    fields = {
+        "review_result": getattr(review.review_result, "value", review.review_result),
+        "review_reason": review.review_reason,
+        "review_reason_label": review.review_reason_label,
+        "review_target": review.review_target,
+        "review_note": review.review_note,
+        "reviewed_by": review.reviewed_by,
+        "reviewed_at": review.reviewed_at,
+    }
+    fields = {key: value for key, value in fields.items() if value}
+    if review.review_results:
+        fields["review_results"] = [
+            entry.model_dump(mode="json") for entry in review.review_results
+        ]
+    return fields
+
+
+def review_reason_text(doc: Dict) -> str:
+    """The review reason as read: ``label → target``, or the key."""
+    label = doc.get("review_reason_label") or doc.get("review_reason") or ""
+    target = doc.get("review_target")
+    return f"{label} → {target}" if target else label
 
 
 def create_recent_completions_table(status_data: Dict, limit: int = 5) -> Table:
@@ -339,6 +387,38 @@ def show_final_summary(status_data: Dict, stats: Dict, elapsed_time: float):
         _print_awaiting_review(awaiting)
 
 
+def _print_review_result(doc: Dict) -> None:
+    """The latest review result and the earlier ones, printed as text.
+
+    Reasons and notes are a reviewer's text: never read as markup.
+    """
+    console.print(f"Review result: {doc['review_result']}", markup=False)
+    if doc.get("review_reason") or doc.get("review_reason_label"):
+        console.print(f"Review reason: {review_reason_text(doc)}", markup=False)
+    if doc.get("review_note"):
+        console.print(f"Review note: {doc['review_note']}", markup=False)
+    if doc.get("reviewed_by") or doc.get("reviewed_at"):
+        console.print(
+            f"Reviewed by: {doc.get('reviewed_by') or '—'}"
+            f" at {doc.get('reviewed_at') or '—'}",
+            markup=False,
+        )
+    earlier = doc.get("review_results") or []
+    if earlier:
+        console.print(f"Earlier reviews: {len(earlier)}")
+        for entry in earlier:
+            line = (
+                f"  {entry.get('reviewed_at') or '—'}  {entry.get('review_result')}"
+                f"  {entry.get('reviewed_by') or '—'}"
+            )
+            reason = review_reason_text(entry)
+            if reason:
+                line += f"  {reason}"
+            if entry.get("review_note"):
+                line += f"  “{entry['review_note']}”"
+            console.print(line, markup=False)
+
+
 def _print_awaiting_review(awaiting: list) -> None:
     """Say how many documents wait for a reviewer, which ones, and where to work them."""
     console.print(
@@ -522,7 +602,13 @@ def format_status_json(status_data: Dict, stats: Dict) -> str:
             # Present when the document was placed in a review queue and the
             # stack records the queue, what placed it there, the reason its
             # reviewer reads and the policy rules it failed.
-            for key in ("review_queue", "routed_by", "routing_reason"):
+            for key in (
+                "review_queue",
+                "routed_by",
+                "routing_reason",
+                *REVIEW_RESULT_KEYS,
+                "review_results",
+            ):
                 if doc.get(key):
                     result[key] = doc[key]
             if doc.get("policy_failure_count"):
@@ -699,6 +785,8 @@ def show_final_status_summary(status_data: Dict, stats: Dict) -> int:
             console.print(f"Reason: {doc['routing_reason']}", markup=False)
         if doc and doc.get("policy_failure_count"):
             console.print(f"Failed policy rules: {doc['policy_failure_count']}")
+        if doc and doc.get("review_result"):
+            _print_review_result(doc)
         console.print(
             f"FINAL STATUS: {status} | Duration: {duration:.1f}s | Exit Code: {exit_code}"
         )

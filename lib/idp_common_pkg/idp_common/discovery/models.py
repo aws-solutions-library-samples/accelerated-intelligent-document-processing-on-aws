@@ -22,6 +22,8 @@ Usage:
     rules = [rc.model_dump(mode="json", by_alias=True) for rc in result.rule_classes]
 """
 
+from typing import Literal, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -31,8 +33,10 @@ class RuleProperty(BaseModel):
     description: str = Field(
         ...,
         description=(
-            "Yes/no validation question or checkable statement for this rule. "
-            "Should be phrased as a question that can be evaluated against a transaction document."
+            "A general requirement that any document of this type can be checked "
+            "against; keep limits, thresholds and codes the policy states; never the "
+            "amounts, balances, dates, names, account or reference numbers of one "
+            "document"
         ),
     )
     page: str = Field(
@@ -67,8 +71,29 @@ class PolicyRuleClass(BaseModel):
             "NOT generic names like 'rule_1'."
         ),
     )
+    #: Read and removed before the rules are saved; never persisted.
+    input_kind: Optional[str] = Field(
+        None,
+        description=(
+            "policy when the document states rules; sample when it is one example "
+            "of the documents to check"
+        ),
+    )
 
     model_config = {"populate_by_name": True}
+
+
+class DiscoveryWarning(BaseModel):
+    """A warning on a Policy Discovery job (the job's ``warnings`` attribute)."""
+
+    #: ``SAMPLE_INPUT``: the upload looks like a sample, not a policy.
+    #: ``DOCUMENT_SPECIFIC_RULE``: a saved rule may hold values from one document.
+    code: Literal["SAMPLE_INPUT", "DOCUMENT_SPECIFIC_RULE"]
+    #: The rule's key (``DOCUMENT_SPECIFIC_RULE`` only).
+    rule: Optional[str] = None
+    #: The text that triggered the warning, comma-separated.
+    text: Optional[str] = None
+    message: str
 
 
 class RuleDiscoveryOutput(BaseModel):

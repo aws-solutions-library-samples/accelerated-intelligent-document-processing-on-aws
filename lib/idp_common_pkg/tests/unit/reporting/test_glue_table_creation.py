@@ -143,7 +143,12 @@ class TestGlueTableCreation:
         ]
 
         # Verify columns
-        columns = call_args["TableInput"]["StorageDescriptor"]["Columns"]
+        # Name and type only: the writer's own columns also carry a Comment,
+        # which test_glue_column_descriptions.py covers.
+        columns = [
+            {"Name": c["Name"], "Type": c["Type"]}
+            for c in call_args["TableInput"]["StorageDescriptor"]["Columns"]
+        ]
         assert len(columns) == 5
         assert {"Name": "document_id", "Type": "string"} in columns
         assert {"Name": "section_id", "Type": "string"} in columns

@@ -74,7 +74,7 @@ def test_reshaped_knob_is_not_a_false_positive(rm, tmp_path):
         {"ocr": "textract_tables"},
         {
             # The axis sets all three of these; ocr.features is the reshaped one.
-            "use_bda": False,
+            "use_aws_blueprints": False,
             "ocr": {
                 "backend": "textract",
                 "features": [{"name": "TABLES"}, {"name": "LAYOUT"}],

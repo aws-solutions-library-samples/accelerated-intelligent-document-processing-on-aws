@@ -2,20 +2,20 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for the BdaService class.
+Unit tests for the BlueprintRuntime class.
 """
 
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from idp_common.bda.bda_service import BdaService
+from idp_common.blueprints.runtime import BlueprintRuntime
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_bda_service_init_with_defaults(mock_boto3, monkeypatch):
-    """Test BdaService initialization with default values."""
+    """Test BlueprintRuntime initialization with default values."""
     # Setup mock
     mock_session = MagicMock()
     mock_boto3.Session.return_value = mock_session
@@ -33,7 +33,7 @@ def test_bda_service_init_with_defaults(mock_boto3, monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-west-2")
 
     # Call the constructor
-    service = BdaService(output_s3_uri="s3://output-bucket/output-path")
+    service = BlueprintRuntime(output_s3_uri="s3://output-bucket/output-path")
 
     # Verify
     mock_boto3.Session.assert_called_once()
@@ -51,15 +51,15 @@ def test_bda_service_init_with_defaults(mock_boto3, monkeypatch):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_bda_service_init_with_all_params(mock_boto3):
-    """Test BdaService initialization with all parameters provided."""
+    """Test BlueprintRuntime initialization with all parameters provided."""
     # Setup mock
     mock_bda_client = MagicMock()
     mock_boto3.client.return_value = mock_bda_client
 
     # Call the constructor
-    service = BdaService(
+    service = BlueprintRuntime(
         output_s3_uri="s3://output-bucket/output-path",
         dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:data-automation-project/project-id",
         dataAutomationProfileArn="arn:aws:bedrock:us-west-2:123456789012:data-automation-profile/custom-profile",
@@ -81,8 +81,8 @@ def test_bda_service_init_with_all_params(mock_boto3):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.uuid")
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.uuid")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_invoke_data_automation_async_with_blueprint(mock_boto3, mock_uuid):
     """Test invoke_data_automation_async with blueprint ARN."""
     # Setup mocks
@@ -95,7 +95,7 @@ def test_invoke_data_automation_async_with_blueprint(mock_boto3, mock_uuid):
     mock_bda_client.invoke_data_automation_async.return_value = mock_response
 
     # Create service
-    service = BdaService(
+    service = BlueprintRuntime(
         output_s3_uri="s3://output-bucket/output-path",
         dataAutomationProfileArn="arn:aws:bedrock:us-west-2:123456789012:data-automation-profile/custom-profile",
     )
@@ -131,8 +131,8 @@ def test_invoke_data_automation_async_with_blueprint(mock_boto3, mock_uuid):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_service.uuid")
-@patch("idp_common.bda.bda_service.boto3")
+@patch("idp_common.blueprints.runtime.uuid")
+@patch("idp_common.blueprints.runtime.boto3")
 def test_invoke_data_automation_async_with_project(mock_boto3, mock_uuid):
     """Test invoke_data_automation_async with project ARN."""
     # Setup mocks
@@ -145,7 +145,7 @@ def test_invoke_data_automation_async_with_project(mock_boto3, mock_uuid):
     mock_bda_client.invoke_data_automation_async.return_value = mock_response
 
     # Create service
-    service = BdaService(
+    service = BlueprintRuntime(
         output_s3_uri="s3://output-bucket/output-path",
         dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:data-automation-project/project-id",
         dataAutomationProfileArn="arn:aws:bedrock:us-west-2:123456789012:data-automation-profile/custom-profile",

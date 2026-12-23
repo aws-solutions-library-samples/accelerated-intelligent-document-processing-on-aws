@@ -27,12 +27,26 @@ from botocore.config import Config
 from idp_common import bedrock, image, s3, utils
 from idp_common.config.models import IDPConfig
 from idp_common.image.pdf_pages import load_page_for_render
-from idp_common.models import Document, Page, Status
+from idp_common.models import Document, Page, ProcessingIssue, Status
+from idp_common.ocr.degenerate_page import (
+    DegeneratePageLimits,
+    PageTextAssessment,
+    assess_page_text,
+    collapse_runaway_whitespace,
+    stop_reason_of,
+)
 from idp_common.ocr.document_converter import (
     DocumentConverter,
     UnsupportedLegacyFormatError,
 )
 from idp_common.ocr.file_types import routed_file_type
+from idp_common.utils.ocr_markup import (  # noqa: F401 - re-exported
+    HANDWRITING_LEGEND,
+    HANDWRITING_LEGEND_HEADER,
+    HANDWRITING_MARKER,
+    OCR_NOTE_HEADERS,
+    SIGNATURE_SUMMARY_HEADER,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +68,19 @@ DEFAULT_DPI = 300
 # accuracy, which improves consistently with resolution.
 DEFAULT_TARGET_WIDTH = 2600
 DEFAULT_TARGET_HEIGHT = 3600
+
+# Per-page usage record written beside each rendered page's OCR output, and read
+# back when a retried attempt recovers that page instead of processing it (#2294).
+PAGE_METERING_FILENAME = "metering.json"
+
+# The ocr.mark_handwriting marker and legend and the appended-note headers are
+# defined once in idp_common.utils.ocr_markup, which the code that reads page text
+# also uses to remove them. The marker's wording matches the suffix
+# _generate_text_confidence_data writes into textConfidence.json, but that
+# function reads TextType from LINE blocks, which Textract does not generally
+# populate: its documented response shape carries TextType on WORD blocks
+# (https://docs.aws.amazon.com/textract/latest/dg/how-it-works-lines-words.html).
+# So a Textract page does not usually get that suffix.
 
 
 class OcrService:
@@ -114,6 +141,10 @@ class OcrService:
             self.bedrock_config = bedrock_config
             self.preprocessing_config = preprocessing_config
             self.enhanced_features = enhanced_features
+            # The deprecated parameter pattern has no equivalent; off.
+            self.mark_handwriting = False
+            # No config to read limits from: the documented defaults.
+            self.degenerate_limits = DegeneratePageLimits()
         else:
             # Convert dict to IDPConfig if needed
             if config is not None and isinstance(config, dict):
@@ -132,6 +163,12 @@ class OcrService:
 
             # Extract max_workers (automatic int conversion)
             self.max_workers = max_workers or self.config.ocr.max_workers
+            # Mark Textract handwriting in the page text (ocr.mark_handwriting)
+            self.mark_handwriting = bool(self.config.ocr.mark_handwriting)
+            # Runaway-page checks on Bedrock OCR output (ocr.degenerate_page)
+            self.degenerate_limits = DegeneratePageLimits.from_config(
+                self.config.ocr.degenerate_page
+            )
 
             # Extract DPI from image configuration (Pydantic handles type conversion!)
             self.dpi = self.config.ocr.image.dpi
@@ -219,9 +256,24 @@ class OcrService:
             )
 
         # Validate backend
-        if self.backend not in ["textract", "bedrock", "bda", "none"]:
+        if self.backend not in [
+            "textract",
+            "bedrock",
+            "bda",
+            "textract-insights",
+            "none",
+        ]:
             raise ValueError(
-                f"Invalid backend: {backend}. Must be 'textract', 'bedrock', 'bda', or 'none'"
+                f"Invalid backend: {backend}. Must be 'textract', 'bedrock', 'bda', "
+                "'textract-insights', or 'none'"
+            )
+
+        if self.mark_handwriting and self.backend != "textract":
+            logger.warning(
+                "ocr.mark_handwriting is enabled but the OCR backend is '%s'. "
+                "Only Textract reports which text is handwriting, so the setting "
+                "has no effect.",
+                self.backend,
             )
 
         # Initialize clients based on backend
@@ -317,6 +369,36 @@ class OcrService:
                 + (
                     f", project {self.bda_project_arn}"
                     if self.bda_project_arn
+                    else " (no project ARN provided)"
+                )
+            )
+        elif self.backend == "textract-insights":
+            # Amazon Textract Insights standard output through a stack-scoped
+            # project with no blueprints (idp_common.ocr.textract_insights_ocr).
+            # Like 'bda', it always returns lines, words and geometry, so the
+            # Textract feature list does not apply.
+            self.enhanced_features = False
+            from idp_common.blueprints.textract_insights import textract_client
+
+            # One client is shared by every page thread, each of which polls its
+            # job, so the pool is sized as the other backends size theirs.
+            self.textract_insights_client = textract_client(
+                self.region, max_pool_connections=self.max_workers * 3
+            )
+            self.textract_insights_project_arn = (
+                (
+                    self.config.ocr.textract_insights_project_arn
+                    if hasattr(self, "config")
+                    else None
+                )
+                or os.environ.get("TEXTRACT_INSIGHTS_OCR_PROJECT_ARN")
+                or None
+            )
+            logger.info(
+                "OCR Service initialized with Textract Insights backend"
+                + (
+                    f", project {self.textract_insights_project_arn}"
+                    if self.textract_insights_project_arn
                     else " (no project ARN provided)"
                 )
             )
@@ -441,7 +523,7 @@ class OcrService:
                     document.num_pages = num_pages
 
                     pages_to_render = []
-                    pages_skipped = 0
+                    pages_recovered: List[str] = []
                     for i in range(num_pages):
                         page_id = str(i + 1)
                         existing_page = document.pages.get(page_id)
@@ -451,14 +533,25 @@ class OcrService:
                             and existing_page.raw_text_uri
                             and existing_page.parsed_text_uri
                         ):
-                            pages_skipped += 1
+                            pages_recovered.append(page_id)
                         else:
                             pages_to_render.append(i)
 
-                    if pages_skipped > 0:
+                    if pages_recovered:
                         logger.info(
-                            f"Retry-safe OCR: skipping {pages_skipped} already-completed pages, "
+                            f"Retry-safe OCR: skipping {len(pages_recovered)} already-completed pages, "
                             f"rendering and processing {len(pages_to_render)} remaining pages"
+                        )
+                        # The attempt that processed these pages was billed for
+                        # them but returned no metering, so add the usage it
+                        # recorded beside each page's output (#2294).
+                        document.metering = utils.merge_metering_data(
+                            document.metering,
+                            self._read_recovered_page_metering(
+                                document.output_bucket,
+                                document.input_key,
+                                pages_recovered,
+                            ),
                         )
 
                     # Phase 1: Render ONLY needed page images SEQUENTIALLY
@@ -524,6 +617,7 @@ class OcrService:
                                     document.metering = utils.merge_metering_data(
                                         document.metering, page_metering
                                     )
+                                    self._record_degenerate_page(document, ocr_result)
                                     completed_pages += 1
 
                                 except Exception as e:
@@ -563,6 +657,7 @@ class OcrService:
                     document.metering = utils.merge_metering_data(
                         document.metering, page_metering
                     )
+                    self._record_degenerate_page(document, ocr_result)
 
             # Sort the pages dictionary by ascending page number
             logger.info(f"Sorting {len(document.pages)} pages by page number")
@@ -663,7 +758,7 @@ class OcrService:
         output_bucket: str,
         prefix: str,
         original_file_content: Optional[bytes] = None,
-    ) -> Tuple[Dict[str, str], Dict[str, Any]]:
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Process an image file directly.
 
@@ -677,6 +772,7 @@ class OcrService:
         """
         t0 = time.time()
         page_id = 1
+        degenerate: Optional[ProcessingIssue] = None
 
         # Use the original file content directly
         if original_file_content:
@@ -876,38 +972,13 @@ class OcrService:
                     "Applied adaptive binarization preprocessing for Bedrock OCR"
                 )
 
-            # Prepare image for Bedrock
-            image_content = image.prepare_bedrock_image_attachment(ocr_img_data)
-
-            # Prepare content for Bedrock
-            content = [{"text": self.bedrock_config["task_prompt"]}, image_content]
-
-            # Invoke Bedrock
-            response_with_metering = bedrock.invoke_model(
-                model_id=self.bedrock_config["model_id"],
-                system_prompt=self.bedrock_config["system_prompt"],
-                content=content,
-                temperature=0.0,
-                top_p=0.1,
-                top_k=5,
-                # ocr.max_tokens; None => Bedrock client resolves the model's max
-                # output tokens (model_config_limits.yaml); Bedrock's
-                # default-when-omitted truncates.
-                max_tokens=self.bedrock_config.get("max_tokens"),
-                reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
-                if hasattr(self, "config")
-                else None,
-                context="OCR",
-                model_lambda_hook_arn=getattr(
-                    self.config.ocr, "model_lambda_hook_arn", None
-                )
-                if hasattr(self, "config")
-                else None,
-            )
-
-            # Extract text from response
-            extracted_text = bedrock.extract_text_from_response(response_with_metering)
-            metering = response_with_metering.get("metering", {})
+            # Invoke Bedrock; a runaway page is retried once and then repaired
+            (
+                response_with_metering,
+                extracted_text,
+                metering,
+                degenerate,
+            ) = self._bedrock_ocr_page(ocr_img_data, page_id)
 
             # Persist structured OCR (Textract blocks with confidence + geometry)
             # if the LambdaHook returned it; otherwise store raw text + placeholder.
@@ -946,7 +1017,7 @@ class OcrService:
             page_data_text = extracted_text
             page_data_provider = "bedrock"
 
-        elif self.backend == "bda":
+        elif self.backend in ("bda", "textract-insights"):
             # BDA reads the image from S3 by s3Uri so extension-based modality
             # routing (jpeg/png -> DOCUMENT) applies. BDA documents only accept
             # PNG/JPG/TIFF and routing is only configured for jpeg/png, so any
@@ -982,7 +1053,7 @@ class OcrService:
                 text_confidence_key,
                 parsed_text_key,
                 metering,
-            ) = self._write_bda_page_artifacts(
+            ) = self._page_artifact_writer()(
                 f"s3://{output_bucket}/{bda_image_key}",
                 output_bucket,
                 prefix,
@@ -991,7 +1062,7 @@ class OcrService:
             )
             page_data_raw = raw_ocr_content
             page_data_text = extracted_text
-            page_data_provider = "bda"
+            page_data_provider = self.backend
 
         else:
             # Process with Textract (default)
@@ -1066,13 +1137,16 @@ class OcrService:
         logger.debug(f"Total processing time for image file: {t2 - t0:.6f} seconds")
 
         # Create and return page result
-        result = {
+        result: Dict[str, Any] = {
             "raw_text_uri": f"s3://{output_bucket}/{raw_text_key}",
             "parsed_text_uri": f"s3://{output_bucket}/{parsed_text_key}",
             "text_confidence_uri": f"s3://{output_bucket}/{text_confidence_key}",
             "ocr_page_data_uri": page_data_uri,
             "image_uri": f"s3://{output_bucket}/{image_key}",
         }
+        if degenerate is not None:
+            # Read by process_document, which records it on the document.
+            result["degenerate_page"] = degenerate
 
         return result, metering
 
@@ -1082,7 +1156,7 @@ class OcrService:
         img_bytes: bytes,
         output_bucket: str,
         prefix: str,
-    ) -> Tuple[Dict[str, str], Dict[str, Any]]:
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Process a single page using pre-rendered image bytes.
 
@@ -1101,6 +1175,7 @@ class OcrService:
         """
         t0 = time.time()
         page_id = page_index + 1
+        degenerate: Optional[ProcessingIssue] = None
 
         # Upload pre-rendered image to S3
         image_key = f"{prefix}/pages/{page_id}/image.jpg"
@@ -1124,6 +1199,7 @@ class OcrService:
         if self.backend == "none":
             # No OCR processing - create empty results
             metering: Dict[str, Any] = {}
+            self._record_page_metering(output_bucket, prefix, page_id, metering)
             empty_ocr_response = {"DocumentMetadata": {"Pages": 1}, "Blocks": []}
             raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"
             s3.write_content(
@@ -1158,34 +1234,14 @@ class OcrService:
             page_data_provider = "none"
 
         elif self.backend == "bedrock":
-            # Process with Bedrock
-            image_content = image.prepare_bedrock_image_attachment(ocr_img_bytes)
-            content = [{"text": self.bedrock_config["task_prompt"]}, image_content]
-
-            response_with_metering = bedrock.invoke_model(
-                model_id=self.bedrock_config["model_id"],
-                system_prompt=self.bedrock_config["system_prompt"],
-                content=content,
-                temperature=0.0,
-                top_p=0.1,
-                top_k=5,
-                # ocr.max_tokens; None => Bedrock client resolves the model's max
-                # output tokens (model_config_limits.yaml); Bedrock's
-                # default-when-omitted truncates.
-                max_tokens=self.bedrock_config.get("max_tokens"),
-                reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
-                if hasattr(self, "config")
-                else None,
-                context="OCR",
-                model_lambda_hook_arn=getattr(
-                    self.config.ocr, "model_lambda_hook_arn", None
-                )
-                if hasattr(self, "config")
-                else None,
-            )
-
-            extracted_text = bedrock.extract_text_from_response(response_with_metering)
-            metering = response_with_metering.get("metering", {})
+            # Process with Bedrock; a runaway page is retried once, then repaired
+            (
+                response_with_metering,
+                extracted_text,
+                metering,
+                degenerate,
+            ) = self._bedrock_ocr_page(ocr_img_bytes, page_id)
+            self._record_page_metering(output_bucket, prefix, page_id, metering)
 
             # Persist structured OCR (Textract blocks with confidence + geometry)
             # if the LambdaHook returned it; otherwise store raw text + placeholder.
@@ -1222,7 +1278,7 @@ class OcrService:
             page_data_text = extracted_text
             page_data_provider = "bedrock"
 
-        elif self.backend == "bda":
+        elif self.backend in ("bda", "textract-insights"):
             # BDA reads the page image already uploaded to S3 (image_key) by
             # s3Uri so extension-based modality routing applies. Pass the stored
             # image's dimensions so BDA rectification corners map into its space.
@@ -1233,7 +1289,7 @@ class OcrService:
                 text_confidence_key,
                 parsed_text_key,
                 metering,
-            ) = self._write_bda_page_artifacts(
+            ) = self._page_artifact_writer()(
                 f"s3://{output_bucket}/{image_key}",
                 output_bucket,
                 prefix,
@@ -1242,7 +1298,7 @@ class OcrService:
             )
             page_data_raw = raw_ocr_content
             page_data_text = extracted_text
-            page_data_provider = "bda"
+            page_data_provider = self.backend
 
         else:
             # Process with Textract (default)
@@ -1259,6 +1315,7 @@ class OcrService:
                     "pages": textract_result["DocumentMetadata"]["Pages"]
                 }
             }
+            self._record_page_metering(output_bucket, prefix, page_id, metering)
 
             raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"
             s3.write_content(
@@ -1309,15 +1366,293 @@ class OcrService:
             f"Total page processing time (page {page_id}): {t2 - t0:.6f} seconds"
         )
 
-        result = {
+        result: Dict[str, Any] = {
             "raw_text_uri": f"s3://{output_bucket}/{raw_text_key}",
             "parsed_text_uri": f"s3://{output_bucket}/{parsed_text_key}",
             "text_confidence_uri": f"s3://{output_bucket}/{text_confidence_key}",
             "ocr_page_data_uri": page_data_uri,
             "image_uri": f"s3://{output_bucket}/{image_key}",
         }
+        if degenerate is not None:
+            # Read by process_document, which records it on the document.
+            result["degenerate_page"] = degenerate
 
         return result, metering
+
+    @staticmethod
+    def _record_degenerate_page(document: Document, ocr_result: Dict[str, Any]) -> None:
+        """Add a page's degenerate-OCR issue, if it has one, to the document."""
+        issue = ocr_result.get("degenerate_page")
+        if isinstance(issue, ProcessingIssue):
+            document.processing_issues.append(issue)
+
+    def _invoke_bedrock_page(
+        self, img_bytes: bytes, temperature: float = 0.0, top_p: float = 0.1
+    ) -> Dict[str, Any]:
+        """One Bedrock OCR call for a page image. Returns invoke_model's result.
+
+        ``temperature`` and ``top_p`` are the page call's; only the retry of a
+        degenerate page passes others (``ocr.degenerate_page.retry_*``).
+        """
+        image_content = image.prepare_bedrock_image_attachment(img_bytes)
+        content = [{"text": self.bedrock_config["task_prompt"]}, image_content]
+        return bedrock.invoke_model(
+            model_id=self.bedrock_config["model_id"],
+            system_prompt=self.bedrock_config["system_prompt"],
+            content=content,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=5,
+            # ocr.max_tokens; None => Bedrock client resolves the model's max
+            # output tokens (model_config_limits.yaml); Bedrock's
+            # default-when-omitted truncates.
+            max_tokens=self.bedrock_config.get("max_tokens"),
+            reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
+            if hasattr(self, "config")
+            else None,
+            context="OCR",
+            model_lambda_hook_arn=getattr(
+                self.config.ocr, "model_lambda_hook_arn", None
+            )
+            if hasattr(self, "config")
+            else None,
+        )
+
+    def _bedrock_ocr_page(
+        self, img_bytes: bytes, page_id: Any
+    ) -> Tuple[Dict[str, Any], str, Dict[str, Any], Optional[ProcessingIssue]]:
+        """OCR a page image with Bedrock, retrying and repairing a runaway page.
+
+        Returns ``(response_with_metering, text, metering, degenerate)``.
+        ``response_with_metering`` is the call whose text was kept, so the raw
+        artifacts written from it match the text. ``metering`` covers every call
+        made, since each was billed. ``degenerate`` is the document-level
+        ``ocr_page_degenerate`` warning for a page that stayed degenerate, and
+        None otherwise — including a page whose retry was clean, which is logged
+        and needs no reader's attention. The caller attaches it to the document
+        on the main thread (pages are OCR'd on worker threads).
+
+        A degenerate answer (``idp_common.ocr.degenerate_page``) is retried once,
+        with the retry sampling in ``ocr.degenerate_page``, when ``retry`` is on. If the retry is clean it is
+        used. Otherwise the attempt with more real text is kept and its runaway
+        whitespace collapsed, which removes no non-whitespace character.
+        """
+        # getattr: tests build the service without __init__.
+        limits = getattr(self, "degenerate_limits", None) or DegeneratePageLimits()
+        first = self._invoke_bedrock_page(img_bytes)
+        text = bedrock.extract_text_from_response(first)
+        metering = first.get("metering", {}) or {}
+        if not limits.enabled:
+            return first, text, metering, None
+
+        assessment = assess_page_text(text, limits, stop_reason_of(first))
+        if not assessment.degenerate:
+            return first, text, metering, None
+
+        logger.warning(
+            "Bedrock OCR page %s is degenerate (%s): %d characters, %d of them "
+            "non-whitespace, longest whitespace run %d, stop reason %s",
+            page_id,
+            ", ".join(assessment.reasons),
+            assessment.chars,
+            assessment.non_whitespace_chars,
+            assessment.longest_whitespace_run,
+            assessment.stop_reason,
+        )
+        attempts = [(first, text, assessment)]
+        retry_error: Optional[str] = None
+        if limits.retry:
+            try:
+                # Not the same request again: at temperature 0 the runaway is
+                # strongly correlated between consecutive calls (measured: the
+                # same request repeated it in 10 of 13 retries, while
+                # temperature 0.5 / top_p 0.9 was clean in 10 of 15).
+                second = self._invoke_bedrock_page(
+                    img_bytes,
+                    temperature=limits.retry_temperature,
+                    top_p=limits.retry_top_p,
+                )
+            except Exception as e:
+                # The first answer is still usable once repaired, so a failed
+                # retry degrades to the repair rather than failing the page.
+                retry_error = f"{type(e).__name__}: {e}"
+                logger.warning(
+                    "Retry of degenerate Bedrock OCR page %s failed (%s); "
+                    "repairing the first answer instead",
+                    page_id,
+                    retry_error,
+                )
+            else:
+                # merge_metering_data copies only the top level, so start from
+                # an empty dict: merging into `metering` would add the retry's
+                # usage to the first response's own nested dicts too.
+                metering = utils.merge_metering_data(
+                    utils.merge_metering_data({}, metering),
+                    second.get("metering", {}) or {},
+                )
+                second_text = bedrock.extract_text_from_response(second)
+                second_assessment = assess_page_text(
+                    second_text, limits, stop_reason_of(second)
+                )
+                if not second_assessment.degenerate:
+                    logger.info(
+                        "Retry of degenerate Bedrock OCR page %s returned a clean "
+                        "page (%d characters)",
+                        page_id,
+                        second_assessment.chars,
+                    )
+                    return second, second_text, metering, None
+                attempts.append((second, second_text, second_assessment))
+
+        # Keep the attempt carrying the most real text, then repair it.
+        kept, kept_text, kept_assessment = max(
+            attempts, key=lambda a: a[2].non_whitespace_chars
+        )
+        repaired = collapse_runaway_whitespace(kept_text, limits)
+        logger.warning(
+            "Bedrock OCR page %s kept degenerate after %d call(s): runaway "
+            "whitespace collapsed, %d -> %d characters (%d non-whitespace, "
+            "unchanged)",
+            page_id,
+            len(attempts),
+            len(kept_text),
+            len(repaired),
+            kept_assessment.non_whitespace_chars,
+        )
+        issue = self._degenerate_page_issue(
+            page_id,
+            kept_assessment,
+            len(repaired),
+            calls=len(attempts) + (1 if retry_error else 0),
+            retry_error=retry_error,
+        )
+        return kept, repaired, metering, issue
+
+    @staticmethod
+    def _degenerate_page_issue(
+        page_id: Any,
+        assessment: PageTextAssessment,
+        repaired_chars: int,
+        calls: int,
+        retry_error: Optional[str] = None,
+    ) -> ProcessingIssue:
+        """The document-level warning for a page kept degenerate."""
+        details = assessment.to_details()
+        details["page_id"] = str(page_id)
+        details["calls"] = calls
+        details["repaired_chars"] = repaired_chars
+        if retry_error:
+            details["retry_error"] = retry_error
+        attempts = (
+            "on every attempt"
+            if calls > 1 and not retry_error
+            else "and could not be read again"
+        )
+        if "whitespace_run" in assessment.reasons:
+            outcome = (
+                "Its runaway whitespace was collapsed and every other character "
+                "was kept, but the model stopped before the rest of the page, so "
+                "its text is probably incomplete"
+            )
+        else:
+            outcome = "Its text was kept as returned and may be incomplete or repeated"
+        return ProcessingIssue(
+            stage="ocr",
+            severity="warning",
+            code="ocr_page_degenerate",
+            message=(
+                f"OCR of page {page_id} returned runaway output "
+                f"({', '.join(assessment.reasons)}) {attempts}. {outcome}. Check "
+                "the page against its image, or reprocess the document."
+            ),
+            root_cause=(
+                f"Kept answer: {assessment.chars} characters, "
+                f"{assessment.non_whitespace_chars} non-whitespace, longest "
+                f"whitespace run {assessment.longest_whitespace_run}, stop reason "
+                f"{assessment.stop_reason}; {repaired_chars} characters after "
+                "repair."
+            ),
+            details=details,
+        )
+
+    def _record_page_metering(
+        self, output_bucket: str, prefix: str, page_id: Any, metering: Dict[str, Any]
+    ) -> None:
+        """Write a page's usage beside its OCR output, before the output itself.
+
+        A retried attempt that recovers the page from S3 instead of processing it
+        again reads this back (``_read_recovered_page_metering``). It is written
+        before the artifacts that make the page recoverable, so a recoverable page
+        always has one. Best-effort: the page's OCR has succeeded and been billed,
+        so failing to record its usage must not fail the page.
+        """
+        key = f"{prefix}/pages/{page_id}/{PAGE_METERING_FILENAME}"
+        try:
+            s3.write_content(
+                metering, output_bucket, key, content_type="application/json"
+            )
+        except Exception as e:
+            logger.warning(
+                f"Could not record OCR usage for page {page_id} at "
+                f"s3://{output_bucket}/{key} ({type(e).__name__}: {e}); if a retry "
+                "recovers this page, its OCR usage will not be metered",
+                exc_info=True,
+            )
+
+    def _read_recovered_page_metering(
+        self, output_bucket: str, prefix: str, page_ids: List[str]
+    ) -> Dict[str, Any]:
+        """Return the summed usage recorded for pages an earlier attempt processed.
+
+        A retried OCR step recovers the pages a failed attempt finished and skips
+        them. That attempt was billed for those pages, by Textract, Bedrock or
+        BDA, but its metering was lost with it, so the usage each page recorded
+        in ``pages/<id>/metering.json`` when it was processed is read back here.
+        The exact usage is recorded rather than rebuilt from a page count because
+        Bedrock OCR meters tokens and Textract's key depends on its features.
+
+        A page with no readable record, such as one written before the record
+        existed, contributes nothing and is logged; it is not processed again.
+        """
+
+        def read_one(page_id: str) -> Dict[str, Any]:
+            key = f"{prefix}/pages/{page_id}/{PAGE_METERING_FILENAME}"
+            try:
+                response = self.s3_client.get_object(Bucket=output_bucket, Key=key)
+                recorded = json.loads(response["Body"].read().decode("utf-8"))
+            except Exception as e:
+                error = getattr(e, "response", None)
+                code = (
+                    error.get("Error", {}).get("Code")
+                    if isinstance(error, dict)
+                    else None
+                )
+                if code in ("NoSuchKey", "404"):
+                    reason = "no usage record (page written before records existed)"
+                else:
+                    reason = f"usage record unreadable ({type(e).__name__}: {e})"
+                logger.warning(
+                    f"Retry-safe OCR: recovered page {page_id} has {reason} at "
+                    f"s3://{output_bucket}/{key}; its OCR usage is not metered",
+                    exc_info=code not in ("NoSuchKey", "404"),
+                )
+                return {}
+            if not isinstance(recorded, dict):
+                logger.warning(
+                    f"Retry-safe OCR: recovered page {page_id} has usage record "
+                    f"unreadable (a {type(recorded).__name__}, not an object) at "
+                    f"s3://{output_bucket}/{key}; its OCR usage is not metered"
+                )
+                return {}
+            return recorded
+
+        merged: Dict[str, Any] = {}
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, min(self.max_workers, len(page_ids)))
+        ) as executor:
+            for recorded in executor.map(read_one, page_ids):
+                merged = utils.merge_metering_data(merged, recorded)
+        return merged
 
     def _start_memory_monitoring(self):
         """
@@ -1590,7 +1925,7 @@ class OcrService:
         """
         if self.bda_project_arn and self._bda_profile_arn:
             return
-        from idp_common.bda import bda_ocr
+        from idp_common.ocr import bda_ocr
 
         with self._bda_arn_lock:
             if not self.bda_project_arn:
@@ -1666,7 +2001,7 @@ class OcrService:
         Returns:
             Tuple of (raw_ocr_blocks, text_confidence_data, parsed_text, metering).
         """
-        from idp_common.bda import bda_ocr
+        from idp_common.ocr import bda_ocr
 
         self._ensure_bda_arns()
 
@@ -1715,6 +2050,86 @@ class OcrService:
         raw_ocr_blocks, text_confidence_data, parsed_text, metering = self._run_bda_ocr(
             image_s3_uri, original_image_size=original_image_size
         )
+        return self._persist_page_artifacts(
+            raw_ocr_blocks,
+            text_confidence_data,
+            parsed_text,
+            metering,
+            output_bucket,
+            prefix,
+            page_id,
+        )
+
+    def _page_artifact_writer(self):
+        """The page writer for the managed-service OCR backend in use."""
+        if self.backend == "textract-insights":
+            return self._write_textract_insights_page_artifacts
+        return self._write_bda_page_artifacts
+
+    def _write_textract_insights_page_artifacts(
+        self,
+        image_s3_uri: str,
+        output_bucket: str,
+        prefix: str,
+        page_id: int,
+        original_image_size: Optional[Tuple[int, int]] = None,
+    ) -> Tuple[Dict[str, Any], str, str, str, str, Dict[str, Any]]:
+        """Run Textract Insights OCR for a page image (in S3) and persist artifacts.
+
+        The job's own output goes to the working bucket when the function has
+        one (``WORKING_BUCKET``), so the document's output folder holds only the
+        artifacts every OCR backend writes; otherwise beside the page. The
+        standard output is converted with the ``bda`` backend's converter, whose
+        input shape it shares (see ``idp_common.ocr.textract_insights_ocr``).
+        """
+        from idp_common.ocr import bda_ocr
+        from idp_common.ocr import textract_insights_ocr as tio
+
+        if not self.textract_insights_project_arn:
+            raise ValueError(
+                "Textract Insights OCR backend selected but no project ARN is "
+                "available. Set ocr.textract_insights_project_arn in config or the "
+                f"{tio.PROJECT_ARN_ENV} environment variable (provisioned by the "
+                "stack's Textract Insights OCR project custom resource). The stack "
+                "leaves it empty where Amazon Textract Insights is not available to "
+                "the account in its Region; use another OCR backend there."
+            )
+        job_bucket = os.environ.get("WORKING_BUCKET") or output_bucket
+        standard_output = tio.run_page(
+            self.textract_insights_client,
+            self.textract_insights_project_arn,
+            image_s3_uri,
+            f"s3://{job_bucket}/{prefix}/ocr/textract-insights/{page_id}",
+        )
+        raw_ocr_blocks = bda_ocr.bda_standard_output_to_textract_blocks(
+            standard_output, original_image_size=original_image_size
+        )
+        parsed_text = bda_ocr.extract_markdown(standard_output)
+        text_confidence_data = self._generate_text_confidence_data(raw_ocr_blocks)
+        # Priced as `textract-insights/documents-extraction` in pricing.yaml.
+        metering = {tio.METERING_KEY: {"pages": 1}}
+        return self._persist_page_artifacts(
+            raw_ocr_blocks,
+            text_confidence_data,
+            parsed_text,
+            metering,
+            output_bucket,
+            prefix,
+            page_id,
+        )
+
+    def _persist_page_artifacts(
+        self,
+        raw_ocr_blocks: Dict[str, Any],
+        text_confidence_data: Dict[str, Any],
+        parsed_text: str,
+        metering: Dict[str, Any],
+        output_bucket: str,
+        prefix: str,
+        page_id: int,
+    ) -> Tuple[Dict[str, Any], str, str, str, str, Dict[str, Any]]:
+        """Write a page's OCR artifacts and record its metering."""
+        self._record_page_metering(output_bucket, prefix, page_id, metering)
 
         raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"
         s3.write_content(
@@ -1764,8 +2179,14 @@ class OcrService:
 
         Returns:
             Text confidence data as a markdown table of text and confidence (plus
-            handwriting markers and a signature-detection summary), much smaller
-            than the raw response
+            a signature-detection summary), much smaller than the raw response.
+            A line is suffixed with "(HANDWRITING)" only when its LINE block
+            carries TextType HANDWRITING. This reads LINE blocks, which Textract
+            does not generally populate with TextType (its documented response
+            shape types the WORD blocks; see the Textract developer guide,
+            "Lines and words of text"), so a Textract page does not usually get
+            the suffix. OCR backends that type LINE blocks, such as a LambdaHook
+            backend, do.
         """
         # Start building the markdown table with explicit left alignment
         markdown_lines = ["| Text | Confidence |", "|:-----|:-----------|"]
@@ -1790,7 +2211,12 @@ class OcrService:
                     else "N/A"
                 )
 
-                # Add text type indicator if it's handwriting
+                # Fires when a LINE block carries TextType, as an OCR backend that
+                # types LINE blocks (a LambdaHook backend) may send. Textract does
+                # not generally populate TextType on LINE blocks (see the Textract
+                # developer guide, "Lines and words of text"), so its pages do not
+                # usually reach this branch; the converted-document LINEs written
+                # by _process_converted_page are always PRINTED.
                 if block.get("TextType") == "HANDWRITING":
                     markdown_lines.append(f"| {text} (HANDWRITING) | {confidence} |")
                 else:
@@ -1920,7 +2346,7 @@ class OcrService:
         total = len(signatures)
         plural = "" if total == 1 else "s"
         lines = [
-            "--- OCR signature detections ---",
+            SIGNATURE_SUMMARY_HEADER,
             f"The OCR engine flagged {total} region{plural} on this page as "
             f"containing a signature, listed below with its page position. No "
             f"signature was detected anywhere else on the page. Confidence is the engine's signature-DETECTION confidence "
@@ -2185,6 +2611,86 @@ class OcrService:
         )
         return f"s3://{output_bucket}/{page_data_key}"
 
+    @staticmethod
+    def _mark_handwriting_blocks(
+        response: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], int]:
+        """
+        Return a copy of a Textract response in which handwriting is marked.
+
+        Textract reports ``TextType`` (``PRINTED`` or ``HANDWRITING``) on WORD
+        blocks, not on the LINE that owns them, so handwriting is read from each
+        LINE's WORD children. Within each LINE, the last word of every run of
+        handwritten words gets ``HANDWRITING_MARKER`` appended, so a line mixing a
+        printed label and a handwritten value ("Name: Smlth") marks only the
+        value. A word with no text is not part of a run. textractor builds its
+        markdown from the WORD blocks; the LINE ``Text`` is rebuilt too so the
+        basic block-based fallback shows the same markers.
+
+        The input is not modified: it is also what ``rawText.json`` and
+        ``textConfidence.json`` are built from. A LINE without an ``Id`` is left
+        unmarked.
+
+        Returns:
+            Tuple of (response to parse, number of lines with marked handwriting)
+        """
+        blocks = response.get("Blocks") or []
+        by_id = {b.get("Id"): b for b in blocks if isinstance(b, dict)}
+        new_text: Dict[str, str] = {}
+        marked_lines = 0
+        for line in blocks:
+            if not isinstance(line, dict) or line.get("BlockType") != "LINE":
+                continue
+            if not line.get("Id"):
+                # Its rebuilt Text could not be attached to it.
+                continue
+            words = [
+                by_id[child_id]
+                for rel in line.get("Relationships") or []
+                if isinstance(rel, dict) and rel.get("Type") == "CHILD"
+                for child_id in rel.get("Ids") or []
+                if by_id.get(child_id, {}).get("BlockType") == "WORD"
+            ]
+            # A word with no text cannot carry the marker, so it does not count
+            # as part of a run.
+            handwritten = [
+                w.get("TextType") == "HANDWRITING" and bool(w.get("Text"))
+                for w in words
+            ]
+            if not any(handwritten):
+                continue
+            texts = []
+            line_marked = False
+            for i, word in enumerate(words):
+                text = word.get("Text") or ""
+                # A word without an Id cannot be replaced in the copy, so it is
+                # left unmarked rather than failing the page.
+                if (
+                    handwritten[i]
+                    and (i + 1 == len(words) or not handwritten[i + 1])
+                    and word.get("Id") is not None
+                ):
+                    text = f"{text} {HANDWRITING_MARKER}"
+                    new_text[word["Id"]] = text
+                    line_marked = True
+                texts.append(text)
+            # Count, and rewrite, only a line that really carries a marker, so
+            # the legend is never appended to a page with no marker on it.
+            if not line_marked:
+                continue
+            new_text[line["Id"]] = " ".join(t for t in texts if t)
+            marked_lines += 1
+
+        if not marked_lines:
+            return response, 0
+        marked_blocks = [
+            dict(b, Text=new_text[b["Id"]])
+            if isinstance(b, dict) and b.get("Id") in new_text
+            else b
+            for b in blocks
+        ]
+        return {**response, "Blocks": marked_blocks}, marked_lines
+
     def _parse_textract_response(
         self, response: Dict[str, Any], page_id: int = None
     ) -> Dict[str, str]:
@@ -2206,10 +2712,20 @@ class OcrService:
         # Log enhanced features at debug level
         logger.debug(f"Enhanced features{page_info}: {self.enhanced_features}")
 
+        # ocr.mark_handwriting: parse a copy in which handwriting is marked.
+        # `response` itself stays untouched; the signature detections below are
+        # read from it.
+        parse_input = response
+        marked_lines = 0
+        if self.mark_handwriting:
+            parse_input, marked_lines = self._mark_handwriting_blocks(response)
+            if marked_lines:
+                logger.info(f"Marked {marked_lines} handwriting line(s){page_info}")
+
         try:
             # Parse the response with textractor - debug level
             logger.debug(f"Parsing Textract response{page_info} with textractor")
-            parsed_response = response_parser.parse(response)
+            parsed_response = response_parser.parse(parse_input)
 
             try:
                 # First try to convert to markdown
@@ -2243,7 +2759,7 @@ class OcrService:
             logger.warning(
                 f"Falling back to basic text extraction from blocks{page_info}"
             )
-            blocks = response.get("Blocks", [])
+            blocks = parse_input.get("Blocks", [])
 
             text_lines = []
             for block in blocks:
@@ -2256,6 +2772,11 @@ class OcrService:
                 logger.error(f"No text content found in document{page_info}")
             else:
                 logger.info(f"Successfully extracted basic text{page_info}")
+
+        # Explain the handwriting marker, so the model knows what it means and
+        # does not copy it into a value.
+        if marked_lines:
+            text = f"{text}\n\n{HANDWRITING_LEGEND}"
 
         # Append the signature detections. The linearizer renders each one as a
         # bare inline "[SIGNATURE]" token — placed by reading order, with no
@@ -2365,29 +2886,10 @@ class OcrService:
 
         try:
             if self.backend == "bedrock":
-                # Prepare image for Bedrock
-                image_content = image.prepare_bedrock_image_attachment(img_bytes)
-                content = [
-                    {"text": self.bedrock_config["task_prompt"]},
-                    image_content,
-                ]
-                response_with_metering = bedrock.invoke_model(
-                    model_id=self.bedrock_config["model_id"],
-                    system_prompt=self.bedrock_config["system_prompt"],
-                    content=content,
-                    temperature=0.0,
-                    top_p=0.1,
-                    top_k=5,
-                    # ocr.max_tokens; None => Bedrock client resolves the model's
-                    # max output tokens (model_config_limits.yaml); Bedrock's
-                    # default-when-omitted truncates.
-                    max_tokens=self.bedrock_config.get("max_tokens"),
-                    reasoning_effort=getattr(self.config.ocr, "reasoning_effort", None)
-                    if hasattr(self, "config")
-                    else None,
-                    context="OCR",
-                )
-                return bedrock.extract_text_from_response(response_with_metering)
+                # Same call, runaway check and repair as a page. This path has
+                # no page to attach an issue to, so the outcome is logged only.
+                _, text, _, _ = self._bedrock_ocr_page(img_bytes, "embedded-image")
+                return text
 
             else:
                 # Textract, for the textract backend and for any backend with no

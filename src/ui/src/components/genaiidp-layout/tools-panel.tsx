@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router';
 
 import DocumentListToolsPanel from '../document-list/tools-panel';
 import DocumentDetailsToolsPanel from '../document-details/tools-panel';

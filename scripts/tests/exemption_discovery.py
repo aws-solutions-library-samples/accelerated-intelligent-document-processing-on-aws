@@ -82,7 +82,6 @@ PYTHON_PATHSPECS = (
     "patterns/*/tests/*.py",
     "nested/*/tests/*.py",
     "notebooks/*.py",
-    "feature-platform/*/shared/*.py",
     "feature-platform/*/tests/*.py",
     "security/threat-modeling/scripts/*.py",
     "benchmarks/tests/*.py",
@@ -106,6 +105,12 @@ PYTHON_PATHSPECS = (
     # reviewer learns to rubber-stamp it. The wider glob is worth doing; it is its
     # own change.
     "lib/*/idp_common/metering_units.py",
+    # The LambdaHook coverage inventory (#2603) is production code for the same
+    # reason: hook-only profiles are to read it at run time. Its two uncovered
+    # lists are what lets a model setting or a model call pass
+    # test_lambda_hook_coverage.py without a hook path, so discovery reaches the
+    # one file.
+    "lib/*/idp_common/config/lambda_hook_coverage.py",
     # The CloudFormation -> Terraform translator's own checks (the completeness
     # check's not-applicable list) live in its package, not under scripts/.
     "terraform/translator/idp_tf/*.py",
@@ -295,6 +300,9 @@ TEXT_SOURCES: tuple[tuple[str, str], ...] = (
     ("*/pytest.ini", r"^(norecursedirs|ignore)\b"),
     (".pre-commit-config.yaml", r"^\s*(exclude|exclude_types)\s*:"),
     (".ash/.ash.yaml", r"^\s*(ignore-findings|suppressions|ignore_findings)\s*:"),
+    # A cross-feature edge's own reason for having no UX coverage turns
+    # test_feature_edge_ux_coverage.py's requirement off for that edge.
+    ("scripts/tests/feature_edges.yaml", r"^\s*(ux_gap)\s*:"),
 )
 
 #: TOML files whose exemption surfaces are keys, and the keys that are one.

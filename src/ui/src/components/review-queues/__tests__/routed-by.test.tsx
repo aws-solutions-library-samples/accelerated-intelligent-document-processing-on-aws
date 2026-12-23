@@ -16,10 +16,10 @@ vi.mock('../../../api/client-shim', () => ({
   generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }),
 }));
 
-import { rejectReviewItem, sendBackReviewItem } from '../../../graphql/generated';
+import { completeReviewItem, rejectReviewItem, saveReviewAnswers, sendBackReviewItem } from '../../../graphql/generated';
 import * as routedByModule from '../RoutedBy';
 import { policyFailureTotal, routedByFallbackText, routedByText, shortened } from '../RoutedBy';
-import { SendBackRefused, rejectItem, sendBackItem } from '../review-api';
+import { SendBackRefused, completeItem, rejectItem, saveAnswers, sendBackItem } from '../review-api';
 
 const intl = createIntl({ locale: 'en' });
 const ITEM = { objectKey: 'in/w2.pdf', cycleId: 'c1', queue: 'claims', somethingElse: true };
@@ -101,15 +101,76 @@ describe('how many policy rules a document failed', () => {
   });
 });
 
+describe('completeItem', () => {
+  it('without answers, sends no questionnaire argument, and an accepted result', async () => {
+    graphql.mockResolvedValue({ data: { completeReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
+
+    await completeItem(ITEM);
+
+    expect(JSON.parse(JSON.stringify(sent().variables))).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reviewResult: 'accepted' });
+  });
+
+  it('declares the web UI channel, and sends the answers as JSON', async () => {
+    graphql.mockResolvedValue({ data: { completeReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
+
+    await completeItem(ITEM, { answers: { approve_change: false, decline_reason: 'name_mismatch' } });
+
+    expect(sent().query).toBe(completeReviewItem);
+    expect(JSON.parse(JSON.stringify(sent().variables))).toEqual({
+      objectKey: 'in/w2.pdf',
+      cycleId: 'c1',
+      reviewResult: 'accepted',
+      answers: '{"approve_change":false,"decline_reason":"name_mismatch"}',
+      channel: 'web_ui',
+    });
+  });
+});
+
+describe('saveAnswers', () => {
+  it('sends the answers as JSON with the revision they were edited from', async () => {
+    graphql.mockResolvedValue({ data: { saveReviewAnswers: { revision: 3, updatedAt: 'now', answers: '{}' } } });
+
+    expect(await saveAnswers(ITEM, { approve_change: true }, 2)).toMatchObject({ revision: 3 });
+    expect(sent().query).toBe(saveReviewAnswers);
+    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', answers: '{"approve_change":true}', baseRevision: 2 });
+  });
+
+  it('sends the edits of the drafts as JSON with the answers, as Submit and Reject do', async () => {
+    graphql.mockResolvedValue({
+      data: { saveReviewAnswers: { revision: 1 }, completeReviewItem: { objectKey: 'k' }, rejectReviewItem: { objectKey: 'k' } },
+    });
+    const drafts = { letter: 'Dear Dr Lee' };
+
+    await saveAnswers(ITEM, {}, 0, drafts);
+    await completeItem(ITEM, { answers: {}, drafts });
+    await rejectItem(ITEM, 'Illegible', undefined, {}, drafts);
+
+    for (const [call] of graphql.mock.calls) expect(call.variables.drafts).toBe('{"letter":"Dear Dr Lee"}');
+  });
+});
+
 describe('rejectItem', () => {
-  it('sends the item, the reason and the note, and returns the item', async () => {
+  it('sends the item, the reason and the review note, and returns the item', async () => {
     graphql.mockResolvedValue({ data: { rejectReviewItem: { objectKey: 'in/w2.pdf', state: 'FINALIZING' } } });
 
     const item = await rejectItem(ITEM, 'Illegible', 'page 2');
 
     expect(sent().query).toBe(rejectReviewItem);
-    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reason: 'Illegible', note: 'page 2' });
+    expect(JSON.parse(JSON.stringify(sent().variables))).toEqual({
+      objectKey: 'in/w2.pdf',
+      cycleId: 'c1',
+      reason: 'Illegible',
+      reviewNote: 'page 2',
+    });
     expect(item).toMatchObject({ state: 'FINALIZING' });
+  });
+
+  it('with answers, sends them and declares the web UI channel', async () => {
+    graphql.mockResolvedValue({ data: { rejectReviewItem: { objectKey: 'in/w2.pdf' } } });
+
+    await rejectItem(ITEM, 'Illegible', undefined, { approve_change: false });
+
+    expect(sent().variables).toMatchObject({ answers: '{"approve_change":false}', channel: 'web_ui' });
   });
 
   it('fails when the server returns nothing', async () => {
@@ -120,13 +181,13 @@ describe('rejectItem', () => {
 });
 
 describe('sendBackItem', () => {
-  it('sends the item and the note, and no start step: the server decides where the run starts', async () => {
+  it('sends the item and the review note, and no start step: the server decides where the run starts', async () => {
     graphql.mockResolvedValue({ data: { sendBackReviewItem: { objectKey: 'in/w2.pdf', status: 'QUEUED', startStep: 'classification' } } });
 
     await expect(sendBackItem(ITEM, 'wrong prompt')).resolves.toBeUndefined();
 
     expect(sent().query).toBe(sendBackReviewItem);
-    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', note: 'wrong prompt' });
+    expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', reviewNote: 'wrong prompt' });
     expect(sent().variables).not.toHaveProperty('startStep');
   });
 

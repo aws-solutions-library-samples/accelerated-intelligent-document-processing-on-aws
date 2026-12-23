@@ -648,10 +648,8 @@ class ForcedToolConfig(BaseModel):
     is entirely possible the answer is no — in which case this stays off.
 
     What it buys regardless of accuracy is that a malformed-JSON parse failure
-    becomes structurally impossible for the declared fields. Note Anthropic
-    ``strict`` tool use and structured outputs are rejected by Bedrock on Converse,
-    InvokeModel and Mantle Messages alike, so a forced ``toolChoice`` is the
-    strongest enforcement available on Claude and Nova.
+    becomes structurally impossible for the declared fields. On Claude, Bedrock
+    structured outputs (``StructuredOutputConfig``) is the stronger guarantee.
     """
 
     enabled: bool = Field(
@@ -677,6 +675,38 @@ class ForcedToolConfig(BaseModel):
             "OFF only to make such a response a hard parse failure — useful for "
             "measuring how often forcing is actually honored, and a bad idea in "
             "production."
+        ),
+    )
+
+
+class StructuredOutputConfig(BaseModel):
+    """Constrain Simple extraction's reply with Bedrock structured outputs (#1785).
+
+    The class schema goes on the request as a Converse ``outputConfig.textFormat``
+    JSON Schema, and constrained decoding guarantees the reply is JSON matching it.
+    Claude models only, and class schemas within its limits (see
+    ``idp_common.bedrock.structured_output``). It needs no ``toolChoice``, so it
+    also works on Claude Opus 5.5 and Sonnet 5.5, which reject a forced tool.
+
+    **Off by default.** It constrains the shape of the reply, not the values in
+    it. Measured on long invoices, it lost line items unless the list's
+    description asked for every row (``docs/schema-enforcement.md``).
+
+    Where it applies, it replaces the forced tool for that request. Where it
+    cannot apply (another model, a custom Lambda hook, a schema beyond the limits,
+    or Bedrock rejecting the schema), the section runs exactly as it would with
+    this off, and the reason is recorded in ``metadata.structured_output``.
+    """
+
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Send the document schema as a Bedrock structured-outputs JSON Schema, "
+            "so the reply is guaranteed to be valid JSON that matches it. Claude "
+            "models only. OFF by default: it constrains the response SHAPE, not "
+            "the values in it. Where it cannot apply, the section runs as it "
+            "would with this off, and the reason is recorded in the section "
+            "metadata."
         ),
     )
 
@@ -981,6 +1011,44 @@ class PostprocessingConfig(FlatHookConfig):
     - `halt` is not actionable — there is nothing downstream to skip. The
       dispatcher reports such a request as `haltIgnored` and continues.
     """
+
+
+class ValueProtectionConfig(BaseModel):
+    """Top-level `value_protection` section: who restores protected values in review.
+
+    A profile whose documents hold tokens in place of values (the PII Anonymization
+    extension's tokenize-and-restore mode) names a provider Lambda here. The review
+    screen's real-values view and the conversion of a reviewer's edits back to
+    tokens both call it through the host's value-protection resolver, which checks
+    the caller's groups and document scope first; the provider holds the vault and
+    records every reveal.
+
+    Declared on IDPConfig for the same reason as the flat hook sections: with
+    extra="ignore" an undeclared block would be dropped on every round-trip.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(
+        default=False,
+        description="Whether documents processed under this profile hold protected "
+        "values that reviewers allowed to see them may reveal.",
+    )
+    arn: Optional[str] = Field(
+        default=None,
+        description="Lambda ARN of the value-protection provider. Must be tagged "
+        "idp:feature-id.",
+    )
+    featureId: str = Field(  # noqa: N815 — matches stored config key
+        default="",
+        description="Feature that provides the protection (label only).",
+    )
+
+    @model_validator(mode="after")
+    def enabled_needs_an_arn(self) -> "ValueProtectionConfig":
+        if self.enabled and not self.arn:
+            raise ValueError("value_protection.enabled requires value_protection.arn")
+        return self
 
 
 class MalwareScanningConfig(BaseModel):
@@ -1354,7 +1422,7 @@ class ConfidenceConfig(BaseModel):
     task_prompt: str = Field(
         default="",
         description=(
-            "CONFIDENCE-ONLY task prompt — used by the separate confidence pass "
+            "CONFIDENCE-ONLY task prompt - used by the separate confidence pass "
             "(agentic in-shard second inference and the standalone Assessment step). "
             "The bounding-box block (extraction.geometry.task_prompt_bbox) is "
             "composed in for LLM-box geometry modes. See "
@@ -1652,6 +1720,28 @@ class HITLConfig(BaseModel):
         return _parse_required_float(v, info, cls)
 
 
+def _prompt_attribute_keys(value: Any) -> List[str]:
+    """``prompt_attributes`` as a list of attribute keys, refusing an invalid one.
+
+    A key that could never match an attribute (#1851) is refused rather than kept:
+    a typo here would otherwise silently send nothing.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValueError("prompt_attributes must be a list of attribute keys")
+    from idp_common.document_attributes import key_problem
+
+    keys: List[str] = []
+    for key in value:
+        problem = key_problem(key)
+        if problem:
+            raise ValueError(f"prompt_attributes: {str(key)[:64]!r}: {problem}")
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
 class ExtractionConfig(RegionalModelDefaults):
     """Document extraction configuration"""
 
@@ -1686,6 +1776,22 @@ class ExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-5",
         description="Bedrock model ID for extraction. Use 'LambdaHook' to invoke a custom Lambda function instead of Bedrock.",
     )
+    prompt_attributes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Document attribute keys (#1851) whose values are added to every "
+            "extraction prompt, inside <document-attributes> data tags placed after "
+            "the prompt's cache point, with each value escaped so it cannot close "
+            "the tag. Empty (the default) adds nothing. Only the listed keys are "
+            "sent, and only for a document that carries them."
+        ),
+    )
+
+    @field_validator("prompt_attributes", mode="before")
+    @classmethod
+    def _check_prompt_attributes(cls, v: Any) -> List[str]:
+        return _prompt_attribute_keys(v)
+
     prompt_cache: Literal["auto", "off"] = Field(
         default="auto",
         description=(
@@ -1759,7 +1865,7 @@ class ExtractionConfig(RegionalModelDefaults):
         ``on`` as ``True``; the DynamoDB layer keeps booleans as booleans. Without
         this the documented value failed validation everywhere it is loaded —
         ``idp-cli config-validate``, the extraction Lambda and the deploy-time
-        UpdateDefaultConfig custom resource. Unknown strings still fail on the
+        UpdateDefaultConfigG2 custom resource. Unknown strings still fail on the
         Literal.
         """
         if isinstance(v, bool):
@@ -1864,6 +1970,13 @@ class ExtractionConfig(RegionalModelDefaults):
             "Send the class schema as a forced Converse tool rather than "
             "describing it in the prompt. Off by default and gated on a measured "
             "win — see ForcedToolConfig."
+        ),
+    )
+    structured_output: StructuredOutputConfig = Field(
+        default_factory=StructuredOutputConfig,
+        description=(
+            "Constrain the reply with Bedrock structured outputs (Claude models). "
+            "Off by default — see StructuredOutputConfig."
         ),
     )
     multi_instance_detection: MultiInstanceDetectionConfig = Field(
@@ -2005,7 +2118,7 @@ class ClassificationClassConfidenceConfig(BaseModel):
     two-level flag, a mid-tier one a graded distribution. Measure the calibration
     on your own documents before routing work on the score.
 
-    Independent of BDA mode, which always has a real score (BDA's matched
+    Independent of Blueprint mode, which always has a real score (BDA's matched
     blueprint confidence) at no extra cost.
     """
 
@@ -2756,7 +2869,16 @@ class EmbeddingsConfig(BaseModel):
         description=(
             "A multimodal Bedrock embeddings model. Empty uses the Cohere Embed v4 "
             "profile callable from the stack's Region (the multi-document discovery "
-            "default)."
+            "default). Use 'LambdaHook' to send each embedding request to a custom "
+            "Lambda function instead of Bedrock."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for custom embeddings (used when model is "
+            "'LambdaHook'). Function name must start with GENAIIDP-. The function "
+            "receives a protocolVersion 2 'embed' request; see the LambdaHook guide."
         ),
     )
     min_similarity: float = Field(
@@ -3360,6 +3482,22 @@ class ClassificationConfig(BaseModel):
             "configured classes, or the built-in 'unclassified'."
         ),
     )
+    prompt_attributes: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Document attribute keys (#1851) whose values are added to the "
+            "classification prompts (the combined calls and split-then-classify's "
+            "section classification, not its splitting call, which sees no class "
+            "information), inside <document-attributes> data tags placed after the "
+            "prompt's cache point. Empty (the default) adds nothing."
+        ),
+    )
+
+    @field_validator("prompt_attributes", mode="before")
+    @classmethod
+    def _check_prompt_attributes(cls, v: Any) -> List[str]:
+        return _prompt_attribute_keys(v)
+
     combined: CombinedConfig = Field(default_factory=CombinedConfig)
     split_then_classify: SplitThenClassifyConfig = Field(
         default_factory=SplitThenClassifyConfig
@@ -3571,8 +3709,7 @@ class ChatConfig(RegionalModelDefaults):
         default=(
             "You are an assistant that answers questions about the attached "
             "document text. If you don't know the answer, say so. Do not "
-            "invent information. Use the prior chat history provided as "
-            "context. Respond in plain text, not JSON."
+            "invent information. Respond in plain text, not JSON."
         ),
         description="System prompt for the Chat-with-Document assistant",
     )
@@ -3622,6 +3759,110 @@ class OCRFeature(BaseModel):
     name: str = Field(description="Feature name (e.g., LAYOUT, TABLES, FORMS)")
 
 
+class DegeneratePageConfig(BaseModel):
+    """Checks on each page the Bedrock (LLM) OCR backend returns.
+
+    An LLM transcribing a page can loop on one token until its output cap stops
+    it (measured: a table header followed by 959,424 spaces). Such a page is
+    retried once; if it is still degenerate, runs of whitespace longer than
+    ``max_whitespace_run`` are collapsed to one separator (no other character is
+    changed) and the document gets an ``ocr_page_degenerate`` processing issue.
+    See ``idp_common/ocr/degenerate_page.py``. Bedrock backend only.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Check each Bedrock OCR page for runaway output (long whitespace "
+            "runs, near-empty long pages, loops that ran to the output cap)."
+        ),
+    )
+    retry: bool = Field(
+        default=True,
+        description=(
+            "Call the model once more for a degenerate page before repairing it, "
+            "with the sampling below. It costs one more page call."
+        ),
+    )
+    retry_temperature: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Temperature of the retry call. The page calls use 0.0, and a retry "
+            "with the same request repeated the runaway in 10 of 13 measured "
+            "trials; at 0.5 (with retry_top_p 0.9) it was clean in 10 of 15."
+        ),
+    )
+    retry_top_p: float = Field(
+        default=0.9,
+        gt=0.0,
+        le=1.0,
+        description="top_p of the retry call (the page calls use 0.1).",
+    )
+    max_whitespace_run: int = Field(
+        default=1000,
+        gt=0,
+        description=(
+            "Longest run of whitespace characters a page may contain. Real pages "
+            "measure under 300, because a run of spaces is layout and a line is "
+            "only so wide. Longer runs are collapsed by the repair."
+        ),
+    )
+    min_chars: int = Field(
+        default=10000,
+        gt=0,
+        description=(
+            "Pages shorter than this are never judged on text density or "
+            "repetition, only on whitespace runs."
+        ),
+    )
+    min_non_whitespace_ratio: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Lowest share of non-whitespace characters a page of at least "
+            "min_chars may have. Real pages measure 0.28 or more."
+        ),
+    )
+    max_compression_ratio: float = Field(
+        default=50.0,
+        gt=1.0,
+        description=(
+            "A page of at least min_chars that compresses by more than this and "
+            "whose call stopped on the output cap is reported as a repetition "
+            "loop. Real pages measure under 10. Reported only, never edited."
+        ),
+    )
+
+    @field_validator("enabled", "retry", mode="before")
+    @classmethod
+    def parse_flag(cls, v: Any, info: ValidationInfo) -> Any:
+        """None (a cleared value) -> the field default."""
+        return _default_if_none(v, info, cls)
+
+    @field_validator("max_whitespace_run", "min_chars", mode="before")
+    @classmethod
+    def parse_count(cls, v: Any, info: ValidationInfo) -> int:
+        """Whole number; None/empty -> the field default."""
+        return _parse_whole_number(v, info, cls)
+
+    @field_validator(
+        "min_non_whitespace_ratio",
+        "max_compression_ratio",
+        "retry_temperature",
+        "retry_top_p",
+        mode="before",
+    )
+    @classmethod
+    def parse_ratio(cls, v: Any, info: ValidationInfo) -> Any:
+        """None/empty -> the field default."""
+        if isinstance(v, str) and not v.strip():
+            v = None
+        return _default_if_none(v, info, cls)
+
+
 class OCRConfig(BaseModel):
     """OCR configuration"""
 
@@ -3631,7 +3872,17 @@ class OCRConfig(BaseModel):
     )
     backend: str = Field(
         default="textract",
-        description="OCR backend: 'textract', 'bedrock' (LLM OCR), 'bda' (Bedrock Data Automation), or 'none' (image-only)",
+        description="OCR backend: 'textract', 'bedrock' (LLM OCR), 'bda' (Bedrock Data Automation), 'textract-insights' (Amazon Textract Insights), or 'none' (image-only)",
+    )
+    textract_insights_project_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "ARN of an Amazon Textract Insights project with no blueprints, used "
+            "when backend='textract-insights'. Normally left unset: the stack "
+            "provisions one per stack (via a CloudFormation custom resource) and "
+            "delivers its ARN through the TEXTRACT_INSIGHTS_OCR_PROJECT_ARN env "
+            "var. Setting this overrides the stack-provided project."
+        ),
     )
     bda_project_arn: Optional[str] = Field(
         default=None,
@@ -3667,6 +3918,13 @@ class OCRConfig(BaseModel):
             "selected model's maximum output limit."
         ),
     )
+    degenerate_page: DegeneratePageConfig = Field(
+        default_factory=DegeneratePageConfig,
+        description=(
+            "Checks for a runaway Bedrock OCR page (bedrock backend only): retry "
+            "once, then collapse runaway whitespace and record a processing issue."
+        ),
+    )
     reasoning_effort: str = Field(
         default="medium",
         description=(
@@ -3684,6 +3942,18 @@ class OCRConfig(BaseModel):
     features: List[OCRFeature] = Field(
         default_factory=list, description="Textract features to enable"
     )
+    mark_handwriting: bool = Field(
+        default=False,
+        description=(
+            "Textract only. When true, text that Textract classified as "
+            "handwriting is followed by '(HANDWRITING)' in the page text "
+            "(pages/N/result.json), which is what classification, extraction "
+            "and summarization read, and a short note explaining the marker is "
+            "added to the page. Lets a prompt or field description tell "
+            "handwriting, which Textract misreads more often, from printed text "
+            "without sending page images to the model. Off by default."
+        ),
+    )
     max_workers: int = Field(default=20, gt=0, description="Max concurrent workers")
     image: ImageConfig = Field(default_factory=ImageConfig)
 
@@ -3692,6 +3962,12 @@ class OCRConfig(BaseModel):
     def parse_max_tokens(cls, v: Any) -> Optional[int]:
         """Parse optional max_tokens (empty/0 -> None = use model max)."""
         return _parse_optional_max_tokens(v)
+
+    @field_validator("degenerate_page", mode="before")
+    @classmethod
+    def parse_degenerate_page(cls, v: Any, info: ValidationInfo) -> Any:
+        """A cleared block (None) -> the default checks."""
+        return _default_if_none(v, info, cls)
 
     @field_validator("max_workers", mode="before")
     @classmethod
@@ -3884,7 +4160,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 
@@ -4115,7 +4391,7 @@ The tools below are the only ones you have. Call them by these exact names.
   → Use fetch_pipeline_configuration with the document's config version to read the per-stage model IDs
 - Distributed service interaction issues:
   → Use analyze_document_trace (document_id) for one document's X-Ray trace
-  → Use analyze_system_performance (stack_name, hours_back) for stack-wide X-Ray performance
+  → Use analyze_system_performance (hours_back) for this stack's X-Ray performance
 
 Always use at least 2 different tool sources before concluding a root cause. If a tool call returns no useful data, try an alternative — never guess without evidence.
 
@@ -4612,6 +4888,10 @@ class FactExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for fact extraction",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for fact extraction"
     )
@@ -4647,6 +4927,10 @@ class RuleValidationOrchestratorConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for rule validation summarization",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for summarization"
     )
@@ -4681,6 +4965,10 @@ class Z3RuleTranslatorConfig(RegionalModelDefaults):
         max_length=256,
         description="Bedrock model ID for rule translation",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     max_tokens: int = Field(default=4096, gt=0)
     system_prompt: str = Field(
@@ -4702,6 +4990,10 @@ class Z3ValueExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-haiku-4-5-20251001-v1:0",
         max_length=256,
         description="Bedrock model ID for value extraction",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     max_tokens: int = Field(default=2048, gt=0)
@@ -4840,6 +5132,10 @@ class EvaluationLLMMethodConfig(RegionalModelDefaults):
         default="us.amazon.nova-2-lite-v1:0",
         description="Bedrock model ID for evaluation",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="You are an evaluator that helps determine if the predicted and expected values match for document attribute extraction. You will consider the context and meaning rather than just exact string matching.",
         description="System prompt for evaluation",
@@ -4858,6 +5154,34 @@ class EvaluationLLMMethodConfig(RegionalModelDefaults):
         return _parse_optional_max_tokens(v)
 
 
+class EvaluationSemanticMethodConfig(BaseModel):
+    """The embedding model ``SEMANTIC`` fields are compared with.
+
+    Laid under every ``SEMANTIC`` field's ``x-aws-idp-evaluation-method-config`` by
+    the Stickler mapper, so a field's own ``model_id`` still wins. Empty values
+    are not laid, so with nothing set each field keeps the model it had: its own
+    ``model_id``, else Stickler's default.
+    """
+
+    model_id: str = Field(
+        default="",
+        description=(
+            "Embedding model for SEMANTIC fields that do not name their own "
+            "(x-aws-idp-evaluation-method-config.model_id). Empty keeps Stickler's "
+            "default model. Use 'LambdaHook' to send the embedding requests to a "
+            "custom Lambda function instead of Bedrock."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for SEMANTIC embeddings (used when model_id is "
+            "'LambdaHook'). Function name must start with GENAIIDP-. The function "
+            "receives a protocolVersion 2 'embed' request; see the LambdaHook guide."
+        ),
+    )
+
+
 class EvaluationConfig(BaseModel):
     """Evaluation configuration for assessment"""
 
@@ -4866,6 +5190,10 @@ class EvaluationConfig(BaseModel):
         default_factory=EvaluationLLMMethodConfig,
         description="LLM method configuration for evaluation",
     )
+    semantic_method: EvaluationSemanticMethodConfig = Field(
+        default_factory=EvaluationSemanticMethodConfig,
+        description="Embedding model configuration for SEMANTIC evaluation",
+    )
 
 
 class DiscoveryModelConfig(RegionalModelDefaults):
@@ -4873,6 +5201,10 @@ class DiscoveryModelConfig(RegionalModelDefaults):
 
     model_id: str = Field(
         default="us.amazon.nova-pro-v1:0", description="Bedrock model ID for discovery"
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model_id is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     system_prompt: str = Field(default="", description="System prompt for discovery")
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -4924,11 +5256,30 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
 
     embedding_model_id: str = Field(
         default="us.cohere.embed-v4:0",
-        description="Bedrock model ID for generating document embeddings",
+        description=(
+            "Bedrock model ID for generating document embeddings. Use 'LambdaHook' "
+            "to send the embedding requests to the function in "
+            "model_lambda_hook_arn instead of Bedrock."
+        ),
     )
     analysis_model_id: str = Field(
         default="us.anthropic.claude-sonnet-4-6",
-        description="Bedrock model ID for analyzing document clusters",
+        description=(
+            "Bedrock model ID for analyzing document clusters. Cannot be "
+            "'LambdaHook': the cluster analysis agent has no hook path, so that "
+            "value is refused on validation, on save and when a job starts."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for custom inference. Function name must start "
+            "with GENAIIDP-. Used for the document embeddings when "
+            "embedding_model_id is 'LambdaHook' (a protocolVersion 2 'embed' "
+            "request). The single-call reflection report would use it when "
+            "analysis_model_id is 'LambdaHook', but the per-cluster analysis "
+            "agent does not take a hook yet, so that value is refused."
+        ),
     )
     temperature: float = Field(
         default=0.0,
@@ -5025,6 +5376,10 @@ class RuleDiscoveryConfig(BaseModel):
         default="global.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for rule discovery",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for rule discovery"
     )
@@ -5100,7 +5455,7 @@ IDP_CONFIG_DEPRECATED_FIELDS = {
     "output_bucket",
     "textract_page_tracker",
     "summary",
-    "processing_mode",  # Renamed to use_bda (bool) in Phase 1
+    "processing_mode",  # Renamed to use_bda (bool) in Phase 1, now use_aws_blueprints
     # DynamoDB storage metadata fields (not part of IDPConfig model)
     "BdaProjectArn",
     "BdaSyncStatus",
@@ -5652,6 +6007,34 @@ class SchemaConfig(BaseModel):
     )
 
 
+class ModelRoutingConfig(BaseModel):
+    """Where the profile's model calls may go.
+
+    ``require_lambda_hook`` makes the profile **hook-only**: every model call it
+    selects must go through a LambdaHook. Saving refuses a hook-only profile that
+    selects a Bedrock model, an option with no hook path or a class-schema model
+    override that is not ``LambdaHook``, and while the active profile is hook-only
+    the features that cannot use a hook (Quick Start, the agent companion chat,
+    the error analyzer, multi-document discovery, the Knowledge Base query and
+    workflow agent steps) refuse their requests. The rules are in
+    ``idp_common.config.hook_only``.
+
+    Off (the default), nothing changes: a profile may mix the hook and Bedrock.
+    It is a check at save time and a refusal at those routes, not an IAM control;
+    a deployment that must never reach Bedrock denies it in IAM as well.
+    """
+
+    require_lambda_hook: bool = Field(
+        default=False,
+        description=(
+            "Hook-only profile: every model setting must be 'LambdaHook', options "
+            "and class-schema overrides with no hook path are refused on save, and "
+            "features that cannot use a hook are turned off while this profile is "
+            "active."
+        ),
+    )
+
+
 class IDPConfig(BaseModel):
     """
     Complete IDP configuration model.
@@ -5680,13 +6063,44 @@ class IDPConfig(BaseModel):
         ),
     )
 
-    use_bda: bool = Field(
+    use_aws_blueprints: bool = Field(
         default=False,
-        description="Use Bedrock Data Automation (BDA) for document processing. "
-        "When true, BDA handles OCR, classification, and extraction as a single managed service. "
-        "When false (default), uses the step-by-step pipeline with configurable OCR, classification, "
-        "extraction, and assessment stages.",
+        description="Blueprint mode: run documents on Amazon Bedrock Data Automation "
+        "or Amazon Textract Insights (blueprint_service), which does OCR, splitting, "
+        "classification and extraction in one step with a project of blueprints "
+        "built from this profile's classes. When false "
+        "(default), the step-by-step Pipeline mode runs, with configurable OCR, "
+        "classification, extraction and assessment stages. Read from use_bda in "
+        "configurations written before the rename.",
     )
+
+    blueprint_service: Literal["bedrock-data-automation", "textract-insights"] = Field(
+        default="bedrock-data-automation",
+        description="The service Blueprint mode runs on: "
+        "'bedrock-data-automation' (default) is Amazon Bedrock Data Automation; "
+        "'textract-insights' is Amazon Textract Insights. Selects the service a "
+        "profile's project is created on when it is synced; each document then "
+        "runs on the service its linked project belongs to.",
+    )
+
+    @field_validator("blueprint_service", mode="before")
+    @classmethod
+    def _normalize_blueprint_service(cls, value: Any) -> Any:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "bedrock-data-automation"
+        if isinstance(value, str):
+            v = value.strip().lower().replace("_", "-")
+            if v in ("textract", "textract-insights"):
+                return "textract-insights"
+            if v in ("bda", "bedrock", "bedrock-data-automation"):
+                return "bedrock-data-automation"
+        return value
+
+    @property
+    def use_bda(self) -> bool:
+        """``use_aws_blueprints`` under its name from before Blueprint mode served
+        two services. Read-only; set ``use_aws_blueprints``."""
+        return self.use_aws_blueprints
 
     enable_blueprint_optimization: bool = Field(
         default=False,
@@ -5707,6 +6121,10 @@ class IDPConfig(BaseModel):
     )
 
     notes: Optional[str] = Field(default=None, description="Configuration notes")
+    model_routing: ModelRoutingConfig = Field(
+        default_factory=ModelRoutingConfig,
+        description="Where the profile's model calls may go (hook-only profiles)",
+    )
     malware_scanning: MalwareScanningConfig = Field(
         default_factory=MalwareScanningConfig,
         description="Policy applied to GuardDuty Malware Protection verdicts on "
@@ -5995,6 +6413,11 @@ class IDPConfig(BaseModel):
     evaluation: EvaluationConfig = Field(
         default_factory=EvaluationConfig, description="Evaluation configuration"
     )
+    value_protection: ValueProtectionConfig = Field(
+        default_factory=ValueProtectionConfig,
+        description="Value protection — the provider that restores protected "
+        "values for reviewers allowed to see them, and converts their edits back.",
+    )
     postprocessing: PostprocessingConfig = Field(
         default_factory=PostprocessingConfig,
         description="Postprocessing configuration — home of the standalone "
@@ -6134,7 +6557,7 @@ class IDPConfig(BaseModel):
         unset it is inferred from the prompt, and the prompt the inference reads
         depends on the granularity, so the residual case is caught at the point
         the request is built instead (see
-        ``ClassificationService._packet_text_unavailable_error``). That split is
+        ``ClassificationService._packet_text_verdict``). That split is
         deliberate: a config-load failure must be a thing the operator can act
         on from the message alone.
         """
@@ -6373,6 +6796,8 @@ class ConfigurationRecord(BaseModel):
             # by ConfigRevisionStore, not by this model.
             "LatestRevision",
             "PublishedRevision",
+            # Copied from model_routing.require_lambda_hook on every write.
+            "RequireLambdaHook",
             "_config_format",
             "_config_storage",
         }

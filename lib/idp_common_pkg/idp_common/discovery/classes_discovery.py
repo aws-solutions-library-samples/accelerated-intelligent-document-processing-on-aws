@@ -14,19 +14,117 @@ from idp_common import bedrock, image
 from idp_common.bedrock.client import document_blocks_unsupported_reason
 from idp_common.config import ConfigurationReader
 from idp_common.config.class_names import (
+    MAX_DISCOVERED_CLASS_NAME_CHARS,
     is_valid_class_name,
     sanitize_class_name,
     with_uri_safe_schema_ids,
 )
 from idp_common.config.class_settings import carry_forward_authored_settings
-from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.config.configuration_manager import (
+    DISCOVERY_SAVE_ATTEMPTS,
+    ConfigurationConflictError,
+    ConfigurationManager,
+    ConfigurationValidationError,
+    sleep_before_conflict_retry,
+)
 from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
 from idp_common.config.schema_constants import X_AWS_IDP_MULTI_INSTANCE
 from idp_common.discovery.discovered_text import clean_schema_text
+from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
+from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger(__name__)
+
+#: Raised when a discovered class would be saved with no configuration profile named.
+MISSING_VERSION_MESSAGE = (
+    "Class discovery needs the configuration profile to save into: pass version=. "
+    "There is no fallback to the active profile."
+)
+
+#: The highest page number an auto-detected section may name when the document's
+#: page count cannot be read (an image, or a PDF pypdfium2 cannot open).
+MAX_AUTO_DETECT_PAGE = 10_000
+
+#: The most sections one auto-detect reply may report, whatever the page count.
+MAX_AUTO_DETECTED_SECTIONS = 1_000
+
+
+def _as_page_number(value: Any) -> Optional[int]:
+    """``value`` as a positive page number, or None when it is not one.
+
+    Accepts an int, an integral float and a string of digits, which are the shapes
+    a model writes a page number in. ``bool`` is an ``int`` subclass and is refused.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float) and value.is_integer():
+        number = int(value)
+    elif isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+    else:
+        return None
+    return number if number >= 1 else None
+
+
+def normalize_detected_sections(
+    sections: list, page_count: Optional[int] = None
+) -> list:
+    """Reduce a model's auto-detect reply to page ranges and short labels.
+
+    Each returned entry is exactly ``{"start": int, "end": int, "type": str}``:
+
+    * ``start`` and ``end`` are page numbers with ``1 <= start <= end``, and
+      ``end`` within ``page_count`` when it is known (else within
+      :data:`MAX_AUTO_DETECT_PAGE`);
+    * ``type`` is reduced to the class-name alphabet (``[A-Za-z0-9_-]``) by
+      :func:`sanitize_class_name` and cut to
+      :data:`MAX_DISCOVERED_CLASS_NAME_CHARS` characters.
+
+    Any other key the model wrote is dropped, and an entry that is not a dict, has
+    no usable page range, or has no usable label is dropped whole. At most
+    :data:`MAX_AUTO_DETECTED_SECTIONS` entries are returned. What reaches the
+    caller is therefore a page map, never free text from the document.
+    """
+    last_page = page_count if page_count and page_count > 0 else MAX_AUTO_DETECT_PAGE
+    detected = []
+    for section in sections:
+        if len(detected) >= MAX_AUTO_DETECTED_SECTIONS:
+            break
+        if not isinstance(section, dict):
+            continue
+        start = _as_page_number(section.get("start"))
+        end = _as_page_number(section.get("end"))
+        if start is None or end is None or start > end or end > last_page:
+            continue
+        raw_type = section.get("type")
+        if not isinstance(raw_type, str):
+            continue
+        label = sanitize_class_name(raw_type)[:MAX_DISCOVERED_CLASS_NAME_CHARS]
+        label = label.strip("-")
+        if not label:
+            continue
+        detected.append({"start": start, "end": end, "type": label})
+    return detected
+
+
+def _pdf_page_count(pdf_bytes: bytes) -> Optional[int]:
+    """The PDF's page count, or None when it cannot be read here."""
+    try:
+        import pypdfium2 as pdfium  # Lazy import — not in every Lambda environment
+    except ImportError:
+        return None
+    try:
+        pdf_doc = pdfium.PdfDocument(pdf_bytes)
+    except Exception:  # noqa: BLE001 — an unreadable PDF leaves the bound unknown
+        return None
+    try:
+        return len(pdf_doc)
+    finally:
+        pdf_doc.close()
 
 
 def _reject_model_without_document_blocks(model_id: Optional[str]) -> None:
@@ -132,7 +230,12 @@ class ClassesDiscovery:
         input_prefix: str,
         region: Optional[str] = None,
         version: Optional[str] = None,
+        lambda_hook_staging_bucket: Optional[str] = None,
     ):
+        """``lambda_hook_staging_bucket`` is where a LambdaHook call stages the
+        sample document; when None it comes from the environment
+        (``discovery_lambda_hook_staging_bucket``), as in the discovery Lambdas.
+        """
         self.input_bucket = input_bucket
         self.input_prefix = input_prefix
         # #765: diagnostic record count from the most recent model reply
@@ -183,7 +286,14 @@ class ClassesDiscovery:
         self.with_gt_config = self.discovery_config.with_ground_truth
 
         # Initialize Bedrock client using the common pattern
-        self.bedrock_client = bedrock.BedrockClient(region=self.region)
+        # A LambdaHook call stages the PDF in S3 for the hook to read. Discovery
+        # functions carry DISCOVERY_BUCKET rather than WORKING_BUCKET.
+        self.bedrock_client = bedrock.BedrockClient(
+            region=self.region,
+            lambda_hook_staging_bucket=(
+                lambda_hook_staging_bucket or discovery_lambda_hook_staging_bucket()
+            ),
+        )
 
         return
 
@@ -290,6 +400,9 @@ class ClassesDiscovery:
 
         Returns:
             list of dicts: [{"start": 1, "end": 3, "type": "W2-Form"}, ...]
+            Each entry carries exactly those three keys, normalized by
+            :func:`normalize_detected_sections`: the model's reply is a page
+            map and a short label per section, never anything else.
 
         Raises:
             Exception: If auto-detection fails
@@ -346,12 +459,14 @@ class ClassesDiscovery:
                 top_p=top_p,
                 max_tokens=max_tokens,
                 context="AutoDetectSections",
+                model_lambda_hook_arn=auto_split_config.model_lambda_hook_arn,
             )
 
             from idp_common import bedrock as bedrock_mod
 
             content_text = bedrock_mod.extract_text_from_response(response)
-            logger.info(f"Auto-detect response: {content_text}")
+            # Model output about the document: DEBUG only.
+            logger.debug(f"Auto-detect response: {content_text}")
 
             # Parse the JSON response
             sections = json.loads(self._extract_json(content_text))
@@ -361,17 +476,20 @@ class ClassesDiscovery:
                     f"Expected a JSON array, got: {type(sections).__name__}"
                 )
 
-            # Validate each section
-            for section in sections:
-                if not isinstance(section, dict):
-                    raise ValueError(
-                        f"Each section must be a dict, got: {type(section).__name__}"
-                    )
-                if "start" not in section or "end" not in section:
-                    raise ValueError(f"Section missing 'start' or 'end': {section}")
+            page_count = (
+                _pdf_page_count(file_in_bytes) if file_extension == "pdf" else None
+            )
+            detected = normalize_detected_sections(sections, page_count=page_count)
 
-            logger.info(f"Auto-detected {len(sections)} sections")
-            return sections
+            logger.info(
+                f"Auto-detected {len(detected)} sections"
+                + (
+                    f" ({len(sections) - len(detected)} model entries dropped)"
+                    if len(detected) != len(sections)
+                    else ""
+                )
+            )
+            return detected
 
         except Exception as e:
             logger.error(f"Error auto-detecting sections: {e}", exc_info=True)
@@ -447,7 +565,9 @@ class ClassesDiscovery:
                 class_name_hint=class_name_hint,
                 model_id=model_id,
             )
-            logger.info(f"Extracted data from document: {model_response}")
+            # The schema the model wrote from the document can quote it, so it is
+            # logged at DEBUG only.
+            logger.debug(f"Extracted data from document: {model_response}")
 
             if model_response is None:
                 raise Exception("Failed to extract data from document")
@@ -470,9 +590,10 @@ class ClassesDiscovery:
                 ),
             }
 
-        except RevisionNotRecordedError:
-            # A refused profile save (#1778) is not a document-processing failure;
-            # keep its type and message for the job status.
+        except (RevisionNotRecordedError, ConfigurationValidationError):
+            # A refused profile save (#1778, or a hook-only profile the class
+            # would break, #2611) is not a document-processing failure; keep its
+            # type and message for the job status.
             raise
         except Exception as e:
             logger.error(
@@ -571,7 +692,7 @@ class ClassesDiscovery:
                 ),
             }
 
-        except RevisionNotRecordedError:
+        except (RevisionNotRecordedError, ConfigurationValidationError):
             raise
         except Exception as e:
             logger.error(
@@ -598,6 +719,11 @@ class ClassesDiscovery:
         Args:
             new_class: The newly discovered class schema to add/update
         """
+        if not self.version:
+            # No fallback to the active profile, as in rules discovery: that would
+            # write the discovered class into whichever profile documents are
+            # processed under, which is not a profile anyone chose for this run.
+            raise ValueError(MISSING_VERSION_MESSAGE)
         # The class id is generated by the LLM, so it can arrive with spaces or
         # punctuation despite the prompt asking for neither. Normalize it here —
         # the single write path for both discovery flows — because the id is
@@ -616,6 +742,46 @@ class ClassesDiscovery:
         new_class_id = new_class.get("$id") or new_class.get("x-aws-idp-document-type")
         logger.info(f"Merging discovered class: {new_class_id}")
 
+        # Discovery jobs saving into one profile take its discovery save lease,
+        # the one rules discovery takes too, so their merges run one at a time
+        # instead of colliding on the conditional write. A person editing the
+        # profile does not take the lease, so the save is still conditional on
+        # the profile this merge read: a concurrent save is never overwritten with
+        # the configuration read before it, and the merge is redone against the
+        # newer configuration after a jittered backoff. Each attempt merges a copy,
+        # because carrying settings forward writes into the class.
+        from copy import deepcopy
+
+        original = deepcopy(new_class)
+        with discovery_save_lease(
+            self.config_manager.table, self.version, "Class Discovery"
+        ):
+            for attempt in range(1, DISCOVERY_SAVE_ATTEMPTS + 1):
+                candidate = deepcopy(original)
+                token = self.config_manager.read_profile_token(self.version)
+                try:
+                    self._merge_class_once(candidate, new_class_id, synthesized, token)
+                except ConfigurationConflictError:
+                    if attempt == DISCOVERY_SAVE_ATTEMPTS:
+                        raise
+                    logger.info(
+                        f"Profile '{self.version}' changed during the merge "
+                        f"(attempt {attempt}); merging into the newer configuration"
+                    )
+                    sleep_before_conflict_retry(attempt)
+                    continue
+                new_class.clear()
+                new_class.update(candidate)
+                return
+
+    def _merge_class_once(
+        self,
+        new_class: Dict[str, Any],
+        new_class_id: Optional[str],
+        synthesized: Set[str],
+        token: Any,
+    ) -> None:
+        """One attempt of ``_merge_and_save_class``, saved conditionally on ``token``."""
         # Read existing config for the target version (raw, no Pydantic defaults)
         existing_custom = (
             self.config_manager.get_raw_configuration("Config", version=self.version)
@@ -691,7 +857,7 @@ class ClassesDiscovery:
         # Save to version config
         existing_custom["classes"] = merged_classes
         self.config_manager.save_raw_configuration(
-            "Config", existing_custom, version=self.version
+            "Config", existing_custom, version=self.version, expected_head=token
         )
 
     @staticmethod
@@ -882,6 +1048,7 @@ class ClassesDiscovery:
                     top_p=top_p,
                     max_tokens=max_tokens,
                     context="ClassesDiscovery",
+                    model_lambda_hook_arn=self.without_gt_config.model_lambda_hook_arn,
                 )
 
                 # Extract text from response using the common pattern
@@ -1018,6 +1185,7 @@ class ClassesDiscovery:
                     top_p=top_p,
                     max_tokens=max_tokens,
                     context="ClassesDiscoveryWithGroundTruth",
+                    model_lambda_hook_arn=self.with_gt_config.model_lambda_hook_arn,
                 )
 
                 # Extract text from response using the common pattern

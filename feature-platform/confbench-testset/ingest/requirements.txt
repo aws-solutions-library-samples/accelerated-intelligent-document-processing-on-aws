@@ -3,7 +3,9 @@
 # straight from the CDN with urllib).
 huggingface-hub==0.20.0
 
-# pyarrow (for the parquet metadata read in planner.py) is deliberately NOT here:
-# SAM's PythonPipBuilder cannot resolve an arm64 wheel for it. It ships in
-# SharedLayer instead, which every function in this file's CodeUri mounts —
-# see shared/Makefile for the full explanation.
+# Reading the dataset's parquet metadata (PlannerFunction only; the four ingest
+# functions share one image). The publish-time image build installs it for
+# linux/aarch64 with the runtime's platform tags, so the modern manylinux wheels
+# resolve. pyarrow <= 23.0.0 is affected by CVE-2026-25087 (use-after-free,
+# HIGH), fixed in 23.0.1.
+pyarrow==26.0.1

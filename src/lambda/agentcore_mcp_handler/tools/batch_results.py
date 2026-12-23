@@ -9,7 +9,14 @@ from typing import Any, Dict, Optional
 
 from idp_common import mcp_access
 
-from .base import NO_CALLER, IDPTool, config_version_lookup, document_id_from_ref
+from .base import (
+    BATCH_NOT_FOUND,
+    NO_CALLER,
+    IDPTool,
+    config_version_lookup,
+    document_id_from_ref,
+    tool_error_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -146,11 +153,17 @@ class GetResultsTool(IDPTool):
                 "message": str(e),
             }
         except Exception as e:
-            logger.error(f"Results retrieval failed: {e}", exc_info=True)
+            text = tool_error_text(
+                e,
+                operation="MCP get_results",
+                caller_facing=[BATCH_NOT_FOUND.format(batch_id=batch_id)]
+                if batch_id
+                else [],
+            )
             return {
                 "success": False,
                 "error": "results_retrieval_failed",
-                "message": f"Failed to retrieve results: {str(e)}",
+                "message": f"Failed to retrieve results: {text}",
             }
 
     def _scoped_batch_results(
@@ -173,7 +186,7 @@ class GetResultsTool(IDPTool):
             config_version_of=config_version_lookup(),
         )
         if not keys:
-            raise IDPResourceNotFoundError(f"Batch not found: {batch_id}")
+            raise IDPResourceNotFoundError(BATCH_NOT_FOUND.format(batch_id=batch_id))
         offset = 0
         if next_token:
             try:

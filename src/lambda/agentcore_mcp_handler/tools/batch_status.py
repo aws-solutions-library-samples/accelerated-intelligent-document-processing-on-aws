@@ -9,13 +9,33 @@ from typing import Any, Dict, Optional
 
 from idp_common import mcp_access
 
-from .base import NO_CALLER, IDPTool, config_version_lookup
+from .base import (
+    BATCH_NOT_FOUND,
+    NO_CALLER,
+    IDPTool,
+    config_version_lookup,
+    tool_error_text,
+)
 
 logger = logging.getLogger(__name__)
 
 # Version marker
 TOOL_VERSION = "SDK-v2"
 TOOL_UPDATED = "2025-01-09T19:30:00Z"
+
+
+def _review_result_fields(review) -> dict:
+    """``review_result``, ``review_reason``, ``review_reason_label`` and
+    ``review_target`` of a document's latest review result (all None without one)."""
+    result = getattr(review, "review_result", None) if review is not None else None
+    return {
+        "review_result": getattr(result, "value", result),
+        "review_reason": getattr(review, "review_reason", None) if result else None,
+        "review_reason_label": (
+            getattr(review, "review_reason_label", None) if result else None
+        ),
+        "review_target": getattr(review, "review_target", None) if result else None,
+    }
 
 
 class BatchStatusTool(IDPTool):
@@ -86,7 +106,7 @@ class BatchStatusTool(IDPTool):
                 if not documents:
                     from idp_sdk.exceptions import IDPResourceNotFoundError
 
-                    raise IDPResourceNotFoundError(f"Batch not found: {batch_id}")
+                    raise IDPResourceNotFoundError(BATCH_NOT_FOUND.format(batch_id=batch_id))
                 buckets = [getattr(d.bucket, "value", d.bucket) for d in documents]
                 counts = {
                     "total": len(documents),
@@ -139,6 +159,10 @@ class BatchStatusTool(IDPTool):
                         "duration_seconds": doc.duration_seconds,
                         # in_review / complete / rejected (review queues), or None
                         "review_status": getattr(doc.review_status, "value", doc.review_status),
+                        # The latest review result. A listing carries no review
+                        # note: notes may hold personal data and are read per
+                        # document (status.json, document status).
+                        **_review_result_fields(getattr(doc, "review", None)),
                     }
                     for doc in documents
                 ]
@@ -166,16 +190,18 @@ class BatchStatusTool(IDPTool):
                     "all_complete": False,
                     "message": "Batch not yet tracked in system"
                 }
-            logger.error(f"Batch status failed: {e}", exc_info=True)
             return {
                 "success": False,
-                "error": str(e),
+                "error": tool_error_text(e, operation="MCP status"),
                 "batch_id": batch_id
             }
         except Exception as e:
-            logger.error(f"Batch status failed: {e}", exc_info=True)
             return {
                 "success": False,
-                "error": str(e),
+                "error": tool_error_text(
+                    e,
+                    operation="MCP status",
+                    caller_facing=[BATCH_NOT_FOUND.format(batch_id=batch_id)],
+                ),
                 "batch_id": batch_id
             }

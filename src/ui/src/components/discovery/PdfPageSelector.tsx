@@ -87,7 +87,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
         if (cancelled) return;
 
         // Load PDF document
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer, isEvalSupported: false }).promise;
         if (cancelled) return;
 
         const totalPages = pdf.numPages;

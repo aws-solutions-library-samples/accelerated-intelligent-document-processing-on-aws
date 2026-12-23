@@ -88,8 +88,19 @@ sections = discovery.auto_detect_sections(
     input_bucket="my-bucket",
     input_prefix="documents/packet.pdf"
 )
-# Returns: [{"start": 1, "end": 3, "type": "W2 Form"}, {"start": 4, "end": 6, "type": "Invoice"}]
+# Returns: [{"start": 1, "end": 3, "type": "W2-Form"}, {"start": 4, "end": 6, "type": "Invoice"}]
 ```
+
+The model's reply is reduced to a page map by `normalize_detected_sections()`
+before it is returned. Each section carries exactly `start`, `end` and `type`:
+`start` and `end` are page numbers with `1 <= start <= end`, and `end` lies within
+the PDF's page count when pypdfium2 can read it (otherwise within
+`MAX_AUTO_DETECT_PAGE`). `type` is reduced to letters, digits, hyphens and
+underscores (`sanitize_class_name`) and cut to 64 characters. Any other key is
+dropped, and a section with no usable page range or label is dropped whole, as
+is everything after the first `MAX_AUTO_DETECTED_SECTIONS` sections. A custom
+`auto_split.user_prompt` therefore changes how sections are found, not what shape
+the answer takes.
 
 ### Class Name Hint
 
@@ -121,6 +132,31 @@ method is **always additive**: it reads the profile's existing `classes`, keys
 them by `$id` (falling back to `x-aws-idp-document-type`), and inserts each newly
 discovered class — overwriting only a class with the same identifier. It never
 deletes classes the user curated.
+
+### Discovery saves into one profile run one at a time
+
+Both discovery merges, `ClassesDiscovery._merge_and_save_class()` and
+`RulesDiscovery._save_rules_to_config()`, hold the profile's discovery save lease
+(`save_lease.discovery_save_lease`) around their read-modify-write. The lease is one
+item in the configuration table, `DiscoverySaveLease#<profile>`, created with a
+conditional put that succeeds only when no unexpired lease exists and deleted on
+exit only by its holder. Class and rules discovery take the same item, so
+concurrent discovery jobs saving into one profile, such as one per uploaded
+document or one per cluster of a multi-document run, save one at a time instead of
+colliding. A save that cannot take the lease within
+`DISCOVERY_SAVE_LEASE_WAIT_SECONDS` fails the job rather than writing unguarded,
+and a lease whose holder stopped is taken over once it is older than
+`DISCOVERY_SAVE_LEASE_SECONDS`. Both merges refuse a save with no profile named
+(`MISSING_VERSION_MESSAGE` in each module) rather than fall back to the active
+profile. A caller outside the stack's own functions, such as the SDK or the CLI,
+needs `dynamodb:PutItem` and `dynamodb:DeleteItem` on the configuration table for
+the lease.
+
+The lease coordinates discovery jobs only. A person saving the profile, the CLI and
+the upload resolver's Replace clear do not take it, so each save under the lease is
+still conditional on the profile it read, and is redone after a jittered backoff
+when another save landed first (see the configuration README's
+[Profile writes are conditional on what was read](../config/README.md#profile-writes-are-conditional-on-what-was-read)).
 
 ### Discovered text is kept to plain text
 
@@ -167,11 +203,77 @@ analysis and `DocumentVisualTool` to that cluster's members and to
 `max_sample_size` distinct documents (viewing one again is free). A request outside
 either bound returns a tool error the agent can read, rather than an image.
 
+### Every request the multi-document agent sends is held to the request size
+
+A repeated view is free against `max_sample_size` but not against the request: the
+agent's conversation is never trimmed (`NullConversationManager`), so every
+`get_document_image` call adds an image that every later request re-sends.
+`DiscoveryAgent._create_agent` therefore installs
+`idp_common.utils.agent_request_size.install_agent_request_size_guard`, the guard
+agentic extraction uses, on the agent's Bedrock client: each request over
+`image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` is sent as a re-encoded copy, and
+`agent.messages` keeps its own bytes (see
+[the extraction README](../extraction/README.md#every-agent-model-call-is-held-to-the-request-size--idp_commonutilsagent_request_size)
+for the ladder and its costs). A request the last rung cannot fit raises
+`RequestImagePayloadTooLarge` before it is sent; `analyze_cluster` finds it on the
+cause chain (Strands wraps it in `EventLoopException`) and records the cluster as
+failed with a message naming the image count, the bytes, the budget and the
+configured `max_sample_size` (which bounds distinct documents, not repeated views,
+and the message says so), rather than the refusal's own text, whose remedy names
+the extraction stage's image settings. `DocumentVisualTool` compresses each document
+once and returns the same bytes object on every view, so the guard's ladder, which
+encodes each distinct object once per rung, re-encodes a repeatedly viewed document
+once rather than once per view
+([#2601](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2601)).
+
+Tests: `tests/unit/discovery/test_discovery_request_size.py`, which runs the real
+agent with only `converse_stream` scripted.
+
 ### Rules discovery saves only into a named profile
 
 `RulesDiscovery` with a configuration manager (that is, without `config=`) requires
 `version=`. With none it raises `ValueError` before the model runs; there is no
 fallback to the active profile.
+
+### Rules discovery writes general rules and flags document-specific ones
+
+The rule-discovery prompts (`discovery.rules` in `base-rule-discovery.yaml`, the
+fallback `_prompt_rules_discovery`, and the agentic task prompt, which is the same
+text) ask for rules that state a general requirement any document of the type can
+be checked against, keep the limits, thresholds and codes a policy states, and never
+copy the values of one document. They also ask the model to set `input_kind` on the
+rule-class object: `policy` when the document states rules, `sample` when it is one
+example of the documents to check (it then infers the rules for that type).
+
+`discovery_rules_from_document`, after `clean_rule_classes`:
+
+- reads `input_kind` (`_input_kind_of`: `sample` when any class says so, otherwise
+  `policy`, a non-string value included) and pops it from every class, so it is
+  never saved; the local path pops it too;
+- runs `idp_common.config.rule_specificity.find_document_specific_rules` over the
+  classes in the shape they are saved in. It is a deterministic, regex-only,
+  standard-library check of each rule's name and description for amounts with
+  cents, dates, account, card and long numbers, references and personal titles,
+  with exemptions for the limits and cut-off dates a policy states;
+- builds `DiscoveryWarning`s (`code`, `rule`, `text`, `message`): `SAMPLE_INPUT`
+  first for a sample, then one `DOCUMENT_SPECIFIC_RULE` per finding not marked as
+  reviewed, at most `MAX_RULE_WARNINGS`, then one "…and N more" warning;
+- logs `event=rules_discovery_specificity input_kind=<v> flagged=<n>`, with no
+  rule text;
+- saves as before, and returns `discoveryWarnings` (dumped without empty fields)
+  and `inputKind`. An already-saved job returns `discoveryWarnings: []`.
+
+The discovery processor writes the warnings to the job's `warnings` attribute as a
+JSON string, only when there are any; `statusMessage` keeps its text. Nothing is
+refused or rewritten.
+
+A rule property carrying `x-aws-idp-specificity-reviewed`
+(`X_AWS_IDP_SPECIFICITY_REVIEWED`), set by **Mark as reviewed** in the Policy Schema
+tab to `{"name": <rule key>, "description": <text>}`, is reported as reviewed while
+both still match the rule; an edit to either brings the flag back. The
+configuration resolver runs the same check on `getConfigVersion` and returns
+`policyRuleFindings` (not to Annotators), so the Policy Schema tab never
+reimplements it.
 
 ### Rules discovery can accumulate uploads into a policy group (#608)
 
@@ -184,12 +286,10 @@ into the one policy class whose `x-aws-idp-policy-group` matches by
 **appends**: only `rule_properties` gains entries, a rule name already present is
 added as `<name>_2` and reported in the save warnings, and nothing is superseded.
 Two classes carrying one group raise `ValueError` before anything is written. With
-no group the save is unchanged. Every rules-discovery save holds a per-profile lease
-(`PolicyDiscoverySaveLease#<profile>` in the configuration table, a conditional put
-with a `POLICY_SAVE_LEASE_SECONDS` expiry) around its read-modify-write, so
-concurrent saves into one profile do not lose each other's rules; other writers of
-the profile (Policy Schema edits, classes discovery, the resolver's Replace clear) do
-not take it. The upload resolver refuses a group with `saveMode: replace`, which
+no group the save is unchanged. Every rules-discovery save holds the profile's
+discovery save lease around its read-modify-write (see
+[Discovery saves into one profile run one at a time](#discovery-saves-into-one-profile-run-one-at-a-time)).
+The upload resolver refuses a group with `saveMode: replace`, which
 would clear the group's class before the job runs, and with `pageRanges`.
 
 ### A grouped upload can replace or supersede the group's rules (#608)
@@ -360,6 +460,49 @@ silently dropped rather than reported.** `without_ground_truth`,
 `model_id` and `user_prompt`. `rules` is `RuleDiscoveryConfig`, which spells them
 `model` and `task_prompt`. `discovery.rules.model_id` and
 `discovery.without_ground_truth.model` are both unread keys.
+
+### Sending discovery calls to a LambdaHook
+
+`without_ground_truth`, `with_ground_truth`, `auto_split` and `rules` take
+`model_id` (`model` for `rules`) `LambdaHook` with a `model_lambda_hook_arn` beside
+it, and their calls then go to that Lambda function instead of Bedrock (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The sample
+document is a Converse `document` block, which `BedrockClient` uploads under
+`temp/lambdahook/` and sends as `document.source.s3Location`; the discovery
+functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
+falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Run through `idp-cli discover` or
+the SDK against a stack, `DiscoveryOperation._hook_staging_bucket` looks up the
+stack's `DiscoveryBucket` for each operation and passes it to `ClassesDiscovery`
+(`lambda_hook_staging_bucket=`), unless the caller set either variable. It is
+not written to the process environment, so a process working with two stacks
+stages each one's documents in its own bucket. A headless stack has none, and a
+hook call that has to stage a document then fails naming both variables. Rule discovery's agentic path
+(`rules.agentic.enabled`) sends every agent turn to `rules.model_lambda_hook_arn`
+when `rules.model` is `LambdaHook`, by passing that ARN to `structured_output` as
+`extraction.model_lambda_hook_arn`.
+
+`multi_document.model_lambda_hook_arn` is read by two steps. With
+`embedding_model_id: LambdaHook`, `EmbeddingService` sends each document image to
+it as a protocol version 2 `embed` request (context `discovery/embedding`), staged
+in the discovery bucket by the embed function; and the reflection report, the one
+single-call analysis step, uses it when `analysis_model_id` is `LambdaHook`. One
+function serving both reads the request's `operation`. The per-cluster analysis
+agent reads the same
+`analysis_model_id` and has no hook route yet, so `analysis_model_id: LambdaHook`
+is refused: `merge_utils.validate_config` reports it as an error, a
+`ConfigurationManager` save that sets it raises `ConfigurationValidationError`,
+and `startMultiDocDiscovery` refuses a job whose profile has it, all with
+`lambda_hook_coverage.MULTI_DOC_ANALYSIS_HOOK_MESSAGE`. The save step's hook
+branch for the reflection is therefore reached only by a profile stored without
+those checks; otherwise it keeps the built-in analysis model, as before.
+
+Under a hook-only profile the whole pipeline is refused before a job starts, and
+each step that calls a model (the embed step, every cluster analysis and the save
+step, before its reflection call) checks
+the job's profile again with `hook_only.refuse_if_job_profile_is_hook_only`, so a
+profile made hook-only while the job runs stops it at the next such step. That
+check raises the retryable `HookOnlyPolicyUnconfirmed` when the state cannot be
+read and none is known, and the state machine retries it on each of those steps.
 
 ### Models written in code follow the Region
 

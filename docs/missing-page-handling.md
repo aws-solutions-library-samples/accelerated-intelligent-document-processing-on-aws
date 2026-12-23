@@ -42,6 +42,8 @@ classes:
         x-aws-idp-document-page-content-regex: "(?i)international (transfers|wires)"
 ```
 
+The regex is matched on the page text as it reads with `ocr.mark_handwriting` off: the `(HANDWRITING)` markers and the handwriting legend are removed first, so write the pattern for the page as printed. See [Marking handwriting in the page text](configuration.md#marking-handwriting-in-the-page-text).
+
 ### 2. Annotate properties with their source page-types
 
 Use `x-aws-idp-source-page-types` on each property to declare which page sub-types contain its source data. Properties without this annotation are never treated as MISSING:
@@ -165,7 +167,7 @@ When `representation: null_with_metadata` is set, an additional `missing_fields`
 - **Malformed regex is skipped.** A bad regex on one page-type entry is logged as a warning and ignored; other entries continue to work.
 - **Properties without `x-aws-idp-source-page-types`** are never affected by this feature, regardless of whether the feature is enabled.
 - **Nested properties.** v1 supports top-level properties only. To mark nested fields as missing, declare the annotation on the containing object/array property at the top level.
-- **BDA mode.** This feature is Pipeline-mode-only. BDA owns extraction end-to-end and would need separate design work to support page-level absence semantics.
+- **Blueprint mode.** This feature is Pipeline-mode-only. BDA owns extraction end-to-end and would need separate design work to support page-level absence semantics.
 - **Detection cost.** Detection is a deterministic regex pass over per-page OCR text — no extra LLM calls, no measurable runtime overhead.
 
 ## Backwards compatibility

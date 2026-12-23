@@ -12,10 +12,17 @@ when it wants downstream processing; this module never does.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional, Tuple
+
+from idp_common.stored_pages import (
+    append_review_history_entries,
+    expand_stored_review_history,
+)
 
 from .exceptions import ReviewHeldByOther
 from .statuses import (
@@ -82,10 +89,17 @@ def no_review_pending_error(action: str) -> ValueError:
 
 
 def read_review_row(table: Any, object_key: str) -> dict[str, Any]:
-    """The tracking row, read consistently so a review finished a moment ago shows."""
-    return (
-        table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get("Item")
-        or {}
+    """The tracking row, read consistently so a review finished a moment ago shows.
+
+    A folded review history is expanded into ``HITLReviewHistory``.
+    """
+    return dict(
+        expand_stored_review_history(
+            table.get_item(Key=tracking_key(object_key), ConsistentRead=True).get(
+                "Item"
+            )
+            or {}
+        )
     )
 
 
@@ -130,6 +144,35 @@ def _is_condition_failure(exc: BaseException) -> bool:
     ) == "ConditionalCheckFailedException"
 
 
+def _record_skip(history: Any, object_key: str, review_record: dict) -> None:
+    """Record ``skip_all`` in the document history, keyed on ``historyId``."""
+    from idp_common.document_history import DocumentHistoryEntry, history_store_from_env
+
+    store = history if history is not None else history_store_from_env()
+    if store is None:
+        return
+    at = datetime.fromisoformat(review_record["reviewedAt"])
+    details = {
+        "skipped_sections": review_record["skippedSections"],
+        "via": review_record["source"],
+        "resubmitted": review_record["resubmitted"],
+    }
+    for raw, name in (("reason", "reason"), ("note", "note"), ("jobId", "job_id")):
+        if review_record.get(raw):
+            details[name] = review_record[raw]
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "skip_all",
+            source="doc",
+            source_id=review_record["historyId"],
+            actor=review_record["reviewedByEmail"] or review_record["reviewedBy"],
+            details=details,
+            now_ms=int(at.timestamp() * 1000),
+        )
+    )
+
+
 def skip_legacy_review(
     table: Any,
     get_document: Callable[[str], Any],
@@ -145,6 +188,7 @@ def skip_legacy_review(
     source: str = "ui",
     job_id: Optional[str] = None,
     resubmitted: bool = True,
+    history: Any = None,
 ) -> LegacySkipResult:
     """Skip every pending section and mark the review skipped.
 
@@ -154,6 +198,11 @@ def skip_legacy_review(
     the write (bulk). ``owner_rule`` refuses a review another reviewer holds.
     ``reason``, ``note``, ``source``, ``job_id`` and ``resubmitted`` are kept with
     the skip in ``HITLReviewHistory``.
+
+    The skip is recorded as ``skip_all`` in the document history too, after the
+    row is written (best-effort), in ``history`` (a ``DocumentHistoryStore``; by
+    default the one ``history_store_from_env`` gives, and none records nothing).
+    Its ``HITLReviewHistory`` record carries the entry's ``historyId``.
     """
     document = get_document(object_key)
     if not document:
@@ -197,6 +246,11 @@ def skip_legacy_review(
         **({"jobId": job_id} if job_id else {}),
         "resubmitted": bool(resubmitted),
     }
+    # The document history entry recording the same skip has this id, so a read
+    # of the review history does not show it twice.
+    review_record["historyId"] = hashlib.sha256(
+        json.dumps([object_key, review_record], sort_keys=True).encode("utf-8")
+    ).hexdigest()[:32]
     # Appended by DynamoDB: a reviewer finishing a section while someone skips
     # the rest would otherwise have their entry overwritten by whichever of the
     # two wrote last.
@@ -246,7 +300,9 @@ def skip_legacy_review(
     if conditions:
         update["ConditionExpression"] = " AND ".join(conditions)
     try:
-        table.update_item(**update)
+        # Folds the history after the append when it no longer fits, and retries
+        # an append the item had no room for (idp_common.stored_pages).
+        append_review_history_entries(table, update)
     except Exception as e:
         if not _is_condition_failure(e):
             raise
@@ -259,6 +315,7 @@ def skip_legacy_review(
         f"All sections skipped for document {object_key}. Skipped: {all_skipped}, "
         f"Completed: {list(completed)}"
     )
+    _record_skip(history, object_key, review_record)
     return LegacySkipResult(
         object_key=object_key,
         skipped_sections=all_skipped,

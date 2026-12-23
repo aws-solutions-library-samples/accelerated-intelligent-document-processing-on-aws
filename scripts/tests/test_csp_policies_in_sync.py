@@ -227,11 +227,43 @@ def test_script_src_names_specific_origins_only():
         )
 
 
+#: ``script-src`` keywords that re-admit inline or string-evaluated script. The
+#: built SPA needs neither (no inline script in ``index.html``; no first-party or
+#: runtime path that requires ``eval``/``new Function``), so either one returning
+#: turns the policy back into no protection against injected script.
+_SCRIPT_SRC_FORBIDDEN = ("'unsafe-inline'", "'unsafe-eval'", "'unsafe-hashes'")
+
+
+def test_script_src_admits_no_inline_or_evaluated_script():
+    for mode, policy in (
+        ("CloudFront", _cloudfront_policy()),
+        ("APIGateway", _api_gateway_policy()),
+    ):
+        directives = _directives(policy)
+        script_directives = [d for d in directives if d.startswith("script-src")]
+        assert "script-src" in script_directives, f"{mode} has no script-src"
+        for name in script_directives:
+            # Keywords are case-insensitive in CSP, so compare lowercased.
+            sources = [s.lower() for s in directives[name].split()]
+            present = [k for k in _SCRIPT_SRC_FORBIDDEN if k in sources]
+            assert not present, (
+                f"{mode} CSP {name} carries {present}; the Web UI runs no inline "
+                "or string-evaluated script, so these only re-admit injected script"
+            )
+
+
 #: The two methods that serve the SPA in APIGateway hosting mode. Both must send
 #: the CSP: the document is what the policy protects, and an asset response that
 #: omits it is a same-origin script/style delivered with no policy at all.
 WEB_UI_METHODS = ("WebUIRootMethod", "WebUIProxyMethod")
 CSP_HEADER = "method.response.header.Content-Security-Policy"
+#: The status codes each method answers with. The root is a MOCK that only
+#: redirects to ``index.html``; the proxy serves every file from S3, so its error
+#: responses are reachable by any URL and must carry the policy too.
+WEB_UI_STATUSES = {
+    "WebUIRootMethod": {"302"},
+    "WebUIProxyMethod": {"200", "404", "500"},
+}
 
 
 def _responses(logical_id: str) -> tuple[list[dict], list[dict]]:
@@ -255,9 +287,11 @@ def test_every_web_ui_response_actually_sends_the_policy():
     expected = {"Fn::FindInMap": ["WebUiSecurity", "ContentSecurityPolicy", "Value"]}
     for logical_id in WEB_UI_METHODS:
         integration_responses, method_responses = _responses(logical_id)
-        assert len(integration_responses) >= 3, (
-            f"{logical_id} declares only {len(integration_responses)} integration "
-            "responses; the 200/404/500 set is what this test scopes over"
+        statuses = {r["StatusCode"] for r in integration_responses}
+        assert statuses == WEB_UI_STATUSES[logical_id], (
+            f"{logical_id} answers with {sorted(statuses)}; this test scopes over "
+            f"{sorted(WEB_UI_STATUSES[logical_id])}, so update WEB_UI_STATUSES with "
+            "the new response and keep it carrying the policy"
         )
         for response in integration_responses:
             status = response["StatusCode"]

@@ -11,7 +11,6 @@ import {
   Alert,
   Spinner,
   Form,
-  SegmentedControl,
   Table,
   Input,
   Modal,
@@ -28,6 +27,10 @@ import useModelConfigLimits from '../../hooks/use-model-config-limits';
 import usePricing from '../../hooks/use-pricing';
 import useUserRole from '../../hooks/use-user-role';
 import { PricingData } from '../../graphql/awsjson-types';
+import ViewModeDropdown, { type ViewMode } from '../common/ViewModeDropdown';
+
+/** The views this page offers in its view switch; the first is the default. */
+const VIEW_MODES: readonly ViewMode[] = ['table', 'json', 'yaml'];
 
 interface ModelLimitEntry {
   pattern: string;
@@ -124,7 +127,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
-  const [viewMode, setViewMode] = useState('table');
+  const [viewMode, setViewMode] = useState<ViewMode>('table');
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('yaml');
   const [exportFileName, setExportFileName] = useState('model_config_limits');
@@ -604,15 +607,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
             }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <SegmentedControl
-                  selectedId={viewMode}
-                  onChange={({ detail }) => setViewMode(detail.selectedId)}
-                  options={[
-                    { id: 'table', text: 'Table View' },
-                    { id: 'json', text: 'JSON View' },
-                    { id: 'yaml', text: 'YAML View' },
-                  ]}
-                />
+                <ViewModeDropdown value={viewMode} modes={VIEW_MODES} onChange={setViewMode} />
                 <Button variant="normal" onClick={() => setShowExportModal(true)}>
                   Export
                 </Button>

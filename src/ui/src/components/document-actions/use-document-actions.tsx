@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The document page's action bar and the dialogs it opens. Left to right: the Details |
-// Source switch; Reports (Summary, Evaluation Report, Policy Rule Validation Summary,
-// Estimated Cost, Processing Flow); More Actions (the changes; then the downloads, as a group; then
+// Source switch; Reports (History, Summary, Evaluation Report, Policy Rule Validation
+// Summary, Estimated Cost, Processing Flow); More Actions (the changes; then the downloads, as a group; then
 // Reprocess, Abort and Delete as a group, Delete last); Refresh; Troubleshoot; Start
 // Review, where it applies; and Edit, the primary action. More Actions opens Edit Page Grouping (the edit
 // page's board, with Save and Re-extract), Re-extract Sections, Edit Page Text and Reset
@@ -21,14 +21,17 @@ import useAppContext from '../../contexts/app';
 import { parseHITLReviewHistory } from '../../graphql/awsjson-parsers';
 import { claimReview, skipAllSectionsReview } from '../../graphql/generated';
 import useUserRole from '../../hooks/use-user-role';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import { documentEditHref } from '../../routes/constants';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { usesAwsBlueprints } from '../../utils/blueprint-mode';
 import type { ActionBarControl, ActionBarMenu, ActionBarMenuItem } from '../common/ActionBar';
 import { copyDocumentToBaseline } from '../common/copy-to-baseline';
 import ReasonModal from '../common/ReasonModal';
 import { SKIP_ALL_REASONS } from '../common/review-status';
 import TroubleshootModal, { type TroubleshootError } from '../document-panel/TroubleshootModal';
+import EditorHistoryModal from '../edit-screen/EditorHistoryModal';
+import { editScreenSharedMessages } from '../edit-screen/edit-messages';
 import type { EditorNotice } from '../edit-screen/EditorNotices';
 import usePageClassBoard from '../edit-screen/use-page-class-board';
 import { documentName } from '../review-queues/review-api';
@@ -380,6 +383,8 @@ export interface ActionDocument {
   evaluationReportUri?: string;
   ruleValidationResultUri?: string;
   executionArn?: string;
+  /** A Test Studio run submitted the document; Use As Evaluation Baseline is not offered. */
+  isTestRunDocument?: boolean;
   sections?: Record<string, unknown>[];
   pages?: Record<string, unknown>[];
   [key: string]: unknown;
@@ -438,11 +443,13 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
   const { item, displayed, isHistorical, mergedConfig, configLoading, view, onViewChange, refresh, onDocumentUpdate, download } = input;
   const intl = useIntl();
   const roles = useUserRole();
+  const activeProfileHookOnly = useActiveProfileHookOnly();
   const { user, setErrorMessage, setSuccessMessage } = useAppContext();
   const [busy, setBusy] = useState<Busy>(null);
   const [baselineRequestInFlight, setBaselineRequestInFlight] = useState(false);
   const [report, setReport] = useState<DocumentReport | null>(null);
   const [flowOpen, setFlowOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [costOpen, setCostOpen] = useState(false);
   const [troubleshootOpen, setTroubleshootOpen] = useState(false);
   // The last Troubleshoot job per document, for this page visit: reopening shows it.
@@ -494,10 +501,11 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       holdsReview:
         (!!item.hitlReviewOwner && item.hitlReviewOwner === user?.username) ||
         (!!item.hitlReviewOwnerEmail && item.hitlReviewOwnerEmail.toLowerCase() === (user?.signInDetails?.loginId ?? '').toLowerCase()),
-      bdaMode: isBdaModeConfig(mergedConfig),
+      bdaMode: usesAwsBlueprints(mergedConfig),
       configLoading,
       baselineRequestInFlight,
       defaultQueueEnabled: reviewSettings.defaultQueueEnabled,
+      activeProfileHookOnly,
     },
     intl,
   );
@@ -643,6 +651,8 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       id: 'reports',
       text: intl.formatMessage(messages.reports),
       items: [
+        // The same History report as the edit page's.
+        ...offered(gates.history, 'history', intl.formatMessage(editScreenSharedMessages.history)),
         ...offered(gates.summary, 'summary', intl.formatMessage(messages.summary)),
         ...offered(gates.evaluation, 'evaluation', intl.formatMessage(messages.evaluationReport)),
         ...offered(gates['rule-validation'], 'rule-validation', intl.formatMessage(messages.ruleValidationSummary)),
@@ -650,7 +660,8 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         ...offered(gates.flow, 'flow', intl.formatMessage(messages.processingFlow)),
       ],
       onItemClick: (id) => {
-        if (id === 'flow') setFlowOpen(true);
+        if (id === 'history') setHistoryOpen(true);
+        else if (id === 'flow') setFlowOpen(true);
         else if (id === 'cost') setCostOpen(true);
         else setReport(id as DocumentReport);
       },
@@ -692,6 +703,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       id: 'troubleshoot',
       text: intl.formatMessage(messages.troubleshoot),
       iconName: 'gen-ai',
+      disabledReason: gates.troubleshoot.disabledReason,
       onClick: () => setTroubleshootOpen(true),
     },
     gates['start-review'].shown && {
@@ -737,6 +749,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
   const dialogs = (
     <>
       {/* Mounted only while open, so their content is read only then. */}
+      {historyOpen && <EditorHistoryModal visible objectKey={key} onDismiss={() => setHistoryOpen(false)} />}
       {report && <DocumentReportDialog report={report} displayed={displayed} onDismiss={() => setReport(null)} />}
       {costOpen && displayedMetering && (
         <EstimatedCostModal
@@ -810,7 +823,9 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
               <FormattedMessage {...messages.resubmitLabel} />
             </Checkbox>
           }
-          onConfirm={(reason, note) => void skipAll(reason, note)}
+          onConfirm={(reason, note) => {
+            if (reason) void skipAll(reason, note);
+          }}
         >
           <SpaceBetween size="s">
             <Alert type="warning">

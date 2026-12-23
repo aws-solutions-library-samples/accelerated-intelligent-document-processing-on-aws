@@ -11,6 +11,11 @@ import logging
 import os
 
 import boto3
+
+# page_tokens is vendored byte for byte from idp_common/page_tokens.py, because this
+# function has no idp_common layer. It seals this listing's nextToken.
+# list_documents_gsi_resolver/test_page_tokens_vendored.py fails if the copy drifts.
+import page_tokens
 from botocore.exceptions import ClientError
 from log_sanitizer import sanitize_event_for_logging
 
@@ -26,6 +31,71 @@ class ReportedServerError(RuntimeError):
     dispatcher matches the class by name. The canonical class, and the rule for
     when to raise it, is ``idp_common.api_adapter.ReportedServerError``.
     """
+
+
+#: The ChatSessionsTable key, which is what a LastEvaluatedKey of its query holds.
+_SESSION_KEY_ATTRIBUTES = frozenset({"userId", "sessionId"})
+_PAGE_CURSOR_REFUSAL = "BAD_CURSOR: nextToken is not valid for this listing"
+#: The operation a page token is sealed for (idp_common.page_tokens).
+_PAGING_OPERATION = "listChatSessions"
+#: The principal a token is bound to when the event carries no verified claims.
+_DIRECT_INVOKE_PRINCIPAL = "iam:direct-invoke"
+
+
+def _token_principal(identity):
+    """The verified caller a page token is bound to (sub, else username, else email)."""
+    claims = (identity or {}).get("claims") or {}
+    return page_tokens.principal_from_claims(claims) or _DIRECT_INVOKE_PRINCIPAL
+
+
+def _token_listing(user_id, surface):
+    """The arguments that select the listing a token belongs to."""
+    return {"userId": user_id, "surface": surface or ""}
+
+
+def _seal_page_token(last_evaluated_key, *, principal, listing):
+    """A sealed ``nextToken`` for a LastEvaluatedKey (``None`` for none).
+
+    Sealed rather than encoded: with a surface filter the query's last key can be a
+    session of another surface, which this page did not return.
+    """
+    if not last_evaluated_key:
+        return None
+    return page_tokens.seal(
+        {"k": dict(last_evaluated_key)},
+        operation=_PAGING_OPERATION,
+        principal=principal,
+        listing=listing,
+    )
+
+
+def _open_page_token(token, *, principal, listing, user_id):
+    """The ``ExclusiveStartKey`` a token names: a position in ``user_id``'s sessions.
+
+    The token must have been sealed by this listing for this caller, with the same
+    surface, within the last hour. Anything else, including a token in the encoded
+    format this listing issued before, is refused with ``ValueError`` (400
+    ``BAD_CURSOR`` at the dispatcher) before the query.
+    """
+    try:
+        position = page_tokens.unseal(
+            token, operation=_PAGING_OPERATION, principal=principal, listing=listing
+        )
+    except page_tokens.PageTokenRefused:
+        raise ValueError(_PAGE_CURSOR_REFUSAL) from None
+    key = position.get("k")
+    if (
+        not isinstance(key, dict)
+        or set(key) != _SESSION_KEY_ATTRIBUTES
+        or not all(isinstance(v, str) for v in key.values())
+        or key["userId"] != user_id
+    ):
+        logger.warning(
+            "Rejecting page token: operation=%s reason=unreadable", _PAGING_OPERATION
+        )
+        raise ValueError(_PAGE_CURSOR_REFUSAL)
+    return key
+
 
 # Initialize AWS clients
 dynamodb = boto3.resource("dynamodb")
@@ -122,12 +192,15 @@ def handler(event, context):
             query_params["FilterExpression"] = "surface = :surface"
             query_params["ExpressionAttributeValues"][":surface"] = surface
 
+        principal = _token_principal(identity)
+        listing = _token_listing(user_id, surface)
         if next_token:
-            try:
-                query_params["ExclusiveStartKey"] = json.loads(next_token)
-            except (json.JSONDecodeError, ValueError):
-                logger.warn(f"Invalid next_token format: {next_token}")
-                # Continue without pagination
+            # A position in this caller's own sessions only, sealed by this listing:
+            # a token that is malformed, altered, expired, another caller's or
+            # another surface's is a 400 here rather than reaching the query.
+            query_params["ExclusiveStartKey"] = _open_page_token(
+                next_token, principal=principal, listing=listing, user_id=user_id
+            )
         
         # Query the sessions table
         response = table.query(**query_params)
@@ -147,9 +220,9 @@ def handler(event, context):
             sessions.append(session)
         
         # Prepare next token for pagination
-        response_next_token = None
-        if response.get("LastEvaluatedKey"):
-            response_next_token = json.dumps(response["LastEvaluatedKey"])
+        response_next_token = _seal_page_token(
+            response.get("LastEvaluatedKey"), principal=principal, listing=listing
+        )
         
         result = {
             "items": sessions,
@@ -168,6 +241,10 @@ def handler(event, context):
         raise ReportedServerError(
             "This deployment could not read the chat data. Contact an administrator."
         ) from e
+    except ValueError:
+        # The caller's input (a page token), refused with its own message: the
+        # dispatcher maps a resolver's ValueError to 400.
+        raise
     except Exception as e:
         error_msg = f"Error listing chat sessions: {str(e)}"
         logger.error(error_msg)

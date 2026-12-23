@@ -162,3 +162,133 @@ def test_a_caller_denied_the_version_listing_still_hides_the_upload(aws):
     with pytest.raises(ClientError) as raised:
         s3.head_object(Bucket=IN, Key=KEY)
     assert raised.value.response["Error"]["Code"] in ("404", "NoSuchKey")
+
+
+SIDECAR = KEY + ".idp-attributes.json"
+
+
+@pytest.mark.unit
+def test_the_documents_own_attributes_sidecar_goes_with_it(aws):
+    """#1851: the sidecar at ``<key>.idp-attributes.json`` is the document's, by the
+    rule intake applies (``sidecar_key_for``), so it is purged with the document,
+    every version of it, and counted in ``input_versions``."""
+    s3, table = aws
+    s3.put_object(Bucket=IN, Key=SIDECAR, Body=b'{"account_id": "A"}')
+    s3.put_object(Bucket=IN, Key=SIDECAR, Body=b'{"account_id": "B"}')
+    s3.put_object(
+        Bucket=IN,
+        Key=KEY,
+        Body=b"%PDF",
+        Metadata={"idp-attributes-uri": f"s3://{IN}/{SIDECAR}"},
+    )
+
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+
+    assert result["errors"] == []
+    assert result["deleted"]["input_versions"] == 3
+    assert _versions(s3, IN) == []
+
+
+@pytest.mark.unit
+def test_no_other_object_is_deleted_as_a_sidecar(aws):
+    """Only the sidecar derived from the document's own key goes. Another document's
+    sidecar stays, and so does an object the document's ``idp-attributes-uri``
+    metadata names elsewhere: that value is whatever the uploader wrote, so it is
+    never what decides a delete."""
+    s3, table = aws
+    others = [
+        f"{KEY}2.idp-attributes.json",  # a neighbouring document's sidecar
+        "elsewhere/keep.pdf.idp-attributes.json",  # named by the metadata below
+        "elsewhere/keep.json",
+    ]
+    for key in others:
+        s3.put_object(Bucket=IN, Key=key, Body=b"{}")
+    s3.put_object(
+        Bucket=IN,
+        Key=KEY,
+        Body=b"%PDF",
+        Metadata={"idp-attributes-uri": f"s3://{IN}/{others[1]}"},
+    )
+
+    delete_single_document(KEY, table, s3, IN, OUT)
+
+    assert sorted(_versions(s3, IN)) == sorted((k, "version") for k in others)
+
+
+@pytest.mark.unit
+def test_a_caller_denied_the_version_listing_still_hides_the_sidecar(aws):
+    """The versionless fallback (a caller without ``s3:ListBucketVersions``) also
+    deletes the document's sidecar, and only when one exists, so a document without
+    one gains no delete marker at its sidecar key.
+
+    The second half is asserted on the calls, not on the bucket: real S3 writes a
+    delete marker for a versionless delete of an absent key, and moto does not
+    (measured), so a check of what is left in moto's bucket cannot fail."""
+    from botocore.exceptions import ClientError
+
+    s3, table = aws
+
+    def deny(**_kwargs):
+        raise ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "Access Denied"}},
+            "ListObjectVersions",
+        )
+
+    s3.put_object(Bucket=IN, Key=KEY, Body=b"%PDF")
+    s3.put_object(Bucket=IN, Key=SIDECAR, Body=b'{"account_id": "A"}')
+    other = "other/doc.pdf"
+    s3.put_object(Bucket=IN, Key=other, Body=b"%PDF")
+    deleted_keys: list = []
+
+    def record(params, **_kwargs):
+        deleted_keys.append(params["Key"])
+
+    s3.meta.events.register("before-call.s3.ListObjectVersions", deny)
+    s3.meta.events.register("provide-client-params.s3.DeleteObject", record)
+
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+    delete_single_document(other, table, s3, IN, OUT)
+
+    s3.meta.events.unregister("before-call.s3.ListObjectVersions", deny)
+    s3.meta.events.unregister("provide-client-params.s3.DeleteObject", record)
+    assert result["success"] is False  # the refused purge is still reported
+    with pytest.raises(ClientError) as raised:
+        s3.head_object(Bucket=IN, Key=SIDECAR)
+    assert raised.value.response["Error"]["Code"] in ("404", "NoSuchKey")
+    # No delete was sent for a sidecar that never existed.
+    assert SIDECAR in deleted_keys
+    assert other + ".idp-attributes.json" not in deleted_keys
+
+
+@pytest.mark.unit
+def test_the_documents_attribute_lookup_items_go_with_it(aws):
+    """Lookup items share the document's partition (#1851); a neighbour's stay."""
+    s3, table = aws
+    s3.put_object(Bucket=IN, Key=KEY, Body=b"x")
+    for key in (KEY, f"{KEY}2"):
+        table.put_item(Item={"PK": f"doc#{key}", "SK": "none", "ObjectKey": key})
+        table.put_item(
+            Item={
+                "PK": f"doc#{key}",
+                "SK": "attr#account_id#s:A",
+                "AttributeLookup": "attr#account_id#s:A",
+            }
+        )
+
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+
+    assert result["errors"] == []
+    assert result["deleted"]["attribute_lookups"] == 1
+    left = sorted((i["PK"], i["SK"]) for i in table.scan()["Items"])
+    assert left == [
+        (f"doc#{KEY}2", "attr#account_id#s:A"),
+        (f"doc#{KEY}2", "none"),
+    ]
+
+
+@pytest.mark.unit
+def test_a_document_without_lookup_items_reports_what_it_always_did(aws):
+    s3, table = aws
+    s3.put_object(Bucket=IN, Key=KEY, Body=b"x")
+    result = delete_single_document(KEY, table, s3, IN, OUT)
+    assert "attribute_lookups" not in result["deleted"]

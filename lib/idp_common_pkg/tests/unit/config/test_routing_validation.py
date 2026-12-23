@@ -21,6 +21,7 @@ from idp_common.config.configuration_manager import (
     ConfigurationValidationError,
 )
 from idp_common.config.constants import CONFIG_TYPE_CONFIG
+from idp_common.config.merge_utils import deep_update
 from idp_common.config.models import IDPConfig
 from idp_common.config.routing_validation import (
     MAX_CONDITIONS,
@@ -251,8 +252,15 @@ class TestAcceptedTables:
         assert routing_input("policy_rule_verdict").choices == VERDICT_CHOICES
         assert routing_input("processing_mode").choices == MODE_CHOICES
         assert MODE_CHOICES == ("pipeline", "bda")
+        assert routing_input("review_result").choices == ("accepted", "rerouted")
+        # A reason key is a queue's own: entered freely, not offered from a list.
+        assert routing_input("review_reason").choices == ()
         with_choices = {entry.name for entry in ROUTING_INPUTS if entry.choices}
-        assert with_choices == {"policy_rule_verdict", "processing_mode"}
+        assert with_choices == {
+            "policy_rule_verdict",
+            "processing_mode",
+            "review_result",
+        }
 
     def test_the_verdict_choices_are_the_verdicts_of_policy_rule_validation(self):
         """Restated in the routing module, which must not load the solver."""
@@ -1139,6 +1147,107 @@ class TestTheWriteBoundary:
         assert saved.routing.tables[0].rules[0].id == "stale"
 
 
+#: A routing rule that reads a class the profile no longer has: a save that
+#: replaced the classes, and so did not carry `routing`, left it there (#2365).
+_NAMES_A_REMOVED_CLASS = {
+    "tables": [
+        {
+            "rules": [
+                _rule(
+                    "checks", [_condition("class_present", "true", path="Bank-checks")]
+                )
+            ]
+        }
+    ]
+}
+
+
+def _approvals_only(queue_id):
+    return QueueInfo(queue_id, "Approvals", True) if queue_id == "approvals" else None
+
+
+class TestACopy:
+    """Create profile sends the source's whole configuration with `copyOf`."""
+
+    @pytest.fixture
+    def source(self, manager):
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="default")
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(classes=copy.deepcopy(_CLASSES), routing=_NAMES_A_REMOVED_CLASS),
+            version=PROFILE,
+        )
+        return manager
+
+    @staticmethod
+    def _copy(manager, **change):
+        """What the web UI sends: the source's Default merged with its Custom."""
+        default = manager.get_configuration(CONFIG_TYPE_CONFIG, "default")
+        full = default.model_dump(mode="python", exclude={"config_type"})
+        deep_update(full, manager.get_raw_configuration(CONFIG_TYPE_CONFIG, PROFILE))
+        return {**full, **change, "saveAsVersion": True, "copyOf": PROFILE}
+
+    def test_routing_copied_unchanged_is_saved_with_a_warning(self, source):
+        warnings = []
+
+        source.handle_update_custom_configuration(
+            self._copy(source),
+            version="lending-copy",
+            routing_queue_lookup=_approvals_only,
+            warnings=warnings,
+        )
+
+        saved = source.get_configuration(CONFIG_TYPE_CONFIG, "lending-copy")
+        assert saved.routing.tables[0].rules[0].id == "checks"
+        (warning,) = warnings
+        assert warning.startswith(
+            "The routing rules copied unchanged from 'lending' do not pass the "
+            "save checks: Routing table 'review-routing', rule 'checks'"
+        )
+        assert "'Bank-checks' is not a class of this profile" in warning
+        raw = source.get_raw_configuration(CONFIG_TYPE_CONFIG, "lending-copy")
+        assert "copyOf" not in raw
+
+    def test_routing_changed_in_the_copy_is_refused(self, source):
+        """`copyOf` names where to compare; it does not turn the check off."""
+        changed = copy.deepcopy(_NAMES_A_REMOVED_CLASS)
+        changed["tables"][0]["rules"][0]["id"] = "renamed"
+
+        with pytest.raises(ConfigurationValidationError, match="'Bank-checks'"):
+            source.handle_update_custom_configuration(
+                self._copy(source, routing=changed),
+                version="lending-copy",
+                routing_queue_lookup=_approvals_only,
+                warnings=[],
+            )
+
+        assert source.get_raw_configuration(CONFIG_TYPE_CONFIG, "lending-copy") is None
+
+    def test_a_copy_of_a_profile_that_does_not_exist_is_refused(self, source):
+        delta = {**self._copy(source), "copyOf": "no-such-profile"}
+
+        with pytest.raises(ConfigurationValidationError, match="'Bank-checks'"):
+            source.handle_update_custom_configuration(
+                delta, version="lending-copy", routing_queue_lookup=_approvals_only
+            )
+
+    def test_a_copy_with_valid_routing_adds_no_warning(self, source):
+        warnings = []
+        valid = {"tables": [{"rules": [_rule("everything")]}]}
+        source.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(routing=valid), version=PROFILE
+        )
+
+        source.handle_update_custom_configuration(
+            self._copy(source),
+            version="lending-copy",
+            routing_queue_lookup=_approvals_only,
+            warnings=warnings,
+        )
+
+        assert warnings == []
+
+
 _ACTIONS_FORM = (
     "the outcome is a list of actions: write actions: [{type: review_queue, "
     "queue: <id>}], or actions: [] for no review"
@@ -1597,3 +1706,85 @@ class TestWarningsReturnedByASave:
             )
             is True
         )
+
+
+#: One condition per refusal ``check_routing_condition`` makes, both sizes included.
+_REFUSED_CONDITIONS = {
+    "path-too-long": _condition(
+        "field_value", "> 1", path="Invoice:" + "x" * MAX_PATH_BYTES
+    ),
+    "test-too-long": _condition(
+        "document_class", '"' + "x" * (MAX_TEST_BYTES - 1) + '"'
+    ),
+    "unknown-input": _condition("document_colour"),
+    "needs-path": _condition("field_value"),
+    "takes-no-path": _condition("reviewed", "true", path="Total"),
+    "unknown-aggregate": _condition("section_classes", '"W2"', aggregate="median"),
+    "aggregate-on-single": _condition("page_count", "> 1", aggregate="all"),
+    "syntax": _condition("page_count", "> "),
+    "field-class": _condition("field_value", "> 1", path="Receipt:Total"),
+    "field-missing": _condition("field_value", "> 1", path="Invoice:Totl"),
+    "policy-rule": _condition(
+        "policy_rule_verdict", '"fail"', path="invoice_controls.missing"
+    ),
+    "policy-type": _condition("failed_policy_rule_count", "> 0", path="tax_x"),
+    "class": _condition("class_present", "false", path="Receipt"),
+    "literal-kind": _condition("page_count", '"ten"'),
+    "count-literal": _condition("section_classes", '"W2"', aggregate="count"),
+}
+
+
+class TestCheckRoutingCondition:
+    """``check_routing_condition``: one condition, the check Save runs (IDP-0015)."""
+
+    @staticmethod
+    def _checked(condition):
+        from types import SimpleNamespace
+
+        from idp_common.config.routing_models import RoutingCondition
+        from idp_common.config.routing_validation import check_routing_condition
+
+        # Only the classes and policy classes are read, as the Validate action
+        # sends them.
+        config = SimpleNamespace(
+            classes=copy.deepcopy(_CLASSES),
+            policy_classes=copy.deepcopy(_POLICY_CLASSES),
+        )
+        with pytest.raises(ConfigurationValidationError) as raised:
+            check_routing_condition(
+                config,
+                RoutingCondition(**condition),
+                table_id="review-routing",
+                rule_id="the-rule",
+            )
+        return raised.value
+
+    @pytest.mark.parametrize(
+        "condition", list(_REFUSED_CONDITIONS.values()), ids=list(_REFUSED_CONDITIONS)
+    )
+    def test_same_message_as_validate_routing(self, condition):
+        assert str(self._checked(condition)) == _condition_refused(condition)
+
+    def test_column_reported(self):
+        error = self._checked(_condition("page_count", "> "))
+        assert error.column == 3
+        assert "column 3" in str(error)
+        assert self._checked(_condition("document_colour")).column is None
+
+    def test_a_valid_condition_passes(self):
+        from idp_common.config.routing_models import RoutingCondition
+        from idp_common.config.routing_validation import check_routing_condition
+
+        check_routing_condition(
+            _config(),
+            RoutingCondition(**_condition("field_value", "> 1", path="Invoice:Total")),
+            table_id="review-routing",
+            rule_id="r1",
+        )
+
+    def test_validate_routing_reports_the_column_too(self):
+        with pytest.raises(ConfigurationValidationError) as raised:
+            validate_routing(
+                _config([_rule("the-rule", [_condition("page_count", "> ")])])
+            )
+        assert raised.value.column == 3

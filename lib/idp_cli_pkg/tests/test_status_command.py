@@ -667,3 +667,59 @@ class TestStatusGetTimeJson:
         assert result.exit_code == 0, result.output
         assert "Timing Statistics:" in result.stdout
         assert "Processing Time" in result.stdout
+
+
+class TestStatusOfOneReviewedDocument:
+    """A single document's status reads its review from ``document.get_status``,
+    which adds the note and the earlier results the batch listing leaves out."""
+
+    def test_the_note_and_earlier_reviews_are_shown(self, runner):
+        from idp_sdk.models import BatchStatus, DocumentStatus, ReviewInfo
+        from idp_sdk.models.document import ReviewResultEntry
+
+        listed = DocumentStatus(
+            document_id="batch-1/claim.pdf",
+            status="COMPLETED",
+            review=ReviewInfo(status="complete", review_result="accepted"),
+            review_status="complete",
+            bucket="completed",
+        )
+        full = ReviewInfo(
+            status="complete",
+            review_result="accepted",
+            review_note="Called the customer",
+            review_results=[
+                ReviewResultEntry(
+                    review_result="rerouted",
+                    review_target="Fraud team",
+                    review_note="Signature looks altered",
+                    reviewed_at="2026-12-01T09:00:00Z",
+                )
+            ],
+        )
+        batch = BatchStatus(
+            batch_id="batch-1/claim.pdf",
+            documents=[listed],
+            total=1,
+            completed=1,
+            failed=0,
+            in_progress=0,
+            queued=0,
+            success_rate=100.0,
+            all_complete=True,
+        )
+        with patch("idp_sdk.IDPClient") as client_class:
+            client = client_class.return_value
+            client.batch.get_status.return_value = batch
+            client.document.get_status.return_value = DocumentStatus(
+                document_id="batch-1/claim.pdf", status="COMPLETED", review=full
+            )
+            result = runner.invoke(
+                cli,
+                ["status", "--stack-name", "s", "--document-id", "batch-1/claim.pdf"],
+            )
+
+        client.document.get_status.assert_called_once_with("batch-1/claim.pdf")
+        assert "Review note: Called the customer" in result.output
+        assert "Earlier reviews: 1" in result.output
+        assert "Signature looks altered" in result.output

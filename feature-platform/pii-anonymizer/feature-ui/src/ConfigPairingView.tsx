@@ -10,8 +10,8 @@
  *       a copy of the base + a `preprocessing` block (mode, model, redaction,
  *       companion pointer) and this feature's preprocessing.preHook entry.
  *   - companion profile   (<base>__pii_target):
- *       a copy of the base with NO preprocessing block/hook — the redacted copy
- *       is processed under this profile.
+ *       a copy of the base with its `preprocessing` section switched off — the
+ *       redacted copy is processed under this profile.
  *
  * Both are written NON-ACTIVE via the host updateConfiguration mutation. The
  * admin then activates the initiating profile (optionally in one click here).
@@ -29,7 +29,10 @@ import {
   Container,
   FormField,
   Header,
+  Link,
+  Multiselect,
   Select,
+  Textarea,
   SpaceBetween,
   Spinner,
   StatusIndicator,
@@ -43,6 +46,10 @@ import {
   saveConfigVersion,
   type ConfigVersion,
 } from './hostGraphql';
+import { companionConfig } from './companionConfig';
+import { customPatternProblems, customPatternWarnings, tokenizeProfile } from './tokenizeConfig';
+import { HOOK_ONLY_DOCS_URL, hookOnlyBaseWarning } from './hookOnly';
+
 const HOOK_FEATURE_ID = 'pii-anonymizer';
 
 const MODE_OPTIONS = [
@@ -58,7 +65,52 @@ const MODE_OPTIONS = [
     description:
       'Write the de-identified copy AND keep processing the original as a separate document. Scope each to different users via allowedConfigVersions RBAC.',
   },
+  {
+    value: 'tokenize_and_restore',
+    label: 'Tokenize and restore',
+    description:
+      'Replace PII in the OCR output with tokens (Comprehend and regex; no LLM unless selected), process only the tokens, and write restored extraction results. One profile, Pipeline mode with Textract OCR. Reviewers in the PiiRevealer group can show real values.',
+  },
 ];
+
+const METHOD_OPTIONS = [
+  { value: 'comprehend', label: 'Amazon Comprehend' },
+  { value: 'regex', label: 'Regex patterns (built-in and custom)' },
+  { value: 'llm', label: 'LLM (text only; sends page text to the model)' },
+];
+
+const IMAGE_MODE_OPTIONS = [
+  { value: 'text_only', label: 'Text only (no page pixels reach any model; reviewers see the page with tokens drawn in)' },
+  {
+    value: 'masked',
+    label: 'Tokenized images to models too (tokens drawn over PII, signatures and figures blacked out; anything missed is visible)',
+  },
+];
+
+// The shipped options are US inference profiles, which an EU Region rejects.
+// Region-name prefix -> {US id: the id callable from that Region}, a copy of
+// `_REGIONAL_MODEL_IDS` in ../../ui-deployer/handler.py, held equal to it (and it
+// to the host's deploy-time swap) by ui-deployer/tests/test_regional_models.py.
+const REGIONAL_MODEL_IDS: Record<string, Record<string, string>> = {
+  'eu-': {
+    'us.anthropic.claude-haiku-4-5-20251001-v1:0': 'eu.anthropic.claude-haiku-4-5-20251001-v1:0',
+    'us.anthropic.claude-sonnet-5': 'eu.anthropic.claude-sonnet-5',
+    'us.amazon.nova-lite-v1:0': 'eu.amazon.nova-lite-v1:0',
+  },
+  'ca-': {
+    'us.amazon.nova-lite-v1:0': 'ca.amazon.nova-lite-v1:0',
+  },
+};
+
+function regionalModelId(modelId: string, region: string | null | undefined): string {
+  if (!region) return modelId;
+  for (const [prefix, row] of Object.entries(REGIONAL_MODEL_IDS)) {
+    if (region.startsWith(prefix)) {
+      return Object.prototype.hasOwnProperty.call(row, modelId) ? row[modelId] : modelId;
+    }
+  }
+  return modelId;
+}
 
 const MODEL_OPTIONS = [
   { value: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', label: 'Claude Haiku 4.5 (recommended — large output, strong recall)' },
@@ -77,22 +129,45 @@ interface Opt {
   description?: string;
 }
 
-const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | null }> = ({
-  enabled,
-  hookFunctionArn,
-}) => {
+const ConfigPairingView: React.FC<{
+  enabled: boolean;
+  hookFunctionArn: string | null;
+  region?: string | null;
+  tokenizerFunctionArn?: string | null;
+}> = ({ enabled, hookFunctionArn, region, tokenizerFunctionArn }) => {
+  const modelOptions = React.useMemo(
+    () => MODEL_OPTIONS.map((o) => ({ ...o, value: regionalModelId(o.value, region) })),
+    [region],
+  );
   const [versions, setVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [base, setBase] = useState<Opt | null>(null);
   const [mode, setMode] = useState<Opt>(MODE_OPTIONS[0]);
-  const [model, setModel] = useState<Opt>(MODEL_OPTIONS[0]);
+  const [model, setModel] = useState<Opt>(modelOptions[0]);
+  // The Region arrives after the first render; move the selection with it.
+  useEffect(() => {
+    setModel((current) => modelOptions.find((o) => o.label === current.label) ?? modelOptions[0]);
+  }, [modelOptions]);
   const [redaction, setRedaction] = useState<Opt>(REDACTION_OPTIONS[0]);
   const [storeMapping, setStoreMapping] = useState(false);
+  const [methods, setMethods] = useState<Opt[]>(METHOD_OPTIONS.slice(0, 2));
+  const [imageMode, setImageMode] = useState<Opt>(IMAGE_MODE_OPTIONS[0]);
+  const [customPatterns, setCustomPatterns] = useState('');
+  const tokenize = mode.value === 'tokenize_and_restore';
+  const regexSelected = methods.some((m) => m.value === 'regex');
+  const patternProblems = tokenize && regexSelected ? customPatternProblems(customPatterns) : [];
+  const patternWarnings = tokenize && regexSelected ? customPatternWarnings(customPatterns) : [];
+  const hookOnlyWarning = hookOnlyBaseWarning(
+    base ? versions.find((v) => v.versionName === base.value) : null,
+    { tokenize },
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ initiating: string; companion: string } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{
+    initiating: string;
+    companion: string;
+    warnings: string[];
+  } | null>(null);
 
   const refresh = React.useCallback(() => {
     if (!enabled) return;
@@ -110,15 +185,50 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
   //   __pii_stop    initiating, redactcopy_and_stop
   //   __pii_go      initiating, redactcopy_and_continue
   //   __pii_target  companion (processes the redacted copy)
-  const suffix = mode.value === 'redactcopy_and_stop' ? '__pii_stop' : '__pii_go';
+  const suffix = tokenize ? '__pii_tokens' : mode.value === 'redactcopy_and_stop' ? '__pii_stop' : '__pii_go';
   // Truncate the base so the full name (with the longest suffix) stays <= 50.
   const maxBase = 50 - '__pii_target'.length;
   const baseTrunc = base ? base.value.slice(0, maxBase) : '';
   const initiatingName = base ? `${baseTrunc}${suffix}` : '';
   const companionName = base ? `${baseTrunc}__pii_target` : '';
 
+  async function createTokenizeProfile() {
+    if (!base) return;
+    if (!tokenizerFunctionArn) {
+      setError('The feature API did not report the tokenizer ARN. Update the extension to a version with tokenize-and-restore mode.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const baseConfig = await getConfig(base.value);
+      const built = tokenizeProfile(baseConfig, tokenizerFunctionArn, {
+        methods: methods.map((m) => m.value),
+        imageMode: imageMode.value as 'text_only' | 'masked',
+        customPatterns,
+      });
+      const saveWarnings = await saveConfigVersion(
+        initiatingName,
+        built.config,
+        `PII tokenize-and-restore of ${base.value} — tokens after OCR, restored results at the end.`,
+      );
+      setResult({
+        initiating: initiatingName,
+        companion: '',
+        warnings: [...new Set([...built.warnings, ...saveWarnings])],
+      });
+      refresh();
+    } catch (e) {
+      setError(graphqlErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createPair() {
     if (!base) return;
+    if (tokenize) return createTokenizeProfile();
     if (!hookFunctionArn) {
       setError(
         'The feature API did not report the hook function ARN. Reload the page; if it persists, check the feature stack deployed cleanly.',
@@ -132,14 +242,11 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
       // Fetch the base config once; both derived versions start from it.
       const baseConfig = await getConfig(base.value);
 
-      // Companion: base minus any preprocessing block/hook (redacted copy is
-      // processed normally under this version).
-      const companion = { ...baseConfig };
-      delete (companion as Record<string, unknown>).preprocessing;
-      await saveConfigVersion(
+      const companion = companionConfig(baseConfig);
+      const companionWarnings = await saveConfigVersion(
         companionName,
         companion,
-        `PII companion of ${base.value} — processes the redacted copy (no preprocessing hook).`,
+        `PII companion of ${base.value} — processes the redacted copy (preprocessing off).`,
       );
 
       // Initiating: base + a GENERIC preprocessing hook (single, flat: arn/args
@@ -168,13 +275,19 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
           args,
         },
       };
-      await saveConfigVersion(
+      const initiatingWarnings = await saveConfigVersion(
         initiatingName,
         initiating,
         `PII ${mode.label} of ${base.value} — redacts before processing.`,
       );
 
-      setResult({ initiating: initiatingName, companion: companionName });
+      setResult({
+        initiating: initiatingName,
+        companion: companionName,
+        // Both profiles are cloned from one base, so a warning about the base's
+        // settings comes back from both saves; show it once.
+        warnings: [...new Set([...(hookOnlyWarning ? [hookOnlyWarning] : []), ...companionWarnings, ...initiatingWarnings])],
+      });
       refresh();
     } catch (e) {
       setError(graphqlErrorMessage(e));
@@ -207,7 +320,7 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
 
   const versionOptions: Opt[] = versions
     // Don't offer feature-derived versions as a base (avoid nesting).
-    .filter((v) => !/__pii_(stop|go|target)$/.test(v.versionName))
+    .filter((v) => !/__pii_(stop|go|target|tokens)$/.test(v.versionName))
     .map((v) => ({
       value: v.versionName,
       label: v.versionName + (v.isActive ? ' (active)' : ''),
@@ -256,6 +369,14 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
                 empty="No eligible configuration profiles found"
               />
             </FormField>
+            {hookOnlyWarning && (
+              <Alert type="warning" header="Hook-only base profile">
+                {hookOnlyWarning}{' '}
+                <Link external href={HOOK_ONLY_DOCS_URL}>
+                  What a hook-only profile does not cover
+                </Link>
+              </Alert>
+            )}
 
             <FormField label="Mode">
               <Select
@@ -265,6 +386,38 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
               />
             </FormField>
 
+            {tokenize && (
+              <>
+                <FormField
+                  label="Detection methods"
+                  description="Results of the selected methods are merged. Leave LLM off when no PII may reach a model."
+                  errorText={methods.length === 0 ? 'Select at least one method.' : undefined}
+                >
+                  <Multiselect
+                    selectedOptions={methods}
+                    onChange={({ detail }) => setMethods(detail.selectedOptions as Opt[])}
+                    options={METHOD_OPTIONS}
+                  />
+                </FormField>
+                <FormField label="Page images models receive">
+                  <Select
+                    selectedOption={imageMode}
+                    onChange={({ detail }) => setImageMode(detail.selectedOption as Opt)}
+                    options={IMAGE_MODE_OPTIONS}
+                  />
+                </FormField>
+                <FormField
+                  label="Custom regex patterns (optional)"
+                  description='JSON list, for example [{"name": "member_id", "pattern": "MB-\\d{6}", "entityType": "MEMBER_ID"}]. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.'
+                  errorText={patternProblems.length > 0 ? patternProblems.join(' ') : undefined}
+                  warningText={patternWarnings.length > 0 ? patternWarnings.join(' ') : undefined}
+                >
+                  <Textarea value={customPatterns} disabled={!regexSelected} onChange={({ detail }) => setCustomPatterns(detail.value)} rows={4} />
+                </FormField>
+              </>
+            )}
+
+            {!tokenize && (
             <FormField
               label="PII detection model"
               description="Runs a detection pass per page before processing. Claude Haiku is the default (large output budget for dense forms)."
@@ -272,10 +425,14 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
               <Select
                 selectedOption={model}
                 onChange={({ detail }) => setModel(detail.selectedOption as Opt)}
-                options={MODEL_OPTIONS}
+                options={modelOptions}
               />
             </FormField>
 
+            )}
+
+            {!tokenize && (
+            <>
             <FormField label="Redaction style">
               <Select
                 selectedOption={redaction}
@@ -296,8 +453,16 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
                 Store original→synthetic mapping for this pair
               </Checkbox>
             </FormField>
+            </>
+            )}
 
-            {base && (
+            {base && tokenize && (
+              <Box variant="p" color="text-body-secondary">
+                Will create <b>{initiatingName}</b>, non-active. Documents uploaded under it
+                are tokenized after OCR and processed as tokens.
+              </Box>
+            )}
+            {base && !tokenize && (
               <Box variant="p" color="text-body-secondary">
                 Will create <b>{initiatingName}</b> (initiating, with redaction) and{' '}
                 <b>{companionName}</b> (companion, processes the redacted copy). Both
@@ -306,26 +471,56 @@ const ConfigPairingView: React.FC<{ enabled: boolean; hookFunctionArn: string | 
             )}
 
             <SpaceBetween size="xs" direction="horizontal">
-              <Button variant="primary" onClick={createPair} loading={busy} disabled={!base}>
-                Create config pair
+              <Button
+                variant="primary"
+                onClick={createPair}
+                loading={busy}
+                disabled={!base || (tokenize && (methods.length === 0 || patternProblems.length > 0))}
+              >
+                {/* "Save", not "Create": the story harness's commit guard refuses a Create
+                    only inside a dialog, and this form is a page. */}
+                {tokenize ? 'Save tokenize profile' : 'Save config pair'}
               </Button>
             </SpaceBetween>
 
             {result && (
-              <Alert type="success" header="Config pair created (non-active)">
+              <Alert type="success" header={result.companion ? 'Config pair created (non-active)' : 'Tokenize profile created (non-active)'}>
                 <SpaceBetween size="s">
                   <div>
-                    <StatusIndicator type="success" /> Initiating:{' '}
+                    <StatusIndicator type="success" /> {result.companion ? 'Initiating' : 'Profile'}:{' '}
                     <b>{result.initiating}</b>
-                    <br />
-                    <StatusIndicator type="success" /> Companion:{' '}
-                    <b>{result.companion}</b>
+                    {result.companion && (
+                      <>
+                        <br />
+                        <StatusIndicator type="success" /> Companion: <b>{result.companion}</b>
+                      </>
+                    )}
                   </div>
+                  {result.warnings.length > 0 && (
+                    <Alert type="warning" header="Saved, with warnings">
+                      <ul>
+                        {result.warnings.map((w) => (
+                          <li key={w}>{w}</li>
+                        ))}
+                      </ul>
+                    </Alert>
+                  )}
+                  {!result.companion && (
+                    <Box>
+                      Activate the profile to start tokenizing. Restored extraction results are
+                      written to the extension&apos;s restricted bucket; reviewers in the PiiRevealer
+                      group can show real values in the section editor.
+                    </Box>
+                  )}
+                  {result.companion && (
                   <Box>
                     Activate the initiating profile to start redacting. Documents
                     uploaded under it are redacted first; the redacted copy is
-                    processed under the companion profile.
+                    processed under the companion profile. A document that upload
+                    metadata, a prefix mapping or an attribute mapping routes to
+                    another profile is not redacted.
                   </Box>
+                  )}
                   <Button onClick={activate} loading={busy}>
                     Activate {result.initiating}
                   </Button>

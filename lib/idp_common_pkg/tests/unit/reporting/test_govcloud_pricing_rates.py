@@ -78,9 +78,8 @@ from .bedrock_govcloud_rate_digest import (
 #: protection is that a wrong spelling has to make every rate below match anyway,
 #: in two regions, on four units.
 PRICE_LIST_MODELS = {
-    "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0": "Claude Sonnet 4.5",
-    "amazon.nova-pro-v1:0": "Nova Pro",
-    "amazon.nova-lite-v1:0": "Nova Lite",
+    "us-gov.anthropic.claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "us-gov.anthropic.claude-haiku-5-5": "Claude Haiku 5.5",
 }
 
 #: The commercial regions the digest records, for the counter-reading below.
@@ -200,15 +199,15 @@ def test_the_govcloud_model_universe_is_derived_and_not_empty():
 
     So the derivation is checked before anything rests on it: the preset walk has
     to find model ids, each has to have a pricing row, and one known id has to be
-    among them so a walk returning three strings of something else still fails.
+    among them so a walk returning two strings of something else still fails.
     """
     model_ids = _govcloud_preset_model_ids()
-    assert len(model_ids) >= 3, (
+    assert len(model_ids) >= 2, (
         f"the GovCloud preset walk found {sorted(model_ids)} in "
         f"{_GOVCLOUD_PRESET_PATH}; the derivation is broken and every assertion "
         "in this module would hold over an empty universe"
     )
-    assert "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0" in model_ids
+    assert "us-gov.anthropic.claude-haiku-5-5" in model_ids
 
     shipped = _shipped_bedrock_units()
     missing = sorted(

@@ -13,7 +13,7 @@
 
 import React from 'react';
 import { IntlProvider } from 'react-intl';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { waitFor } from '@testing-library/react';
 import { renderWithIntl as render } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
@@ -118,7 +118,7 @@ describe('the edit screen bar with Refresh', () => {
       </EditScreen>,
       { wrapper: English },
     );
-    expect(barButtonLabels()).toEqual(['Refresh', 'Skip', 'Cancel', 'Save', 'Process Changes']);
+    expect(barButtonLabels()).toEqual(['Refresh', 'Release', 'Cancel', 'Save', 'Process Changes']);
     button('Refresh').click();
     expect(onAction).toHaveBeenCalledWith('refresh');
   });

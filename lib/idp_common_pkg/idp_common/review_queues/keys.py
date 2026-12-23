@@ -8,11 +8,28 @@ Base table (``PK`` / ``SK``):
 * ``DOC#<docKey>`` / ``ITEM``: the queue item of a document's current cycle.
 * ``DOC#<docKey>`` / ``DRAFT#<cycleId>#<sectionId>``: a section draft.
 * ``DOC#<docKey>`` / ``H#<cycleId>#<ms>#<hex4>``: a history entry.
+* ``DOC#<docKey>`` / ``ANSWERS#<cycleId>``: the questionnaire answers saved for
+  the cycle's item (a draft). Not under ``DRAFT#``: that prefix lists section drafts.
+* ``DOC#<docKey>`` / ``RESULT#<cycleId>``: the item's submitted result, written
+  once. Kept when the document is reprocessed or the item is replaced; deleted with
+  the document (``purge_document``).
+* ``CASE#<caseId>#<stepId>`` / ``ITEM``: a case item, the review of a workflow
+  case's step. Its key is its partition and its API ``objectKey``
+  (``case_item_key``), so its ``ANSWERS#``, ``RESULT#`` and ``H#`` items sit beside
+  it as a document item's do. Only that full shape is a case item's
+  (``is_case_key``): a document whose key merely starts with ``CASE#``, such as
+  ``CASE#1234.pdf``, is a document like any other, under ``DOC#CASE#1234.pdf``.
+* ``CASE#<caseId>#<stepId>`` / ``CONTENT#<cycleId>``: the content parts the cycle's
+  item shows (``parts``), written with it.
 * ``R#<reviewerKey>`` / ``COUNTER``: the reviewer's open-claim counter.
 * ``QDEF`` / ``Q#<queueId>``: a queue definition. Queues are system-wide: any
   configuration profile routes to one by id.
 * ``QDEFGONE`` / ``Q#<queueId>``: the last ``Version`` of a deleted queue
   definition, so a queue re-created under the same id continues from it.
+* ``QNR#<queueId>`` / ``V#<version:06d>``: one saved version of a queue's
+  questionnaire, written once and kept when the queue is deleted, so every result
+  stays readable and a re-created queue continues the numbering. Not under
+  ``QDEF``, whose every row is read as a queue definition.
 * ``QREG`` / ``Q#<queueId>``: the queue registry (with a member snapshot).
 * ``QUEUE#<queueId>`` / ``ANNOUNCE``: the "items waiting" debounce.
 * ``BRJOB#<jobId>`` / ``META``: a bulk Skip All Reviews job; ``K#<seq>`` its
@@ -49,14 +66,24 @@ from typing import Any, Mapping, Optional
 
 from idp_common import page_tokens
 
+from ..workflows.ids import CASE_ID_PATTERN, ID_PATTERN
 from .exceptions import ReviewValidationError
 
 logger = logging.getLogger(__name__)
 
 ITEM_SK = "ITEM"
+CASE_PK_PREFIX = "CASE#"
+#: A case id or step id, as a case item's key and its result's S3 key hold it: no
+#: ``#`` or ``/``.
+CASE_PART_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
 COUNTER_SK = "COUNTER"
 QDEF_PK = "QDEF"
 QDEF_RETIRED_PK = "QDEFGONE"
+QUESTIONNAIRE_PK_PREFIX = "QNR#"
+QUESTIONNAIRE_SK_PREFIX = "V#"
+ANSWERS_SK_PREFIX = "ANSWERS#"
+RESULT_SK_PREFIX = "RESULT#"
+CONTENT_SK_PREFIX = "CONTENT#"
 REGISTRY_PK = "QREG"
 TSDOC_OWNER_PREFIX = "RT#"
 TSDOC_SWEEP_PK = "TS"
@@ -78,8 +105,33 @@ def h16(doc_key: str) -> str:
     return hashlib.sha256(doc_key.encode("utf-8")).hexdigest()[:16]
 
 
+def case_item_key(case_id: str, step_id: str) -> str:
+    """A case item's key, ``CASE#<caseId>#<stepId>``: its partition and API key."""
+    return f"{CASE_PK_PREFIX}{case_id}#{step_id}"
+
+
+#: A case item's whole key: ``CASE#`` + a case id (``workflows.ids.CASE_ID_PATTERN``)
+#: + ``#`` + a step id (a definition id, ``workflows.ids.ID_PATTERN``).
+CASE_KEY_RE = re.compile(
+    rf"^{re.escape(CASE_PK_PREFIX)}{CASE_ID_PATTERN.strip('^$')}#"
+    rf"{ID_PATTERN.strip('^$')}$"
+)
+
+
+def is_case_key(key: str) -> bool:
+    """Whether ``key`` names a case item rather than a document.
+
+    Decided by the whole shape, ``CASE#<caseId>#<stepId>``, never by the prefix: a
+    document's S3 key may start with ``CASE#`` too (``CASE#1234.pdf``), and such a
+    document is reviewed under ``DOC#<key>`` as it always was. The one place every
+    such decision is made: the UI follows the ``subject`` the API derives from it.
+    """
+    return CASE_KEY_RE.fullmatch(key) is not None
+
+
 def doc_pk(doc_key: str) -> str:
-    return f"DOC#{doc_key}"
+    """An item's partition: ``DOC#<docKey>``, or a case item's key as it is."""
+    return doc_key if is_case_key(doc_key) else f"DOC#{doc_key}"
 
 
 def item_key(doc_key: str) -> dict[str, str]:
@@ -100,6 +152,40 @@ def history_prefix(cycle_id: str) -> str:
 
 def history_sk(cycle_id: str, ms: int, hex4: Optional[str] = None) -> str:
     return f"{history_prefix(cycle_id)}{ms:013d}#{hex4 or secrets.token_hex(2)}"
+
+
+def history_ttl(record: Any) -> Optional[int]:
+    """The TTL of a history entry of ``record``'s cycle.
+
+    The tracking row's ``ExpiresAfter`` captured on the item
+    (``HistoryExpiresAfter``), so the history is kept for the document's
+    retention; the item's own TTL only for an item that has none (one written
+    before it was captured). A HOLDING item's own TTL is a provisional 2 days.
+    """
+    return record.history_expires_after or record.expires_after
+
+
+def answers_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{ANSWERS_SK_PREFIX}{cycle_id}"}
+
+
+def result_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{RESULT_SK_PREFIX}{cycle_id}"}
+
+
+def content_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{CONTENT_SK_PREFIX}{cycle_id}"}
+
+
+def questionnaire_pk(queue: str) -> str:
+    return f"{QUESTIONNAIRE_PK_PREFIX}{queue}"
+
+
+def questionnaire_key(queue: str, version: int) -> dict[str, str]:
+    return {
+        "PK": questionnaire_pk(queue),
+        "SK": f"{QUESTIONNAIRE_SK_PREFIX}{int(version):06d}",
+    }
 
 
 def owner_pk(reviewer_key: str) -> str:

@@ -8,12 +8,12 @@ import os
 from datetime import datetime, timezone
 from decimal import Decimal
 from log_sanitizer import sanitize_event_for_logging
-from review_statuses import ReviewStatus
+from review_statuses import ReviewResult, ReviewStatus
 import logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
 def calculate_durations(timestamps):
@@ -87,8 +87,28 @@ def review_info(item):
         'cycleId': item.get('ReviewCycleId'),
         'statusUri': item.get('ReviewStatusUri'),
         'reviewedBy': item.get('HITLReviewedBy'),
-        'disposedAt': item.get('ReviewDisposedAt'),
-        'rejectReason': item.get('ReviewRejectReason'),
+        'reviewedAt': item.get('ReviewDisposedAt'),
+        # The latest review result, without its note (the note is in the status
+        # object only). A row rejected before review results has no
+        # ReviewResult: its ReviewRejectReason is read as the reason.
+        **_latest_result(item, status),
+    }
+
+
+def _latest_result(item, status):
+    result = item.get('ReviewResult')
+    if not result and status == ReviewStatus.REJECTED.value:
+        return {
+            'reviewResult': ReviewResult.REJECTED.value,
+            'reviewReason': item.get('ReviewRejectReason'),
+            'reviewReasonLabel': item.get('ReviewRejectReason'),
+            'reviewTarget': None,
+        }
+    return {
+        'reviewResult': result,
+        'reviewReason': item.get('ReviewReason'),
+        'reviewReasonLabel': item.get('ReviewReasonLabel'),
+        'reviewTarget': item.get('ReviewTarget'),
     }
 
 

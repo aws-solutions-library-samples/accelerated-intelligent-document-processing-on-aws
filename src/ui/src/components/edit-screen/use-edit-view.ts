@@ -4,7 +4,7 @@
 // Which view the edit screen shows: the Document Editor, or the source document in its
 // place. `?view=source` (a queue's View action) opens on the source.
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 
 export type EditView = 'edit' | 'source';
 

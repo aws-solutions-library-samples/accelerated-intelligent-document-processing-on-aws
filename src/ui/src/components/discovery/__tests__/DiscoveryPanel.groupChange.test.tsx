@@ -8,7 +8,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 
@@ -25,13 +25,16 @@ vi.mock('../../../graphql/generated', () => ({
 vi.mock('../../../contexts/settings', () => ({ default: () => ({ settings: { DiscoveryBucket: 'discovery-bucket' } }) }));
 
 const { versionsHook } = vi.hoisted(() => {
-  const versions = [{ versionName: 'rules-profile', isActive: true }];
+  const versions = [{ versionName: 'rules-profile', isActive: true, adminOnlyWrite: false }];
   const options = [{ value: 'rules-profile', label: 'rules-profile' }];
   const getVersionOptions = () => options;
   const fetchVersions = () => undefined;
   return { versionsHook: () => ({ versions, loading: false, getVersionOptions, fetchVersions }) };
 });
 vi.mock('../../../hooks/use-configuration-versions', () => ({ default: versionsHook }));
+vi.mock('../../../hooks/use-user-role', () => ({
+  default: () => ({ isAdmin: false, canWrite: true, loading: false, sessionError: false }),
+}));
 
 import DiscoveryPanel from '../DiscoveryPanel';
 

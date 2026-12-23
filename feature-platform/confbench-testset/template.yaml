@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  confbench-testset v<FEATURE_VERSION_TOKEN> — on-demand deployment of the
+  confbench-testset v<FEATURE_VERSION_TOKEN> - on-demand deployment of the
   amazon/ConfBench benchmark dataset (75 FCC invoices x up to 21 Augraphy noise
   variants, 1,346 documents / 32.71 GB) into the host's Test Studio. Installing
   this stack creates only the machinery; an admin then picks a size tier or
@@ -13,13 +13,23 @@ Parameters:
     Type: String
     Description: Name of the IDP Accelerator main stack to attach to. Host
       resources (TestSet bucket, tracking table, Cognito, KMS key) are resolved
-      via Fn::ImportValue against this name.
+      by this name, from the source HostValueSource selects.
+
+  HostValueSource:
+    Type: String
+    Default: exports
+    AllowedValues: [exports, ssm]
+    Description: Where this stack reads the host's values. exports reads the host
+      stack's CloudFormation exports, which every host has had; ssm reads the
+      Parameter Store values a host of 0.7.0 or later publishes under
+      /idp/<MainStackName>/, which a Terraform host also has. The installers of
+      0.7.0 and later pass ssm when the host publishes them.
 
   # NOTE: There is intentionally no FeatureVersion parameter. The version is
   # baked into this template at publish time by `idp-feature-cli publish`,
   # which substitutes the literal string `<FEATURE_VERSION_TOKEN>`. Why bake it
   # in instead of using a CFN Parameter? CloudFormation Console's "Update stack"
-  # wizard ignores `param_*` query-string overrides — admins clicking "Update"
+  # wizard ignores `param_*` query-string overrides - admins clicking "Update"
   # from the IDP nav would otherwise stay on the old version. By making the new
   # template literally contain the new version string, CFN sees a real template
   # change and the update applies cleanly.
@@ -39,7 +49,7 @@ Parameters:
       from here. Pre-filled by the host's getFeatureLaunchUrl.
 
   # NOTE: the version-free artifact base (<prefix>/extensions/<id>) is NOT a CFN
-  # parameter either — same reasoning as FEATURE_VERSION above. The publisher
+  # parameter either - same reasoning as FEATURE_VERSION above. The publisher
   # substitutes <FEATURE_ARTIFACT_PREFIX_TOKEN>.
 
   LogLevel:
@@ -76,12 +86,15 @@ Parameters:
       functions will address S3 through it.
 
 Conditions:
+  # Every host value is read through
+  # !If [HostValuesFromSsm, <Parameter Store value>, <export>]; CloudFormation
+  # evaluates only the branch the condition selects.
+  HostValuesFromSsm: !Equals [!Ref HostValueSource, ssm]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
   HasS3VpcEndpoint: !Not [!Equals [!Ref S3VpcEndpointDnsNameOverride, '']]
 
 Globals:
   Function:
-    Runtime: python3.12
     Timeout: 60
     MemorySize: 256
     Tracing: Active
@@ -90,33 +103,201 @@ Globals:
 Resources:
 
   ###########################################################################
-  # Shared layer — the noise-variant catalog (exact per-variant file counts
-  # and byte sizes, the size tiers, selection -> test-set-id mapping).
-  #
-  # A layer rather than a copy in each function's CodeUri: the feature API and
-  # the ingest planner MUST agree on these numbers. If they drifted, the cost
-  # estimate an admin approves would stop matching the bytes that actually
-  # land — precisely the problem this extension exists to prevent.
+  # Image repository: this extension's function images. Every function is a
+  # container image built at publish time and pinned by digest (ImageUri
+  # ${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:<key>>). The images are
+  # copied here at deploy time by the feature's own image bootstrap
+  # (ImageBootstrap, below), which every resource that pulls an image waits
+  # for.
   ###########################################################################
-  SharedLayer:
-    Type: AWS::Serverless::LayerVersion
-    Metadata:
-      # `makefile`, not `python3.12`: the python build method runs pip against a
-      # requirements.txt and does NOT copy hand-authored source, so variants.py
-      # would be silently dropped from the layer. Omitting BuildMethod entirely
-      # is worse — SAM then leaves ContentUri as a relative path pointing
-      # outside .aws-sam/build and `sam package` fails. See shared/Makefile.
-      BuildMethod: makefile
+  ImageRepository:
+    Type: AWS::ECR::Repository
     Properties:
-      LayerName: !Sub '${MainStackName}-${FeatureId}-shared'
-      Description: ConfBench noise-variant catalog and size tiers.
-      ContentUri: shared/
-      CompatibleRuntimes: [python3.12]
-      CompatibleArchitectures: [arm64]
-      RetentionPolicy: Delete
+      EmptyOnDelete: true
+      # The bootstrap tags each image with its key and digest, which never moves.
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: KMS
+        KmsKey: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+      # The bootstrap tags every image it writes and deletes old generations
+      # itself, so this collects only strays pushed without a tag.
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Expire untagged images after one day",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      # Lambda grants itself a pull permission only when a function is created,
+      # not when an update points it at a new image, so the permission is durable.
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LambdaPullForThisAccountsFunctions
+            Effect: Allow
+            Principal:
+              Service: !Sub 'lambda.${AWS::URLSuffix}'
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Condition:
+              StringLike:
+                aws:sourceArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
 
   ###########################################################################
-  # Ingest job table — OWNED by this feature. One row per admin-initiated
+  # Image bootstrap: copies this extension's images from the release's
+  # published image layout into ImageRepository, before anything that pulls one is
+  # created (each function, and each resource that names an image, DependsOn
+  # ImageBootstrap). It is the main stack's bootstrap, the same source the
+  # publisher inlines there (lib/idp_sdk/idp_sdk/_core/oci_ecr.py and
+  # image_bootstrap_handler.py), in copy mode and limited to this template's
+  # images (Stacks). ImageBootstrapFunction is the one function here that is
+  # inline code rather than an image: it fills the repository its own image
+  # would have to come from. The copy keeps two generations (the current one
+  # and the one a rollback returns to), and its Delete does nothing; the
+  # repository's EmptyOnDelete removes the images when the stack is deleted.
+  ###########################################################################
+  ImageBootstrapLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/ImageBootstrapFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+
+  ImageBootstrapRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub 'lambda.${AWS::URLSuffix}' }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: image-bootstrap
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ImageBootstrapLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ImageBootstrapLogGroup}'
+                  - !GetAtt ImageBootstrapLogGroup.Arn
+              # This stack's status: a rollback and a stack delete are told apart by it.
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              # Active tracing, as the template's Globals give every other function.
+              # The X-Ray write actions support no resource-level permissions.
+              - Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+              # The published image layout of this and earlier releases (an update
+              # reads the previous generation's manifest to keep its images).
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:ListImages
+                  - ecr:DescribeImages
+                  - ecr:BatchDeleteImage
+                Resource: !GetAtt ImageRepository.Arn
+              # A copy that needs more than one invocation continues in another
+              # invocation of the same function. Scoped by the tag CloudFormation
+              # puts on this stack's own functions rather than by name: a generated
+              # function name truncates a long stack name, and naming the function
+              # here would make the role depend on it.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
+                    'aws:ResourceTag/aws:cloudformation:logical-id': ImageBootstrapFunction
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+
+  ImageBootstrapFunction:
+    Type: AWS::Lambda::Function
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Copies from S3 to ECR; no VPC resource to reach"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
+    Properties:
+      Description: !Sub "Copies this extension's images into the image repository of ${AWS::StackName}"
+      Runtime: python3.12
+      Handler: index.handler
+      Architectures: [arm64]
+      MemorySize: 2048
+      Timeout: 900
+      Role: !GetAtt ImageBootstrapRole.Arn
+      # As the template's Globals trace every other function.
+      TracingConfig:
+        Mode: Active
+      Code:
+        ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
+      Environment:
+        Variables:
+          LOG_LEVEL: INFO
+      LoggingConfig:
+        LogGroup: !Ref ImageBootstrapLogGroup
+
+  ImageBootstrap:
+    Type: Custom::IdpImageBootstrap
+    Properties:
+      ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+      # A copy chain of several invocations is answered by its last one.
+      ServiceTimeout: 3600
+      Mode: copy
+      RepositoryUri: !GetAtt ImageRepository.RepositoryUri
+      UrlSuffix: !Ref AWS::URLSuffix
+      # The release's images.json (pinned by its own hash) and the bucket holding
+      # the layout, both written by the publisher; images.json lists every image
+      # of the release, and this stack copies only its own.
+      SourceBucket: '<ARTIFACT_BUCKET_TOKEN>'
+      ManifestKey: '<IMAGES_MANIFEST_KEY_TOKEN>'
+      ManifestSha256: '<IMAGES_MANIFEST_SHA256_TOKEN>'
+      Stacks:
+        - feature-platform/confbench-testset/template.yaml
+      ReleaseVersion: '<FEATURE_VERSION_TOKEN>'
+
+  ###########################################################################
+  # Ingest job table - OWNED by this feature. One row per admin-initiated
   # ingest, carrying live progress counters the UI polls. The ByTestSet GSI
   # backs the concurrent-job check (refusing a second ingest for a test set
   # that already has one in flight).
@@ -176,7 +357,10 @@ Resources:
   IngestStateMachine:
     Type: AWS::Serverless::StateMachine
     Properties:
-      Name: !Sub '${MainStackName}-${FeatureId}-ingest'
+      # <MainStackName>-feature-..., like every other name of the extension, so the
+      # extension Terraform runner's role reaches it and not the host's own
+      # state machines.
+      Name: !Sub '${MainStackName}-feature-${FeatureId}-ingest'
       Role: !GetAtt IngestStateMachineRole.Arn
       Logging:
         Level: ERROR
@@ -217,7 +401,7 @@ Resources:
           IngestVariants:
             Type: Map
             ItemsPath: $.plan.shards
-            # 4 concurrent variant workers. Higher concurrency does not help —
+            # 4 concurrent variant workers. Higher concurrency does not help -
             # the HuggingFace CDN is the bottleneck (2-14 MB/s per stream) and
             # more parallel streams tend to divide the same bandwidth while
             # multiplying the chance of a 429/5xx.
@@ -272,6 +456,12 @@ Resources:
                 IntervalSeconds: 10
                 MaxAttempts: 3
                 BackoffRate: 2.0
+            # Without this a Finalize that fails leaves the job RUNNING and the
+            # test set UPDATING; MarkFailed closes out both.
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: MarkFailed
             End: true
 
           MarkFailed:
@@ -303,7 +493,7 @@ Resources:
   IngestStateMachineLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub '/aws/vendedlogs/states/${MainStackName}-${FeatureId}-ingest'
+      LogGroupName: !Sub '/aws/vendedlogs/states/${MainStackName}-feature-${FeatureId}-ingest'
       RetentionInDays: !Ref LogRetentionDays
 
   IngestStateMachineRole:
@@ -355,29 +545,35 @@ Resources:
   #
   # All three need the host's TestSet bucket (write), its KMS key (the bucket is
   # SSE-KMS, so S3 transparently requires Encrypt/GenerateDataKey on write), and
-  # the job table. Only the planner and finalizer touch the host tracking table.
+  # the job table. All of them write the host tracking table's test-set record:
+  # the planner claims it, each worker pass refreshes its statusUpdatedAt, and
+  # the finalizer or fail function closes it out.
   ###########################################################################
   PlannerFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: planner.plan_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
+      ImageConfig:
+        Command: ["planner.plan_handler"]
       # Downloads and parses the 76 KB parquet, then writes a row index holding
       # ground truth for up to 1,346 rows. Memory is for the pyarrow decode.
       MemorySize: 2048
       Timeout: 300
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          TESTSET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
-          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+          TESTSET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
           # Configuration Profile the ui-deployer creates from the bundled preset;
           # recorded on each test-set row so Test Studio preselects it. One profile
-          # per feature (not per release) — releases are revisions of it.
+          # per feature (not per release) - releases are revisions of it.
           CONFIG_VERSION_NAME: !Ref FeatureId
           JOB_TABLE: !Ref IngestJobTable
           S3_ENDPOINT_URL: !If
@@ -393,28 +589,46 @@ Resources:
               Resource:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+              # Only ConfBench's own test-set records (PK testset#<id>, every id
+              # starting "confbench"), not the host's document records.
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${PlannerFunctionLogGroup}"
+                - !GetAtt PlannerFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref PlannerFunctionLogGroup
 
   IngestWorkerFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: index.handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
       # Streams PDFs CDN -> S3 in bounded 16 MB windows, so memory is modest
       # even for the dataset's 615 MB largest object. 900 s is the ceiling the
       # worker's own time guard measures against.
       MemorySize: 1024
       Timeout: 900
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          TESTSET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+          TESTSET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+          # Each pass refreshes the test-set record's statusUpdatedAt, so the
+          # host's reaper does not fail a long ingest that is still running.
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
           JOB_TABLE: !Ref IngestJobTable
           S3_ENDPOINT_URL: !If
             - HasS3VpcEndpoint
@@ -422,28 +636,53 @@ Resources:
             - !Ref 'AWS::NoValue'
       Policies:
         - !Ref IngestSharedPolicy
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                'Fn::Sub':
+                  - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+              # Only ConfBench's own test-set records (PK testset#<id>, every id
+              # starting "confbench"), not the host's document records.
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${IngestWorkerFunctionLogGroup}"
+                - !GetAtt IngestWorkerFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref IngestWorkerFunctionLogGroup
 
   FinalizeFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: planner.finalize_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
+      ImageConfig:
+        Command: ["planner.finalize_handler"]
       MemorySize: 512
       Timeout: 300
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          TESTSET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
-          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+          TESTSET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
           # Configuration Profile the ui-deployer creates from the bundled preset;
           # recorded on each test-set row so Test Studio preselects it. One profile
-          # per feature (not per release) — releases are revisions of it.
+          # per feature (not per release) - releases are revisions of it.
           CONFIG_VERSION_NAME: !Ref FeatureId
           JOB_TABLE: !Ref IngestJobTable
           S3_ENDPOINT_URL: !If
@@ -459,27 +698,44 @@ Resources:
               Resource:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+              # Only ConfBench's own test-set records (PK testset#<id>, every id
+              # starting "confbench"), not the host's document records.
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FinalizeFunctionLogGroup}"
+                - !GetAtt FinalizeFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref FinalizeFunctionLogGroup
 
   FailFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: planner.fail_handler
-      Layers: [!Ref SharedLayer]
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
+      ImageConfig:
+        Command: ["planner.fail_handler"]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          TESTSET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
-          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+          TESTSET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
           # Configuration Profile the ui-deployer creates from the bundled preset;
           # recorded on each test-set row so Test Studio preselects it. One profile
-          # per feature (not per release) — releases are revisions of it.
+          # per feature (not per release) - releases are revisions of it.
           CONFIG_VERSION_NAME: !Ref FeatureId
           JOB_TABLE: !Ref IngestJobTable
       Policies:
@@ -492,22 +748,33 @@ Resources:
               Resource:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+              Condition:
+                'ForAllValues:StringLike':
+                  'dynamodb:LeadingKeys': ['testset#confbench*']
             - Effect: Allow
               Action: [kms:Decrypt, kms:DescribeKey, kms:GenerateDataKey]
-              Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+              Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FailFunctionLogGroup}"
+                - !GetAtt FailFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref FailFunctionLogGroup
 
   ###########################################################################
   # Shared IAM policy for the ingest functions. Scoped to this extension's own
-  # prefixes in the host TestSet bucket — the ConfBench test-set folders and the
-  # job-state area — never the whole bucket.
+  # prefixes in the host TestSet bucket - the ConfBench test-set folders and the
+  # job-state area - never the whole bucket.
   ###########################################################################
   IngestSharedPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: ConfBench ingest — host TestSet bucket + job table + KMS.
+      Description: ConfBench ingest - host TestSet bucket + job table + KMS.
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -522,10 +789,10 @@ Resources:
             Resource:
               - !Sub
                 - 'arn:${AWS::Partition}:s3:::${B}/confbench*'
-                - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+                - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
               - !Sub
                 - 'arn:${AWS::Partition}:s3:::${B}/_confbench_jobs/*'
-                - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+                - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
           - Sid: TestSetList
             Effect: Allow
             # ListBucket is bucket-scoped by API design; the prefix condition
@@ -533,7 +800,7 @@ Resources:
             Action: s3:ListBucket
             Resource: !Sub
               - 'arn:${AWS::Partition}:s3:::${B}'
-              - B: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
+              - B: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
             Condition:
               StringLike:
                 's3:prefix':
@@ -560,12 +827,12 @@ Resources:
               - kms:ReEncrypt*
               - kms:GenerateDataKey*
               - kms:DescribeKey
-            Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+            Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
 
   ###########################################################################
   # Feature API: HttpApi + Lambda, authorised by the main stack's Cognito User
   # Pool. The mutating routes additionally require Admin group membership
-  # (enforced in the handler) — an ingest moves up to 32.71 GB and the delete
+  # (enforced in the handler) - an ingest moves up to 32.71 GB and the delete
   # is destructive.
   ###########################################################################
   FeatureApi:
@@ -595,23 +862,27 @@ Resources:
             JwtConfiguration:
               issuer: !Sub
                 - 'https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPoolId}'
-                - UserPoolId: { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolId' }
+                - UserPoolId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolId}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolId' }]
               audience:
                 - !Sub
                   - '${ClientId}'
-                  - ClientId: { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolClientId' }
+                  - ClientId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/UserPoolClientId}}', { 'Fn::ImportValue': !Sub '${MainStackName}-UserPoolClientId' }]
             IdentitySource: '$request.header.Authorization'
 
   FeatureApiFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/feature-api, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: feature-api/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:feature-api>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       # DELETE walks up to ~2,700 objects in 1,000-key pages; give it room.
       Timeout: 300
       MemorySize: 512
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
@@ -619,8 +890,8 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           MAIN_STACK_NAME: !Ref MainStackName
           JOB_TABLE: !Ref IngestJobTable
-          TESTSET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
-          HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+          TESTSET_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TestSetBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }]
+          HOST_TRACKING_TABLE: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
           INGEST_STATE_MACHINE_ARN: !Ref IngestStateMachine
           JOB_HISTORY_RETENTION_DAYS: !Ref JobHistoryRetentionDays
       Policies:
@@ -640,7 +911,15 @@ Resources:
               Resource:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
-                  - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+                  - T: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/TrackingTableName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }]
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FeatureApiFunctionLogGroup}"
+                - !GetAtt FeatureApiFunctionLogGroup.Arn
       Events:
         # Methods are listed explicitly rather than using ANY: an `ANY /{proxy+}`
         # route matches OPTIONS too, bypassing API Gateway's built-in CORS
@@ -668,7 +947,7 @@ Resources:
         LogGroup: !Ref FeatureApiFunctionLogGroup
 
   ###########################################################################
-  # CloudWatch Log Groups — explicit retention (the implicit default never
+  # CloudWatch Log Groups - explicit retention (the implicit default never
   # expires).
   ###########################################################################
   FeatureApiFunctionLogGroup:
@@ -734,7 +1013,14 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # GetObject only — the FeatureBucket is GetObject-only by
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
+              # GetObject only - the FeatureBucket is GetObject-only by
               # contract; we never list it. Scoped to this extension's
               # version-free base, baked at publish time.
               - Effect: Allow
@@ -751,18 +1037,59 @@ Resources:
                   - s3:DeleteObject
                 Resource: !Sub
                   - 'arn:${AWS::Partition}:s3:::${Bucket}/features/${FeatureId}/*'
-                  - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
+                  - Bucket: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WebUIBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }]
+              # The main stack encrypts WebUIBucket with its deployment key
+              # (#2626), so copying the bundle in needs GenerateDataKey; Decrypt
+              # covers a multipart copy.
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
         - PolicyName: InvokeHostResolvers
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # Direct Lambda invoke of the host's resolver functions (the
-              # AppSync transport was removed).
+              # The host's install-time functions, resolved when they are called
+              # rather than imported (idp_common.cfn.host_functions), because an
+              # import would lock the exports and block the host's upgrade: the
+              # fixed names this release's host gives them, and on an older host the
+              # names it generated, which start with the host stack's name and are
+              # told apart by the logical id CloudFormation tagged them with. The
+              # second statement spans the one release in which a host can have
+              # either; the next release drops it.
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource:
-                  - { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
-                  - { 'Fn::ImportValue': !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn' }
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-apply-feature-config-preset'
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:logical-id':
+                      - RegisterFeatureFunction
+                      - ApplyFeatureConfigPresetFunction
+                  # This host's own feature platform stack, not another host whose
+                  # name starts with this one's.
+                  StringLike:
+                    'aws:ResourceTag/aws:cloudformation:stack-name': !Sub '${MainStackName}-FeaturePlatformStack-*'
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+              # An older host's export, read when the fixed-name function does not
+              # exist. ListExports takes no import lock and supports no
+              # resource-level permissions.
+              - Effect: Allow
+                Action: cloudformation:ListExports
+                Resource: '*'
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:
             Version: "2012-10-17"
@@ -777,25 +1104,28 @@ Resources:
 
   UiDeployerFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ui-deployer, recipe: python}
     Properties:
-      CodeUri: ui-deployer/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ui-deployer>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Role: !GetAtt UiDeployerRole.Arn
       Timeout: 120
       Environment:
         Variables:
           FEATURE_ID: !Ref FeatureId
           FEATURE_DISPLAY_NAME: !Ref FeatureDisplayName
-          # Version is substituted at publish time — see the top-of-file note
+          # Version is substituted at publish time - see the top-of-file note
           # on why this is not a CFN parameter.
           FEATURE_VERSION: '<FEATURE_VERSION_TOKEN>'
           MAIN_STACK_NAME: !Ref MainStackName
-          WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
+          WEBUI_BUCKET: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/WebUIBucketName}}', { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }]
           FEATURE_BUCKET: !Ref FeatureBucket
-          # Baked at publish time (see top-of-file note) — NOT a CFN param.
+          # Baked at publish time (see top-of-file note) - NOT a CFN param.
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
-          REGISTER_FEATURE_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
-          APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn' }
           FEATURE_API_ENDPOINT: !GetAtt FeatureApi.ApiEndpoint
           # Relative key of the preset under <FeatureArtifactPrefix>/<version>/;
           # must match feature.yaml -> configPreset.path.
@@ -804,16 +1134,199 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref UiDeployerFunctionLogGroup
 
-  RegisterFeatureResource:
+  RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
+    # After the neutraliser: a failure that rolls the update back then
+    # happens before this re-registers the extension, which a rollback
+    # does not undo.
+    DependsOn: UpgradeNeutraliser
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
-      # FeatureVersion changes between releases — including it as a property
+      # The host values this template reads, recorded in the extension's
+      # registration so the host can tell which installed extensions use a
+      # value. idp-feature-cli validate checks it against the template.
+      HostValues: [CustomerManagedEncryptionKeyArn, TestSetBucketName, TrackingTableName, UserPoolClientId, UserPoolId, WebUIBucketName]
+      # FeatureVersion changes between releases - including it as a property
       # ensures CFN re-runs the resource on update (custom resources are only
       # re-invoked when at least one property changes). Substituted at publish
       # time.
       FeatureVersion: '<FEATURE_VERSION_TOKEN>'
       FeatureDisplayName: !Ref FeatureDisplayName
+
+  # BEGIN feature-upgrade-neutraliser (written by python3 scripts/feature_upgrade_neutraliser.py --write)
+  ###########################################################################
+  # Upgrade neutraliser: on an upgrade from a release whose functions were zip
+  # files, CloudFormation sends each renamed or removed custom resource a
+  # Delete that runs the previous release's code (for RegisterFeatureResource,
+  # an unregister). This resource runs after every other one, and attaches a
+  # shim to each previous-release function behind a custom resource so that
+  # those Deletes are answered without acting; a rollback removes it again.
+  # The same function as the main stack's UpgradeNeutraliser
+  # (src/lambda/upgrade_neutraliser). It finds this stack's functions by their
+  # aws:cloudformation:stack-id tag, because CloudFormation shortens a long
+  # stack name in the names it generates, and may act only on those.
+  ###########################################################################
+  UpgradeNeutraliserFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/UpgradeNeutraliserFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+
+  UpgradeNeutraliserRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W11
+            reason: "tag:GetResources supports no resource-level permissions; the function actions are scoped by this stack's stack-id tag"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub 'lambda.${AWS::URLSuffix}' }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: upgrade-neutraliser
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UpgradeNeutraliserFunctionLogGroup}'
+                  - !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
+              # The custom-resource contract reads this stack's status; the walk
+              # lists its resources.
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
+              # Finding this stack's functions, the previous release's among them:
+              # GetResources supports no resource-level permissions.
+              - Effect: Allow
+                Action: tag:GetResources
+                Resource: '*'
+              # Shimming, probing and restoring: only this stack's functions whose
+              # logical id is a target (the previous release's custom-resource
+              # functions), by the tags CloudFormation put on them.
+              - Effect: Allow
+                Action:
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
+                    'aws:ResourceTag/aws:cloudformation:logical-id':
+                      - UiDeployerFunction
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+              - Effect: Allow
+                Action: lambda:GetCodeSigningConfig
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*'
+              # The shim layer, published and deleted at run time. No previous
+              # release's extension function carries a layer of its own, so
+              # attaching the shim reads only the shim's version.
+              - Effect: Allow
+                Action:
+                  - lambda:PublishLayerVersion
+                  - lambda:ListLayerVersions
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim'
+              - Effect: Allow
+                Action:
+                  - lambda:GetLayerVersion
+                  - lambda:DeleteLayerVersion
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim:*'
+
+  UpgradeNeutraliserFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: src/lambda/upgrade_neutraliser, recipe: python}
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Changes this stack's functions only; no VPC resource to reach"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
+    Properties:
+      Description: !Sub "Stops the previous release's custom-resource Deletes during an upgrade of ${AWS::StackName}"
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:upgrade-neutraliser>"
+      # arm64, from the template's Globals (a second entry would be a duplicate).
+      MemorySize: 512
+      Timeout: 900
+      Role: !GetAtt UpgradeNeutraliserRole.Arn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref UpgradeNeutraliserFunctionLogGroup
+
+  UpgradeNeutraliser:
+    Type: Custom::IdpUpgradeNeutraliser
+    Metadata:
+      IdpUpgradeNeutraliser:
+        # The custom resources the neutraliser itself needs (through its
+        # function, role or log group), so they are created before it and
+        # cannot wait for it, even when they are new since a release.
+        CreatedBeforeIt:
+          - ImageBootstrap
+    DependsOn:
+      - FailFunction
+      - FailFunctionLogGroup
+      - FeatureApi
+      - FeatureApiFunction
+      - FeatureApiFunctionLogGroup
+      - FinalizeFunction
+      - FinalizeFunctionLogGroup
+      - ImageBootstrap
+      - ImageBootstrapFunction
+      - ImageBootstrapLogGroup
+      - ImageBootstrapRole
+      - ImageRepository
+      - IngestJobTable
+      - IngestSharedPolicy
+      - IngestStateMachine
+      - IngestStateMachineLogGroup
+      - IngestStateMachineRole
+      - IngestWorkerFunction
+      - IngestWorkerFunctionLogGroup
+      - PlannerFunction
+      - PlannerFunctionLogGroup
+      - UiDeployerFunction
+      - UiDeployerFunctionLogGroup
+      - UiDeployerRole
+    Properties:
+      ServiceToken: !GetAtt UpgradeNeutraliserFunction.Arn
+      # Changes every release, so the resource runs on every update.
+      ReleaseVersion: '<FEATURE_VERSION_TOKEN>'
+      FindFunctionsBy: stack-id-tag
+      # The functions behind a custom resource in a supported release of this
+      # template or in this one. Only a zip function is shimmed.
+      Targets:
+        - UiDeployerFunction
+      # No previous Delete of an extension is wanted.
+      PassDeleteLogicalIds: []
+  # END feature-upgrade-neutraliser
 
 Outputs:
   FeatureApiEndpoint:

@@ -26,7 +26,8 @@ length does not reveal the length of the position.
 
 This module uses only the standard library plus a lazily imported ``boto3`` and
 ``botocore``, and imports nothing from ``idp_common``: it is vendored byte for
-byte into the two document-list resolvers, which have no ``idp_common`` layer.
+byte into the resolvers that have no ``idp_common`` layer (the two document-list
+resolvers and the chat-session list).
 ``list_documents_gsi_resolver/test_page_tokens_vendored.py`` fails when a copy
 drifts from this file.
 """

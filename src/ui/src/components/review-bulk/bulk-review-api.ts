@@ -40,7 +40,7 @@ export type BulkSkipScope =
 
 export interface BulkSkipChoice {
   reason: string;
-  note?: string;
+  reviewNote?: string;
   resubmit: boolean;
 }
 
@@ -66,7 +66,7 @@ export const runBulkSkip = async (scope: BulkSkipScope, choice: BulkSkipChoice):
     variables: {
       input: input(scope, {
         reason: choice.reason,
-        note: choice.note,
+        reviewNote: choice.reviewNote,
         resubmit: choice.resubmit,
         clientRequestId: crypto.randomUUID(),
       }),

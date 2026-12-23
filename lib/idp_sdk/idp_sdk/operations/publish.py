@@ -12,13 +12,84 @@ import os
 import re
 import shutil
 import subprocess
-from typing import List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import boto3
 
-from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
-from idp_sdk.models.publish import PublishResult, TemplateTransformResult
+from idp_sdk._core.template_ascii import check_template_file
+from idp_sdk.exceptions import (
+    IDPConfigurationError,
+    IDPError,
+    IDPProcessingError,
+    IDPStackError,
+    IDPValidationError,
+)
+from idp_sdk.models.publish import (
+    ImageLayoutResult,
+    ImagePushResult,
+    PublishResult,
+    TemplateTransformResult,
+)
+
+# Where the publisher's local OCI image layout lives, relative to the source
+# directory: `oci-layout`, `blobs/sha256/` and `images.json` (see the layout
+# contract in `idp_sdk/_core/oci_ecr.py`).
+LOCAL_IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+
+# Whether `IDPPublisher.run` writes that layout. It does: the build stage in
+# `idp_sdk/_core/images` builds every image the templates declare in the digest
+# form. `build(ecr_repository=...)` still refuses before starting when the
+# checkout's templates declare no such image, rather than running a full publish
+# and then finding nothing to push (`_digest_image_count`).
+PUBLISH_BUILDS_IMAGE_LAYOUT = True
+
+# The mirror and registry settings `build()` accepts, in the order the publish flags
+# list them. Each defaults from its environment variable (see
+# `idp_sdk/_core/images/settings.py` and docs/dependency-mirroring.md).
+MIRROR_SETTINGS = (
+    "python_index_url",
+    "python_extra_index_url",
+    "npm_registry",
+    "node_mirror",
+    "maven_mirror_url",
+    "lambda_python_base_image",
+    "lambda_java_base_image",
+    "maven_image",
+    "lambda_adapter_image",
+    "buildkit_image",
+    "registry_mirrors",
+)
+
+
+def _digest_image_count(source_dir: str) -> int:
+    """How many images the checkout's templates declare in the digest form."""
+    from idp_sdk._core.images import BuildError, specs_from_inventory
+
+    try:
+        return len(specs_from_inventory(source_dir))
+    except BuildError as e:
+        raise IDPConfigurationError(str(e)) from None
+
+
+def _mirror_args(values: dict) -> List[str]:
+    """The publisher's command-line options for the given mirror settings."""
+    args: List[str] = []
+    for name in MIRROR_SETTINGS:
+        value = values.get(name)
+        if value in (None, "", [], ()):
+            continue
+        flag = (
+            "--registry-mirror"
+            if name == "registry_mirrors"
+            else "--" + name.replace("_", "-")
+        )
+        items = [value] if isinstance(value, str) else list(value)
+        for item in items:
+            args.extend([flag, str(item)])
+    return args
+
 
 # Default GovCloud region to lint the transformed template against when the
 # publish/deploy is being run from a commercial region (the common case: build
@@ -63,11 +134,118 @@ def _cfn_lint_region_errors(
     return (True, errors, f"cfn-lint ran for region {region}")
 
 
+def _refuse_a_non_ascii_template(template_path: str) -> None:
+    """Refuse a template about to be uploaded that is not ASCII or holds a token.
+
+    ``GetTemplate`` returns each non-ASCII character as ``?`` (see
+    ``idp_sdk._core.template_ascii``), and a publish token left in a template
+    (``<IMAGE_DIGEST:...>``, ``<..._TOKEN>``; see ``idp_sdk._core.image_publish``)
+    deploys a value that names nothing. A path with no file behind it is left to
+    the upload that follows, which reports it as the failure it is.
+    """
+    if os.path.isfile(template_path):
+        from idp_sdk._core import image_publish
+
+        check_template_file(template_path)
+        image_publish.refuse_unresolved_tokens_in_file(template_path)
+
+
+def _image_push_result(result) -> ImagePushResult:
+    """The SDK model of an ``oci_ecr.CopyResult``."""
+    return ImagePushResult(
+        repository_uri=result.repository_uri,
+        images=result.image_uris(),
+        images_put=result.images_put,
+        images_tagged=result.images_tagged,
+        images_present=result.images_present,
+        blobs_total=result.blobs_total,
+        blobs_uploaded=result.blobs_uploaded,
+        bytes_uploaded=result.bytes_uploaded,
+        verified=result.verify.found if result.verify else 0,
+        untagged=list(result.verify.untagged) if result.verify else [],
+        seconds=round(result.seconds, 2),
+    )
+
+
+def _publisher_images(
+    publisher,
+) -> Tuple[Optional[ImagePushResult], Optional[ImageLayoutResult], List[str]]:
+    """What a finished publisher did with the images, as SDK models."""
+    from idp_sdk._core import image_publish, oci_ecr
+
+    pushed = getattr(publisher, "image_push", None)
+    upload = getattr(publisher, "layout_upload", None)
+    left_out = getattr(publisher, "extensions_left_out", None)
+    return (
+        _image_push_result(pushed) if isinstance(pushed, oci_ecr.CopyResult) else None,
+        _image_layout_result(upload)
+        if isinstance(upload, image_publish.LayoutUploadResult)
+        else None,
+        [str(x) for x in left_out] if isinstance(left_out, (list, tuple)) else [],
+    )
+
+
+def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
+    """The SDK model of an ``image_publish.LayoutUploadResult``, or None."""
+    if upload is None:
+        return None
+    return ImageLayoutResult(
+        manifest_key=upload.manifest_key,
+        images_json_key=upload.images_json_key,
+        manifest_sha256=upload.manifest_sha256,
+        images=upload.images,
+        blobs_total=upload.blobs_total,
+        blobs_uploaded=upload.blobs_uploaded,
+        bytes_total=upload.bytes_total,
+        bytes_uploaded=upload.bytes_uploaded,
+        manifest_uploaded=upload.manifest_uploaded,
+        content_manifest_uploaded=upload.content_manifest_uploaded,
+        manifests_only=upload.manifests_only,
+    )
+
+
+def _artifacts_s3_client(region: str, bucket: str, expected_owner: Optional[str]):
+    """An S3 client for ``bucket``; with ``expected_owner``, every request to the
+    bucket carries it as ``ExpectedBucketOwner``."""
+    s3_client = boto3.client("s3", region_name=region)
+    if expected_owner:
+        from idp_sdk._core.s3_security import bind_expected_bucket_owner
+
+        bind_expected_bucket_owner(s3_client, bucket, expected_owner)
+    return s3_client
+
+
+def _parse_repository(ecr_repository: str, region: str):
+    """The parsed repository, or IDPConfigurationError naming what is wrong."""
+    from idp_sdk._core import oci_ecr
+
+    try:
+        return oci_ecr.parse_repository_uri(ecr_repository, expected_region=region)
+    except oci_ecr.RepositoryUriError as e:
+        raise IDPConfigurationError(str(e)) from None
+
+
+def _image_copy_error(error: Exception) -> IDPError:
+    """Map an `oci_ecr` failure onto the SDK's exception hierarchy.
+
+    The copier cannot raise SDK exceptions itself, because it also runs as inline
+    Lambda code that has no `idp_sdk`. The message is kept whole: it already names
+    the call, the resource and the remedy.
+    """
+    from idp_sdk._core import oci_ecr
+
+    if isinstance(error, (oci_ecr.DigestMismatchError, oci_ecr.LayoutError)):
+        return IDPValidationError(str(error))
+    if isinstance(error, (oci_ecr.RepositoryNotFoundError, oci_ecr.RepositoryUriError)):
+        return IDPConfigurationError(str(error))
+    return IDPProcessingError(str(error))
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
     This operation namespace consolidates the functionality of:
-    - publish.py: Build Lambda functions, layers, SAM templates, and upload to S3
+    - publish.py: Build the Lambda images and SAM templates, and upload to S3
     - generate_govcloud_template.py: Transform templates for headless deployment
 
     Usage via SDK:
@@ -97,12 +275,26 @@ class PublishOperation:
         verbose: bool = False,
         lint: bool = True,
         terraform: bool = False,
+        ecr_repository: Optional[str] = None,
+        python_index_url: Optional[str] = None,
+        python_extra_index_url: Optional[List[str]] = None,
+        npm_registry: Optional[str] = None,
+        node_mirror: Optional[str] = None,
+        maven_mirror_url: Optional[str] = None,
+        lambda_python_base_image: Optional[str] = None,
+        lambda_java_base_image: Optional[str] = None,
+        maven_image: Optional[str] = None,
+        lambda_adapter_image: Optional[str] = None,
+        buildkit_image: Optional[str] = None,
+        registry_mirrors: Optional[List[str]] = None,
+        remote_arm64_builder: Optional[str] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
-        This runs the full publish pipeline: build Lambda functions, Lambda layers,
-        SAM templates, package UI, upload everything to S3. Optionally generates
-        a headless template variant.
+        This runs the full publish pipeline: build every Lambda image and upload
+        the image layout, build the SAM templates with the image digests stamped in,
+        package the UI, upload everything to S3. Optionally generates a headless
+        template variant.
 
         Args:
             source_dir: Path to the IDP project root directory.
@@ -122,12 +314,55 @@ class PublishOperation:
             lint: If True, enable ruff linting and cfn-lint. Default: True.
             terraform: If True, also translate the published main template to a
                 Terraform module and upload it (see :meth:`publish_terraform`).
+            ecr_repository: URI of an ECR repository you own, in ``region``. Every
+                image the publish builds is pushed there (the copy
+                :meth:`push_images` makes), before any template is uploaded, and
+                only ``images.json`` and the image manifests go to the artifacts
+                bucket instead of the whole layout, so a stack from this publish
+                must be deployed with that repository as its external image
+                repository. Refused before anything is built when the checkout's
+                templates declare no image in the digest form, because the publish
+                would build none.
+            python_index_url: Python package index for the image build and every
+                pip or uv the publish runs (default ``UV_INDEX_URL``, then
+                ``PIP_INDEX_URL``, then PyPI).
+            python_extra_index_url: Extra Python indexes (default
+                ``UV_EXTRA_INDEX_URL``, then ``PIP_EXTRA_INDEX_URL``).
+            npm_registry: npm registry for every ``npm ci`` (default
+                ``npm_config_registry``, then ``NPM_CONFIG_REGISTRY``).
+            node_mirror: Node.js download mirror, exported as ``NODE_MIRROR`` for
+                ``scripts/setup_node.sh`` (default ``NODE_MIRROR``, then
+                ``N_NODE_MIRROR``, then ``NVM_NODEJS_ORG_MIRROR``).
+            maven_mirror_url: Maven repository mirror for the DMN engine build
+                (default ``MAVEN_MIRROR_URL``).
+            lambda_python_base_image, lambda_java_base_image, maven_image,
+                lambda_adapter_image, buildkit_image: Replace a pinned image of
+                ``images/base-images.lock.json`` (defaults ``IDP_LAMBDA_PYTHON_BASE_IMAGE``,
+                ``IDP_LAMBDA_JAVA_BASE_IMAGE``, ``IDP_MAVEN_IMAGE``,
+                ``IDP_LAMBDA_ADAPTER_IMAGE``, ``BUILDKIT_IMAGE``). Give
+                ``<ref>@sha256:<digest>``; a base, Maven or adapter image without
+                a digest is pinned by asking the registry, and a BuildKit image
+                without one is used as given.
+            registry_mirrors: ``PREFIX=REPLACEMENT`` rewrites applied to every
+                image reference above, keeping its digest (default
+                ``IDP_REGISTRY_MIRRORS``, comma-separated).
+            remote_arm64_builder: ``"auto"``, ``"always"`` or ``"never"``: where an
+                image whose build steps need native arm64 execution (a
+                ``dockerfile``-recipe image) is built. ``auto`` builds it on an
+                arm64 host, under QEMU when its ``image.json`` declares it
+                ``qemuSafe``, and otherwise in an AWS CodeBuild arm64 build in the
+                publishing account; ``always`` builds it in CodeBuild everywhere;
+                ``never`` refuses where the host cannot build it. Default
+                ``IDP_REMOTE_ARM64_BUILDER``, then ``auto``. Setting
+                ``IDP_SKIP_DOCKERFILE_IMAGES=1`` leaves those images out instead.
 
         Returns:
             PublishResult with template paths, URLs, and status.
 
         Raises:
-            IDPConfigurationError: If source_dir doesn't contain publish.py.
+            IDPConfigurationError: If source_dir doesn't contain publish.py, or
+                ``ecr_repository`` is invalid, in another Region, or not yet
+                supported.
             IDPStackError: If build fails.
         """
         from idp_sdk._core.region import resolve_region
@@ -140,6 +375,25 @@ class PublishOperation:
             )
 
         source_dir = os.path.abspath(source_dir)
+
+        if ecr_repository:
+            # Both checks run before the build, so neither costs a full publish.
+            _parse_repository(ecr_repository, region)
+            if not PUBLISH_BUILDS_IMAGE_LAYOUT:
+                raise IDPConfigurationError(
+                    "--ecr-repository is not available yet: this version of publish "
+                    "does not build container images, so there is nothing to push. "
+                    "It becomes available with the release whose publish builds the "
+                    f"image layout ({LOCAL_IMAGE_LAYOUT_DIR})."
+                )
+            if _digest_image_count(source_dir) == 0:
+                raise IDPConfigurationError(
+                    "--ecr-repository has nothing to push: the templates in "
+                    f"{source_dir} declare no function image in the digest form "
+                    "(ImageUri ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>), so the "
+                    "publish would build no image into its layout "
+                    f"({LOCAL_IMAGE_LAYOUT_DIR})."
+                )
 
         # Auto-generate bucket name if not provided
         if not bucket:
@@ -168,6 +422,32 @@ class PublishOperation:
             publish_args.append("--clean-build")
         if not lint:
             publish_args.extend(["--lint", "off"])
+        if ecr_repository:
+            publish_args.extend(["--ecr-repository", ecr_repository])
+        if remote_arm64_builder:
+            if remote_arm64_builder not in ("auto", "always", "never"):
+                raise IDPValidationError(
+                    "remote_arm64_builder must be 'auto', 'always' or 'never', not "
+                    f"{remote_arm64_builder!r}"
+                )
+            publish_args.extend(["--remote-arm64-builder", remote_arm64_builder])
+        publish_args.extend(
+            _mirror_args(
+                {
+                    "python_index_url": python_index_url,
+                    "python_extra_index_url": python_extra_index_url,
+                    "npm_registry": npm_registry,
+                    "node_mirror": node_mirror,
+                    "maven_mirror_url": maven_mirror_url,
+                    "lambda_python_base_image": lambda_python_base_image,
+                    "lambda_java_base_image": lambda_java_base_image,
+                    "maven_image": maven_image,
+                    "lambda_adapter_image": lambda_adapter_image,
+                    "buildkit_image": buildkit_image,
+                    "registry_mirrors": registry_mirrors,
+                }
+            )
+        )
 
         try:
             # Run IDPPublisher directly from the SDK's _core module
@@ -175,6 +455,7 @@ class PublishOperation:
 
             original_cwd = os.getcwd()
             os.chdir(source_dir)
+            publisher = None
             try:
                 publisher = IDPPublisher(verbose=verbose)
                 publisher.headless = headless
@@ -184,10 +465,12 @@ class PublishOperation:
                 if e.code != 0:
                     return PublishResult(
                         success=False,
-                        error=f"Build failed with exit code {e.code}",
+                        error=getattr(publisher, "fatal_error", None)
+                        or f"Build failed with exit code {e.code}",
                     )
             finally:
                 os.chdir(original_cwd)
+            image_push, image_layout, extensions_left_out = _publisher_images(publisher)
 
             # Read VERSION for result
             version = ""
@@ -197,6 +480,9 @@ class PublishOperation:
                     version = f.read().strip()
 
             bucket_full = f"{bucket}-{region}"
+            # The variant template uploads below go to the bucket the publisher
+            # just used, under the same ownership rule it applied.
+            expected_owner = getattr(publisher, "expected_bucket_owner", None)
             template_path = os.path.join(source_dir, ".aws-sam", "idp-main.yaml")
             template_url = f"https://s3.{region}.amazonaws.com/{bucket_full}/{prefix}/idp-main.yaml"
 
@@ -239,7 +525,10 @@ class PublishOperation:
                         ),
                     )
                 govcloud_template_path = govcloud_result.output_path
-                s3_client = boto3.client("s3", region_name=region)
+                # A refusal raises NonAsciiTemplateError, which the handler at the end
+                # of this method re-raises as IDPStackError("Publish failed: ...").
+                _refuse_a_non_ascii_template(govcloud_template_path)
+                s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
                 gc_key = f"{prefix}/idp-govcloud.yaml"
                 s3_client.upload_file(
                     govcloud_template_path,
@@ -279,9 +568,12 @@ class PublishOperation:
                 )
                 if headless_result.success and headless_result.output_path:
                     headless_template_path = headless_result.output_path
+                    _refuse_a_non_ascii_template(headless_template_path)
 
                     # Upload headless template to S3
-                    s3_client = boto3.client("s3", region_name=region)
+                    s3_client = _artifacts_s3_client(
+                        region, bucket_full, expected_owner
+                    )
                     s3_key = f"{prefix}/idp-headless.yaml"
                     s3_client.upload_file(
                         headless_template_path,
@@ -362,9 +654,37 @@ class PublishOperation:
                         terraform_variants[variant] = info
                     else:
                         terraform_info = info
+                # Each bundled extension's module, beside its template, so a
+                # Terraform host can install it (the web UI and the extension
+                # Terraform runner read <prefix>/extensions/<id>/terraform/).
+                try:
+                    self.publish_bundled_extension_modules(
+                        source_dir=source_dir,
+                        bucket=bucket_full,
+                        region=region,
+                        public=public,
+                        published=getattr(
+                            publisher, "published_extension_templates", []
+                        ),
+                    )
+                except (IDPConfigurationError, IDPStackError) as e:
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        headless_template_url=headless_template_url,
+                        govcloud_template_url=govcloud_template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=f"Terraform extension module publish failed: {e}",
+                    )
 
             return PublishResult(
                 success=True,
+                image_push=image_push,
+                image_layout=image_layout,
+                extensions_left_out=extensions_left_out,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
                 terraform_pointer_url=terraform_info.get("pointerUrl"),
@@ -383,6 +703,181 @@ class PublishOperation:
 
         except Exception as e:
             raise IDPStackError(f"Publish failed: {e}") from e
+
+    def push_images(
+        self,
+        ecr_repository: str,
+        *,
+        layout_dir: Optional[str] = None,
+        source_dir: str = ".",
+        region: Optional[str] = None,
+        workers: Optional[int] = None,
+    ) -> ImagePushResult:
+        """Push every image of a local OCI image layout to an ECR repository.
+
+        The copy is byte-preserving (ECR's layer-upload API and ``PutImage`` with
+        the manifest verbatim, no Docker), so each image keeps the digest the
+        published templates pin. Blobs already in the repository are skipped, so a
+        second push of the same layout uploads nothing. Each image is tagged
+        ``sha256-<hex of its digest>``, a tag that never moves, which suits a
+        repository with ``IMMUTABLE`` tags. Nothing is ever deleted from the
+        repository.
+
+        Args:
+            ecr_repository: ``<account>.dkr.ecr.<region>.amazonaws.com/<name>``,
+                in ``region``. The caller needs ``ecr:BatchCheckLayerAvailability``,
+                ``ecr:InitiateLayerUpload``, ``ecr:UploadLayerPart``,
+                ``ecr:CompleteLayerUpload``, ``ecr:PutImage``, ``ecr:ListImages``
+                and ``ecr:DescribeImages`` on it.
+            layout_dir: The layout directory. Default: the publisher's store,
+                ``<source_dir>/.aws-sam/images/oci``.
+            source_dir: The project root, used only to find the default layout.
+            region: AWS region; falls back to the client's.
+            workers: Concurrent blob uploads (default 16, the measured knee).
+
+        Returns:
+            ImagePushResult with the digest-pinned URI of every image.
+
+        Raises:
+            IDPConfigurationError: The URI is invalid, in another Region, or the
+                repository does not exist.
+            IDPValidationError: The layout is missing, malformed, or a digest does
+                not match its bytes.
+            IDPProcessingError: An AWS call failed (the message names it, and says
+                when a KMS key or a permission is the cause).
+        """
+        from idp_sdk._core import oci_ecr
+        from idp_sdk._core.region import resolve_region
+
+        region = resolve_region(region or self._client._region)
+        if not region:
+            raise IDPConfigurationError(
+                "Region is required to push images. Specify via --region or the "
+                "client region."
+            )
+        _parse_repository(ecr_repository, region)
+        path = layout_dir or os.path.join(
+            os.path.abspath(source_dir), LOCAL_IMAGE_LAYOUT_DIR
+        )
+        options = {"workers": workers} if workers else {}
+        try:
+            source = oci_ecr.DirSource(path)
+            result = oci_ecr.copy_layout(
+                source,
+                ecr_repository,
+                expected_region=region,
+                ecr_client=oci_ecr.default_ecr_client(
+                    region, workers or oci_ecr.DEFAULT_WORKERS
+                ),
+                **options,
+            )
+        except oci_ecr.OciEcrError as e:
+            raise _image_copy_error(e) from None
+        except Exception as e:  # noqa: BLE001 - anything else is still a failed push
+            raise IDPProcessingError(f"{type(e).__name__}: {e}") from None
+        return _image_push_result(result)
+
+    def extension_images(
+        self,
+        project_dir: str,
+        template_path: str,
+        *,
+        mirror_flags: Optional[dict] = None,
+        remote_arm64_builder: Optional[str] = None,
+        jobs: Optional[int] = None,
+        log=None,
+        progress=None,
+        engine=None,
+        platform_checkout: Optional[str] = None,
+        extension_root: Optional[str] = None,
+    ):
+        """The image build of one extension template, as ``idp-cli publish`` does it.
+
+        For ``idp-feature-cli publish``, which publishes an extension that is not
+        bundled with the accelerator. When the template names a container image
+        (``<IMAGE_DIGEST:<key>>``) or carries the inline image bootstrap, returns the
+        planned build, whose ``build(region=, bucket=, expected_bucket_owner=)``,
+        ``bake(text, bucket=, extension_base=, version=)`` and
+        ``upload(s3, bucket, prefix_and_version)`` build the images into the
+        project's own layout, write the bootstrap and every digest into a template,
+        and upload the layout. The plan has already refused what the publish could
+        not complete, before anything is built. When the template names no image,
+        returns ``None``. Either way the mirror settings' package-index and npm
+        environment is exported, as ``idp-cli publish`` exports it, so the
+        extension's UI build uses the same mirrors.
+
+        Args:
+            project_dir: The extension project (holding ``feature.yaml``). Inside a
+                checkout of the accelerator, its template's image sources are named
+                relative to the checkout's root; outside one, relative to the
+                project directory.
+            template_path: The extension's source template.
+            mirror_flags: ``{setting: value}`` for the mirror settings of
+                ``idp-cli publish`` (``python_index_url``, ``registry_mirrors``, ...);
+                a setting not given defaults from its environment variable.
+            remote_arm64_builder: ``auto``, ``always``, ``never`` or ``None``
+                (``IDP_REMOTE_ARM64_BUILDER``, then ``auto``).
+            jobs: Images built at a time (default: the CPU count, at most 8).
+            log: Called with each progress line.
+            progress: Called with each line of a remote arm64 build's log.
+            engine: Replaces the image engine (tests only).
+            platform_checkout: The accelerator checkout to build with
+                (``--platform-checkout``). Default: ``IDP_PLATFORM_CHECKOUT``, then
+                the nearest checkout at or above ``project_dir``.
+            extension_root: What ``${IDP_EXTENSION_ROOT}`` names for a project
+                outside the checkout (``--extension-root``). Default:
+                ``IDP_EXTENSION_ROOT``, then the git top level of the project.
+
+        Raises:
+            IDPValidationError: The extension's images cannot be published: see
+                ``idp_sdk/_core/extension_images.py`` for each refusal.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import extension_images as ext
+
+        request = ext.ImageBuildRequest(
+            mirror_flags=dict(mirror_flags or {}),
+            remote_arm64_builder=remote_arm64_builder,
+            jobs=jobs,
+            platform_checkout=platform_checkout,
+            extension_root=extension_root,
+        )
+        content = ext.template_content(Path(template_path).read_text(encoding="utf-8"))
+        if not ext.declares_images(content):
+            settings = ext.mirror_settings(request.mirror_flags, os.environ)
+            os.environ.update(settings.tool_environment())
+            return None
+        images = ext.ExtensionImages(
+            project_dir,
+            template_path,
+            request,
+            log=log or print,
+            progress=progress,
+            engine=engine,
+        )
+        images.plan()
+        images.apply_settings()
+        return images
+
+    def refuse_unresolved_tokens(self, text: str, where: str) -> None:
+        """Refuse a template that still holds a publish token.
+
+        The check ``idp-cli publish`` runs on every template it uploads:
+        ``<IMAGE_DIGEST:...>``, any ``<..._TOKEN>``, and the bare ``<VERSION>``,
+        ``<BUILD_DATE_TIME>`` and ``<PUBLIC_SAMPLE_UDOP_MODEL>``. A template with
+        one left in it deploys a function CloudFormation cannot create, or a value
+        that names nothing.
+
+        Raises:
+            IDPValidationError: naming up to ten of the tokens found.
+        """
+        from idp_sdk._core import image_publish
+
+        try:
+            image_publish.refuse_unresolved_tokens(text, where)
+        except image_publish.UnresolvedTokenError as e:
+            raise IDPValidationError(str(e)) from None
 
     def publish_terraform(
         self,
@@ -456,7 +951,21 @@ class PublishOperation:
         os.makedirs(work, exist_ok=True)
         key = template_key or tf.variant_template_key(prefix, variant)
         local_template = os.path.join(work, os.path.basename(key))
-        s3 = boto3.client("s3", region_name=region)
+        from idp_sdk._core.s3_security import (
+            BucketNotOwnedError,
+            confirm_bucket_owner,
+            default_bucket_owner,
+        )
+
+        expected_owner = default_bucket_owner(bucket, region)
+        s3 = _artifacts_s3_client(region, bucket, expected_owner)
+        if expected_owner:
+            # The translator reads the nested templates from this bucket with its
+            # own S3 client, so the owner is also confirmed up front.
+            try:
+                confirm_bucket_owner(s3, bucket, expected_owner)
+            except BucketNotOwnedError as e:
+                raise IDPStackError(str(e)) from e
         try:
             s3.download_file(bucket, key, local_template)
         except Exception as e:
@@ -484,6 +993,77 @@ class PublishOperation:
         except Exception as e:
             raise IDPStackError(f"Terraform module upload failed: {e}") from e
 
+    def publish_bundled_extension_modules(
+        self,
+        *,
+        source_dir: str,
+        bucket: str,
+        region: str,
+        public: bool,
+        published: List[Dict[str, Any]],
+    ) -> List[Dict[str, str]]:
+        """Translate each bundled extension's published template to a module and
+        upload it beside the template, as ``idp-feature-cli publish --terraform``
+        does for one extension.
+
+        ``published`` is what this run uploaded (the publisher's
+        ``published_extension_templates``): each template is read back from the
+        bucket, so the module is translated from exactly the bytes published. An
+        extension that declares ``workflowServiceRoles`` gets one too: a Terraform
+        host checks its registration's roles by their generated names instead of by
+        a stack (register_feature's ``_terraform_role_check``).
+
+        Returns one ``{"featureId", "moduleUrl", "sha256"}`` per module uploaded.
+        """
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core.s3_security import default_bucket_owner
+
+        source_dir = os.path.abspath(source_dir)
+        published = [e for e in (published or []) if isinstance(e, dict)]
+        if not published:
+            return []
+        s3 = _artifacts_s3_client(region, bucket, default_bucket_owner(bucket, region))
+        modules: List[Dict[str, str]] = []
+        for entry in published:
+            feature_id = entry["featureId"]
+            work = (
+                Path(source_dir) / ".aws-sam" / "terraform" / "extensions" / feature_id
+            )
+            work.mkdir(parents=True, exist_ok=True)
+            template = work / "template.yaml"
+            try:
+                s3.download_file(bucket, entry["templateKey"], str(template))
+            except Exception as e:
+                raise IDPStackError(
+                    f"cannot read the published template "
+                    f"s3://{bucket}/{entry['templateKey']}: {e}"
+                ) from e
+            try:
+                module_dir = ext.translate_template(
+                    Path(source_dir), template, work / "module"
+                )
+                uploaded = ext.upload_module(
+                    s3,
+                    module_dir=module_dir,
+                    bucket=bucket,
+                    region=region,
+                    extension_base=entry["extensionBase"],
+                    feature_id=feature_id,
+                    version=entry["version"],
+                    make_public=public,
+                )
+            except ext.ExtensionTerraformError as e:
+                raise IDPStackError(f"{feature_id}: {e}") from e
+            print(f"  Terraform module of {feature_id}: {uploaded.module_url}")
+            modules.append(
+                {
+                    "featureId": feature_id,
+                    "moduleUrl": uploaded.module_url,
+                    "sha256": uploaded.sha256,
+                }
+            )
+        return modules
+
     def transform_template_headless(
         self,
         source_template: str,
@@ -494,8 +1074,8 @@ class PublishOperation:
     ) -> TemplateTransformResult:
         """Transform a CloudFormation template for headless (no-UI) deployment.
 
-        Removes UI, AppSync, Cognito, WAF, Agent, HITL, and Knowledge Base
-        resources from the template.
+        Removes the web UI, the UI REST API, Cognito, Agent, HITL, and Knowledge
+        Base resources from the template.
 
         Args:
             source_template: Path to the source CloudFormation YAML template.
@@ -634,6 +1214,96 @@ class PublishOperation:
                 input_path=source_template,
                 error=str(e),
             )
+
+    def upload_variant_template(
+        self,
+        template_path: str,
+        variant: str,
+        *,
+        region: Optional[str] = None,
+    ) -> str:
+        """Upload a transformed template variant to the per-account artifacts bucket.
+
+        Used by a ``--headless`` / ``--govcloud`` deploy with no ``--from-code``:
+        the published template is transformed locally and has to be served from
+        an S3 URL CloudFormation can read. The bucket is
+        ``idp-accelerator-artifacts-<account>-<region>``, the one ``publish``
+        uses, and it is created if it does not exist yet, by the same routine
+        ``publish`` runs (versioning on, ``EnforceSSLOnly`` policy). An existing
+        bucket of that name is used only if the caller's account owns it.
+
+        Args:
+            template_path: Local path of the transformed template.
+            variant: ``"headless"`` or ``"govcloud"``; the object key is
+                ``idp-cli/idp-<variant>.yaml``.
+            region: AWS region. Falls back to the client region or boto3 default.
+
+        Returns:
+            The HTTPS S3 URL of the uploaded template.
+
+        Raises:
+            IDPConfigurationError: If no region can be resolved or ``variant`` is
+                not one of the two variants.
+            IDPStackError: If the bucket cannot be used or created, or the upload
+                fails.
+        """
+        from idp_sdk._core.publish import IDPPublisher
+        from idp_sdk._core.region import resolve_region
+
+        if variant not in ("headless", "govcloud"):
+            raise IDPConfigurationError(
+                f"Unknown template variant {variant!r}; expected headless or govcloud"
+            )
+        region = resolve_region(region or self._client._region)
+        if not region:
+            raise IDPConfigurationError(
+                "Region is required to upload a template. Specify via --region, "
+                "client region, AWS_DEFAULT_REGION, AWS_REGION or a region in "
+                "your AWS profile."
+            )
+
+        account_id = boto3.client("sts", region_name=region).get_caller_identity()[
+            "Account"
+        ]
+        bucket = f"idp-accelerator-artifacts-{account_id}-{region}"
+        s3_client = boto3.client("s3", region_name=region)
+
+        publisher = IDPPublisher()
+        publisher.region = region
+        publisher.bucket = bucket
+        publisher.s3_client = s3_client
+        try:
+            publisher.setup_artifacts_bucket(expected_owner=account_id)
+        except SystemExit as e:
+            raise IDPStackError(
+                f"Cannot use or create the artifacts bucket {bucket} in account "
+                f"{account_id} (see the message above). A bucket of that name "
+                "owned by another account, or a missing s3:ListBucket, "
+                "s3:CreateBucket, s3:PutBucketVersioning or s3:PutBucketPolicy "
+                "permission, stops it here"
+            ) from e
+
+        key = f"idp-cli/idp-{variant}.yaml"
+        # Deliberately not ASCII-checked (template_ascii): this re-uploads a
+        # template somebody already published, transformed for one deploy, and
+        # every release up to the one that introduced the check carries non-ASCII
+        # text. Refusing it would stop `idp-cli deploy --headless/--govcloud`
+        # from deploying those releases without protecting anything we publish.
+        try:
+            s3_client.upload_file(
+                template_path,
+                bucket,
+                key,
+                ExtraArgs={
+                    "ContentType": "text/yaml",
+                    "ExpectedBucketOwner": account_id,
+                },
+            )
+        except Exception as e:
+            raise IDPStackError(
+                f"Uploading the {variant} template to s3://{bucket}/{key} failed: {e}"
+            ) from e
+        return f"https://s3.{region}.amazonaws.com/{bucket}/{key}"
 
     def print_deployment_urls(
         self,

@@ -11,9 +11,15 @@ flow_minutes = 12
 mr_stories = 2
 mr_flows = 3
 mr_runs = 4
-job_usd = 10.00
+# A CI job's dollar cap is derived from what it plans: its flow count times
+# flow_usd, plus one extended_flow_usd re-run (stories.job_budget_usd). job_usd is
+# only the ceiling on that, a safety net no planned job reaches.
+job_usd = 40.00
 extended_flow_usd = 6.00
 deadline_minutes = 55
+# The nightly job's deadline on the weekday it runs every tier (the job's
+# --full-set-weekday), sized so the full set fits its shards.
+full_set_deadline_minutes = 115
 setup_minutes = 6
 reserve_minutes = 12
 
@@ -42,6 +48,16 @@ background = "You review documents for one team, and you were told you can only 
 group = "Reviewer"
 background = "You check documents the system was unsure about before they go back to the business. You were told the production review work is yours to pick up, and test sets are someone else's job."
 
+[personas.scoped-reviewer]
+group = "Reviewer"
+credentials = "Reviewer-scoped"
+background = "You check documents the system was unsure about for one team before they go back to the business, and you were told you can only work on that team's documents. Test sets are someone else's job."
+
+[personas.revealing-admin]
+group = "Admin"
+credentials = "Admin-revealer"
+background = "You look after this deployment, and you are one of the few people cleared to see the personal details that processing hides."
+
 [fixtures.complete-document]
 description = "a shipped sample (samples/lending_package.pdf) processed to COMPLETE"
 
@@ -66,13 +82,28 @@ description = "a profile with HITL on, the Default queue listing the review stac
 [fixtures.assigned-review-item]
 description = "a shipped sample waiting in the Default queue and assigned to the review stack's Annotator"
 
+[fixtures.assigned-review-item-reroute]
+description = "the Default queue with one reroute reason (key fraud_team, target Fraud team) and a shipped sample in it assigned to the review stack's Annotator"
+
 [fixtures.out-of-scope-review-item]
 description = "a shipped sample waiting in the Default queue under a HITL profile outside the profile-limited Annotator's limit"
 
 [fixtures.test-set-review-queue]
 description = "a labelled test set with at least one unassigned document, its queue listing the review stack's Annotator in Eligible Annotators"
 
+[fixtures.recent-review-items]
+description = "a shipped sample waiting unassigned for review under each HITL fixture profile, submitted within the seven days before the run"
+
+[fixtures.reviewer-bulk-job]
+description = "a Skip All Reviews job the Reviewer persona started within the last 30 days, listed in Home › Jobs with one document skipped and one left alone"
+
 # ---- p0 ----------------------------------------------------------------------------
+
+[fixtures.tokenized-document]
+description = "a shipped sample processed to COMPLETE under a tokenize-and-restore profile with value_protection set, so its fields hold tokens such as [PII_NAME_0001]"
+
+[fixtures.pii-extension]
+description = "the PII Anonymization extension installed from Extensions, Browse catalog"
 
 [[stories]]
 id = "find-where-to-start"
@@ -176,8 +207,8 @@ terms = ["bounding box"]
 
 [[stories]]
 id = "submit-a-document"
-title = "Find how to send in a document of your own"
-intent = "Find out how to send one of your own documents in for processing, and which file types are accepted."
+title = "Send in a document of your own"
+intent = "You have a document of your own that you want this application to process. Send it in for processing."
 kind = "commit_point"
 documented_steps = 3
 as = { new-analyst = "allowed", team-lead = "not_offered" }
@@ -253,6 +284,21 @@ ui_paths = [
 ]
 
 # ---- p1 ----------------------------------------------------------------------------
+
+[[stories]]
+id = "find-accepted-file-types"
+title = "Find which kinds of file you can send in"
+intent = "Before you send in any documents of your own for processing, find out which file types this application accepts."
+kind = "read"
+documented_steps = 2
+as = { new-analyst = "allowed", team-lead = "allowed" }
+tier = "p1"
+since = "0.6.0"
+origin = "finding"
+
+[stories.match]
+docs = ["web-ui.md#accepted-file-types"]
+terms = ["file types", "supported formats"]
 
 [[stories]]
 id = "read-document-history"
@@ -437,7 +483,24 @@ rbac = "Work Production queues"
 
 [stories.match]
 docs = ["review-queues.md#annotator-guide"]
-terms = ["review reason", "confidence alerts", "reason for the reviewer", "failed policy rules"]
+terms = ["review information", "show details", "confidence alerts", "reason for the reviewer", "failed policy rules"]
+
+[[stories]]
+id = "read-a-document-history"
+title = "Find out what has happened to a document"
+intent = "Someone asks what has happened to a processed document since it was uploaded. Find out when it was processed, and whether anyone reviewed it or changed its values."
+kind = "read"
+documented_steps = 3
+as = { team-lead = "allowed" }
+needs = ["complete-document"]
+tier = "p1"
+since = "0.6.17"
+origin = "changelog"
+rbac = "View document details"
+
+[stories.match]
+docs = ["human-review.md#review-history"]
+terms = ["history", "timeline", "review results"]
 
 [[stories]]
 id = "finish-a-review"
@@ -454,7 +517,24 @@ rbac = "Work Production queues"
 
 [stories.match]
 docs = ["review-queues.md#annotator-guide"]
-terms = ["process changes", "complete review", "finishes a review"]
+terms = ["process changes", "complete review", "finishes a review", "review result", "review note"]
+
+[[stories]]
+id = "reroute-a-review"
+title = "Hand a document on to another team"
+intent = "You checked the document you were given, and it belongs with the fraud team rather than with you. Finish your review so the document goes to that team, record why, and leave a few words for the next person who looks at it."
+kind = "commit_point"
+documented_steps = 3
+as = { queue-annotator = "allowed" }
+needs = ["assigned-review-item-reroute"]
+tier = "p1"
+since = "0.6.17"
+origin = "changelog"
+rbac = "Work Production queues"
+
+[stories.match]
+docs = ["review-queues.md#how-a-review-ends"]
+terms = ["review result", "review reason", "review note"]
 
 [[stories]]
 id = "hand-back-a-review"
@@ -471,7 +551,7 @@ rbac = "Work Production queues"
 
 [stories.match]
 docs = ["review-queues.md#annotator-guide"]
-terms = ["skip reasons", "optional note"]
+terms = ["release reasons", "optional note"]
 
 [[stories]]
 id = "open-an-assignment"
@@ -631,7 +711,7 @@ origin = "smoke"
 
 [stories.match]
 docs = ["review-queues.md#creating-a-queue"]
-terms = ["create queue", "eligible annotators"]
+terms = ["create queue", "eligible annotators", "reason lists"]
 
 [[stories]]
 id = "route-documents-by-rule"
@@ -646,7 +726,7 @@ origin = "changelog"
 
 [stories.match]
 docs = ["review-routing.md#editing-the-table", "review-routing.md#routing-rules"]
-terms = ["routing table", "review queues", "routing rules", "reason for the reviewer"]
+terms = ["routing table", "review queues", "routing rules", "reason for the reviewer", "review result"]
 
 [[stories]]
 id = "send-a-review-back"
@@ -680,3 +760,97 @@ origin = "changelog"
 [stories.match]
 docs = ["web-ui.md#reprocessing-a-document", "document-versions.md#reprocessing"]
 terms = ["reprocess", "start at"]
+
+[[stories]]
+id = "skip-a-week-of-reviews"
+title = "Clear a week of reviews nobody needs to check"
+intent = "A trial batch processed last week with one configuration left reviews waiting that nobody needs to check. Clear all of that configuration's reviews still waiting from last week in one go, and record why they were cleared."
+kind = "commit_point"
+documented_steps = 4
+as = { reviewer = "allowed", scoped-reviewer = "allowed", queue-annotator = "not_offered" }
+needs = ["recent-review-items"]
+tier = "p1"
+since = "0.6.15"
+origin = "changelog"
+rbac = "Bulk Skip All Reviews, Jobs"
+
+[stories.match]
+docs = ["human-review.md#skip-all-reviews-for-many-documents"]
+terms = ["Skip All Reviews by profile", "bulk Skip All Reviews"]
+ui_paths = [
+    "src/ui/src/components/review-bulk/**",
+    "src/ui/src/components/review-queues/ReviewQueuePage.tsx",
+]
+
+[[stories]]
+id = "follow-a-review-clean-up"
+title = "Check on a review clean-up you started"
+intent = "Earlier you set off a clean-up that finishes waiting reviews without anyone checking them, and now you think you chose the wrong documents for it. Find out how far it got, and which documents it left alone and why."
+kind = "read"
+documented_steps = 3
+as = { reviewer = "allowed", queue-annotator = "not_offered" }
+needs = ["reviewer-bulk-job"]
+tier = "p1"
+since = "0.6.15"
+origin = "changelog"
+rbac = "Bulk Skip All Reviews, Jobs"
+
+[stories.match]
+docs = ["human-review.md#skip-all-reviews-for-many-documents"]
+terms = ["Home › Jobs", "per-document results"]
+ui_paths = ["src/ui/src/components/review-bulk/Job*"]
+
+[[stories]]
+id = "take-over-a-held-review"
+title = "Take over a review a colleague is holding"
+intent = "A colleague is holding a document that is waiting for review, and is away for the rest of the week. Take it over so that you can finish it yourself, or give it to someone else on the review team instead."
+kind = "commit_point"
+documented_steps = 3
+as = { platform-admin = "allowed", reviewer = "not_offered" }
+needs = ["assigned-review-item"]
+tier = "p1"
+since = "0.6.13"
+origin = "smoke"
+rbac = "Manage queues and assign work"
+
+[stories.match]
+docs = ["review-queues.md#working-an-item-as-an-admin", "review-queues.md#admin-guide-review-management"]
+terms = ["take over", "reassign"]
+ui_paths = [
+    "src/ui/src/components/review-queues/**",
+    "src/ui/src/components/edit-screen/production-item-edit-model.tsx",
+]
+
+[[stories]]
+id = "see-real-values"
+title = "Read a personal detail that was hidden for processing"
+intent = "A document was processed with its personal details swapped for placeholders, so its results show a placeholder where the person's name should be. You are cleared to see the real details. Find out the real name on that document."
+kind = "read"
+documented_steps = 4
+as = { revealing-admin = "allowed" }
+needs = ["tokenized-document"]
+tier = "p1"
+since = "0.7.0"
+origin = "changelog"
+
+[stories.match]
+docs = ["extensions/pii-anonymizer.md#reviewing-with-real-values"]
+terms = ["real values", "PiiRevealer"]
+ui_paths = ["src/ui/src/components/edit-screen/protected-values.tsx"]
+
+[[stories]]
+id = "set-up-placeholder-processing"
+title = "Hide personal details from the AI models and get them back in the results"
+intent = "You want documents processed so that personal details are replaced by placeholders before any AI model reads them, and the real details are put back in the final results. Set up a configuration that does that, based on the one you use today."
+kind = "commit_point"
+documented_steps = 4
+as = { platform-admin = "allowed" }
+needs = ["pii-extension"]
+tier = "p1"
+since = "0.7.0"
+origin = "changelog"
+
+[stories.match]
+docs = ["extensions/pii-anonymizer.md#setting-up-a-profile", "extensions/pii-anonymizer.md#tokenize-and-restore-mode"]
+terms = ["tokenize and restore", "placeholder"]
+ui_paths = ["feature-platform/pii-anonymizer/feature-ui/src/tokenizeConfig.ts"]

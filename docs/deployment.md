@@ -136,9 +136,54 @@ You need to have the following packages installed on your computer:
 4. Python 3.12 or 3.13 (the `idp_common`, `idp_sdk` and `idp_cli` packages declare `>=3.12,<3.14`)
 5. [uv](https://docs.astral.sh/uv/getting-started/installation/) (the publisher refuses to run without it)
 6. Python packages: `pip install boto3 rich typer PyYAML botocore setuptools ruff build cfn-lint`
-7. **Node.js 26+** and **npm** (required for UI validation in publish script)
+7. **Node.js 26+** and **npm** (the publish script checks the version and builds the web UI with them)
+8. **Docker** with a running daemon and the **buildx** plugin. The publish script checks for them, creates a docker-container builder named `idp-publish` if there is none, and requires BuildKit 0.13 or later in it. Set `BUILDKIT_IMAGE` to create the builder from a mirrored BuildKit image.
 
-> **Docker is NOT required on your workstation.** Lambda functions are packaged as source code by `idp-cli publish` and uploaded to S3; AWS CodeBuild builds the container images during stack deployment.
+> Run `make check-build-tools` from the repository root to see the build toolchain the publish script needs (Docker, buildx and the `idp-publish` builder, Node.js, npm and uv), with the install command for your host. `make setup` and `make setup-venv` install the buildx plugin for your user and create the builder; Docker itself you install with your system's package manager or Docker Desktop. Deploying an already-published template needs none of these tools.
+
+### Images whose build runs arm64 code (the remote arm64 builder)
+
+Almost every container image the publish builds only stacks files, so an x86_64 workstation builds it for arm64 without running any arm64 code. Two images are different, because their Dockerfiles run commands while they build: the [Decision Model: Strands Decider](./extensions/decision-model-decider.md) image, which compiles llama.cpp and converts and quantizes a model, and the Test Set Generator's AgentCore container, which installs Debian packages. Those are the images of the `dockerfile` recipe, and each one's `image.json` says whether its commands are known to work under QEMU emulation (`"qemuSafe": true`). The generator's are; the decider's are not, because PyTorch crashes under QEMU during the model conversion.
+
+For each such image that is not already in the local build cache, the publish chooses where its commands run:
+
+| Publishing host | Image declared `qemuSafe` | Image not declared `qemuSafe` (the decider) |
+|---|---|---|
+| arm64 Linux | built locally, natively | built locally, natively |
+| x86_64 with QEMU registered for arm64 | built locally under QEMU (slow) | built in **AWS CodeBuild** in your account |
+| x86_64 without QEMU | built in **AWS CodeBuild** in your account | built in **AWS CodeBuild** in your account |
+
+`--remote-arm64-builder` changes that choice; it defaults from `IDP_REMOTE_ARM64_BUILDER`, then `auto`:
+
+- `auto` (the default): as in the table.
+- `always`: build every such image in CodeBuild, even on an arm64 host.
+- `never`: never use CodeBuild. Where the table says CodeBuild, the publish stops with an error that names the image, the reason and the alternatives. It does not skip the image silently.
+
+To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. A warning names the images left out, and the publish then leaves out the two extensions that use them as well: their other images are not built, their templates are not uploaded and the published extension catalog does not list them, so the catalog never lists an extension whose image the publish did not build. The rest of the publish is unaffected. The project's own release publish (`scripts/aws-release.sh`) builds both images, and uploads them to every release bucket with the rest of the image layout, unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`; the CI publish always sets it.
+
+**What the CodeBuild build is.** It runs in the account and Region you publish to, and only while the publish is building that image. Nothing is built in, or added to, the stack you deploy. The publish:
+
+1. creates, the first time, a CloudWatch Logs group `/aws/codebuild/idp-publish-arm64` (14-day retention), an IAM role `idp-publish-arm64-<region>` that only that CodeBuild project can assume, and a CodeBuild project `idp-publish-arm64` on an arm64 compute type (`BUILD_GENERAL1_LARGE`, the `aws/codebuild/amazonlinux-aarch64-standard:3.0` image, privileged so that it can run BuildKit). Later publishes find them by name and update them in place. Each carries the tag `idp:remote-arm64-builder`, and the publish refuses to use or change a project, role or log group of that name without that tag;
+2. uploads the image's build context (the pinned upstream source or the checkout directory, and any named contexts) to `s3://<artifacts bucket>/idp-remote-arm64-builds/<build>/input/`;
+3. starts one build, which runs the same `docker buildx build` command a local build runs, with the same pinned BuildKit image, build arguments and base image pins (after your `--buildkit-image` and `--registry-mirror` settings), and exports the image as an OCI tarball to `.../output/`;
+4. prints the build's log as it runs, each line prefixed `[codebuild <image key>]`, and, when it succeeds, downloads the tarball, checks its SHA-256 against the one the build reported, imports it into the local image layout and checks the manifest digest. `images.json` and the template digests are then exactly as if the image had been built on an arm64 host;
+5. deletes the staged objects, whether the build succeeded or not, and stops the build if the publish is interrupted or another image fails to build (the publish then fails, so the remote image would not be used).
+
+A failed build stops the publish with the CodeBuild build id, the failed phase, the last lines of its log and the log group and stream that hold the rest. The build's timeout is the image's `timeoutMinutes` (at most CodeBuild's 36 hours); the decider took about 8 minutes end to end on the default compute type in December 2026 (7 minutes of build time), and the Test Set Generator about 3. The role can write only its own log group, read only `.../input/` objects and write only `.../output/` objects under `idp-remote-arm64-builds/` of the artifacts buckets it was used with; it has no other permission, except two it is given when a build first needs them, and keeps afterwards: the use of the artifacts bucket's customer managed KMS key through S3, when the bucket is encrypted with one (the publish reads the bucket's default encryption; the key's policy must let the role use it, which a key policy delegating to IAM does), and pull from the private ECR repositories a build's images come from, when a registry mirror points there (with `ecr:GetAuthorizationToken`, which takes no resource). It cannot list the bucket, so one build cannot find another build's objects (each build's key carries 128 random bits). The publish's checks of the downloaded image's SHA-256 and manifest digest against the build's own report catch a truncated or corrupted transfer, not a build that replaced both. Anyone with `codebuild:StartBuild` on the project can run a buildspec of their own as that role, so grant it only to identities that publish. Set `IDP_REMOTE_ARM64_BUILDER_NAME` to use another name, `IDP_REMOTE_ARM64_COMPUTE_TYPE` for another arm64 compute type, and `IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY` to an IAM managed policy ARN where your account requires a permissions boundary on every role it creates (the publish then sets it on the role, and needs `iam:PutRolePermissionsBoundary` to set it on an existing one). The role keeps one small inline policy per artifacts bucket it is used with; if it ever reaches IAM's size limit, the publish says so and the `delete` command below resets it. To remove the project, role and log group (only those tagged as the builder's), run:
+
+```bash
+python -m idp_sdk._core.remote_arm64_builder delete --region <region> [--bucket <artifacts bucket>]
+```
+
+`--bucket` also deletes any staged objects an interrupted publish left behind and aborts any unfinished upload there; an object it cannot delete is reported as an error. The command needs `codebuild:DeleteProject`, `iam:ListRolePolicies`, `iam:DeleteRolePolicy`, `iam:DeleteRole` and `logs:DeleteLogGroup`, and with `--bucket` also `s3:ListBucket`, `s3:ListBucketMultipartUploads` and `s3:AbortMultipartUpload`.
+
+**A role you create instead.** The publish creates and maintains the builder's role itself only when it may write IAM. To publish with no IAM write permission, create the role in advance with fixed policies, which [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) does (its `RemoteBuilderRoleArn` output), and set `IDP_REMOTE_ARM64_ROLE_ARN` to its ARN. The publish then uses it as it is and makes no IAM call: it needs only `iam:PassRole` of that role to CodeBuild, the bucket key and mirror repositories are granted by the role's own policies, and `delete` leaves the role alone.
+
+**What it needs.** With the default `auto`, a publish from an x86_64 host that is not told to leave these images out now depends on this, whether or not you install the two extensions; set `IDP_SKIP_DOCKERFILE_IMAGES=1` if you do not need them. The identity you publish with needs, in that account, on the builder's own resources: `codebuild:BatchGetProjects`, `CreateProject`, `UpdateProject`, `StartBuild`, `BatchGetBuilds` and `StopBuild`; `logs:CreateLogGroup`, `TagResource`, `ListTagsForResource`, `PutRetentionPolicy` and `FilterLogEvents`; `s3:PutObject`, `GetObject` and `DeleteObject` under `idp-remote-arm64-builds/` of the artifacts bucket; and `iam:PassRole` of the builder's service role to `codebuild.amazonaws.com`. That role can come from either of two places. **Created in advance** (recommended): [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) creates it with fixed policies, together with a least-privilege publisher role that holds what a publish calls and no IAM write; set `IDP_REMOTE_ARM64_ROLE_ARN` to its ARN and the publish makes no IAM call. **Created by the publish**, when `IDP_REMOTE_ARM64_ROLE_ARN` is unset: the identity also needs `iam:GetRole`, `CreateRole`, `TagRole`, `UpdateAssumeRolePolicy` and `PutRolePolicy` on that role (and `PutRolePermissionsBoundary` with `IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY`), `s3:GetEncryptionConfiguration` on the bucket, and `kms:DescribeKey` when the bucket's default key is named by alias or id. An identity that may create and edit roles can grant itself anything, which is why the first is recommended. A denied call stops the publish naming these lists and both remedies. The build itself needs outbound internet access from CodeBuild (it runs outside any VPC) to everything the image's Dockerfile downloads, for the decider `github.com`, `huggingface.co`, `public.ecr.aws`, PyPI and the PyTorch package index, and to Docker Hub for the BuildKit image unless `--buildkit-image` or a `docker.io=` registry mirror points elsewhere. In an environment where CodeBuild cannot reach those or a mirror of them, publish these images from an arm64 host that can, or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`. The CodeBuild charge is per build minute of the arm64 compute type; see [AWS CodeBuild pricing](https://aws.amazon.com/codebuild/pricing/).
+
+**The build's own steps cannot reach the build's credentials.** A Dockerfile's `RUN` steps run in BuildKit containers on Docker's bridge inside the CodeBuild build. Before it creates the builder, the build installs firewall rules that reject their traffic to the CodeBuild container credentials endpoint (`169.254.170.2`) and the instance metadata service (`169.254.169.254`, and `fd00:ec2::254` where Docker's bridge carries IPv6), and it refuses to build if it cannot install the IPv4 rules. Measured in December 2026: without the rules a `RUN` step reached the credentials endpoint (though not the path that serves this build's credentials, which it is not told), and with them it reaches neither address, while its internet access and the build's own S3 and ECR calls are unaffected.
+
+The cache key of an image does not depend on where it was built, so a second publish from the same checkout, including one for another Region, reuses an image the remote builder built and starts no build. The BuildKit version in that key is the local `idp-publish` builder's; the remote build always uses the pinned BuildKit image (after your overrides), which is the image `idp-publish` is created from, so the two differ only for a builder created from another image.
 
 For guidance on setting up a development environment, see:
 
@@ -184,7 +229,7 @@ idp-cli deploy \
 ```
 
 **What `--from-code` does:**
-- Builds SAM templates, Lambda layers, container images, and the UI
+- Builds every Lambda container image, the SAM templates and the UI
 - Publishes all artifacts to an S3 bucket in your account
 - Creates or updates the CloudFormation stack with the newly published template
 - With `--wait`, monitors the deployment until completion
@@ -232,7 +277,9 @@ idp-cli publish --source-dir . --bucket-basename idp-1234567890 --prefix idp --r
 The publish command:
 
 - Checks your system dependencies for required packages
-- Builds SAM templates, Lambda layers, and container images
+- Builds every Lambda function's container image (arm64) into one local OCI image layout, `.aws-sam/images/oci`
+- Uploads that layout to the artifacts bucket under `<prefix>/<version>/images/`, before any template (see [What the publish uploads for the images](#what-the-publish-uploads-for-the-images))
+- Builds the SAM templates and stamps each function's image digest into them
 - Packages and uploads the UI
 - Publishes all templates and assets to an S3 bucket (auto-created if it doesn't exist)
 
@@ -241,7 +288,7 @@ When completed, the command displays:
 - The CloudFormation template's S3 URL
 - A 1-click URL for launching the stack creation in the CloudFormation console
 
-> **Note**: Docker is **not required** on your workstation for `idp-cli publish`. The publish script packages source code and uploads it to S3; AWS CodeBuild builds the Lambda container images in the cloud during the subsequent CloudFormation stack deployment.
+> **Note**: `idp-cli publish` requires Docker with buildx and Node.js 26 or later on your workstation (see [Dependencies](#dependencies)). The publish builds the Lambda container images (two optional ones possibly in an AWS CodeBuild build in your account, as described in [Images whose build runs arm64 code](#images-whose-build-runs-arm64-code-the-remote-arm64-builder)); the CloudFormation stack deployment builds nothing.
 
 **Troubleshooting Build Issues:**
 If the build fails, use the `--verbose` flag to see detailed error messages:
@@ -295,50 +342,71 @@ aws cloudformation update-stack \
 
 ### Processing Mode
 
-The solution deploys a **Unified Pattern** that supports both BDA and pipeline processing modes. The processing mode is controlled at runtime by the `use_bda` configuration flag (set via the UI), not at deployment time.
+The solution deploys a **Unified Pattern** that supports both Blueprint and pipeline processing modes. The processing mode is controlled at runtime by the `use_aws_blueprints` configuration flag (set via the UI), not at deployment time.
 
-- **Pipeline mode** (`use_bda: false`, default) — Textract OCR → Bedrock Classification → Bedrock Extraction → Assessment → Rule Validation → Review Routing → Summarization
-- **BDA mode** (`use_bda: true`) — Bedrock Data Automation for end-to-end processing → Rule Validation → Review Routing → Summarization
+- **Pipeline mode** (`use_aws_blueprints: false`, default) — Textract OCR → Bedrock Classification → Bedrock Extraction → Assessment → Rule Validation → Review Routing → Summarization
+- **Blueprint mode** (`use_aws_blueprints: true`) — an AWS managed blueprint service for end-to-end processing, Bedrock Data Automation or [Amazon Textract Insights](./textract-insights.md) as `blueprint_service` chooses → Rule Validation → Review Routing → Summarization
+
+#### OCR projects created at deploy time
+
+In the commercial partition the stack creates two OCR projects that two optional OCR backends use: a Bedrock Data Automation project for `ocr.backend: bda` and an Amazon Textract Insights project for `ocr.backend: textract-insights`. Each has a switch, both defaulting to `true`:
+
+| Parameter | Set to `false` when |
+|---|---|
+| `EnableBDAOCRProject` | the account's policy denies Bedrock Data Automation, or a VPC deployment has no `bedrock-data-automation` endpoint and no NAT route |
+| `EnableTextractInsightsOCRProject` | the account's policy denies Textract Insights, or a VPC deployment cannot reach the `textract` endpoint |
+
+At `false` the project is not created and its OCR backend is unavailable in the stack; a profile that selects it fails each page with a message saying so. Pipeline mode with Textract OCR and Blueprint mode are unaffected. A Region where a service is not offered needs neither switch: the stack detects that and deploys without the project. A project that is denied or cannot be reached fails the deployment within a few minutes, with a message naming its switch. Setting a switch to `false` on an existing stack deletes that project.
 
 After deployment, check the Outputs tab in the CloudFormation console to find links to dashboards, buckets, workflows, and other solution resources.
 
 ## Container-Based Lambda Deployment
 
-The solution **automatically** deploys the processing functions whose dependencies do not fit a ZIP package as container images — no manual configuration is required. Those are the functions declared with `PackageType: Image` in `patterns/unified/template.yaml` and `nested/multi-doc-discovery/template.yaml`; every other function is deployed as a ZIP package. During stack deployment, CodeBuild builds a Docker image for each of them, pushes it to ECR, and configures the function to use it.
+Every Lambda function of the solution is a container image for arm64, except the one that delivers the images, `ImageBootstrapFunction`, which is inline code. `idp-cli publish` builds every image; the stack deployment builds nothing.
 
 ### Prerequisites
 
-- **Docker is NOT required on your workstation** — `idp-cli publish` packages source code and uploads it to S3; AWS CodeBuild builds all Lambda container images in the cloud during stack deployment.
-- Your AWS credentials must have **ECR permissions** (for CodeBuild to push images during deployment)
+- `idp-cli publish` requires Docker with buildx on the publishing machine (see [Dependencies](#dependencies)), which builds the Lambda container images; two optional images may be built in an AWS CodeBuild build in the publishing account instead (see [Images whose build runs arm64 code](#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
 
-### How It Works
+### What the publish uploads for the images
 
-When you deploy (or build from source), the following happens automatically:
+The publish exports every image into one OCI image layout. Its blobs are content-addressed, so a layer shared by many images (the AWS Lambda base image, the `idp_common` library) is stored once. It uploads the layout to the artifacts bucket under the release's versioned prefix:
 
-1. Creates/verifies an ECR repository for Lambda images
-2. Builds optimized multi-stage Docker images for each image-packaged function
-3. Pushes images to ECR with appropriate tags
-4. Configures CloudFormation templates to reference the container images
+```
+<prefix>/<version>/images/blobs/sha256/<hex>   every image manifest, config and layer
+<prefix>/<version>/images/manifests/sha256-<hex>.json   the image list, named by the SHA-256 of its bytes
+<prefix>/<version>/images/images.json          the same list: one record per image (key, digest, size, layers, templates that use it)
+```
 
-**Architecture:** Lambda functions use ARM64 (Graviton2) by default for better price/performance.
+Every blob not already there is uploaded, largest first, then the image list under its content-addressed name, then `images.json`, so a stack never reads a list whose blobs are missing. A blob whose key already exists with the same size is skipped without being read, and each list is rewritten only when its bytes change, so publishing the same checkout again uploads no image data. Each image's manifest digest is then written into the templates: a function's `ImageUri` is `${ImageRepositoryUri}@sha256:<digest>`, and each `ImageBootstrap` names the content-addressed list (`ManifestKey`) and its SHA-256. A publish fails before uploading a template that still holds an unresolved publish token (`<IMAGE_DIGEST:...>`, `<..._TOKEN>`), and fails if an image it built is named by no template it uploaded.
+
+A publish for another Region reuses every image from the local build cache, because no cache key depends on the Region or bucket, and uploads the same bytes; every Region's templates therefore pin the same digests. Nothing is deleted from the layout prefix: a blob that a later publish of the same version no longer uses stays there. Re-publishing a version with different images replaces its `images.json` but not the content-addressed list an earlier template names, so a stack still deploying from the earlier template of that version, and the garbage collection of its next update, read the list they were published with. A stack deployed from a publish made before the list was content-addressed names `images.json` itself; for that stack, a re-publish of its version while it deploys still fails `ImageBootstrap` with a SHA-256 mismatch, and the first update after it deletes no old images.
+
+The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack has its own image repository and its own `ImageBootstrap`, the same code as the main stack's in copy mode, which copies only the images of that extension's template from the release's layout before any of its functions is created; the extension template names the release's image list and the artifacts bucket, which the publish writes into it. Installing, updating and uninstalling an extension therefore needs nothing from the main stack's repository. A publish that leaves an extension's images out (`IDP_SKIP_DOCKERFILE_IMAGES=1`) leaves that extension out of the catalog; the host answers a launch or update link for it with "not in this deployment's extension catalog".
+
+### How the stack gets its images
+
+At deployment, `ImageBootstrap` (a custom resource, the first thing the stack creates after its preflight check) copies the images of the root stack and its nested stacks from the artifacts bucket into the stack's own ECR repository, `ImageRepository`, byte for byte through ECR's layer-upload API, skipping blobs the repository already has. Every function then pulls its image from that repository by digest, so CloudFormation and Lambda refuse any image that is not the released one. On a stack update it copies only what changed and deletes images that belong to neither the new release nor the previous one, so a rollback still finds its images. The copier needs read access to `<prefix>/*/images/*` of the artifacts bucket, which the template grants its role.
+
+### Pushing the images to a repository you own (`--ecr-repository`)
+
+`idp-cli publish --ecr-repository <account>.dkr.ecr.<region>.amazonaws.com/<name>` pushes every image the publish built straight into an ECR repository you own, in the publish Region, instead of uploading the layout to S3. The push runs before any template is uploaded and uses the same byte-preserving copy, so the digests in the templates are the digests in your repository, and a second push of the same build uploads nothing. Only `images.json` and the image manifests (a few kilobytes each) go to the artifacts bucket, because that is all a stack needs to check the images. Deploy a stack from such a publish with `idp-cli deploy --ecr-repository <the same URI>` (the `ExternalImageRepositoryUri` parameter): the stack then creates no repository of its own, and its `ImageBootstrap` checks that every image of the release is in yours and fails, naming the missing ones, if any is not. A stack deployed from that publish without the parameter has no image blobs to copy and fails at `ImageBootstrap`. Do not use the previous release's pattern-stack repository (`<stack>-patternstack-...-ecrrepository-...`) as your repository: an upgrade deletes it with everything in it, so the upgrade's preflight refuses it. The permissions the push needs and the repository policy the stack needs are in [IDP CLI](./idp-cli.md#publish).
 
 ### Monitoring Container Deployments
 
 ```bash
-# Find the ECR repository: CloudFormation generates its name, so read it from
-# the nested pattern stack (logical id PATTERNSTACK), whose ECRRepository holds it
-PATTERN_STACK=$(aws cloudformation describe-stack-resource --stack-name <stack-name> \
-  --logical-resource-id PATTERNSTACK \
-  --query StackResourceDetail.PhysicalResourceId --output text)
-REPO=$(aws cloudformation describe-stack-resource --stack-name "$PATTERN_STACK" \
-  --logical-resource-id ECRRepository \
+# The stack's image repository (when it has its own)
+REPO=$(aws cloudformation describe-stack-resource --stack-name <stack-name> \
+  --logical-resource-id ImageRepository \
   --query StackResourceDetail.PhysicalResourceId --output text)
 
-# View ECR images
-aws ecr list-images --repository-name "$REPO"
+# View the images and their digests
+aws ecr describe-images --repository-name "$REPO" \
+  --query 'imageDetails[].[imageDigest,imageTags[0]]' --output text
 
-# Check Lambda function configuration
-aws lambda get-function --function-name <function-name>
+# The digest a function runs, which is the one its template pins
+aws lambda get-function --function-name <function-name> \
+  --query '[Code.ImageUri,Code.ResolvedImageUri]'
 
 # View container logs
 aws logs tail /aws/lambda/<function-name> --follow
@@ -374,6 +442,104 @@ To update an existing GenAIIDP deployment to a new version:
 > rolled back. See [Customer Managed KMS Key](./customer-managed-kms-key.md).
 
 > **Note**: Updating the stack may cause some resources to be replaced, which could lead to brief service interruptions. Consider updating during a maintenance window if the solution is being used in production.
+
+### Upgrading from a release whose functions were zip files
+
+Releases up to 0.6 packaged their Lambda functions as zip files; this release packages
+every function as a container image. An upgrade from 0.6.14 or any later release is still
+one ordinary stack update, from the console as above or with `idp-cli deploy` on the
+existing stack, and it keeps your configuration versions, documents, tracking records,
+test sets, knowledge base and issued MCP credentials. From 0.5.16 through 0.6.13 it takes
+two updates, first to 0.6.16 and then to this release, because the tracking table lacks
+two indexes this release declares and DynamoDB adds only one per update; see
+[From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates).
+
+Replacing a function gives it a new ARN, and CloudFormation cannot change the function
+behind an existing custom resource, so the release gives each custom resource a new
+logical id or removes it. CloudFormation then sends the old custom resource a Delete
+during the update's cleanup, and that Delete runs the **previous release's** code, which
+for many of them would delete what the renamed resource has just taken over. The
+template's `UpgradeNeutraliser` resource prevents that: it runs after every other
+resource has been updated and before any cleanup, and attaches a small shim to each
+previous-release function behind a custom resource, so that those Deletes are answered
+without acting. The few old Deletes that are no-ops or that cleanup needs (one empties the
+old image repository) still run, and the neutraliser itself empties the old workflows
+engine bucket so that cleanup can delete it. If the update fails and rolls
+back, the rollback removes the shim again, leaving every function's handler, layers and
+code exactly as they were.
+
+Check an upgrade before you run it:
+
+```bash
+idp-cli upgrade check --stack-name <your-stack> --template-url <the new template URL>
+```
+
+It reports the deployed and target releases, the previous-release functions the update
+will shim, and every reason the update would be refused: a stack that is not in a state
+an update can start from, a release older than 0.5.16, a table that would gain or lose
+more than one index in the update, another stack importing an export this release
+changes, a function that still carries the shim from an earlier failed
+rollback, or a function that cannot carry it (five layers, or a code signing
+configuration that enforces signatures). `idp-cli deploy` runs the same check before it
+updates an existing stack and submits nothing when the check refuses.
+
+#### A stack with extensions installed: update the extensions first
+
+An extension of 0.6.18 or earlier imports three exports of the main stack
+(`<StackName>-RegisterFeatureFunctionArn`, `-RegisterFeatureHooksFunctionArn` and
+`-ApplyFeatureConfigPresetFunctionArn`) whose value this release changes, and
+CloudFormation cannot change an export while another stack imports it. The extensions
+of this release import none of them, and they install, update and uninstall on a 0.6.18
+main stack as well as on one of this release. So upgrade in this order:
+
+1. Update each installed extension to this release: from its page in the web UI
+   (**Update**), or by updating its stack (`<StackName>-feature-<id>`) with the
+   extension's template from this release. The extension's own `UpgradeNeutraliser`
+   stops its previous release's uninstall from running during that update, so the
+   extension stays registered and its configuration preset is kept (the update does
+   re-save the preset, and records a new install time and installer).
+2. Update the main stack.
+
+If the main stack is updated first, its update is refused at its first step
+(`ImageBootstrapPreflight`), within a few minutes, naming each extension stack that
+still imports a changing export, and rolls back with nothing changed. `idp-cli upgrade
+check` reports the same before you start. A stack that imports one of those exports and
+has no version in this release (an extension you wrote yourself, or another stack of
+yours) must be changed by you before the main stack's update. Replace each such
+`Fn::ImportValue` with the ARN the export takes after the upgrade, which is built from
+the function's new fixed name:
+`arn:<partition>:lambda:<region>:<account>:function:<StackName>-fp-register-feature`,
+`-fp-register-feature-hooks` or `-fp-apply-feature-config-preset`. Do not hardcode the
+value `aws cloudformation list-exports` shows today: it names the previous release's
+function, which the upgrade deletes. The fixed-name function exists only once the main
+stack's update has created it, so the importer cannot call it in between. A stack
+importing `<StackName>-DmnEngineFunctionArn` must remove the import and read the export
+again after the upgrade: the DMN engine function is replaced, and with it the alias the
+export names. The preflight refuses the update while any stack imports it, as it does
+for the other three.
+
+An extension of this release imports the host exports a 0.6.18 main stack has. The Test
+Set Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before
+0.6.14 do not export, so on a main stack older than 0.6.14 with that extension installed,
+upgrade the main stack to 0.6.18 first (its extension then updates as above), or uninstall
+the extension before the upgrade and install it again afterwards.
+
+If the main stack's update fails and rolls back after the extensions were updated, the
+extensions keep working against the previous main stack.
+
+> **Note**: Upgrade with the published template, never with a template downloaded from
+> the deployed stack. CloudFormation's `GetTemplate` returns every non-ASCII character
+> as `?`, so resubmitting it rewrites stored values that contained one.
+
+If a rollback cannot remove the shim from every function, the neutraliser sends an alert
+to the stack's alerts topic (the `AdminEmail` address receives it once the subscription is
+confirmed) naming each function, and `idp-cli upgrade check` and `idp-cli deploy` refuse
+until it is removed. CloudFormation itself shows nothing: the stack still reaches
+`UPDATE_ROLLBACK_COMPLETE`. Remove it before anything else:
+
+```bash
+idp-cli upgrade restore-shims --stack-name <your-stack>
+```
 
 > **Note**: When you upgrade to a release that includes the alerts subscription,
 > the update subscribes the address already in your `AdminEmail` parameter to the
@@ -511,11 +677,8 @@ done
 
 1. Open the Web UI URL from the CloudFormation stack's Outputs tab
 2. Log in using your credentials (the temporary password from the email if this is your first login)
-3. Navigate to the main dashboard
-4. Click the "Upload Document" button
-5. Select a sample PDF file (e.g., [samples/lending_package.pdf](../samples/lending_package.pdf))
-6. Follow the upload process and observe the document processing in the UI
+3. If the **Welcome** page opens, choose **Enter IDP Console**
+4. Open **Upload Documents** from the **Documents** section of the side navigation. Uploading is open to the Admin and Author groups; the user the stack creates for `AdminEmail` is an Admin, and a Viewer, Reviewer or Annotator has no Upload Documents page (see [Upload Documents](web-ui.md#upload-documents))
+5. Under **Document source**, choose **From my computer** and select a file of one of the [accepted file types](web-ui.md#accepted-file-types), such as [samples/lending_package.pdf](../samples/lending_package.pdf), or choose **Sample documents** and select a bundled sample
+6. Choose **Upload** (**Process sample** for a bundled sample), then follow the document's processing in the **Document List**
 7. View the extraction results once processing is complete
-
-
-This simulates incoming documents based on minute-by-minute rates in the schedule CSV file.

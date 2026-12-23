@@ -85,7 +85,7 @@ def fetch_standard_blueprints(region: str) -> list:
 
 # ============================================================================
 # Self-contained BDA blueprint → IDP JSON Schema conversion
-# (Mirrors the logic in idp_common.bda.bda_blueprint_service but without
+# (Mirrors the logic in idp_common.blueprints.service but without
 #  importing the full package and its transitive dependencies)
 # ============================================================================
 

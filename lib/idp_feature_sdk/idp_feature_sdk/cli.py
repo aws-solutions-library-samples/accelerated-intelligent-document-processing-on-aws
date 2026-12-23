@@ -9,14 +9,23 @@ import json
 import sys
 from importlib.resources import files
 from pathlib import Path
-from typing import Optional
+from typing import NoReturn, Optional
 
 import click
 from rich.console import Console
 
+from . import host_values
+from . import stack_parameters as sp
 from .manifest import ManifestError, load_manifest
 from .parameters import parse_parameters
 from .publisher import FeaturePublisher
+from .s3_owner import (
+    DEFAULT_ARTIFACTS_BUCKET_PREFIX,
+    BucketNotOwnedError,
+    bind_expected_bucket_owner,
+    confirm_bucket_owner,
+    default_bucket_owner,
+)
 from .scaffold import ScaffoldError, ScaffoldOptions, scaffold_feature
 from .seller_service import (
     DEFAULT_MARKETPLACE_REGION,
@@ -71,6 +80,117 @@ def _resolve_bucket(
         sys.exit(1)
 
 
+#: The image build's mirror flags, as ``idp-cli publish`` spells them, mapped to
+#: their setting in ``idp_sdk/_core/images/settings.py`` (whose
+#: ``ENVIRONMENT_DEFAULTS`` lists the environment variable each defaults from).
+#: Declared here rather than imported, so that the commands that build no image
+#: load without ``idp_sdk``; ``scripts/tests/test_feature_cli_image_flags.py`` holds the two
+#: lists equal.
+IMAGE_MIRROR_FLAGS = {
+    "--python-index-url": "python_index_url",
+    "--python-extra-index-url": "python_extra_index_url",
+    "--npm-registry": "npm_registry",
+    "--node-mirror": "node_mirror",
+    "--maven-mirror-url": "maven_mirror_url",
+    "--lambda-python-base-image": "lambda_python_base_image",
+    "--lambda-java-base-image": "lambda_java_base_image",
+    "--maven-image": "maven_image",
+    "--lambda-adapter-image": "lambda_adapter_image",
+    "--buildkit-image": "buildkit_image",
+    "--registry-mirror": "registry_mirrors",
+}
+#: The settings a flag may give more than once, as ``idp-cli publish`` allows.
+REPEATABLE_IMAGE_SETTINGS = ("python_extra_index_url", "registry_mirrors")
+
+
+def _feature_parameters(requested: dict, flags: dict, declared: dict) -> dict:
+    """``stack_parameters.feature_parameters``, or an exit with the reason."""
+    try:
+        return sp.feature_parameters(requested, flags, declared)
+    except sp.ParameterError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        sys.exit(1)
+
+
+def image_build_options(command):
+    """Add the image build's flags to ``command``, passed on as ``image_request``.
+
+    The flags are ``idp-cli publish``'s: ``--remote-arm64-builder`` and the mirror
+    flags. Each defaults from its environment variable when it is not given, and
+    ``IDP_SKIP_DOCKERFILE_IMAGES`` is read from the environment only, as it is
+    there. ``image_request`` is the dict ``FeaturePublisher.publish`` takes, which
+    it hands to ``IDPClient().publish.extension_images``.
+    """
+    import functools
+
+    @functools.wraps(command)
+    def wrapper(*args, **kwargs):
+        flags = {}
+        for flag, setting in IMAGE_MIRROR_FLAGS.items():
+            value = kwargs.pop(f"image_{setting}")
+            if setting in REPEATABLE_IMAGE_SETTINGS:
+                if value:
+                    flags[setting] = list(value)
+            elif value:
+                flags[setting] = value
+        platform_checkout = kwargs.pop("platform_checkout")
+        extension_root = kwargs.pop("extension_root")
+        kwargs["image_request"] = {
+            "mirror_flags": flags,
+            "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
+            "platform_checkout": (
+                str(platform_checkout) if platform_checkout is not None else None
+            ),
+            "extension_root": (
+                str(extension_root) if extension_root is not None else None
+            ),
+        }
+        return command(*args, **kwargs)
+
+    for flag, setting in reversed(list(IMAGE_MIRROR_FLAGS.items())):
+        repeatable = setting in REPEATABLE_IMAGE_SETTINGS
+        wrapper = click.option(
+            flag,
+            f"image_{setting}",
+            default=None,
+            multiple=repeatable,
+            help=(
+                "Image build mirror setting, as in `idp-cli publish`"
+                + (" (repeatable)" if repeatable else "")
+                + "; defaults from its environment variable "
+                "(docs/dependency-mirroring.md)."
+            ),
+        )(wrapper)
+    wrapper = click.option(
+        "--extension-root",
+        "extension_root",
+        type=click.Path(file_okay=False, path_type=Path),
+        default=None,
+        help="For a project outside the checkout: the directory ${IDP_EXTENSION_ROOT} names in its template, requirements and image.json, for what the repository's extensions share (a package under lib/, a data file). Default: IDP_EXTENSION_ROOT, then the top level of the git repository the project is in.",
+    )(wrapper)
+    wrapper = click.option(
+        "--platform-checkout",
+        "platform_checkout",
+        type=click.Path(file_okay=False, path_type=Path),
+        default=None,
+        help="The IDP accelerator checkout to build the extension's container "
+        "images with (image inventory, pinned base images, first-party packages, "
+        "image bootstrap). Default: IDP_PLATFORM_CHECKOUT, then the nearest "
+        "checkout above the project. A project outside the checkout names its "
+        "image sources relative to the project directory; see 'Out-of-tree "
+        "extensions' in docs/feature-platform-developer-guide.md.",
+    )(wrapper)
+    return click.option(
+        "--remote-arm64-builder",
+        type=click.Choice(["auto", "always", "never"], case_sensitive=False),
+        default=None,
+        help="Where an image whose build steps need native arm64 (a dockerfile-"
+        "recipe image) is built when this host cannot run them: auto (AWS CodeBuild "
+        "in this account), always, or never (refuse). Default: "
+        "IDP_REMOTE_ARM64_BUILDER, then auto. Matches `idp-cli publish`.",
+    )(wrapper)
+
+
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(package_name="idp-feature-sdk")
 def main() -> None:
@@ -96,6 +216,20 @@ def validate(project_dir: Path) -> None:
         console.print(f"  Marketplace productCode: {manifest.marketplace.productCode}")
     if manifest.capabilities:
         console.print(f"  capabilities: {', '.join(manifest.capabilities)}")
+    template_path = project_dir / manifest.template.path
+    if template_path.is_file():
+        document = host_values.load_template(template_path)
+        problems = host_values.template_problems(document)
+        if problems:
+            console.print(
+                f"[red]✗ {manifest.template.path} and the host-value contract:"
+            )
+            for problem in problems:
+                console.print(f"[red]  - {problem}[/red]")
+            sys.exit(1)
+        read = sorted(host_values.host_values_read(document))
+        if read:
+            console.print(f"  host values: {', '.join(read)}")
 
 
 @main.command()
@@ -152,6 +286,19 @@ def build(project_dir: Path) -> None:
     default=None,
     help="productCode to register with the simulator. Defaults to 'prod-<featureId>'.",
 )
+@click.option(
+    "--terraform",
+    "publish_terraform",
+    is_flag=True,
+    default=False,
+    help="Also publish the extension as a Terraform module, beside the template: "
+    "<extension base>/<version>/terraform/<featureId>-terraform-<version>.zip, its "
+    ".sha256, and <extension base>/terraform/latest.json. An extension the "
+    "translator cannot express is refused, naming the resource, before anything "
+    "is built or uploaded. See 'Terraform hosts' in "
+    "docs/feature-platform-developer-guide.md.",
+)
+@image_build_options
 def publish(
     project_dir: Path,
     bucket_basename: Optional[str],
@@ -160,8 +307,18 @@ def publish(
     make_public: bool,
     register_with_simulator: Optional[str],
     simulator_product_code: Optional[str],
+    publish_terraform: bool,
+    image_request: dict,
 ) -> None:
-    """Validate → build → upload → update latest.json. Prints a Launch Stack URL on success."""
+    """Validate → build → upload → update latest.json. Prints a Launch Stack URL on success.
+
+    When the template's functions are container images, publish also builds them
+    (arm64, with the accelerator's image engine), uploads them as an OCI layout to
+    <extension base>/<version>/images/, and stamps their digests and the image
+    bootstrap into the template, with a checkout of the accelerator: the one the
+    project is inside, or the one --platform-checkout / IDP_PLATFORM_CHECKOUT
+    names for a project outside any checkout.
+    """
     feature_bucket = _resolve_bucket(bucket_basename, region, make_public=make_public)
     try:
         publisher = FeaturePublisher(project_dir, console=console)
@@ -172,6 +329,8 @@ def publish(
             make_public=make_public,
             register_with_simulator=register_with_simulator,
             simulator_product_code=simulator_product_code,
+            image_request=image_request,
+            terraform=publish_terraform,
         )
     except (ManifestError, RuntimeError, ValueError) as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -185,6 +344,10 @@ def publish(
     console.print(f"  ui bundle:      {result.bundle_url}")
     console.print(f"  manifest:       {result.manifest_url}")
     console.print(f"  latest.json:    {result.latest_json_url}")
+    if result.terraform is not None:
+        console.print(f"  terraform:      {result.terraform['moduleUrl']}")
+        console.print(f"  module sha256:  {result.terraform['sha256']}")
+        console.print(f"  module pointer: {result.terraform['pointerUrl']}")
     console.print()
     console.print("[bold]🚀 Launch Stack URL (placeholder MAINSTACKNAME):[/bold]")
     console.print(f"  {result.launch_url}")
@@ -239,6 +402,7 @@ def publish(
     "(same-account). A pre-existing bucket's Block Public Access settings are "
     "never weakened unless this flag is set.",
 )
+@image_build_options
 def publish_pack_cmd(
     project_dir: Path,
     bucket_basename: Optional[str],
@@ -246,6 +410,7 @@ def publish_pack_cmd(
     host_template_url: str,
     region: str,
     make_public: bool,
+    image_request: dict,
 ) -> None:
     """Publish a vertical-product pack as a single-template wrapper.
 
@@ -270,6 +435,7 @@ def publish_pack_cmd(
             host_template_url=host_template_url,
             region=region,
             make_public=make_public,
+            image_request=image_request,
         )
     except (ManifestError, RuntimeError, ValueError, FileNotFoundError) as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -386,7 +552,10 @@ def publish_pack_cmd(
     "extra_params",
     default=None,
     help="Extra wrapper parameters as key=value,key2=value2 (matches "
-    "`idp-cli deploy`). Used to override values baked at publish time.",
+    "`idp-cli deploy`). Used to override values baked at publish time. A key "
+    "the wrapper does not declare is refused, naming the ones it takes; on an "
+    "update, every parameter not given keeps its value. With --terraform they go "
+    "to the host module.",
 )
 @click.option(
     "--wait",
@@ -408,6 +577,39 @@ def publish_pack_cmd(
     "pre-existing bucket's Block Public Access settings are never "
     "weakened unless this flag is set.",
 )
+@click.option(
+    "--terraform",
+    "use_terraform",
+    is_flag=True,
+    default=False,
+    help="Deploy the pack as two Terraform root configurations instead of the "
+    "wrapper stack: the host module (idp-cli deploy --terraform, with its label "
+    "stack off and the feature platform on) in <terraform-dir>/host, then the "
+    "pack's extension module in <terraform-dir>/extension. No CloudFormation "
+    "call is made. The wrapper template is not used, so wrapper-only parameters "
+    "do not apply; --parameters go to the host module.",
+)
+@click.option(
+    "--host-module-url",
+    default=None,
+    help="With --terraform: the host's module zip. Default: the module the "
+    "pointer beside --host-template-url names "
+    "(<prefix>/terraform/idp-terraform-latest.json).",
+)
+@click.option(
+    "--terraform-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="With --terraform: where the two root configurations go. Default: "
+    "./idp-feature-terraform/<stack-name>.",
+)
+@click.option(
+    "--terraform-bin",
+    default="terraform",
+    show_default=True,
+    help="With --terraform: the terraform or tofu binary.",
+)
+@image_build_options
 def deploy_pack_cmd(
     wrapper_url: Optional[str],
     from_code: Optional[Path],
@@ -423,6 +625,11 @@ def deploy_pack_cmd(
     extra_params: Optional[str],
     wait: bool,
     make_public: bool,
+    use_terraform: bool,
+    host_module_url: Optional[str],
+    terraform_dir: Optional[Path],
+    terraform_bin: str,
+    image_request: dict,
 ) -> None:
     """Deploy a vertical-product pack to a fresh CloudFormation stack.
 
@@ -475,6 +682,32 @@ def deploy_pack_cmd(
         extra_params,
         on_warning=lambda message: console.print(f"[yellow]⚠ {message}[/yellow]"),
     )
+
+    if use_terraform:
+        _deploy_pack_terraform(
+            wrapper_url=wrapper_url,
+            from_code=from_code,
+            build_target=build_target,
+            bucket_basename=bucket_basename,
+            artifacts_prefix=artifacts_prefix,
+            host_template_url=host_template_url,
+            host_module_url=host_module_url,
+            stack_name=stack_name,
+            admin_email=admin_email,
+            region=region,
+            # The host module refuses a name it does not declare (map_parameters).
+            host_parameters=extras,
+            make_public=make_public,
+            terraform_dir=terraform_dir,
+            terraform_bin=terraform_bin,
+            image_request=image_request,
+        )
+        return
+    if host_module_url or terraform_dir:
+        console.print(
+            "[red]✗ --host-module-url and --terraform-dir need --terraform.[/red]"
+        )
+        sys.exit(1)
 
     # ----- --from-code branch: publish first, derive wrapper_url -----
     if from_code:
@@ -542,6 +775,7 @@ def deploy_pack_cmd(
                     host_template_url=host_template_url,
                     region=region,
                     make_public=make_public,
+                    image_request=image_request,
                 )
                 wrapper_url = result.wrapper_template_url
             except (ManifestError, RuntimeError, ValueError, FileNotFoundError) as exc:
@@ -581,6 +815,78 @@ def deploy_pack_cmd(
     console.print(f"[green]✓[/green] Stack ARN: {arn}")
 
 
+def terraform_deploy_options(command):
+    """The --terraform options of ``deploy`` and ``deploy-pack``."""
+    options = [
+        click.option(
+            "--terraform",
+            "use_terraform",
+            is_flag=True,
+            default=False,
+            help="Install the extension as a Terraform module instead of a "
+            "CloudFormation stack, into its own root configuration and state. The "
+            "host is found by its /idp/<host>/ContractVersion parameter and nothing "
+            "calls CloudFormation. See 'Terraform hosts' in "
+            "docs/feature-platform-developer-guide.md.",
+        ),
+        click.option(
+            "--module-url",
+            default=None,
+            help="With --terraform and --template-url: the module zip to deploy, in "
+            "place of the one <extension base>/terraform/latest.json names.",
+        ),
+        click.option(
+            "--terraform-dir",
+            type=click.Path(file_okay=False, path_type=Path),
+            default=None,
+            help="The extension's root configuration directory. Default: "
+            "./idp-feature-terraform/<feature stack name>.",
+        ),
+        click.option(
+            "--terraform-state",
+            default=None,
+            help="Where the extension's state is kept: local (default, "
+            "terraform.tfstate in --terraform-dir) or s3://<bucket>/<key>, a "
+            "bucket you own. Kept apart from the host's state either way.",
+        ),
+        click.option(
+            "--terraform-lock-table",
+            default=None,
+            help="With an S3 --terraform-state: a DynamoDB table to lock it with.",
+        ),
+        click.option(
+            "--terraform-use-lockfile",
+            is_flag=True,
+            default=False,
+            help="With an S3 --terraform-state: lock it with S3-native locking "
+            "(use_lockfile, Terraform or OpenTofu 1.10 or later), with no table.",
+        ),
+        click.option(
+            "--terraform-bin",
+            default="terraform",
+            show_default=True,
+            help="The terraform or tofu binary.",
+        ),
+        click.option(
+            "--terraform-allow-replace-stateful",
+            is_flag=True,
+            default=False,
+            help="Apply a plan that deletes or replaces a resource holding data, "
+            "which is refused by default.",
+        ),
+        click.option(
+            "--destroy",
+            is_flag=True,
+            default=False,
+            help="With --terraform: uninstall the extension (terraform destroy in "
+            "its root configuration), which unregisters it from the host.",
+        ),
+    ]
+    for option in reversed(options):
+        command = option(command)
+    return command
+
+
 @main.command("deploy")
 @click.option(
     "--from-code",
@@ -603,7 +909,8 @@ def deploy_pack_cmd(
     "--host-stack-name",
     required=True,
     help="Name of the running IDP main (host) stack to install this feature "
-    "into. The feature template Fn::ImportValue's this stack's exports.",
+    "into. The feature stack reads its values, from Parameter Store on a host of "
+    "0.7.0 or later and from its exports on an earlier one.",
 )
 @click.option(
     "--region",
@@ -649,6 +956,14 @@ def deploy_pack_cmd(
     help="Override the PermissionsBoundaryArn parameter.",
 )
 @click.option(
+    "--role-arn",
+    default=None,
+    help="CloudFormation service role the feature stack is created and updated "
+    "with (matches `idp-cli deploy --role-arn`). Use the host stack's service "
+    "role where the deploying identity cannot create the feature's resources "
+    "itself; pass --permissions-boundary-arn too if that role requires one.",
+)
+@click.option(
     "--public",
     "make_public",
     is_flag=True,
@@ -664,6 +979,18 @@ def deploy_pack_cmd(
     "before returning (matches `idp-cli deploy --wait`). Default: return "
     "immediately after submitting the create/update.",
 )
+@click.option(
+    "--parameters",
+    "extra_params",
+    default=None,
+    help="Additional feature template parameters as key=value,key2=value2 "
+    "(matches `idp-cli deploy`; with --terraform, module parameters by their "
+    "CloudFormation names). A key the template does not declare, or one the "
+    "installer sets (MainStackName, FeatureBucket, HostValueSource), is refused. "
+    "On an update, every parameter not given keeps its value.",
+)
+@terraform_deploy_options
+@image_build_options
 def deploy_cmd(
     from_code: Optional[Path],
     template_url: Optional[str],
@@ -675,8 +1002,20 @@ def deploy_cmd(
     feature_display_name: Optional[str],
     log_level: Optional[str],
     permissions_boundary_arn: Optional[str],
+    role_arn: Optional[str],
     make_public: bool,
     wait: bool,
+    extra_params: Optional[str],
+    use_terraform: bool,
+    module_url: Optional[str],
+    terraform_dir: Optional[Path],
+    terraform_state: Optional[str],
+    terraform_lock_table: Optional[str],
+    terraform_use_lockfile: bool,
+    terraform_bin: str,
+    terraform_allow_replace_stateful: bool,
+    destroy: bool,
+    image_request: dict,
 ) -> None:
     """Install ONE feature into a running host stack.
 
@@ -698,10 +1037,46 @@ def deploy_cmd(
     Either way, the create-or-update targets the same stack a console install
     creates, so re-running it upgrades in place. The RegisterFeature custom
     resource in the template self-registers the feature and copies its UI bundle.
+
+    With --terraform the extension's Terraform module is installed instead, in a
+    root configuration of its own, and --destroy uninstalls it; see
+    idp_feature_sdk/terraform.py.
     """
     import boto3
 
     from .pack import _describe_one, create_or_update_stack
+
+    if not use_terraform:
+        stray = [
+            flag
+            for flag, value in (
+                ("--module-url", module_url),
+                ("--terraform-dir", terraform_dir),
+                ("--terraform-state", terraform_state),
+                ("--terraform-lock-table", terraform_lock_table),
+                ("--terraform-use-lockfile", terraform_use_lockfile),
+                (
+                    "--terraform-allow-replace-stateful",
+                    terraform_allow_replace_stateful,
+                ),
+                ("--destroy", destroy),
+            )
+            if value
+        ]
+        if stray:
+            console.print(f"[red]✗ {', '.join(stray)} need --terraform.[/red]")
+            sys.exit(1)
+    else:
+        if role_arn:
+            console.print(
+                "[red]✗ --role-arn names a CloudFormation service role, which a "
+                "Terraform install does not use; run with the credentials that "
+                "create the extension's resources.[/red]"
+            )
+            sys.exit(1)
+        if module_url and not template_url:
+            console.print("[red]✗ --module-url goes with --template-url.[/red]")
+            sys.exit(1)
 
     # Mutex: exactly one source. Mirrors `deploy-pack` (--wrapper-url/--from-code).
     if from_code and template_url:
@@ -711,7 +1086,7 @@ def deploy_cmd(
             "--template-url to deploy an already-published template.[/red]"
         )
         sys.exit(1)
-    if not from_code and not template_url:
+    if not from_code and not template_url and not (destroy and terraform_dir):
         console.print(
             "[red]✗ Pass either --from-code (publish-then-deploy from local "
             "source) or --template-url (deploy an already-published template).[/red]"
@@ -729,24 +1104,101 @@ def deploy_cmd(
             )
             sys.exit(1)
 
+    # --parameters, parsed as `idp-cli deploy` and `deploy-pack` parse it (the
+    # shared idp_feature_sdk/parameters.py), before anything is published or
+    # deployed. What it cannot read is printed rather than dropped.
+    requested = parse_parameters(
+        extra_params,
+        on_warning=lambda message: console.print(f"[yellow]⚠ {message}[/yellow]"),
+    )
+    if requested and destroy:
+        console.print("[red]✗ --parameters does not apply to --destroy.[/red]")
+        sys.exit(1)
+
+    if use_terraform:
+        _deploy_terraform(
+            from_code=from_code,
+            template_url=template_url,
+            module_url=module_url,
+            host_stack_name=host_stack_name,
+            region=region,
+            bucket_basename=bucket_basename,
+            s3_prefix=s3_prefix,
+            stack_name=stack_name,
+            optional={
+                "FeatureDisplayName": feature_display_name,
+                "LogLevel": log_level,
+                "PermissionsBoundaryArn": permissions_boundary_arn,
+            },
+            requested=requested,
+            make_public=make_public,
+            terraform_dir=terraform_dir,
+            terraform_state=terraform_state,
+            terraform_lock_table=terraform_lock_table,
+            terraform_use_lockfile=terraform_use_lockfile,
+            terraform_bin=terraform_bin,
+            allow_replace_stateful=terraform_allow_replace_stateful,
+            destroy=destroy,
+            image_request=image_request,
+        )
+        return
+
     cfn = boto3.client("cloudformation", region_name=region)
 
-    # 1. Validate the host stack exists up front — the feature template
-    #    Fn::ImportValue's its exports, so a missing/typo'd host fails opaquely.
+    # 1. Validate the host up front, or a missing or misspelt host fails opaquely
+    #    in the feature stack. A host of 0.7.0 or later publishes its values in
+    #    Parameter Store (/idp/<host>/...), read with ssm:GetParameter alone; a
+    #    Terraform host has no CloudFormation stack (or only its label stack), and
+    #    one of an earlier release is known by its stack.
+    try:
+        contract_version = host_values.published_contract_version(
+            boto3.client("ssm", region_name=region),
+            host_stack_name,
+            sts=_identity_client(region),
+        )
+    except host_values.HostValueSourceError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        sys.exit(1)
+    if contract_version is not None and (
+        host_values.published_deployment_tool(
+            boto3.client("ssm", region_name=region), host_stack_name
+        )
+        == "terraform"
+    ):
+        console.print(
+            f"[yellow]Note: {host_stack_name} was deployed with Terraform. This "
+            "installs the extension as a CloudFormation stack; add --terraform to "
+            "install it as a Terraform module, as the host's web UI does.[/yellow]"
+        )
     try:
         host = _describe_one(cfn, host_stack_name)
     except Exception as exc:  # botocore ClientError other than not-found
         console.print(f"[red]✗ Could not describe host stack: {exc}[/red]")
         sys.exit(1)
-    if host is None:
+    if host is None and contract_version is None:
         console.print(
-            f"[red]✗ Host stack {host_stack_name!r} not found in {region}. "
-            f"Pass an existing IDP main stack via --host-stack-name.[/red]"
+            f"[red]✗ Host {host_stack_name!r} not found in {region}: no "
+            f"CloudFormation stack of that name and no "
+            f"{host_values.contract_version_parameter(host_stack_name)}. Pass an "
+            f"existing IDP host via --host-stack-name.[/red]"
         )
         sys.exit(1)
 
+    optional = {
+        "FeatureDisplayName": feature_display_name,
+        "LogLevel": log_level,
+        "PermissionsBoundaryArn": permissions_boundary_arn,
+    }
+
     # 2. Resolve (template_url, feature_bucket, feature_id, version) by mode.
+    declared: dict = {}
     if from_code:
+        # The local template's parameters, checked against --parameters before
+        # anything is published (it declares what the published one does).
+        local = from_code / load_manifest(from_code).template.path
+        declared = sp.template_parameters(host_values.load_template(local))
+        given = _feature_parameters(requested, optional, declared)
+
         # Resolve the publish target: explicit basename gets the region
         # appended; when omitted, auto-generate + create the per-account
         # bucket (matches `idp-cli deploy --from-code`).
@@ -763,6 +1215,7 @@ def deploy_cmd(
                 region=region,
                 s3_prefix=s3_prefix,
                 make_public=make_public,
+                image_request=image_request,
             )
         except (ManifestError, RuntimeError, ValueError) as exc:
             console.print(f"[red]✗ Publish failed: {exc}[/red]")
@@ -775,7 +1228,11 @@ def deploy_cmd(
         # this feature declares a productCode, create + publish the product in the
         # simulator now so the admin can Subscribe immediately after install with
         # no manual seeding. Best-effort (see _seed_simulator_product).
-        sim_endpoint = _host_stack_value(host, "FeaturePlatformSimulatorEndpoint")
+        sim_endpoint = (
+            _host_stack_value(host, "FeaturePlatformSimulatorEndpoint")
+            if host
+            else None
+        )
         if sim_endpoint:
             _seed_simulator_product(
                 simulator_endpoint=sim_endpoint,
@@ -814,30 +1271,44 @@ def deploy_cmd(
     # 3. Resolve parameters. FeatureArtifactPrefix + FeatureVersion are BAKED
     #    into the template (not params). MainStackName + FeatureBucket are part
     #    of every feature template's contract, so submit them unconditionally.
-    params: list[dict[str, str]] = [
-        {"ParameterKey": "MainStackName", "ParameterValue": host_stack_name},
-        {"ParameterKey": "FeatureBucket", "ParameterValue": feature_bucket},
-    ]
-
-    # Optional overrides — gate each on the template actually declaring it, so
-    # we never submit a param the template doesn't expose (a hard CFN
-    # "Parameters do not exist in template" error). Only inspect the template
-    # when at least one override was passed.
-    optional = {
-        "FeatureDisplayName": feature_display_name,
-        "LogLevel": log_level,
-        "PermissionsBoundaryArn": permissions_boundary_arn,
-    }
-    if any(v is not None for v in optional.values()):
+    #    The template's parameters are always needed, because whether it declares
+    #    HostValueSource decides where it reads host values, and they are what
+    #    --parameters is checked against: --from-code read them from the local
+    #    template above (no AWS call), --template-url asks CloudFormation once.
+    if not from_code:
         try:
             validation = cfn.validate_template(TemplateURL=template_url)
         except Exception as exc:
             console.print(f"[red]✗ Failed to validate feature template: {exc}[/red]")
             sys.exit(1)
-        expected = {p["ParameterKey"] for p in validation.get("Parameters") or []}
-        for key, value in optional.items():
-            if value is not None and key in expected:
-                params.append({"ParameterKey": key, "ParameterValue": value})
+        declared = sp.validated_parameters(validation)
+        given = _feature_parameters(requested, optional, declared)
+    expected = set(declared)
+    params: list[dict[str, str]] = [
+        {"ParameterKey": "MainStackName", "ParameterValue": host_stack_name},
+        {"ParameterKey": "FeatureBucket", "ParameterValue": feature_bucket},
+    ]
+    params += [{"ParameterKey": k, "ParameterValue": v} for k, v in given.items()]
+
+    # Where the extension reads host values: ssm on a host that publishes them
+    # (CloudFormation or Terraform alike), exports on a CloudFormation host of an
+    # earlier release, and a refusal on a Terraform host that publishes none,
+    # which has no exports to fall back to (idp_feature_sdk.host_values).
+    try:
+        source = host_values.choose_source(
+            host=host_stack_name,
+            template_accepts_source=host_values.SOURCE_PARAMETER in expected,
+            contract_version=contract_version,
+            host_stack=host,
+        )
+    except host_values.HostValueSourceError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        sys.exit(1)
+    if source is not None:
+        params.append(
+            {"ParameterKey": host_values.SOURCE_PARAMETER, "ParameterValue": source}
+        )
+        console.print(f"  Host values: read from {source} ({host_stack_name})")
 
     # 4. Create-or-update the feature stack.
     console.rule(f"[bold]Deploying feature stack {feature_stack}…[/bold]")
@@ -849,6 +1320,10 @@ def deploy_cmd(
             parameters=params,
             wait=wait,
             console=console,
+            role_arn=role_arn,
+            # On an update every parameter not given keeps its value
+            # (stack_parameters.stack_parameters).
+            declared_parameters=declared,
         )
     except RuntimeError as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -862,6 +1337,334 @@ def deploy_cmd(
     console.print(f"  host stack:     {host_stack_name}")
     console.print(f"  feature stack:  {arn}")
     console.print(f"  template:       {template_url}")
+
+
+#: Bounds for the STS call a refused host read makes to name the caller: one
+#: attempt with short timeouts, so a network with no route to STS delays the
+#: refusal by seconds rather than by botocore's default retries, and the message
+#: then names the identity from the AccessDenied text instead.
+IDENTITY_LOOKUP_CONFIG = {
+    "connect_timeout": 5,
+    "read_timeout": 5,
+    "retries": {"total_max_attempts": 1, "mode": "standard"},
+}
+
+
+def _identity_client(region: str):
+    """The STS client the host read asks for the caller's identity on a refusal."""
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "sts", region_name=region, config=Config(**IDENTITY_LOOKUP_CONFIG)
+    )
+
+
+def _feature_stack_name(
+    host_stack_name: str, feature_id: Optional[str], stack_name: Optional[str]
+) -> str:
+    return stack_name or f"{host_stack_name}-feature-{feature_id}"
+
+
+def _deploy_terraform(
+    *,
+    from_code: Optional[Path],
+    template_url: Optional[str],
+    module_url: Optional[str],
+    host_stack_name: str,
+    region: str,
+    bucket_basename: Optional[str],
+    s3_prefix: str,
+    stack_name: Optional[str],
+    optional: dict,
+    make_public: bool,
+    terraform_dir: Optional[Path],
+    terraform_state: Optional[str],
+    terraform_lock_table: Optional[str],
+    terraform_use_lockfile: bool,
+    terraform_bin: str,
+    allow_replace_stateful: bool,
+    destroy: bool,
+    image_request: dict,
+    module_sha256: Optional[str] = None,
+    requested: Optional[dict] = None,
+) -> None:
+    """``deploy --terraform``: the extension's module into its own root
+    configuration, through ``IDPClient.terraform.deploy_extension``. The host is
+    found by its Parameter Store contract version; no CloudFormation call."""
+    import boto3
+
+    from idp_sdk import IDPClient
+    from idp_sdk.exceptions import IDPError
+
+    from .terraform import DEFAULT_DIRECTORY
+
+    def fail(message: str) -> NoReturn:
+        console.print(f"[red]✗ {message}[/red]")
+        sys.exit(1)
+
+    terraform = IDPClient(region=region).terraform
+    feature_id: Optional[str] = None
+    if from_code:
+        feature_id = load_manifest(from_code).featureId
+    elif template_url:
+        feature_id, _ = _parse_published_template_url(template_url)
+
+    if destroy:
+        if not (feature_id or stack_name or terraform_dir):
+            fail("Pass --terraform-dir, --stack-name or --template-url to --destroy.")
+        if feature_id or stack_name:
+            name = _feature_stack_name(host_stack_name, feature_id, stack_name)
+        else:
+            # Only the directory is known: the stack name is in its tfvars and is
+            # not needed to destroy.
+            name = Path(str(terraform_dir)).resolve().name
+        directory = terraform_dir or Path(DEFAULT_DIRECTORY) / name
+        console.rule(f"[bold]Uninstalling {name} (terraform destroy)…[/bold]")
+        try:
+            kept = terraform.destroy_extension(
+                stack_name=name,
+                terraform_dir=str(directory),
+                terraform_state=terraform_state,
+                terraform_lock_table=terraform_lock_table,
+                terraform_use_lockfile=terraform_use_lockfile,
+                terraform_bin=terraform_bin,
+            )
+        except IDPError as exc:
+            fail(str(exc))
+        console.print(f"[green]✓[/green] Uninstalled {name}")
+        for address in kept:
+            console.print(f"  kept (the template retains it): {address}")
+        return
+
+    # 1. The host: its Parameter Store contract version, and nothing else.
+    try:
+        contract_version = host_values.published_contract_version(
+            boto3.client("ssm", region_name=region),
+            host_stack_name,
+            sts=_identity_client(region),
+            installer=host_values.INSTALLER_TERRAFORM,
+        )
+    except host_values.HostValueSourceError as exc:
+        fail(str(exc))
+    if contract_version is None:
+        fail(
+            f"Host {host_stack_name!r} publishes no "
+            f"{host_values.contract_version_parameter(host_stack_name)} in {region}, "
+            "so it has no Parameter Store values for a Terraform install to read. "
+            "A host of 0.7.0 or later publishes them; check --host-stack-name and "
+            "--region."
+        )
+    console.print(
+        f"  Host {host_stack_name}: host-value contract v{contract_version} "
+        "(Parameter Store)"
+    )
+
+    # 2. The module and the bucket the extension's artifacts live in.
+    if from_code:
+        # --parameters is checked against the local template before anything is
+        # published; the SDK checks it against the module's manifest again.
+        if requested:
+            local = from_code / load_manifest(from_code).template.path
+            _feature_parameters(
+                requested,
+                {},
+                sp.template_parameters(host_values.load_template(local)),
+            )
+        feature_bucket = _resolve_bucket(
+            bucket_basename, region, make_public=make_public
+        )
+        console.rule("[bold]Publishing feature (with its Terraform module)…[/bold]")
+        try:
+            result = FeaturePublisher(from_code, console=console).publish(
+                feature_bucket=feature_bucket,
+                region=region,
+                s3_prefix=s3_prefix,
+                make_public=make_public,
+                image_request=image_request,
+                terraform=True,
+            )
+        except (ManifestError, RuntimeError, ValueError) as exc:
+            fail(f"Publish failed: {exc}")
+        feature_id = result.feature_id
+        template_url = result.template_url
+        module_url = result.terraform["moduleUrl"]
+        module_sha256 = result.terraform["sha256"]
+    else:
+        assert template_url is not None
+        _, url_bucket = _parse_published_template_url(template_url)
+        feature_bucket = bucket_basename or url_bucket
+        if not feature_bucket:
+            fail(
+                f"Could not determine the feature bucket from {template_url!r}. "
+                "Pass --bucket-basename explicitly."
+            )
+        if not feature_id and not stack_name:
+            fail(
+                f"Could not parse the feature id from {template_url!r}. Pass "
+                "--stack-name explicitly."
+            )
+    name = _feature_stack_name(host_stack_name, feature_id, stack_name)
+    directory = terraform_dir or Path(DEFAULT_DIRECTORY) / name
+
+    console.rule(f"[bold]Deploying {name} with Terraform…[/bold]")
+    try:
+        deployed = terraform.deploy_extension(
+            stack_name=name,
+            # MainStackName and FeatureBucket always; the overrides where the
+            # module declares them.
+            parameters={
+                "MainStackName": host_stack_name,
+                "FeatureBucket": feature_bucket,
+            },
+            optional_parameters=optional,
+            extra_parameters=requested,
+            terraform_dir=str(directory),
+            template_url=template_url,
+            module_url=module_url,
+            module_sha256=module_sha256,
+            terraform_state=terraform_state,
+            terraform_lock_table=terraform_lock_table,
+            terraform_use_lockfile=terraform_use_lockfile,
+            terraform_bin=terraform_bin,
+            allow_replace_stateful=allow_replace_stateful,
+        )
+    except IDPError as exc:
+        fail(str(exc))
+
+    console.print()
+    console.rule("[bold]Deployed[/bold]")
+    console.print(f"  featureId:      {feature_id or '(from --stack-name)'}")
+    console.print(f"  host:           {host_stack_name}")
+    console.print(f"  extension:      {name} (Terraform, {deployed['directory']})")
+    console.print(f"  module:         {deployed['moduleUrl']}")
+    if deployed.get("kept"):
+        # Names only: a kept value may be a NoEcho one.
+        console.print(f"  kept from the previous deploy: {', '.join(deployed['kept'])}")
+    for key, value in (deployed.get("outputs") or {}).items():
+        console.print(f"  {key}: {value}")
+
+
+def _pack_host_name(stack_name: str) -> str:
+    """The host a pack's wrapper creates: ``<stack name>-IDPAccelerator``, cut to
+    the 25 characters a host's name allows (``pack.deploy_pack``)."""
+    return f"{stack_name}-IDPAccelerator"[:25]
+
+
+def _deploy_pack_terraform(
+    *,
+    wrapper_url: Optional[str],
+    from_code: Optional[Path],
+    build_target: str,
+    bucket_basename: Optional[str],
+    artifacts_prefix: str,
+    host_template_url: Optional[str],
+    host_module_url: Optional[str],
+    stack_name: str,
+    admin_email: str,
+    region: str,
+    host_parameters: dict,
+    make_public: bool,
+    terraform_dir: Optional[Path],
+    terraform_bin: str,
+    image_request: Optional[dict] = None,
+) -> None:
+    """``deploy-pack --terraform``: the host module (label off, feature platform
+    on), then the pack's extension module, each in a root configuration of its
+    own under ``terraform_dir``."""
+    from idp_sdk import IDPClient
+    from idp_sdk.exceptions import IDPError
+
+    from .terraform import DEFAULT_DIRECTORY
+
+    def fail(message: str) -> NoReturn:
+        console.print(f"[red]✗ {message}[/red]")
+        sys.exit(1)
+
+    if build_target != "feature":
+        fail(
+            "--terraform deploys a published host module; publish the host with "
+            "idp-cli publish --terraform and pass --host-module-url or "
+            "--host-template-url, rather than --build accelerator|all."
+        )
+    if not host_module_url and not host_template_url:
+        fail("--terraform needs --host-module-url or --host-template-url.")
+    root = terraform_dir or Path(DEFAULT_DIRECTORY) / stack_name
+    host = _pack_host_name(stack_name)
+
+    # 1. The pack's extension: published now (--from-code), or the one beside the
+    #    published wrapper (<extension base>/deploy.yaml).
+    module_url: Optional[str] = None
+    module_sha: Optional[str] = None
+    if from_code:
+        bucket = _resolve_bucket(bucket_basename, region, make_public=make_public)
+        console.rule("[bold]Publishing the pack's extension (Terraform)…[/bold]")
+        try:
+            result = FeaturePublisher(from_code, console=console).publish(
+                feature_bucket=bucket,
+                region=region,
+                s3_prefix=artifacts_prefix,
+                make_public=make_public,
+                image_request=image_request,
+                terraform=True,
+            )
+        except (ManifestError, RuntimeError, ValueError) as exc:
+            fail(f"Pack publish failed: {exc}")
+        template_url = result.template_url
+        module_url = result.terraform["moduleUrl"]
+        module_sha = result.terraform["sha256"]
+    else:
+        assert wrapper_url is not None
+        base, _, leaf = wrapper_url.rpartition("/")
+        if leaf != "deploy.yaml":
+            fail(f"{wrapper_url!r} is not a published pack wrapper (.../deploy.yaml)")
+        template_url = f"{base}/template.yaml"
+
+    # 2. The host.
+    client = IDPClient(region=region)
+    pointer = (
+        None
+        if host_module_url
+        else client.terraform.default_pointer_url(str(host_template_url))
+    )
+    console.rule(f"[bold]Deploying host {host} with Terraform…[/bold]")
+    try:
+        client.stack.deploy_terraform(
+            stack_name=host,
+            admin_email=admin_email,
+            parameters={"EnableFeaturePlatform": "true", **(host_parameters or {})},
+            module_url=host_module_url,
+            pointer_url=pointer,
+            terraform_dir=str(root / "host"),
+            terraform_bin=terraform_bin,
+            cfn_stack_label=False,
+        )
+    except IDPError as exc:
+        fail(f"Host deploy failed: {exc}")
+
+    # 3. The extension, as deploy --terraform installs it.
+    _, url_bucket = _parse_published_template_url(template_url)
+    _deploy_terraform(
+        from_code=None,
+        template_url=template_url,
+        module_url=module_url,
+        module_sha256=module_sha,
+        host_stack_name=host,
+        region=region,
+        bucket_basename=url_bucket,
+        s3_prefix="",
+        stack_name=None,
+        optional={},
+        make_public=make_public,
+        terraform_dir=root / "extension",
+        terraform_state=None,
+        terraform_lock_table=None,
+        terraform_use_lockfile=False,
+        terraform_bin=terraform_bin,
+        allow_replace_stateful=False,
+        destroy=False,
+        image_request={},
+    )
 
 
 def _parse_published_template_url(url: str) -> tuple[Optional[str], Optional[str]]:
@@ -1519,10 +2322,30 @@ def seller_service_publish_endpoint_cmd(
         console.print(f"  endpoint: {endpoint}")
         console.print(f"  features: {', '.join(feature_ids)}")
         console.print()
+        # One STS call, and only when the basename is the default one.
+        caller_account = (
+            boto3.client("sts", region_name=region).get_caller_identity()["Account"]
+            if bucket_basename.startswith(DEFAULT_ARTIFACTS_BUCKET_PREFIX)
+            else None
+        )
         for artifact_region in targets:
             bucket = f"{bucket_basename}-{artifact_region}"
+            pointer_s3 = boto3.client("s3", region_name=artifact_region)
+            # This account's default artifacts bucket is written only if this
+            # account owns it; a bucket with any other name is used as given.
+            pointer_owner = (
+                default_bucket_owner(bucket, artifact_region, account_id=caller_account)
+                if caller_account
+                else None
+            )
+            if pointer_owner:
+                bind_expected_bucket_owner(pointer_s3, bucket, pointer_owner)
+                try:
+                    confirm_bucket_owner(pointer_s3, bucket, pointer_owner)
+                except BucketNotOwnedError as exc:
+                    raise SellerServiceError(str(exc)) from exc
             written = publish_activation_pointer(
-                s3_client=boto3.client("s3", region_name=artifact_region),
+                s3_client=pointer_s3,
                 bucket=bucket,
                 feature_ids=list(feature_ids),
                 document=document,

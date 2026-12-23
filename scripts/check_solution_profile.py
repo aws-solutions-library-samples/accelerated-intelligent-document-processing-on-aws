@@ -22,11 +22,15 @@ Two halves, and the first is the contract's own:
      asks first) routes is tagged
      ``format:<ext>`` on a capability, or on a limitation for a format that is routed
      and then refused;
-   * every model a tracked template offers is tagged ``model:<id>`` on a capability;
+   * every model a tracked template offers is tagged ``model:<id>`` on a capability,
+     and every model the shipped system defaults call is tagged ``model:<id>`` (and a
+     context variant ``context-variant:<id>``) on the ``bedrock-model-access``
+     prerequisite, where a model tag must name a model the code knows;
    * the ``cloudformation`` deployment option's ``regions`` equal the Regions
      ``scripts/aws-release.sh`` publishes;
    * the latest releases in ``CHANGELOG.md`` each have a ``changes.yaml`` entry, and a
-     release whose section carries an action item records at least one.
+     release whose section carries an action item records at least one, and every
+     ``action_required`` note has a ``kind`` and an ``applies_if``.
 
 **The version.** The contract's version pattern is ``X.Y.Z`` with an optional
 ``-suffix`` or ``+suffix``. ``VERSION`` holds a PEP 440 version, which on ``develop``
@@ -232,6 +236,12 @@ MODEL_ID = re.compile(
     r"(?=[a-z0-9.:_-]*[a-z])[a-z0-9][a-z0-9.:_-]*$"
 )
 RETIRED_MODELS_MODULE = "lib/idp_common_pkg/idp_common/config/retired_models.py"
+SYSTEM_DEFAULTS_DIR = "lib/idp_common_pkg/idp_common/config/system_defaults"
+#: A configuration key that holds a model id: ``model``, ``model_id``,
+#: ``escalation_model``, ``embedding_model_id`` and the like.
+MODEL_KEY = re.compile(r"(?:^|_)model(?:_id)?$")
+#: The deployment prerequisite whose model tags name every model the defaults call.
+MODEL_ACCESS_PREREQUISITE = "bedrock-model-access"
 
 
 def _cfn_tag(loader: Any, tag_suffix: str, node: Any) -> dict[str, Any]:
@@ -297,13 +307,8 @@ def _offered(node: Any, in_parameters: bool, acc: set[str]) -> None:
 
 
 @functools.lru_cache(maxsize=None)
-def selectable_models(repo_root: Path) -> frozenset[str]:
-    """Every model a template tracked in ``repo_root`` offers, as a base id.
-
-    The Region/geo prefix is stripped with ``base_model_id`` from ``repo_root``'s own
-    ``idp_common/config/retired_models.py`` (loaded by path, so the answer is about
-    that checkout), and service-tier and context-window suffixes are dropped.
-    """
+def _retired_models(repo_root: Path) -> Any:
+    """``repo_root``'s own ``retired_models`` module, loaded by path."""
     spec = importlib.util.spec_from_file_location(
         "_retired_models", repo_root / RETIRED_MODELS_MODULE
     )
@@ -311,6 +316,61 @@ def selectable_models(repo_root: Path) -> frozenset[str]:
         raise RuntimeError(f"cannot load {RETIRED_MODELS_MODULE}")
     retired = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(retired)
+    return retired
+
+
+def _configured(node: Any, acc: set[str]) -> None:
+    """Collect the model ids held by model keys (``MODEL_KEY``) anywhere in ``node``."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if (
+                isinstance(key, str)
+                and MODEL_KEY.search(key)
+                and isinstance(value, str)
+                and MODEL_ID.match(value)
+            ):
+                acc.add(value)
+            _configured(value, acc)
+    elif isinstance(node, list):
+        for item in node:
+            _configured(item, acc)
+
+
+@functools.lru_cache(maxsize=None)
+def default_models(repo_root: Path) -> frozenset[str]:
+    """Every model the shipped system defaults call, without its Region prefix.
+
+    Service-tier and context-window suffixes are kept (``anthropic.claude-sonnet-5:1m``),
+    because the model-access prerequisite names the context variants separately.
+    """
+    retired = _retired_models(repo_root)
+    found: set[str] = set()
+    for path in sorted((repo_root / SYSTEM_DEFAULTS_DIR).glob("*.yaml")):
+        _configured(yaml.safe_load(path.read_text(encoding="utf-8")), found)
+    return frozenset(retired.base_model_id(m) for m in found)
+
+
+@dataclass(frozen=True)
+class ModelUniverse:
+    """The models the templates offer and the models the shipped defaults call."""
+
+    selectable: frozenset[str]
+    defaults: frozenset[str] = frozenset()
+
+
+def model_universe(repo_root: Path) -> ModelUniverse:
+    return ModelUniverse(selectable_models(repo_root), default_models(repo_root))
+
+
+@functools.lru_cache(maxsize=None)
+def selectable_models(repo_root: Path) -> frozenset[str]:
+    """Every model a template tracked in ``repo_root`` offers, as a base id.
+
+    The Region/geo prefix is stripped with ``base_model_id`` from ``repo_root``'s own
+    ``idp_common/config/retired_models.py`` (loaded by path, so the answer is about
+    that checkout), and service-tier and context-window suffixes are dropped.
+    """
+    retired = _retired_models(repo_root)
     offered: set[str] = set()
     for rel in tracked_templates(repo_root):
         text = (repo_root / rel).read_text(encoding="utf-8")
@@ -366,6 +426,7 @@ class Profile:
     extension_points: list[dict[str, Any]] = field(default_factory=list)
     limitations: list[dict[str, Any]] = field(default_factory=list)
     deployment_options: list[dict[str, Any]] = field(default_factory=list)
+    prerequisites: list[dict[str, Any]] = field(default_factory=list)
     releases: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
@@ -383,6 +444,7 @@ class Profile:
             extension_points=read("extension-points.yaml", "extension_points"),
             limitations=read("limitations.yaml", "limitations"),
             deployment_options=read("deployment.yaml", "options"),
+            prerequisites=read("deployment.yaml", "prerequisites"),
             releases=read("changes.yaml", "releases"),
         )
 
@@ -470,7 +532,69 @@ def check_file_formats(profile: Profile, universe: set[str]) -> list[str]:
     return problems
 
 
-def check_models(profile: Profile, universe: set[str]) -> list[str]:
+def check_models(profile: Profile, universe: ModelUniverse) -> list[str]:
+    """Capability model tags against the templates' selectable models, both ways, and
+    the model-access prerequisite's tags against the models the defaults call."""
+    problems = _check_capability_models(profile, set(universe.selectable))
+    return problems + _check_prerequisite_models(profile, universe)
+
+
+def _check_prerequisite_models(profile: Profile, universe: ModelUniverse) -> list[str]:
+    known = set(universe.selectable) | {
+        MODEL_VARIANT_SUFFIX.sub("", m) for m in universe.defaults
+    }
+    problems: list[str] = []
+    for item in profile.prerequisites:
+        item_id = item.get("id")
+        tags = [t for t in item.get("tags") or [] if isinstance(t, str)]
+        models = {t[len("model:") :] for t in tags if t.startswith("model:")}
+        variants = {
+            t[len("context-variant:") :]
+            for t in tags
+            if t.startswith("context-variant:")
+        }
+        problems += [
+            f"deployment.yaml: prerequisite {item_id} tags 'model:{m}', which no tracked "
+            f"template offers and no shipped default in {SYSTEM_DEFAULTS_DIR} calls"
+            for m in sorted(models - known)
+        ]
+        problems += [
+            f"deployment.yaml: prerequisite {item_id} tags 'context-variant:{v}', which no "
+            f"shipped default in {SYSTEM_DEFAULTS_DIR} calls"
+            for v in sorted(variants - universe.defaults)
+        ]
+        problems += [
+            f"deployment.yaml: prerequisite {item_id} tags 'context-variant:{v}' but not "
+            f"'model:{MODEL_VARIANT_SUFFIX.sub('', v)}', its base model"
+            for v in sorted(variants)
+            if MODEL_VARIANT_SUFFIX.sub("", v) not in models
+        ]
+        if item_id != MODEL_ACCESS_PREREQUISITE:
+            continue
+        bases = {MODEL_VARIANT_SUFFIX.sub("", m) for m in universe.defaults}
+        problems += [
+            f"deployment.yaml: prerequisite {item_id} has no 'model:{m}' tag, and a "
+            f"shipped default in {SYSTEM_DEFAULTS_DIR} calls it"
+            for m in sorted(bases - models)
+        ]
+        problems += [
+            f"deployment.yaml: prerequisite {item_id} has no 'context-variant:{v}' tag, "
+            f"and a shipped default in {SYSTEM_DEFAULTS_DIR} calls it"
+            for v in sorted(
+                m for m in universe.defaults if MODEL_VARIANT_SUFFIX.search(m)
+            )
+            if v not in variants
+        ]
+    if universe.defaults and not any(
+        p.get("id") == MODEL_ACCESS_PREREQUISITE for p in profile.prerequisites
+    ):
+        problems.append(
+            f"deployment.yaml: no prerequisite with id '{MODEL_ACCESS_PREREQUISITE}'"
+        )
+    return problems
+
+
+def _check_capability_models(profile: Profile, universe: set[str]) -> list[str]:
     tagged = _tagged(profile.capabilities, "model:")
     problems = [
         f"capabilities.yaml: no capability is tagged 'model:{model}'. A tracked template offers "
@@ -519,6 +643,29 @@ def check_changes(profile: Profile, releases: list[tuple[str, str]]) -> list[str
                 f"changes.yaml: {version}: {CHANGELOG} lists an action item for this release, "
                 f"but action_required is empty"
             )
+    return problems + check_upgrade_notes(profile)
+
+
+#: The fields every ``action_required`` note carries, so a consumer can show a
+#: standard update only the notes that apply to it. The v1 schema leaves them
+#: optional (its fields are additive); this profile requires them.
+UPGRADE_NOTE_FIELDS = ("kind", "applies_if")
+
+
+def check_upgrade_notes(profile: Profile) -> list[str]:
+    problems = []
+    for entry in profile.releases:
+        for i, note in enumerate(entry.get("action_required") or []):
+            if not isinstance(note, dict):
+                continue
+            missing = [f for f in UPGRADE_NOTE_FIELDS if not note.get(f)]
+            if missing:
+                problems.append(
+                    f"changes.yaml: {entry.get('version')}: action_required[{i}] has no "
+                    f"{' or '.join(missing)}; give every note a kind (action, expect or "
+                    f"recovery) and an applies_if (always, or its condition), as "
+                    f"{UPDATE_SKILL} says"
+                )
     return problems
 
 
@@ -589,7 +736,7 @@ CROSS_CHECKS: list[tuple[str, Universe, Callable[[Profile, Any], list[str]]]] = 
     ("hook points", hook_point_modes, check_hook_points),
     ("presets", preset_names, check_presets),
     ("file formats", routed_file_extensions, check_file_formats),
-    ("selectable models", selectable_models, check_models),
+    ("models", model_universe, check_models),
     ("launch Regions", release_regions, check_regions),
     ("releases", changelog_releases, check_changes),
 ]

@@ -25,6 +25,7 @@ from idp_common import utils
 from idp_common.config import get_config
 from idp_common.config.feature_flags import policy_rule_validation_enabled
 from idp_common.docs_service import create_document_service
+from idp_common.document_history import history_store_from_env
 from idp_common.models import Document, Status
 from idp_common.review_queues.apply_review import apply_review_changes
 from idp_common.review_queues.store import create_review_store
@@ -35,6 +36,9 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Review queues (idp_common.review_queues): None when HITL_TABLE_NAME is unset.
 _REVIEW_STORE = create_review_store()
+# The document history (the tracking table): the reviewer's edits are recorded
+# there. None when neither DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set.
+_HISTORY_STORE = history_store_from_env()
 
 #: The name this step's Lambda usage is metered under.
 METERING_CONTEXT = "ApplyReviewChanges"
@@ -77,6 +81,7 @@ def _handle(event, context):
         store=_REVIEW_STORE,
         output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
         execution_arn=event.get("execution_arn", ""),
+        history=_HISTORY_STORE,
     )
     logger.info(
         f"Applied review {result.cycle_id}: {result.applied_sections} corrected, "

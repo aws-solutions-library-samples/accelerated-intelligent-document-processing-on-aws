@@ -1,9 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Ask why before a review action that is recorded in review history: a required
-// reason from a fixed list and an optional note. Used by Skip on a review-queue item
-// and by Skip All Reviews on a document.
+// Ask why before a review action that is recorded in review history: a reason from a
+// list and an optional note. The reason is required when the list has entries and is
+// not asked when it is empty. Used by Release, Reject and Skip review on a review-queue
+// item, by Skip All Reviews and Send to review on a document, and by the review
+// completion dialog.
 import React, { useEffect, useState } from 'react';
 import type { ModalProps, SelectProps } from '@cloudscape-design/components';
 import { Box, Button, FormField, Modal, Select, SpaceBetween, Textarea } from '@cloudscape-design/components';
@@ -20,7 +22,10 @@ const messages = defineMessages<{
   reasonRequired: NoMessageValues;
   reasonPlaceholder: NoMessageValues;
   note: NoMessageValues;
+  reviewNote: NoMessageValues;
   noteDescription: NoMessageValues;
+  reviewNoteDescription: NoMessageValues;
+  noReasons: NoMessageValues;
   noteTooLong: { readonly max: number };
 }>({
   cancel: {
@@ -48,10 +53,27 @@ const messages = defineMessages<{
     defaultMessage: 'Note',
     description: 'Label, and screen-reader name, of the free-text note in the dialog that asks why before a review action.',
   },
+  reviewNote: {
+    id: 'common.reasonModal.reviewNote',
+    defaultMessage: 'Review note',
+    description:
+      'Label, and screen-reader name, of the free-text review note in the dialogs that end a review (Release, Reject, Complete, Send back, Skip review). The note is kept with the review result and shown to later reviewers and downstream systems.',
+  },
   noteDescription: {
     id: 'common.reasonModal.noteDescription',
     defaultMessage: 'Optional. Kept with the reason in the review history.',
     description: 'Help text of the Note field: a note is optional and is recorded with the reason in the review history.',
+  },
+  reviewNoteDescription: {
+    id: 'common.reasonModal.reviewNoteDescription',
+    defaultMessage: 'Optional. Kept with the review result; later reviewers and downstream systems can read it.',
+    description:
+      'Help text of the Review note field: the note is optional, is kept with the review result, and later reviewers and downstream systems can read it.',
+  },
+  noReasons: {
+    id: 'common.reasonModal.noReasons',
+    defaultMessage: 'This queue lists no reasons for this action, so none is asked.',
+    description: 'Shown in place of the Reason list when the queue has no reasons for the action: no reason is required.',
   },
   noteTooLong: {
     id: 'common.reasonModal.noteTooLong',
@@ -60,12 +82,25 @@ const messages = defineMessages<{
   },
 });
 
+/** A reason with a stable key (the value sent) and a label; `description` is shown under it (a reroute's target). */
+export interface ReasonOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
 interface ReasonModalProps {
   visible: boolean;
   header: string;
   /** What the action does, shown above the reason. */
   children?: React.ReactNode;
-  reasons: readonly string[];
+  /**
+   * The reasons to choose from: fixed reason texts (worded for the reader) or keyed
+   * entries. With none, no reason is asked and confirm sends `undefined`.
+   */
+  reasons: ReadonlyArray<string | ReasonOption>;
+  /** `reviewNote` for an action that ends a review: the field reads "Review note". */
+  noteLabel?: 'note' | 'reviewNote';
   confirmLabel: string;
   loading?: boolean;
   /** Confirm is disabled, showing this reason (e.g. while counting, or nothing to do). */
@@ -76,7 +111,7 @@ interface ReasonModalProps {
   /** Extra controls between the summary and the reason (e.g. a checkbox). */
   extra?: React.ReactNode;
   onDismiss: () => void;
-  onConfirm: (reason: string, note: string | undefined) => void;
+  onConfirm: (reason: string | undefined, note: string | undefined) => void;
 }
 
 const ReasonModal = ({
@@ -90,6 +125,7 @@ const ReasonModal = ({
   dismissDisabled = false,
   size,
   extra,
+  noteLabel = 'note',
   onDismiss,
   onConfirm,
 }: ReasonModalProps): React.JSX.Element => {
@@ -108,15 +144,21 @@ const ReasonModal = ({
   }, [visible]);
 
   // A fixed reason reads in the UI's language; the value sent stays the reason as given.
-  const options: SelectProps.Option[] = reasons.map((r) => ({ label: fixedReasonLabel(r, intl), value: r }));
+  // A keyed entry shows the label its queue gave it.
+  const options: SelectProps.Option[] = reasons.map((r) =>
+    typeof r === 'string' ? { label: fixedReasonLabel(r, intl), value: r } : { label: r.label, value: r.value, description: r.description },
+  );
+  const reasonAsked = options.length > 0;
   const selectedOption = options.find((o) => o.value === reason) ?? null;
   const tooLong = note.length > MAX_NOTE_LENGTH;
+  const noteMessage = noteLabel === 'reviewNote' ? messages.reviewNote : messages.note;
+  const noteHelp = noteLabel === 'reviewNote' ? messages.reviewNoteDescription : messages.noteDescription;
 
   const submit = () => {
     if (confirmDisabledReason) return;
     setSubmitted(true);
-    if (!reason || tooLong) return;
-    onConfirm(reason, note.trim() || undefined);
+    if ((reasonAsked && !reason) || tooLong) return;
+    onConfirm(reasonAsked ? (reason ?? undefined) : undefined, note.trim() || undefined);
   };
 
   return (
@@ -147,25 +189,29 @@ const ReasonModal = ({
       <SpaceBetween size="m">
         {children}
         {extra}
+        {reasonAsked ? (
+          <FormField
+            label={intl.formatMessage(messages.reason)}
+            errorText={submitted && !reason ? intl.formatMessage(messages.reasonRequired) : undefined}
+          >
+            <Select
+              selectedOption={selectedOption}
+              onChange={({ detail }) => setReason(detail.selectedOption.value ?? null)}
+              options={options}
+              placeholder={intl.formatMessage(messages.reasonPlaceholder)}
+              ariaLabel={intl.formatMessage(messages.reason)}
+            />
+          </FormField>
+        ) : (
+          <Box color="text-body-secondary">{intl.formatMessage(messages.noReasons)}</Box>
+        )}
         <FormField
-          label={intl.formatMessage(messages.reason)}
-          errorText={submitted && !reason ? intl.formatMessage(messages.reasonRequired) : undefined}
-        >
-          <Select
-            selectedOption={selectedOption}
-            onChange={({ detail }) => setReason(detail.selectedOption.value ?? null)}
-            options={options}
-            placeholder={intl.formatMessage(messages.reasonPlaceholder)}
-            ariaLabel={intl.formatMessage(messages.reason)}
-          />
-        </FormField>
-        <FormField
-          label={intl.formatMessage(messages.note)}
-          description={intl.formatMessage(messages.noteDescription)}
+          label={intl.formatMessage(noteMessage)}
+          description={intl.formatMessage(noteHelp)}
           constraintText={`${note.length}/${MAX_NOTE_LENGTH}`}
           errorText={tooLong ? intl.formatMessage(messages.noteTooLong, { max: MAX_NOTE_LENGTH }) : undefined}
         >
-          <Textarea value={note} onChange={({ detail }) => setNote(detail.value)} rows={3} ariaLabel={intl.formatMessage(messages.note)} />
+          <Textarea value={note} onChange={({ detail }) => setNote(detail.value)} rows={3} ariaLabel={intl.formatMessage(noteMessage)} />
         </FormField>
       </SpaceBetween>
     </Modal>

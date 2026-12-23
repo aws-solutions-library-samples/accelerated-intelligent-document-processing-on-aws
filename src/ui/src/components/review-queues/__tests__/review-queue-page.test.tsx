@@ -20,7 +20,7 @@ import React from 'react';
 import { act, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const defaultQueue = {
@@ -30,7 +30,7 @@ const defaultQueue = {
   priority: 50,
   checklist: [],
   rejectReasons: [],
-  skipReasons: [],
+  releaseReasons: [],
   timeLimitMinutes: 60,
   eligibleAnnotators: ['a@example.com', 'b@example.com'],
   isDefaultQueue: true,
@@ -102,7 +102,7 @@ const Navigator = () => {
   return null;
 };
 
-const renderPage = async (onName?: (name: string) => void) => {
+const renderPage = async (onName?: (name: string) => void, rows = 1) => {
   renderWithIntl(
     <MemoryRouter initialEntries={['/review-queues/queues/default']}>
       <Navigator />
@@ -112,7 +112,7 @@ const renderPage = async (onName?: (name: string) => void) => {
     </MemoryRouter>,
   );
   await waitFor(() => expect(createWrapper(document.body).findAllTables()).toHaveLength(3));
-  await waitFor(() => expect(itemsTable().findRows()).toHaveLength(1));
+  await waitFor(() => expect(itemsTable().findRows()).toHaveLength(rows));
 };
 
 beforeEach(() => {
@@ -194,6 +194,20 @@ describe('a production queue page', () => {
     expect(headers(itemsTable()).slice(1)).toEqual(['Document', 'Queue', 'Age', 'Reason', 'State', 'Annotator', 'Actions']);
     expect(JSON.parse(localStorage.getItem('review-queue-items-preferences')!).contentDisplay).toContainEqual({ id: 'age', visible: true });
   });
+
+  it.each([
+    ['cases', ['case'], 'Cases', 'Case'],
+    ['documents and cases', ['document', 'case'], 'Documents and cases', 'Document or case'],
+  ])('names the table and its first column for what the queue holds: %s', async (_what, kinds, title, column) => {
+    const [doc] = firstPage().items;
+    const items = kinds.map((kind) =>
+      kind === 'case' ? { ...doc, objectKey: 'CASE#c-1#review', profile: '', subject: 'case', case: { title: 'Order number 1042' } } : doc,
+    );
+    fetchQueueItems.mockResolvedValue({ items, nextToken: null });
+    await renderPage(undefined, items.length);
+    expect(itemsTable().findHeaderSlot()!.findHeader()!.findHeadingText().getElement().textContent).toBe(title);
+    expect(headers(itemsTable())[1]).toBe(column);
+  });
 });
 
 describe('the routing rules that use the queue', () => {
@@ -227,7 +241,7 @@ describe('the routing rules that use the queue', () => {
     expect(referencesSection().findHeader()!.getElement().textContent).toContain('(4)');
     // Each profile opens on its Routing Rules tab.
     expect(referencesTable().findBodyCell(1, 1)!.findLink()!.getElement().getAttribute('href')).toBe(
-      '#/documents/config?version=lending&tab=routing',
+      '#/documents/config/lending?tab=routing',
     );
   });
 

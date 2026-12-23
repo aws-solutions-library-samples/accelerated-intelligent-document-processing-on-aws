@@ -62,6 +62,20 @@ Because the output bucket is versioned, fetching an object by its pinned
 object or a reprocess deletes it**. The reserved `runs/` prefix is preserved
 across reprocessing so version history survives.
 
+Document keys can nest: `loan-12345` and `loan-12345/package.pdf` can both be
+documents, and the second one's outputs sit under the first one's output prefix.
+Each document's manifest, reprocess (including the clearing of its rule
+validation files before a run from a later step), version delete and full delete
+covers only its own outputs, and no purge before a run deletes a run manifest. Objects that belong to a document stored beneath its key are
+left alone; which keys those are is read from the input bucket. Two rules keep
+the two apart:
+
+- An upload is refused when its key already holds another document's outputs in
+  the output bucket, for example `loan-12345/sections` while `loan-12345`'s
+  section results are there. Re-uploading an existing document is unaffected.
+- A run's manifest always pins the objects that run wrote, even where a document
+  stored beneath the key would otherwise claim them.
+
 ```
 s3://<output-bucket>/loan-12345/package.pdf/
 ├── sections/1/result.json          ← current run's output (overwritten each run)
@@ -92,7 +106,7 @@ tool, you choose the step the run starts at:
   are cleared before the run; what the earlier steps produced is reused. A document
   in a review queue has its review withdrawn.
 - **Which steps are offered.** A step is available when the document has the output of
-  the steps before it. In BDA mode a run starts at the beginning, at Policy Rule
+  the steps before it. In Blueprint mode a run starts at the beginning, at Policy Rule
   Validation or later; Classification, Extraction and Assessment are steps of Pipeline
   mode. A document that is being processed, or that the malware scan held or refused,
   cannot be reprocessed. The dialog shows why a step is not available.
@@ -119,7 +133,7 @@ reprocess, such a run becomes a new version when it completes:
 |---|---|---|---|
 | Review completed | Apply Review Changes | Apply Review Changes (the reviewer's corrections are written onto the extracted values), policy rule validation, Review Routing, summarization, evaluation | Pages, classes, sections and the extracted values, with the corrections on them |
 | Review completed after the page grouping was changed (Pipeline mode) | Extraction, for the sections that were added, whose pages changed or that have no extracted values | Extraction and assessment of those sections, Apply Review Changes (the corrections saved for them are set on the new values), then the steps above | Pages and classes; the values of the other sections |
-| Review sent back | Classification in Pipeline mode; the beginning in BDA mode, and for a document whose page text or images are missing | That step and every later step. The review's corrections and any page regrouping are discarded | Page text and images, when the run starts at classification |
+| Review sent back | Classification in Pipeline mode; the beginning in Blueprint mode, and for a document whose page text or images are missing | That step and every later step. The review's corrections and any page regrouping are discarded | Page text and images, when the run starts at classification |
 | Review removed or skipped | Policy rule validation | Policy rule validation, Review Routing (which does not hold the document again), summarization, evaluation | The machine's extracted values |
 | Review rejected | — | Nothing: the document ends `REJECTED` | Everything |
 
@@ -166,7 +180,9 @@ can:
 - **Compare any two versions** — select two rows and choose *Compare selected*
   to see a section-by-section, field-level diff of their extraction results
   (values are read from each run's pinned S3 versions, so the comparison is
-  exact).
+  exact). A section whose result a run's manifest does not pin is left out of the
+  comparison and listed under `unavailableSections` in the API response; the
+  current object at that key is never read in its place.
 - **Delete a version** (Admin only) — permanently removes that run's pinned
   output object versions and its record. The current version cannot be deleted.
   Deletion is reference-counted: any output object version also pinned by
@@ -233,6 +249,14 @@ policy, including why a group check is not a per-document check.
 - **Logical grouping is by object key.** Two different S3 keys are two different
   logical documents. To version a packet, upload it under the same key each
   time.
+- **Tokenized documents keep no earlier page versions.** In the PII anonymizer's
+  tokenize-and-restore mode, the tokenizer deletes every earlier version of each
+  OCR artifact and page image it rewrites, so that no untokenized original survives
+  as a noncurrent version. When such a document is reprocessed in a run that repeats
+  OCR, that also deletes the versions earlier runs' manifests pin, so the version view of an earlier run can
+  no longer show its page images or OCR text. The current version is unaffected. See
+  [Page images](extensions/pii-anonymizer.md#page-images) in the anonymizer's guide
+  and [issue #2869](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2869).
 
 ## Related
 

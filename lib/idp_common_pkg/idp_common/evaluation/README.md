@@ -154,6 +154,21 @@ parallel but folds their results in section order, so the document's
 finished first. A transient failure in any section still cancels the sections not yet
 started and leaves as `TransientError`.
 
+**A confidence Stickler cannot score is treated as missing.** Stickler's
+`ConfidencePair` accepts only a finite number in [0.0, 1.0] and raises on anything
+else, and it does so inside `compare_with`, after the tolerant model build, so one such
+value used to fail the evaluation of its whole section as `schema_configuration_error`
+(#2295). `empty_values.usable_confidence` is that rule, applied before Stickler sees a
+value: the rich-value conversion in `EvaluationService`, the empty-prediction record
+below, and every reader in the aggregation Lambda (which skip such a value in results
+written earlier). The field is still evaluated, without a confidence, and a warning
+names it. The value is never clamped: a model answering on a percentage scale writes
+`100`, and 1.0 in its place would hide that (#1395). The assessment step reports a
+numeric out-of-range value as an `assessment_confidence_out_of_range` processing issue;
+a non-numeric one is visible only in the evaluation log. The warning names at most
+`MAX_UNUSABLE_NAMED` fields and counts the rest. The attribute's `confidence` in the
+report still shows what assessment stored.
+
 **Empty predictions are reported separately.** `_remove_none_values` drops every `None`
 before the Stickler models are built, so Stickler's `prediction_confidences` has no entry
 for a field the extractor returned as null, and the `overall` and `fields` figures above
@@ -187,7 +202,7 @@ measured `P(correct | confidence)` curve rather than a fixed heuristic.
 
 **Import-safety note.** Both modules depend only on the standard library and
 boto3 — deliberately, because the Lambdas that use them (the test-set resolver,
-the HITL review function) run on the shared base layer, which excludes the
+the HITL review function) install `idp_common` without the
 `[evaluation]` extra and its ~50MB of Stickler dependencies. For the same reason
 `evaluation/__init__.py` resolves `EvaluationService`, `SticklerConfigMapper` and
 `LLMComparator` **lazily** via a module-level `__getattr__`; importing them
@@ -242,6 +257,21 @@ because either would let the estimator certify an inaccurate set:
   coverage is tracked as an independent signal.
 
 Either sets `estimateConfidence="unreliable"` and `recommendReviewAll=True`.
+
+**Cost does not grow with the set.** The worst-first ordering is held as
+`(confidence, count)` runs, so a caller that extrapolates a bounded sample across a
+large set passes the sample with `doc_counts` (one multiplicity per confidence)
+instead of a list as long as the set; the test-set resolver does this. Review
+depth is found by binary search over the runs, and `burndown` holds every depth
+`0..N` while that is at most `MAX_BURNDOWN_POINTS` (500) points. Otherwise it holds
+500 depths: 0, `N`, `docs_to_review` and every run boundary, with the rest spaced
+evenly. Within a run every document carries the same expected error, so the residual
+is a straight line between run boundaries, and straight lines through the plotted
+points (the chart draws `type="linear"`) reproduce it exactly at every depth. With
+more run boundaries than the cap holds, the even grid alone is used. Each plotted
+point is exact for its depth, and every total (`docs_to_review`, `residual_error`,
+`baseline_error`, effort, audit sample) is computed over the whole ordering, so the
+work is proportional to the distinct confidences plus 500, independent of `N`.
 
 **Quality tiers.** `quality_tier()` derives a `QualityTier` (`gold` / `silver` /
 `bronze` / `unrated`) from the estimated accuracy *and* how it was obtained: 99%
@@ -465,8 +495,85 @@ A score that floating-point rounding leaves within 1e-10 below its threshold cou
   - `EXACT`: Default comparator for exact string matching (after normalization)
   - `FUZZY`: Fuzzy string matching with configurable threshold
   - `NUMERIC`: Numeric comparison after normalizing currency symbols and formats
-- `SEMANTIC`: Efficient semantic similarity comparison using Bedrock Titan embeddings (amazon.titan-embed-text-v1)
+- `SEMANTIC`: Semantic similarity comparison using Bedrock embeddings (Stickler's `SemanticComparator` default model, `amazon.titan-embed-text-v2:0`; set `evaluation.semantic_method.model_id` for every SEMANTIC field, or `model_id` in a field's `x-aws-idp-evaluation-method-config`, to change it). Each distinct value is embedded once per document — see below.
 - `LLM`: LLM-based evaluation using Bedrock models (Claude or Titan) for semantically comparable values with detailed explanations. **Not supported on fields inside a structured list — see below.**
+
+#### `SEMANTIC` embeds each distinct value once per document
+
+`evaluation.semantic_method` (`model_id`, `model_lambda_hook_arn`) is laid under
+every `SEMANTIC` field's method config by `SticklerConfigMapper._lay_semantic_config`,
+so a field's own `model_id` wins and an empty value lays nothing: with the block
+unset each field keeps its own model, else Stickler's default. With `model_id:
+LambdaHook` each request goes to `model_lambda_hook_arn` as a protocol version 2
+`embed` request (`idp_common.bedrock.lambda_hook_protocol`), under the
+`Evaluation` context, metered as `Evaluation/lambda_hook/<function>`; the cache
+keys a hook's vectors by its ARN.
+
+The mapper emits `IDPSemanticComparator` for `SEMANTIC`, registered by
+`register_idp_comparators()` from `stickler_backend/comparators.py`. It is Stickler's
+`SemanticComparator` — same similarity function, threshold handling and fallback to
+string equality when an embedding fails — with the embedding function replaced:
+
+- **Cached per document.** Stickler's comparator embeds both values on every
+  `compare` call and keeps nothing, and Hungarian list matching calls an item
+  field's comparator for every cell of the `N_gt × N_pred` matrix and again for the
+  matched pairs, so a `SEMANTIC` field inside a list made `2 × (N² + 2N)` embedding
+  calls. `EvaluationService.evaluate_document` opens `cache_evaluation_embeddings()`
+  for each document, inside which each distinct (model, whitespace-normalised)
+  value is embedded once. Sections run on a thread pool that shares the cache, and
+  two threads missing on the same value at the same moment may both ask, so the
+  bound is one call per distinct value plus at most one per concurrent miss.
+  Outside that scope the comparator embeds both values on every call, as
+  Stickler's does.
+- **Failures.** A deterministic failure (no access to the model, a validation
+  error, a vector that cannot be scored) is remembered for the document, and each
+  later comparison of that value raises a new `EmbeddingUnavailable` and falls back
+  to string equality. A transient failure is retried by the next comparison, but
+  once `EMBEDDING_TRANSIENT_FAILURES_PER_EVALUATION` (3) requests in one document
+  have failed after their retries, no further values are requested for that
+  document and they fall back to string equality. Under sustained throttling the
+  document therefore sleeps a bounded amount instead of running a retry ladder per
+  matrix cell.
+- **Its own Bedrock client.** Requests go through an `idp_common.bedrock`
+  `BedrockClient` built for this comparator with `EMBEDDING_MAX_RETRIES` (2)
+  retries and backoff capped at `EMBEDDING_MAX_BACKOFF_SECONDS` (4 s), rather than
+  the shared client's seven retries of 2–128 s, because a SEMANTIC field asks
+  once per comparison and a long ladder repeated per matrix cell would spend the
+  invocation on backoff. Like every client in the process, it reads the deadline
+  the evaluation Lambda publishes (see "When a judge call fails" below). Its
+  Bedrock client comes from `get_bedrock_session`, so `BEDROCK_ASSUME_ROLE_ARN` is honoured. It
+  publishes no CloudWatch metrics: the client's `BedrockThrottling` and
+  `BedrockServiceUnavailable` feed `BedrockServiceOutageAlarm`, the circuit
+  breaker that pauses document processing, and an embedding outage during
+  evaluation must not trip it (Stickler's own embedding calls never published
+  them). The document's metering, below, is recorded either way.
+- **Metered.** Each request is recorded in the document's metering as
+  `Evaluation/bedrock/<model>` with `requests`, `inputTokens` and `totalTokens`
+  (from Bedrock's input-token-count header). `config_library/pricing.yaml` has no
+  entry for the Titan embedding models, so these calls are counted but not priced.
+- **Never `nan`.** An empty, all-zero or non-finite vector, and a similarity that is
+  not a finite number, count as a failed embedding. Stickler's Hungarian matching
+  does not terminate on a `nan` cost.
+
+Which scores this changes depends on the embedding model:
+
+- **Titan text models** (Stickler's default, `amazon.titan-embed-text-v2:0`, is
+  one): the request body is the one Stickler sends, so scores are unchanged. The
+  unit tests compare full results against Stickler's own comparator.
+- **Cohere models** set through `model_id`: Stickler sent `{"text": ...}`, while
+  `idp_common.bedrock` builds Cohere's own request format. A Cohere Embed v4 field
+  can therefore now score by similarity where it previously fell back to string
+  equality; this follows from the request bodies and has not been measured against
+  Bedrock. Cohere Embed v3 behaves the same way: `BedrockClient.generate_embedding`
+  reads its vector from `embeddings`, the key Cohere v3 and v4 both answer under.
+
+The cost is linear rather than quadratic, not zero: a list of `N` rows still makes
+up to `2N` sequential embedding calls per `SEMANTIC` field. Unlike `LLM`, `SEMANTIC`
+is therefore not downgraded inside a list.
+
+Evaluation results report the comparator under Stickler's name:
+`comparator_type` reads `SemanticComparator` (`REPORTED_COMPARATOR_NAMES`), and the
+report's method column says `Semantic`.
 
 #### ⚠️ `LLM` is not usable inside a structured list
 
@@ -522,12 +629,46 @@ per-field `x-aws-stickler-comparator-config` channel the model config uses, and
 
 Every `LLM`-method field is judged with the service's `evaluation.llm_method`
 model, prompts and parameters. A field that also carries an
-`x-aws-idp-evaluation-method-config` (for example a `threshold`) has those keys
+`x-aws-idp-evaluation-method-config` (for example a `temperature`) has those keys
 laid on top of `evaluation.llm_method`, so it changes only what it names. When
 `LLMComparator` is given no model, or an empty one, or no prompt, it uses the
 `EvaluationLLMMethodConfig` field default, the same value
 `system_defaults/base-evaluation.yaml` ships; it carries no model ID or prompt
 text of its own.
+
+With `model: LambdaHook`, `evaluation.llm_method.model_lambda_hook_arn` names the
+Lambda function the judge call goes to instead of Bedrock (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The ARN is
+passed only when it is set, so a judge with no hook sends the request it always did.
+
+#### In a profile that uses a LambdaHook, a denied model call is an error
+
+Where every model call must go through a hook, direct Bedrock calls may be denied
+by policy, and a denied call is a coverage gap rather than a comparison result.
+`EvaluationService.evaluate_document` therefore opens
+`surface_model_call_errors(profile_uses_lambda_hook(config))` for each document
+(`config.lambda_hook_coverage`: true when any hookable setting or class-schema
+model key is `LambdaHook`). Inside it, an LLM judge call or a SEMANTIC embedding
+request refused as access denied (a `ClientError` whose code names
+`AccessDenied`, or HTTP 403, anywhere in the exception chain) raises
+`ModelCallFailed`, and the section is recorded as a failed evaluation with
+`failure_type: model_call_failed` and the cause in its reason, instead of the
+field scoring 0.0 or falling back to string equality. A remembered denial raises
+it again for each later value. Every other failure keeps its old outcome inside
+the switch too: a transient failure leaves as `TransientError` (judge) or counts
+towards the per-document transient limit (SEMANTIC), and a validation error, a
+hook that runs and returns an error, or a reply that cannot be used scores 0.0
+or falls back. A denied Lambda `Invoke` of the hook itself counts as a denial, and
+its reason says the hook function could not be invoked. Inside the
+switch a SEMANTIC comparison makes no more embedding requests than outside it.
+A SEMANTIC request on the hook route whose reply breaks protocol version 2
+(`LambdaHookProtocolError`) or whose hook is not configured
+(`LambdaHookConfigurationError`: no ARN, or not a `GENAIIDP-` function) is
+converted to `ModelCallFailed` inside the switch as well
+(`_as_hook_reply_failure`), since its string-equality fallback would read as a
+valid score; a hook that runs and raises keeps the fallback.
+With no hookable setting on `LambdaHook`, the switch is off and both comparators
+behave exactly as described below.
 
 `model`, `temperature`, `top_k`, `top_p`, `max_tokens`, `reasoning_effort` and
 the two prompts reach `bedrock.invoke_model`, and the client applies its usual
@@ -571,7 +712,12 @@ client's retries, a bare HTTP 5xx, a read timeout or dropped connection, as
 `evaluate_document` let it out instead of recording a failed section or a
 document error. The evaluation Lambda raises it too, without recording a failed
 evaluation, and `EvaluationStep` retries the document. Scoring such a field 0.0
-would have lowered the document's accuracy for a judge that never answered. Any
+would have lowered the document's accuracy for a judge that never answered. The
+Lambda publishes its invocation deadline (`idp_common.lambda_deadline`, as the
+extraction and assessment Lambdas do), so a judge call that starts late in the
+invocation under sustained throttling has its backoff sleeps shortened and raises
+before the function's timeout, instead of being killed and recorded as
+`TIMED_OUT`. Any
 other failure (a request Bedrock rejects, a reply that is not JSON, a prompt that
 cannot be formatted) still scores the field 0.0, and `compare_llm` returns
 `(False, 0.0, <reason>)` for it. Neither outcome is memoized, so the next
@@ -650,6 +796,21 @@ InvoiceDate:
 ```
 
 Notes:
+- A `threshold` key in `x-aws-idp-evaluation-method-config` sets the field's match
+  threshold for every method except `LLM` and `HUNGARIAN`, and must be a number
+  from 0.0 to 1.0. `SticklerConfigMapper` converts a quoted number, as it does for
+  `x-aws-idp-evaluation-threshold`; Stickler 1.1.0 fails the section on any other
+  string. `x-aws-idp-evaluation-threshold` takes precedence when both are set,
+  except on `NUMERIC_EXACT`, where the mapper turns it into the comparator's
+  numeric tolerance, so the method-config `threshold` is the match threshold.
+- `AttributeEvaluationResult.evaluation_threshold` reports the configured
+  threshold the field was scored against: `x-aws-idp-evaluation-threshold` when
+  set, otherwise a method-config `threshold` that Stickler adopted (read back
+  from the built model by `results.adopted_comparator_threshold`, because no
+  schema extension records it), otherwise the `NUMERIC_EXACT` tolerance, otherwise
+  `None`. The two spellings therefore report the same value, and on
+  `NUMERIC_EXACT` a method-config `threshold` beside a tolerance is the one
+  reported. `LLM` does not adopt a method-config `threshold`, so it reports `None`.
 - `DATE` is for calendar dates only. Time-only values (e.g. `19:02`) score `0.0` — keep those on `EXACT`.
 - Fields that merely mention "date" in free text (e.g. a narrative statement) should stay on `LLM`/`SEMANTIC`, not `DATE`.
 

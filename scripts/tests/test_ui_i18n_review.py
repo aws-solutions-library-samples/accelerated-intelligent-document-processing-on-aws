@@ -58,7 +58,7 @@ def source_hash(text: str) -> str:
     return digest.hexdigest()[:16]
 
 
-#: The default model's rates, as config_library/pricing.yaml has them.
+#: A pricing entry for the default model, in config_library/pricing.yaml's shape.
 PRICING = """pricing:
   - name: bedrock/us.anthropic.claude-opus-5-5
     units:
@@ -815,7 +815,7 @@ def test_the_real_pricing_file_prices_the_default_model():
         REPO_ROOT / "config_library" / "pricing.yaml", MODULE.DEFAULT_MODEL
     )
     assert rates == MODULE.Rates(
-        input=4e-6, output=2e-5, cache_read=2e-7, cache_write=5e-6
+        input=4.4e-6, output=2.2e-5, cache_read=2.2e-7, cache_write=5.5e-6
     )
 
 

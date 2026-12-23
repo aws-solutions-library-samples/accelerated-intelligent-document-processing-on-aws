@@ -84,7 +84,9 @@ const SendToReviewModal = ({ objectKeys, onDismiss, onDone }: SendToReviewModalP
       dismissDisabled={busy}
       confirmDisabledReason={count === 0 ? intl.formatMessage(messages.noSelection) : null}
       onDismiss={onDismiss}
-      onConfirm={(reason, note) => void confirm(reason, note)}
+      onConfirm={(reason, note) => {
+        if (reason) void confirm(reason, note);
+      }}
     >
       <SpaceBetween size="s">
         {error && <Alert type="error">{error}</Alert>}

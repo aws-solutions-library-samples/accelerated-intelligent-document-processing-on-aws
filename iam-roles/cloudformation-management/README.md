@@ -13,14 +13,14 @@ This approach enables a security model where:
 
 ## <span style="color: blue;">What This Role Does</span>
 
-The **IDPAcceleratorCloudFormationServiceRole** is a CloudFormation service role that provides the necessary permissions for AWS CloudFormation to deploy, update, and manage GenAI IDP Accelerator stacks. The solution now uses a single **unified pattern stack** controlled by the `use_bda` configuration flag — **BDA mode** (Bedrock Data Automation) or **Pipeline mode** (Amazon Textract OCR + Bedrock classification/extraction). This role can only be assumed by the CloudFormation service, not by users directly.
+The **IDPAcceleratorCloudFormationServiceRole** is a CloudFormation service role that provides the necessary permissions for AWS CloudFormation to deploy, update, and manage GenAI IDP Accelerator stacks. The solution now uses a single **unified pattern stack** controlled by the `use_aws_blueprints` configuration flag — **Blueprint mode** (Amazon Bedrock Data Automation or Amazon Textract Insights) or **Pipeline mode** (Amazon Textract OCR + Bedrock classification/extraction). This role can only be assumed by the CloudFormation service, not by users directly.
 
 Demo (5 minutes)
 
 ### Key Capabilities
 - **Full CloudFormation Management**: Create, update, delete IDP stacks - This IAM service role (which CloudFormation assumes) gives necessary privileges to create/update/delete the stack which is helpful in development and sandbox environments. In production environments, admins can further limit these permissions to their discretion (e.g. disabling stack deletion).
 
-- **All Mode Support**: Works with both processing modes of the unified pattern stack — BDA mode (Bedrock Data Automation) and Pipeline mode (Textract + Bedrock)
+- **All Mode Support**: Works with both processing modes of the unified pattern stack — Blueprint mode (Amazon Bedrock Data Automation or Amazon Textract Insights) and Pipeline mode (Textract + Bedrock)
 
 - **Comprehensive AWS Service Access**: Supports all services required by IDP Accelerator
 
@@ -245,6 +245,13 @@ action — so the call is denied.
   boundary in the request), but CloudFormation does not guarantee it will set the
   boundary on a role before it edits that role's policies, so a single update can
   still fail on the role it has not reached yet.
+- **The same denial on a role that is already deleted.** A deleted role carries no
+  boundary either, so the same statement refuses `iam:DeleteRolePolicy` (and
+  `iam:DetachRolePolicy`) on it with `AccessDenied` instead of `NoSuchEntity`.
+  CloudFormation can make such a call when it retries during IAM throttling, after
+  the role itself has gone, and a stack delete then ends `DELETE_FAILED` on a role
+  that no longer exists. Run the stack delete again: CloudFormation reads the role,
+  finds it gone, and removes the resources the failure left standing.
 
 #### B. The IDP stack name does not match `ManagedStackNamePrefix`
 
@@ -332,7 +339,7 @@ afterwards rather than assuming.
 ## <span style="color: blue;">Security Features</span>
 
 ### Session Management
-- **Administrator Note**: This role also creates an IAM Managed Policy to allow passing the Cloudformation service role.  Administrators must attach this managed policy to users wanting to deploy or modify CloudFormation IDP stacks with this service role, allowing them to pass the service role to the CloudFormation principal:
+- **Administrator Note**: This role also creates an IAM Managed Policy for the identities that deploy with it. Administrators must attach this managed policy to users wanting to deploy or modify CloudFormation IDP stacks, or install extensions on them, with this service role. It lets them pass the service role to the CloudFormation principal, and read the host values `idp-feature-cli deploy` reads as the user before it installs an extension:
 
   ```yaml
   PassRolePolicy:
@@ -353,6 +360,11 @@ afterwards rather than assuming.
             Condition:
               StringEquals:
                 iam:PassedToService: !Sub 'cloudformation.${AWS::URLSuffix}'
+          # Read only, on the hosts this role may deploy, in every Region.
+          - Effect: Allow
+            Action:
+              - ssm:GetParameter
+            Resource: !Sub 'arn:${AWS::Partition}:ssm:*:${AWS::AccountId}:parameter/idp/${ManagedStackNamePrefix}*'
   ```
 
   You can tighten this further on the deploying principal's own policy with a
@@ -455,7 +467,15 @@ afterwards rather than assuming.
 ### Post-Deployment
 - The role is now ready to be used with `--role-arn` parameter in CloudFormation deployments via CLI or as a "an existing AWS Identity and Access Management (IAM) service role that CloudFormation can assume" from the Permissions-Optional section in the Cloudformation Console. 
 - Users will need `iam:PassRole` permission to use this role — attach the
-  `PassRolePolicyArn` managed policy this stack creates
+  `PassRolePolicyArn` managed policy this stack creates. It also grants
+  `ssm:GetParameter` on `parameter/idp/<ManagedStackNamePrefix>*`, in every Region:
+  `idp-feature-cli deploy --role-arn <this role>` reads the host's
+  `/idp/<host>/ContractVersion` as the user, not as this role, and refuses to
+  install an extension when it cannot. This role resolves the extension's host
+  values itself, with the `ssm:*` it holds. A stack of this template deployed
+  before the statement existed gets it by an update with the current template,
+  which changes the existing policy in place. See
+  [Permissions to install an extension](../../docs/feature-platform-developer-guide.md#permissions-to-install-an-extension)
 - **The IDP stack you deploy with this role must**: (a) have a name starting with
   `ManagedStackNamePrefix`, and (b) set its own `PermissionsBoundaryArn` parameter
   to the same ARN you passed as `CreatedRolePermissionsBoundaryArn`. Both are
@@ -510,7 +530,7 @@ case.
 | Category | Services Count | Services |
 |----------|---------------|----------|
 | Core Infrastructure | 2 | CloudFormation, IAM (scoped — see below) |
-| Compute & Serverless | 3 | Lambda, Step Functions, CodeBuild |
+| Compute & Serverless | 3 | Lambda, Step Functions, CodeBuild (upgrade-only: project lifecycle, see below) |
 | AI/ML Services | 1 | Bedrock |
 | Storage Services | 3 | S3, DynamoDB, ECR |
 | API & Application | 2 | API Gateway, AppSync (vestigial — upgrade-only, see below) |
@@ -532,7 +552,7 @@ this role as least-privilege — it is not.
 | IAM | **Scoped** — specific actions, name-prefixed resources, permissions-boundary and PassedToService conditions | Role and policy management for IDP components |
 | Lambda | Full Access | Function creation and management |
 | Step Functions | Full Access | State machine orchestration |
-| CodeBuild | Full Access | Build automation for custom container images |
+| CodeBuild | Project lifecycle only | The CodeBuild projects of a stack created before 0.7: deleted on an in-place upgrade, recreated by a Terraform re-apply of the old module |
 | Bedrock | Full Access | Foundation models, Data Automation projects, Knowledge Bases |
 | S3 | Full Access | Bucket and object management |
 | DynamoDB | Full Access | Table and data management |
@@ -777,19 +797,41 @@ states:*
 <details>
 <summary><strong>AWS CodeBuild</strong> (<code>codebuild</code>)</summary>
 
-**Permission Level**: Full (`*`)
+**Permission Level**: Upgrade-only: the project lifecycle (statement `LegacyCodeBuildProjectLifecycle`)
 
-**Purpose**: Build automation for custom container images and deployment artifacts
+**Purpose**: No template declares a CodeBuild project any more: container images
+and the web UI are built when a release is published, and a stack builds nothing.
+A stack created by a release before 0.7 does hold CodeBuild projects. An in-place
+CloudFormation update to 0.7 or later deletes them in its cleanup phase; a
+Terraform deployment, which has no automatic rollback, recreates them if you apply
+the previous module again; and deploying a release from before 0.7 with this role
+(as the repository's weekly Terraform upgrade test does, with a role derived from
+this one) creates them.
 
-**Actions Granted**:
+**Actions Granted** (on `arn:<partition>:codebuild:<region>:<account>:project/*`):
 ```
-codebuild:*
+codebuild:CreateProject
+codebuild:UpdateProject
+codebuild:BatchGetProjects
+codebuild:DeleteProject
+codebuild:UpdateProjectVisibility
+codebuild:CreateWebhook
+codebuild:UpdateWebhook
+codebuild:DeleteWebhook
 ```
-- `CreateProject`, `UpdateProject`, `DeleteProject`
-- `BatchGetProjects`, `ListProjects`
-- `StartBuild`, `StopBuild`, `BatchGetBuilds`, `ListBuilds`
-- `CreateReportGroup`, `DeleteReportGroup`
-- `BatchGetReportGroups`, `ListReportGroups`
+These are what CloudFormation's `AWS::CodeBuild::Project` create, update, read and
+delete handlers declare (`aws cloudformation describe-type --type RESOURCE
+--type-name AWS::CodeBuild::Project`). Those handlers also declare `iam:PassRole`,
+which is why `codebuild` stays in the PassRole statement's `iam:PassedToService`
+list. Nothing that starts, reads or stops a build, and nothing else in CodeBuild,
+is granted. The resource is every project in the account and Region because some
+older templates gave their projects generated names without the stack name. Remove
+the statement once releases from before 0.7 are no longer deployed or upgraded from.
+
+`ecr:*` is kept, for a different reason: every stack still owns an
+`AWS::ECR::Repository` that its image bootstrap fills, so the role creates,
+updates and deletes that repository. The images are pushed by the bootstrap
+function under its own role, not by this one.
 
 </details>
 

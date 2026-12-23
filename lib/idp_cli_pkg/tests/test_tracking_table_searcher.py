@@ -44,6 +44,7 @@ content and do not break under `FORCE_COLOR` or in an 80-column terminal.
 
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -1409,10 +1410,10 @@ class TestDisplayTimingStatistics:
     ):
         """The cost line is arithmetic on a published rate, so pin the exact figures.
 
-        At $0.0000166667 per GB-second a 1200 GB-second total is $0.0200 and a 300
-        GB-second average is $0.005000 per document, at the four and six decimal
-        places the module formats them to. A rate typo or a per-stage/per-document
-        mix-up changes those strings.
+        At $0.0000133334 per GB-second (arm64) a 1200 GB-second total is $0.0160
+        and a 300 GB-second average is $0.004000 per document, at the four and six
+        decimal places the module formats them to. A rate typo or a
+        per-stage/per-document mix-up changes those strings.
         """
         with mock_aws():
             searcher, _ = build_searcher(monkeypatch)
@@ -1449,9 +1450,9 @@ class TestDisplayTimingStatistics:
         assert "Extraction:" in rendered
         assert "300.00" in rendered and "1200.00" in rendered
         assert "cheap.pdf" in rendered and "dear.pdf" in rendered
-        assert "Estimated cost: $0.0200 total, $0.005000 avg per document" in rendered
+        assert "Estimated cost: $0.0160 total, $0.004000 avg per document" in rendered
         # Extraction's single sample: 40 GB-s total, 10 GB-s average.
-        assert "Estimated cost: $0.0007 total, $0.000167 avg per document" in rendered
+        assert "Estimated cost: $0.0005 total, $0.000133 avg per document" in rendered
         # Std Dev appears for OCR (45.5) and not for Extraction (0).
         assert rendered.count("Std Dev") == 1
         assert "45.50" in rendered
@@ -1471,3 +1472,21 @@ class TestDisplayTimingStatistics:
         )
 
         assert "Lambda Metering" not in out.getvalue()
+
+
+def test_the_cost_estimate_rate_is_the_shipped_lambda_duration_price():
+    """The CLI keeps its own copy of the rate, so pin it to the shipped table.
+
+    The CLI does not read a stack's pricing table, so `LAMBDA_GB_SECOND_PRICE` is a
+    copy of `lambda/duration` `gb_seconds` in config_library/pricing.yaml. A copy
+    nothing compared is how the x86_64 rate outlived the move to arm64 by a release.
+    """
+    import yaml
+
+    pricing_path = (
+        Path(__file__).resolve().parents[3] / "config_library" / "pricing.yaml"
+    )
+    entries = yaml.safe_load(pricing_path.read_text())["pricing"]
+    (duration,) = [e for e in entries if e["name"] == "lambda/duration"]
+    (gb_seconds,) = [u for u in duration["units"] if u["name"] == "gb_seconds"]
+    assert mod.LAMBDA_GB_SECOND_PRICE == float(gb_seconds["price"])

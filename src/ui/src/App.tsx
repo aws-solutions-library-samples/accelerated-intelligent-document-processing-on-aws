@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
-import { HashRouter } from 'react-router-dom';
+import { HashRouter } from 'react-router';
 import { Authenticator, ThemeProvider, useAuthenticator } from '@aws-amplify/ui-react';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import '@aws-amplify/ui-react/styles.css';

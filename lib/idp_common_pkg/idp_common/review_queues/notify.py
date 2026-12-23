@@ -4,8 +4,8 @@
 """The one place review queues post Inbox messages (FR-38).
 
 Every function here never raises: a failed notice must not fail a claim, a
-disposition or a sweep. Bodies name the document basename and the queue, never
-notes or draft contents.
+disposition or a sweep. Bodies name the document basename (a case item's title) and
+the queue, never notes or draft contents.
 """
 
 from __future__ import annotations
@@ -14,7 +14,11 @@ import logging
 from typing import Any, Optional, Sequence
 
 from idp_common.notifications import notify
-from idp_common.notifications.links import bulk_job_link, document_edit_link
+from idp_common.notifications.links import (
+    bulk_job_link,
+    case_item_link,
+    document_edit_link,
+)
 from idp_common.notifications.models import MAX_GROUPS, MAX_USERS
 
 from .models import QueueRef, ReviewItemRecord
@@ -26,6 +30,18 @@ SOURCE = "review-queues"
 
 def _basename(doc_key: str) -> str:
     return doc_key.rsplit("/", 1)[-1] or doc_key
+
+
+def _title(item: ReviewItemRecord) -> str:
+    """What a notice calls the item: its case's title, or the document's basename."""
+    return item.case.title if item.case is not None else _basename(item.doc_key)
+
+
+def _link(item: ReviewItemRecord) -> str:
+    """The item's page: a case item's, or the document's edit page."""
+    if item.subject == "case":
+        return case_item_link(item.doc_key)
+    return document_edit_link(item.doc_key)
 
 
 def _metric_failure() -> None:
@@ -114,9 +130,9 @@ def queue_items_waiting(
 def item_reassigned(item: ReviewItemRecord, owner_email: str) -> None:
     _post(
         type_id="review.item_reassigned",
-        title=_basename(item.doc_key),
-        body=f"An Admin assigned **{_basename(item.doc_key)}** in queue **{item.queue}** to you.",
-        link=document_edit_link(item.doc_key),
+        title=_title(item),
+        body=f"An Admin assigned **{_title(item)}** in queue **{item.queue}** to you.",
+        link=_link(item),
         users=[owner_email],
         idempotency_key=f"review-reassign:{item.cycle_id}#{item.version}",
     )
@@ -135,23 +151,17 @@ def claim_released(
         # The draft is keyed by item and cycle, so the Admin carries on from it.
         body = "An Admin took over the item to finish it. Your draft stays with it."
     elif reason == "skipped":
+        # Skip review and Skip All Reviews: the draft is not applied. Never a note.
         body = (
-            "The review was skipped (Skip All Reviews); the document completes with "
-            "its machine results."
-        )
-    elif reason == "removed":
-        # The draft is not applied: the document completes as processed.
-        body = (
-            "An Admin removed the document from review; it completes with its "
-            "machine results."
+            "The review was skipped; the document completes with its machine results."
         )
     else:
         body = f"{reasons.get(reason, 'Your claim ended.')} Your draft is kept."
     _post(
         type_id="review.claim_released",
-        title=f"{_basename(item.doc_key)}: claim released",
+        title=f"{_title(item)}: claim released",
         body=body,
-        link=document_edit_link(item.doc_key),
+        link=_link(item),
         users=[former_owner_email],
         idempotency_key=f"review-release:{item.cycle_id}#{item.version}",
     )
@@ -162,9 +172,9 @@ def claim_expiring(item: ReviewItemRecord) -> None:
         return
     _post(
         type_id="review.claim_expiring",
-        title=f"{_basename(item.doc_key)}: claim expiring",
+        title=f"{_title(item)}: claim expiring",
         body="Your claim expires soon. Keep working on the item to renew it.",
-        link=document_edit_link(item.doc_key),
+        link=_link(item),
         users=[item.owner_email],
         dedupe_key=f"review-lease:{item.cycle_id}:{item.owner_key}",
         idempotency_key=f"review-lease-warn:{item.cycle_id}:{item.lease_expires_at_ms}",
@@ -176,9 +186,9 @@ def claim_expired(item: ReviewItemRecord) -> None:
         return
     _post(
         type_id="review.claim_expired",
-        title=f"{_basename(item.doc_key)}: claim expired",
+        title=f"{_title(item)}: claim expired",
         body="Your claim expired and the item is back in its queue. Your draft is kept.",
-        link=document_edit_link(item.doc_key),
+        link=_link(item),
         users=[item.owner_email],
         dedupe_key=f"review-lease:{item.cycle_id}:{item.owner_key}",
         idempotency_key=f"review-lease-expired:{item.cycle_id}:{item.lease_expires_at_ms}",
@@ -189,14 +199,15 @@ def task_reminder(item: ReviewItemRecord) -> None:
     """An assigned item is still open after its queue's time limit."""
     if not item.owner_email:
         return
+    action = "Answer" if item.subject == "case" else "Annotate and complete"
     _post(
         type_id="review.task_reminder",
-        title=f"{_basename(item.doc_key)}: still to complete",
+        title=f"{_title(item)}: still to complete",
         body=(
-            f"**{_basename(item.doc_key)}** in queue **{item.queue}** was assigned to "
-            "you and is still open. Annotate and complete it from My Work › Tasks."
+            f"**{_title(item)}** in queue **{item.queue}** was assigned to "
+            f"you and is still open. {action} it from My Work › Tasks."
         ),
-        link=document_edit_link(item.doc_key),
+        link=_link(item),
         users=[item.owner_email],
         dedupe_key=f"review-task:{item.cycle_id}:{item.owner_key}",
         idempotency_key=f"review-task-reminder:{item.cycle_id}:{item.claimed_at_ms}",

@@ -129,8 +129,11 @@ features:
     # Auto Optimizer is listed and published, so the only honest answer for it
     # comes from real AWS Marketplace.
     licenseMode: marketplace-live
+    # 0.2.0 declares HostValueSource and publishes a Terraform module, so the host
+    # installs it with HostValueSource=ssm (docs/feature-platform-developer-guide.md).
+    hostValueSources: [exports, ssm]
     # Seed/fallback only — the live value comes from latest.json at runtime.
-    latestVersion: "0.1.1"
+    latestVersion: "0.2.0"
     # Published by the closed-source release tooling to the four buckets listed
     # below, under a separate `artifacts/genai-idp-mp/` prefix so neither release
     # process can overwrite the other's keys. Three of the four are
@@ -189,8 +192,10 @@ features:
     # Listed and published, so — as with Auto Optimizer — the only honest answer
     # comes from real AWS Marketplace rather than a simulator.
     licenseMode: marketplace-live
+    # As above: 0.2.0 declares HostValueSource and publishes a Terraform module.
+    hostValueSources: [exports, ssm]
     # Seed/fallback only — the live value comes from latest.json at runtime.
-    latestVersion: "0.1.2"
+    latestVersion: "0.2.0"
     # Same public buckets, regions and `artifacts/genai-idp-mp/` prefix as Auto
     # Optimizer, under this extension's own featureId. See the notes on the entry
     # above for why the keys are version-free, why the objects are public-read, and
@@ -222,6 +227,9 @@ features:
   #   # none | simulated | marketplace-live. Omit for marketplace-live. Use
   #   # `simulated` while the listing is still in development.
   #   licenseMode: marketplace-live
+  #   # Only once the published template declares HostValueSource: the host then
+  #   # installs it with HostValueSource=ssm (docs/feature-platform-developer-guide.md).
+  #   hostValueSources: [exports, ssm]
   #   latestVersion: "1.0.0"
   #   regions:
   #     us-east-1:

@@ -33,9 +33,9 @@ https://github.com/user-attachments/assets/bac617ec-edb0-4719-827f-175571a4b9f5
 
 ### How to Enable Rule Validation
 
-Policy rule validation runs in **both processing modes**, Pipeline mode and BDA mode: it is a step of the shared part of the workflow, after extraction and before Review Routing. In either mode it runs when **Enabled** is on (`rule_validation.enabled`) and the profile has at least one policy class.
+Policy rule validation runs in **both processing modes**, Pipeline mode and Blueprint mode: it is a step of the shared part of the workflow, after extraction and before Review Routing. In either mode it runs when **Enabled** is on (`rule_validation.enabled`) and the profile has at least one policy class.
 
-In BDA mode, check that the profile holds the step's settings (`rule_validation.fact_extraction` with a model, and `rule_validation.rule_validation_orchestrator`). A profile that was switched to BDA mode in the web UI keeps the ones it had. A configuration supplied to the stack with `use_bda: true` is completed from the BDA system defaults, which hold no `rule_validation` section, so it has to carry those settings itself; without `rule_validation.fact_extraction` the step fails for a document that matches a policy class. The settings are listed under [Configuration](#configuration).
+In Blueprint mode, check that the profile holds the step's settings (`rule_validation.fact_extraction` with a model, and `rule_validation.rule_validation_orchestrator`). A profile that was switched to Blueprint mode in the web UI keeps the ones it had. A configuration supplied to the stack with `use_aws_blueprints: true` is completed from the BDA system defaults, which hold no `rule_validation` section, so it has to carry those settings itself; without `rule_validation.fact_extraction` the step fails for a document that matches a policy class. The settings are listed under [Configuration](#configuration).
 
 You can enable it in two ways:
 
@@ -63,8 +63,8 @@ Rule validation works for any industry using this two-step process:
 **How to do it:** Use **Policy Discovery** — see [docs/policy-discovery.md](./policy-discovery.md) for the full walkthrough. In short:
 
 1. In the Web UI, open the **Discovery** tab and switch to **Policy Discovery** mode.
-2. Upload your policy PDF. Policy Discovery parses it into structured rules and writes them to the active configuration profile's `policy_classes` field.
-3. Review the extracted rules in **Configuration → Policy Schema**, then save the profile.
+2. Choose the configuration profile to save the rules to (a named profile is required), and upload your policy PDF. Policy Discovery parses it into general rules and writes them to that profile's `policy_classes` field, never to another one.
+3. Review the extracted rules in **Configuration → Policy Schema**, then save the profile. A rule that may hold values from one document is flagged there: reword it, or mark it as reviewed (see [Document-specific rules](./policy-discovery.md#document-specific-rules)).
 
 **Skip this step if:** You already have your rules in a structured format — paste them directly into the Policy Schema editor.
 
@@ -146,7 +146,7 @@ Want to see it in action first? We provide a complete bank statement example wit
 
 Policy rule validation is a step of the processing workflow, after extraction and
 assessment and before Review Routing. The steps from policy rule validation on are
-the same in Pipeline mode and BDA mode:
+the same in Pipeline mode and Blueprint mode:
 
 ```
 OCR → Classification → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
@@ -184,7 +184,8 @@ reviewed with its policy rule validation results available, and its review recor
 lists the policy rules it failed, with the explanation given for each, whichever
 routing rule placed it (see
 [Failed policy rules](./review-routing.md#failed-policy-rules)). The reviewer reads
-them in the queue item's **Review Reason** panel, and opens the whole report with
+them in the queue item's **Review information** panel, under **Show details (n)**
+(see the [Annotator guide](./review-queues.md#annotator-guide)), and opens the whole report with
 **Reports › Policy Rule Validation Summary** on the edit page.
 
 A routing rule that reads a policy rule result has nothing to read while policy rule
@@ -842,7 +843,7 @@ The verdict pass makes one model call per policy rule the symbolic engine did no
 decide, for every document, including a document with one section.
 
 **Cost Optimization Tips**:
-1. Use prompt caching on busy stacks: a cached prefix that is read again within five minutes is billed at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but one that is never read again is billed at about 25% more than uncached, and a prefix below the model's minimum is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
+1. Use prompt caching on busy stacks: a cached prefix that is read again within five minutes is billed at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but one that is never read again is billed at about 25% more than uncached, and a prefix below the model's minimum is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
 2. Choose appropriate model (Haiku for simple rules, Sonnet for complex)
 3. Minimize rule redundancy
 4. Optimize chunk sizes to reduce API calls

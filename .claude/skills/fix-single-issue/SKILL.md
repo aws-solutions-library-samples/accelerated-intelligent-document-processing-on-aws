@@ -20,6 +20,19 @@ amortise, so this skill does the opposite and waits for the real thing: the PR's
 own checks and the posted AI review are the gate, and the local battery is the
 fast pre-filter that stops you spending a CI cycle on a lint error.
 
+**This applies to one PR only.** If a session is running several of these at
+once, it must not wait for a full CI pass on each one in turn: verify each PR
+locally, merge the heads into one batch branch, and gate a single PR to
+`develop` on CI. The GitLab `integration_tests` job is the same: it holds the
+single `integration_deploy` slot for one to three hours, so run it once per batch,
+never once per PR. See the CI-efficiency rules in
+[`.claude/rules/lint-and-gates.md`](../../rules/lint-and-gates.md).
+
+**Don't wait for CI that cannot change the answer.** A PR that touches only
+documentation, comments, CHANGELOG or `.claude/` prose can merge after the local
+checks that cover it, with a PR comment saying why; the same rule file lists what
+qualifies and what never does.
+
 Repository: `aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws`.
 
 ---
@@ -129,6 +142,13 @@ that looks more principled and tests nothing.
 API, `__all__` — rather than hand-writing them, and assert the derived set is
 non-empty. An empty derived list collects as a pytest *skip*, not a failure, so a
 vacuous test can hide inside a correct authority.
+
+**In the 0.7.1 cycle, build no new gate tooling unless it replaces an existing
+gate.** Gate tooling is a new checker script, `make` target, CI job, meta-test,
+registry or exemption list. A regression test for the defect this issue reports
+is not gate tooling and is always required. If the fix seems to need a new gate,
+fix the defect with its regression test and say in the PR what gate you would
+have added and which existing gate, if any, it would replace.
 
 Read **[work-the-backlog-hazards.md](../work-the-backlog-hazards/SKILL.md)** before writing the
 test. It is the measured list, and most entries are shapes where a wrong result looks
@@ -243,7 +263,7 @@ gh pr checks <pr> --repo <repo>
 
 ### What you are waiting for, precisely
 
-**Six required-shaped check contexts**, from two workflows:
+**Six check contexts**, from three workflows:
 
 | Context | Workflow |
 |---|---|
@@ -252,7 +272,7 @@ gh pr checks <pr> --repo <repo>
 | Package and Lambda Test Suites | `developer-tests.yml` |
 | UI Unit Tests | `developer-tests.yml` |
 | SRT Security Review | `security-checks.yml` |
-| Dependency Audit (SCA) | `security-checks.yml` |
+| Dependency Audit (SCA) | `dep-audit.yml`, only when the PR touches a dependency file, the allowlist, the audit's scripts or that workflow; otherwise it never reports, and that is not a pending check |
 
 **Plus the AI review**, `AI PR Review (advisory)` in `ai-pr-review.yml`. Four things
 about it decide whether waiting for it is even meaningful:
@@ -293,6 +313,17 @@ about it decide whether waiting for it is even meaningful:
 measurement that refutes it. "I disagree" without a measurement is not an answer. If a
 finding is wrong, say so on the PR with the number that shows it.
 
+**A finding against this PR's own diff is fixed in this PR, not in a follow-up issue.**
+That holds wherever it comes from: the AI review, a nested reviewer, a live test, or
+your own check after opening the PR. Push the fix and wait again. Only a defect that was
+already at the merge base and lies outside this PR's scope becomes a new issue, and the
+review's "Pre-existing, out of scope" section is where those are listed. Check that
+section's claims against `git show <merge-base>:<path>` before agreeing with them,
+because a finding put there by mistake merges unfixed. Measured from 2026-12-16 to
+2026-12-23, roughly 45 to 55 of the 110 issues filed were bugs found after merge in
+features that had just merged, so a review finding filed instead of fixed is the
+cheapest bug this repository ships.
+
 **A red check is a claim about whose code?** Before touching anything, establish whether
 the failure is yours or inherited: compare the run's `createdAt` against `develop`'s
 last commit and read the actual failing step. Every red check on a set of PRs one night
@@ -316,7 +347,8 @@ same framing and two agents agreeing about a poisoned issue is one opinion.
 
 ## 6. Merge, then close the issue with substance
 
-Merge only when the six checks are green and every review finding is answered:
+Merge only when the six checks are green, every finding against the diff is fixed in
+the PR or refuted on it with a measurement, and every other review finding is answered:
 
 ```bash
 gh pr merge <pr> --repo <repo> --merge --delete-branch
@@ -332,6 +364,11 @@ was, what was measured, what the fix does, **what was withdrawn or narrowed and 
 and any residual you are filing separately. These comments are the repository's real
 defect history and get read later by people deciding whether a similar-looking report is
 the same bug, so draft from your own measurements rather than from the diff.
+
+A residual filed here is by definition a pre-existing, out-of-scope defect. Label it
+`bug`, and also `escaped` when the code it is in was merged to `develop` within the 14
+days before you file it. The way to check, and the reason the label exists, are in
+"Escapes and the closure ratio" in [work-the-backlog.md](../work-the-backlog/SKILL.md#escapes-and-the-closure-ratio).
 
 Finally, remove the worktree and report: the PR, the issue, the gate numbers with the
 SHA they were measured at, what the AI review found, and anything you deliberately did

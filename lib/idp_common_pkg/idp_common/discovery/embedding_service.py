@@ -53,6 +53,10 @@ class EmbeddingResult:
         }
 
 
+#: The ``context`` a LambdaHook receives with each discovery embedding request.
+EMBEDDING_HOOK_CONTEXT = "discovery/embedding"
+
+
 class EmbeddingService:
     """
     Batch multimodal embedding generation for document images.
@@ -88,6 +92,7 @@ class EmbeddingService:
         model_id: Optional[str] = None,
         max_concurrent: int = 5,
         input_type: str = "search_document",
+        model_lambda_hook_arn: Optional[str] = None,
     ):
         """
         Initialize the embedding service.
@@ -99,6 +104,9 @@ class EmbeddingService:
             max_concurrent: Maximum concurrent embedding requests
             input_type: Input type for Cohere models (search_document, search_query,
                        classification, clustering)
+            model_lambda_hook_arn: The ``GENAIIDP-`` function each embedding
+                request goes to when ``model_id`` is ``LambdaHook``
+                (``discovery.multi_document.model_lambda_hook_arn``)
         """
         self.client = bedrock_client
         region = getattr(bedrock_client, "region", None)
@@ -107,6 +115,7 @@ class EmbeddingService:
         )
         self.max_concurrent = max_concurrent
         self.input_type = input_type
+        self.model_lambda_hook_arn = model_lambda_hook_arn or None
 
     def embed_document_images(
         self,
@@ -166,6 +175,8 @@ class EmbeddingService:
             max_concurrent=self.max_concurrent,
             input_type=self.input_type,
             progress_callback=progress_callback,
+            model_lambda_hook_arn=self.model_lambda_hook_arn,
+            context=EMBEDDING_HOOK_CONTEXT,
         )
 
         # Separate successful and failed embeddings
@@ -245,6 +256,8 @@ class EmbeddingService:
             max_concurrent=self.max_concurrent,
             input_type=self.input_type,
             progress_callback=progress_callback,
+            model_lambda_hook_arn=self.model_lambda_hook_arn,
+            context=EMBEDDING_HOOK_CONTEXT,
         )
 
         valid_embeddings: List[List[float]] = []

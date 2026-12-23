@@ -33,6 +33,7 @@ import useConfigPrefixMappings, {
 } from '../../hooks/use-config-prefix-mappings';
 import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
 import TenantsSection from './TenantsSection';
+import AttributeMappingsSection from './AttributeMappingsSection';
 import MappingHistory, { MappingHistoryLink } from './MappingHistory';
 import { prefixError, storedPrefix, type MatchMode } from '../../utils/config-prefix-key';
 import { useFormatters } from '../../i18n/format';
@@ -525,6 +526,8 @@ const ConfigPrefixMappingsLayout = (): React.JSX.Element => {
           </ExpandableSection>
         </SpaceBetween>
       </Container>
+
+      <AttributeMappingsSection />
 
       <MappingHistory
         prefixFilter={historyPrefix}

@@ -19,7 +19,7 @@ the [Feature Platform](../feature-platform.md) — the counterpart to the simple
 contract reference, this sample demonstrates a complete industry vertical —
 health insurance claims — exercising the parts of the platform Document Status
 does not: a **config preset** applied at install, a **pipeline hook**,
-**host-GraphQL calls from a feature UI**, and a multi-route feature API. It
+**host API calls from a feature UI**, and a multi-route feature API. It
 builds directly on the
 accelerator's [rule validation](../rule-validation.md) capability.
 
@@ -33,7 +33,8 @@ Adds a **Claims Review** page with two tabs:
    supporting pages, and reasoning (plus the full markdown summary).
 2. **Rules Discovery** — upload a payer policy document and the host's Rules
    Discovery pipeline extracts the validation rules into a configuration
-   profile, which the tab then renders as a browsable rule set.
+   profile, which the tab then renders as a browsable rule set. The tab is shown
+   to Admins and Authors only, the roles the host's discovery operations admit.
 
 ## Claim status
 
@@ -78,11 +79,14 @@ It exercises the full host contract:
   with routes for the claim list (filterable by status/time window), a single
   claim's detail (merged with the consolidated summary from the output bucket),
   and the markdown summary.
-- **Host-GraphQL from the feature UI** — the Rules Discovery tab calls the
+- **Host operations from the feature UI** — the Rules Discovery tab calls the
   host's own `uploadDiscoveryDocument`, `listDiscoveryJobs`, and
-  `getConfigVersion` operations directly, using the shared signed-in Amplify
-  instance the host exposes to features. (Rules Discovery requires the **Admin**
-  or **Author** role; the tab shows a friendly message to read-only users.)
+  `getConfigVersion` operations directly, through the signed-in REST client the
+  host exposes to features (`window.IdpFeatureHost.generateClient`). (Rules
+  Discovery requires the **Admin** or **Author** role, so the tab is offered only
+  to a user whose ID token carries one of those groups; a Reviewer, Annotator or
+  Viewer sees the Claims Dashboard alone. The host API enforces both operations
+  either way.)
 
 ## Installing
 

@@ -437,7 +437,7 @@ def job_view(meta: dict[str, Any], now: Optional[datetime] = None) -> BulkJobVie
         submitted_from=meta.get("SubmittedFrom"),
         submitted_to=meta.get("SubmittedTo"),
         reason=str(meta.get("Reason") or ""),
-        note=meta.get("Note"),
+        review_note=meta.get("Note"),
         resubmit=bool(meta.get("Resubmit", True)),
         requested_by=str(meta.get("RequesterEmail") or meta.get("RequesterKey") or ""),
         requester_key=str(meta.get("RequesterKey") or ""),
@@ -554,8 +554,9 @@ class BulkSkipService:
             "ExpiresAfter": self._expires_after(now),
             "Version": 1,
         }
-        if request.note:
-            meta["Note"] = request.note
+        if request.review_note:
+            # Stored under its earlier attribute name (no data migration).
+            meta["Note"] = request.review_note
         if request.profile:
             meta["Profile"] = request.profile
         if request.submitted_from and request.submitted_to:
@@ -690,7 +691,7 @@ class BulkSkipService:
                 caller,
                 key,
                 reason=request.reason,
-                note=request.note,
+                review_note=request.review_note,
                 resubmit=request.resubmit,
                 job_id=job_id,
             )
@@ -1125,7 +1126,7 @@ class BulkSkipService:
                     caller,
                     key,
                     reason=str(meta.get("Reason") or ""),
-                    note=meta.get("Note"),
+                    review_note=meta.get("Note"),
                     resubmit=bool(meta.get("Resubmit", True)),
                     job_id=job_id,
                 )

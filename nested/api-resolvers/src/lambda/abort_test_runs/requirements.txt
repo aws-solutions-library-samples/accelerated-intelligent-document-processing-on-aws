@@ -1,0 +1,5 @@
+# idp_common, with the extras this function needs (the image installs it from
+# this checkout; never by name).
+# Used for: the shared test-run scope check
+#   (idp_common.document_scope.assert_test_runs_in_scope).
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

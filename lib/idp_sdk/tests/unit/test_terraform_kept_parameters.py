@@ -368,7 +368,7 @@ def _install(directory: Path, defaults) -> None:
 def _zip(manifest) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(tf.MANIFEST_NAME, json.dumps(manifest))
+        zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(manifest))
     return buf.getvalue()
 
 

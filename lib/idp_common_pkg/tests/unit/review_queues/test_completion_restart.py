@@ -187,6 +187,11 @@ class _Env:
     def history(self):
         return [(h.event, h.details) for h in self.store.list_history(KEY, CYCLE)]
 
+    def latest_result(self):
+        """The review result recorded last, as a result event carries it."""
+        latest = self.store.get_item(KEY).recorded_results[-1]
+        return latest.model_dump(exclude_none=True)
+
     def copies(self):
         return [call.args for call in self.s3.copy_object.call_args_list]
 
@@ -224,7 +229,7 @@ class TestOnlyValuesWereCorrected:
         item = env.item()
         assert (item.state, item.disposition) == ("FINALIZING", "complete")
         assert (item.restart_step, item.restart_sections) == (APPLY, [])
-        assert view.disposition == "complete"
+        assert view.review_result == "accepted"
         # Nothing is extracted again, so no result is copied.
         assert env.copies() == []
 
@@ -242,13 +247,21 @@ class TestOnlyValuesWereCorrected:
         env.service.complete(REVIEWER, KEY, CYCLE)
 
         assert env.history() == [
-            ("completed", {"restart_step": APPLY, "restart_sections": []})
+            (
+                "completed",
+                {
+                    "restart_step": APPLY,
+                    "restart_sections": [],
+                    "result": "accepted",
+                    "review": env.latest_result(),
+                },
+            )
         ]
 
     def test_a_note_is_recorded_beside_it(self, env):
         env.seed()
 
-        env.service.complete(REVIEWER, KEY, CYCLE, note="checked the totals")
+        env.service.complete(REVIEWER, KEY, CYCLE, review_note="checked the totals")
 
         assert env.history() == [
             (
@@ -257,10 +270,17 @@ class TestOnlyValuesWereCorrected:
                     "restart_step": APPLY,
                     "restart_sections": [],
                     "note": "checked the totals",
+                    "result": "accepted",
+                    "review": env.latest_result(),
                 },
             )
         ]
-        assert env.item().complete_note == "checked the totals"
+        latest = env.item().recorded_results[-1]
+        assert (latest.review_result, latest.review_note) == (
+            "accepted",
+            "checked the totals",
+        )
+        assert env.item().complete_note is None
 
     def test_an_item_placed_before_the_layout_was_recorded(self, env):
         """With no layout to compare with, only a missing result extracts."""
@@ -283,7 +303,15 @@ class TestASectionWasRegrouped:
         assert (item.state, item.disposition) == ("FINALIZING", "complete")
         assert (item.restart_step, item.restart_sections) == (EXTRACTION, ["1", "3"])
         assert env.history() == [
-            ("completed", {"restart_step": EXTRACTION, "restart_sections": ["1", "3"]})
+            (
+                "completed",
+                {
+                    "restart_step": EXTRACTION,
+                    "restart_sections": ["1", "3"],
+                    "result": "accepted",
+                    "review": env.latest_result(),
+                },
+            )
         ]
 
     def test_the_result_the_reviewer_corrected_is_copied_first(self, env):
@@ -402,7 +430,15 @@ class TestAPlanTooLargeToName:
         assert (item.restart_step, item.restart_sections) == (EXTRACTION, [])
         assert env.history() == [
             ("draft_saved", {"section": "1"}),
-            ("completed", {"restart_step": EXTRACTION, "restart_sections": []}),
+            (
+                "completed",
+                {
+                    "restart_step": EXTRACTION,
+                    "restart_sections": [],
+                    "result": "accepted",
+                    "review": env.latest_result(),
+                },
+            ),
         ]
         # Every processed section is extracted again, so the drafted one is
         # copied although its own pages did not change.

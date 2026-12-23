@@ -147,14 +147,10 @@ class TranslationError(ValidationSystemError):
             full_context["natural_language_rule"] = natural_language_rule
 
         if llm_response:
-            # Truncate long responses for readability
-            max_len = 500
-            if len(llm_response) > max_len:
-                full_context["llm_response"] = (
-                    llm_response[:max_len] + "... (truncated)"
-                )
-            else:
-                full_context["llm_response"] = llm_response
+            # The response restates the rule and values from the document, and
+            # the context is part of str(self), which callers log at ERROR, so
+            # only its length goes in. The text stays on self.llm_response.
+            full_context["llm_response_chars"] = len(llm_response)
 
         if validation_errors:
             full_context["validation_errors"] = validation_errors

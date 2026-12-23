@@ -1079,3 +1079,276 @@ class TestPrintDeploymentUrls:
         assert gov < out.index("https://x.test/govcloud-latest.json") < head
         assert out.count("Latest pointer") == 1
         assert out.index("https://x.test/headless.zip") > head
+
+
+@pytest.fixture
+def ssl_only_calls(monkeypatch):
+    """Record, and neutralise, the ``EnforceSSLOnly`` policy step.
+
+    This exists for a moto limitation, not for anything about the code. moto never
+    populates ``aws:SecureTransport``, so once the Deny-unless-TLS policy is on a
+    bucket, object requests to it (the upload these tests make and read back)
+    answer 403 under moto (measured on ``PutObject``). The replacement records ``(bucket, region,
+    raise_on_error)``; the policy's own content is covered against moto in
+    ``test_s3_enforce_ssl_only.py``.
+    """
+    calls = []
+
+    def record(_s3_client, bucket, region, raise_on_error=True):
+        calls.append((bucket, region, raise_on_error))
+        return True
+
+    monkeypatch.setattr("idp_sdk._core.publish.apply_enforce_ssl_only", record)
+    return calls
+
+
+class TestUploadVariantTemplate:
+    """``upload_variant_template``: the pre-built ``--headless``/``--govcloud`` upload.
+
+    ``idp-cli deploy --headless`` (or ``--govcloud``) with no ``--from-code``
+    transforms the published template locally and uploads it to
+    ``idp-accelerator-artifacts-<account>-<region>``. On an account where
+    ``publish`` had never run that bucket did not exist and the upload failed
+    with ``NoSuchBucket`` (issue #2293). These tests run against ``moto`` with no
+    bucket created beforehand and read the result back from S3.
+
+    ``moto`` does not enforce ``ExpectedBucketOwner`` (measured: ``head_bucket``
+    with a foreign owner id succeeds under ``moto``), so the ownership half is
+    asserted on the request parameters and, for the refusal, through a botocore
+    ``Stubber`` answering 403 the way S3 does for a bucket another account owns.
+    """
+
+    ACCOUNT = "123456789012"  # moto's default account
+
+    def _bucket(self, region):
+        return f"idp-accelerator-artifacts-{self.ACCOUNT}-{region}"
+
+    def _template(self, tmp_path):
+        path = tmp_path / "idp-headless.yaml"
+        path.write_text("Resources: {}\n", encoding="utf-8")
+        return str(path)
+
+    @pytest.mark.parametrize("region", ["us-east-1", "us-west-2"])
+    @pytest.mark.parametrize("variant", ["headless", "govcloud"])
+    def test_a_missing_bucket_is_created_hardened_and_used(
+        self, tmp_path, aws_credentials, ssl_only_calls, region, variant
+    ):
+        bucket = self._bucket(region)
+        with mock_aws():
+            s3 = boto3.client("s3", region_name=region)
+            assert bucket not in [b["Name"] for b in s3.list_buckets()["Buckets"]]
+
+            url = IDPClient(region=region).publish.upload_variant_template(
+                self._template(tmp_path), variant, region=region
+            )
+
+            key = f"idp-cli/idp-{variant}.yaml"
+            stored = s3.get_object(Bucket=bucket, Key=key)
+            assert stored["Body"].read() == b"Resources: {}\n"
+            assert stored["ContentType"] == "text/yaml"
+            assert s3.get_bucket_versioning(Bucket=bucket)["Status"] == "Enabled"
+            location = s3.get_bucket_location(Bucket=bucket)["LocationConstraint"]
+            assert (location or "us-east-1") == region
+
+        assert url == f"https://s3.{region}.amazonaws.com/{bucket}/{key}"
+        # A bucket this code created gets the policy, and a failure there is fatal.
+        assert ssl_only_calls == [(bucket, region, True)]
+
+    def test_an_existing_bucket_is_reused_and_not_recreated(
+        self, tmp_path, aws_credentials, ssl_only_calls
+    ):
+        region = "us-west-2"
+        bucket = self._bucket(region)
+        with mock_aws():
+            _create_bucket(bucket, region)
+            s3 = boto3.client("s3", region_name=region)
+            s3.put_object(Bucket=bucket, Key="keep/me.txt", Body=b"x")
+
+            IDPClient(region=region).publish.upload_variant_template(
+                self._template(tmp_path), "headless", region=region
+            )
+
+            assert s3.get_object(Bucket=bucket, Key="keep/me.txt")["Body"].read() == (
+                b"x"
+            )
+            # Versioning is only switched on for a bucket this code created.
+            assert "Status" not in s3.get_bucket_versioning(Bucket=bucket)
+            s3.head_object(Bucket=bucket, Key="idp-cli/idp-headless.yaml")
+        # Added to an existing bucket too, but not fatal there.
+        assert ssl_only_calls == [(bucket, region, False)]
+
+    def test_the_bucket_owner_is_asserted_on_the_lookup_and_the_upload(
+        self, tmp_path, aws_credentials, ssl_only_calls, monkeypatch
+    ):
+        region = "us-west-2"
+        seen = {}
+        real_client = boto3.client
+
+        def recording_client(service, *args, **kwargs):
+            client = real_client(service, *args, **kwargs)
+            if service == "s3":
+
+                def record(params, model, **_):
+                    seen.setdefault(model.name, []).append(dict(params))
+
+                client.meta.events.register("provide-client-params.s3.*", record)
+            return client
+
+        monkeypatch.setattr(boto3, "client", recording_client)
+        with mock_aws():
+            IDPClient(region=region).publish.upload_variant_template(
+                self._template(tmp_path), "headless", region=region
+            )
+
+        assert seen["HeadBucket"], seen.keys()
+        assert seen["PutObject"], seen.keys()
+        for op in ("HeadBucket", "PutObject"):
+            for params in seen[op]:
+                assert params["ExpectedBucketOwner"] == self.ACCOUNT, (op, params)
+
+    def test_a_bucket_owned_by_another_account_is_refused(
+        self, tmp_path, aws_credentials, monkeypatch
+    ):
+        from botocore.stub import Stubber
+
+        region = "us-west-2"
+        stubbed = boto3.client("s3", region_name=region)
+        stubber = Stubber(stubbed)
+        # S3 answers 403 to HeadBucket when ExpectedBucketOwner does not match.
+        stubber.add_client_error(
+            "head_bucket",
+            service_error_code="403",
+            http_status_code=403,
+            expected_params={
+                "Bucket": self._bucket(region),
+                "ExpectedBucketOwner": self.ACCOUNT,
+            },
+        )
+        real_client = boto3.client
+        monkeypatch.setattr(
+            boto3,
+            "client",
+            lambda service, *a, **k: (
+                stubbed if service == "s3" else real_client(service, *a, **k)
+            ),
+        )
+        with mock_aws(), stubber:
+            with pytest.raises(IDPStackError, match="Cannot use or create"):
+                IDPClient(region=region).publish.upload_variant_template(
+                    self._template(tmp_path), "headless", region=region
+                )
+            # Nothing else was called: no create, no policy, no upload.
+            stubber.assert_no_pending_responses()
+
+    def test_an_unknown_variant_is_refused(self, tmp_path, aws_credentials):
+        with pytest.raises(IDPConfigurationError, match="Unknown template variant"):
+            IDPClient(region="us-west-2").publish.upload_variant_template(
+                self._template(tmp_path), "full", region="us-west-2"
+            )
+
+    def test_no_resolvable_region_is_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("idp_sdk._core.region.resolve_region", lambda _r: None)
+        with pytest.raises(IDPConfigurationError, match="Region is required"):
+            IDPClient().publish.upload_variant_template(
+                self._template(tmp_path), "headless"
+            )
+
+    def test_a_failed_upload_raises_an_sdk_error_naming_the_object(
+        self, tmp_path, aws_credentials, ssl_only_calls
+    ):
+        region = "us-west-2"
+        with mock_aws():
+            with pytest.raises(
+                IDPStackError,
+                match=r"s3://idp-accelerator-artifacts-123456789012-us-west-2/"
+                r"idp-cli/idp-govcloud\.yaml failed",
+            ):
+                IDPClient(region=region).publish.upload_variant_template(
+                    str(tmp_path / "does-not-exist.yaml"), "govcloud", region=region
+                )
+
+    def test_a_released_template_with_a_non_ascii_value_is_still_uploaded(
+        self, tmp_path, aws_credentials, ssl_only_calls
+    ):
+        """This re-uploads a template somebody already published.
+
+        Every release before the ASCII check (template_ascii) carries non-ASCII
+        text, so refusing here would stop ``idp-cli deploy --headless`` and
+        ``--govcloud`` from deploying any of them. The publisher checks what it
+        publishes; this path is deliberately left alone.
+        """
+        region = "us-west-2"
+        bucket = self._bucket(region)
+        path = tmp_path / "idp-govcloud.yaml"
+        # The escape a transformed released template carries.
+        body = 'Description: "a \\u2014 b"\nResources: {}\n'
+        path.write_text(body, encoding="utf-8")
+        with mock_aws():
+            IDPClient(region=region).publish.upload_variant_template(
+                str(path), "govcloud", region=region
+            )
+            s3 = boto3.client("s3", region_name=region)
+            stored = s3.get_object(Bucket=bucket, Key="idp-cli/idp-govcloud.yaml")
+            assert stored["Body"].read() == body.encode("utf-8")
+
+
+def test_a_transformed_template_with_a_non_ascii_value_is_refused(tmp_path):
+    """The headless and GovCloud uploads in ``publish`` check the transform output."""
+    from idp_sdk._core.template_ascii import NonAsciiTemplateError
+    from idp_sdk.operations.publish import _refuse_a_non_ascii_template
+
+    path = tmp_path / "idp-headless.yaml"
+    path.write_text("Description: a → b\nResources: {}\n", encoding="utf-8")
+    with pytest.raises(NonAsciiTemplateError, match="RIGHTWARDS ARROW"):
+        _refuse_a_non_ascii_template(str(path))
+
+    path.write_text("Description: a -> b\nResources: {}\n", encoding="utf-8")
+    _refuse_a_non_ascii_template(str(path))
+    # A missing file is the upload's failure to report, not this check's.
+    _refuse_a_non_ascii_template(str(tmp_path / "absent.yaml"))
+
+
+@pytest.mark.parametrize("variant", ["headless", "govcloud"])
+def test_publish_refuses_a_non_ascii_transformed_template_before_uploading_it(
+    variant, monkeypatch, tmp_path
+):
+    """The call sites in ``build``, not only the helper.
+
+    The transform output is written with the escape ``sam package`` emits, so
+    the raw text is ASCII and only the parsed check sees the em dash.
+    """
+    from unittest.mock import MagicMock
+
+    def transformed(self, source_template, output_path=None, **kw):
+        assert output_path is not None, "publish always names the transform output"
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        with open(output_path, "w", encoding="utf-8") as handle:
+            handle.write('Description: "a \\u2014 b"\nResources: {}\n')
+        return TemplateTransformResult(
+            success=True, input_path=source_template, output_path=output_path
+        )
+
+    s3 = MagicMock()
+    monkeypatch.setattr(
+        pub.PublishOperation, "transform_template_headless", transformed
+    )
+    monkeypatch.setattr(
+        pub.PublishOperation, "transform_template_govcloud", transformed
+    )
+    monkeypatch.setattr(pub.boto3, "client", lambda *a, **k: s3)
+    monkeypatch.setattr(
+        "idp_sdk._core.publish.IDPPublisher", lambda verbose=False: MagicMock()
+    )
+    (tmp_path / "VERSION").write_text("1\n")
+
+    with pytest.raises(IDPStackError, match="U\\+2014 EM DASH"):
+        IDPClient(region=REGION).publish.build(
+            source_dir=str(tmp_path),
+            bucket="b",
+            prefix="p",
+            no_validate=True,
+            **{variant: True},
+        )
+
+    uploaded = [c.args[2] for c in s3.upload_file.call_args_list]
+    assert not any(key.endswith(f"idp-{variant}.yaml") for key in uploaded)

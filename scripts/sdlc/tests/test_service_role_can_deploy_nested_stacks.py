@@ -60,16 +60,16 @@ Two bounds on that derivation, stated so a green run is not over-read:
 * It resolves a role **referenced in the same template** (`!GetAtt X.Arn` or
   `!Ref X`). A role arriving cross-stack as a parameter is unresolvable statically
   and is not covered.
-* It reads `Principal.Service` only. A **federated** principal (the Cognito
-  identity-pool roles) yields no requirement, which is correct — those are not
-  `iam:PassRole` targets — but it means the absence of a finding is not evidence
-  about them.
+* It reads `Principal.Service` only. The Cognito identity-pool role has a
+  federated trust principal, so its attachment is covered by a separate
+  region-specific test.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+import cloudformation_reachable
 import pytest
 import yaml
 
@@ -97,9 +97,10 @@ def _intrinsic(loader, tag_suffix, node):  # pragma: no cover - exercised via lo
 _CfnLoader.add_multi_constructor("!", _intrinsic)
 
 
-def _statements_of_role():
+def _statements_of_role(doc=None):
     """Every statement of every inline policy on the service role itself."""
-    doc = yaml.load(SERVICE_ROLE.read_text(encoding="utf-8"), Loader=_CfnLoader)
+    if doc is None:
+        doc = yaml.load(SERVICE_ROLE.read_text(encoding="utf-8"), Loader=_CfnLoader)
     role = doc["Resources"]["CloudFormationServiceRole"]
     out = []
     for policy in role["Properties"].get("Policies", []):
@@ -264,6 +265,16 @@ def _role_passes_in_solution_templates():
         if not isinstance(document, dict):
             continue
         resources = document.get("Resources") or {}
+        # A nested stack's resource whose condition no CloudFormation deployment
+        # can make true is never created through this role, so it passes nothing
+        # through it: the extension runner exists only on a Terraform host.
+        if cloudformation_reachable.is_nested_template(path):
+            unreachable = cloudformation_reachable.unreachable_resources(path)
+            resources = {
+                logical_id: body
+                for logical_id, body in resources.items()
+                if logical_id not in unreachable
+            }
         roles = {
             logical_id: body
             for logical_id, body in resources.items()
@@ -312,6 +323,44 @@ def _allowed_passed_to_services():
     return allowed, found_passrole
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("region", "url_suffix", "principal"),
+    [
+        ("us-gov-west-1", "amazonaws.com", "cognito-identity-us-gov.amazonaws.com"),
+        (
+            "us-gov-east-1",
+            "amazonaws.com",
+            "cognito-identity.us-gov-east-1.amazonaws.com",
+        ),
+        ("us-east-1", "amazonaws.com", "cognito-identity.amazonaws.com"),
+        ("cn-north-1", "amazonaws.com.cn", "cognito-identity.amazonaws.com.cn"),
+    ],
+)
+def test_pass_role_allows_regional_cognito_principal(
+    region: str, url_suffix: str, principal: str
+) -> None:
+    doc = yaml.load(SERVICE_ROLE.read_text(encoding="utf-8"), Loader=_CfnLoader)
+    statement = next(
+        statement
+        for statement in _statements_of_role(doc)
+        if statement["Sid"] == "PassStackRolesToStackServices"
+    )
+    services = statement["Condition"]["StringEqualsIfExists"]["iam:PassedToService"]
+    cognito_principals = []
+    for service in services:
+        while isinstance(service, dict) and "Fn::If" in service:
+            condition, if_true, if_false = service["Fn::If"]
+            region_ref, expected_region = doc["Conditions"][condition]["Fn::Equals"]
+            assert region_ref == {"Fn::Ref": "AWS::Region"}
+            service = if_true if region == expected_region else if_false
+        service_name = _sub_text(service).replace("${AWS::URLSuffix}", url_suffix)
+        if service_name.startswith("cognito-identity"):
+            cognito_principals.append(service_name)
+
+    assert cognito_principals == [principal]
+
+
 def _service_prefix(principal):
     """`lambda.${AWS::URLSuffix}` -> `lambda.` — compare without the suffix form.
 
@@ -321,6 +370,33 @@ def _service_prefix(principal):
     """
     text = principal.split("${")[0]
     return text if text.endswith(".") else text + "."
+
+
+@pytest.mark.unit
+def test_only_the_terraform_host_runner_is_read_as_never_created() -> None:
+    """The resources the collector above leaves out, named, so the set cannot grow unseen.
+
+    Each is created only on a Terraform host, which no stack deployed through
+    this role is. A new member fails here and has to be added by name.
+    """
+    feature_platform = (
+        REPO_ROOT / "feature-platform/main-stack-extensions/template.yaml"
+    )
+    unreachable = {
+        str(path.relative_to(REPO_ROOT)): sorted(
+            cloudformation_reachable.unreachable_resources(path)
+        )
+        for path in _solution_templates()
+        if cloudformation_reachable.is_nested_template(path)
+        and cloudformation_reachable.unreachable_resources(path)
+    }
+    assert set(unreachable) == {str(feature_platform.relative_to(REPO_ROOT))}
+    names = unreachable[str(feature_platform.relative_to(REPO_ROOT))]
+    assert "ExtensionTerraformRunnerTaskDefinition" in names
+    assert all(
+        name.startswith(("ExtensionTerraform", "ExtensionRoleBoundary"))
+        for name in names
+    ), names
 
 
 @pytest.mark.unit

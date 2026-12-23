@@ -4,6 +4,7 @@
 """Operation classes for IDP SDK."""
 
 from .assessment import AssessmentOperation
+from .attributes import AttributeOperation
 from .batch import BatchOperation
 from .chat import ChatOperation
 from .config import ConfigOperation
@@ -20,9 +21,11 @@ from .stack import StackOperation
 from .tenancy import TenancyOperation
 from .terraform import TerraformOperation
 from .testing import TestingOperation
+from .upgrade import UpgradeOperation
 
 __all__ = [
     "AssessmentOperation",
+    "AttributeOperation",
     "BatchOperation",
     "ChatOperation",
     "ConfigOperation",
@@ -39,4 +42,5 @@ __all__ = [
     "TenancyOperation",
     "TerraformOperation",
     "TestingOperation",
+    "UpgradeOperation",
 ]

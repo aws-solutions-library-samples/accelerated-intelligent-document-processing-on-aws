@@ -25,7 +25,9 @@ discovery:
       <background>
       You are an expert in regulatory document analysis. Your task is to extract
       ALL business rules, regulations, compliance requirements, and validation
-      criteria from the attached policy document as a single flat list of rules.
+      criteria from the attached document, which is either a policy (it states
+      rules) or a sample (one example of the documents to check), as a single flat
+      list of rules.
       </background>
 
       <task>
@@ -37,7 +39,8 @@ discovery:
       2. Write a clear, actionable description — phrased as a yes/no validation question
          or checkable statement
 
-      3. Include specific codes, numbers, thresholds, or conditions mentioned
+      3. Keep the limits, thresholds and codes the policy itself states (for example
+         'over $10,000.00', CPT code ranges)
 
       4. Note any exceptions or special cases within the description
 
@@ -46,16 +49,24 @@ discovery:
 
       <extraction-guidelines>
       Guidelines:
-      - Extract rules VERBATIM from the document where possible
+      - State each rule as a general requirement that any document of this type can be checked against
+      - Never copy values that describe one document: amounts, balances, dates, names, account, card, invoice or reference numbers
       - Each rule should be a self-contained, evaluable statement
-      - Rules should be specific enough to validate a transaction against
+      - Rules should be specific enough to validate a document, using its fields rather than its values
       - Do NOT classify or categorize the rules — output one flat list
       - Use descriptive snake_case names as rule identifiers (NOT generic "rule_1", "rule_2")
       - Each rule description should be phrased as a validation question or checkable statement
-      - Do NOT interpret or infer rules not explicitly stated in the document
+      - When the document is a policy, do not invent rules it does not state. When it is a sample, infer the general rules its document type is expected to satisfy
       - Process ALL pages of the document
       - If a rule has exceptions, include them in the description
       </extraction-guidelines>
+
+      <input-kind>
+      Set input_kind to policy when the document states rules, regulations or
+      requirements, and to sample when it is an example of the documents to check
+      (a statement, invoice, claim or form). For a sample, write general rules for
+      its type.
+      </input-kind>
 
       <output-format>
       Return ONLY a valid JSON array containing exactly ONE object.
@@ -65,6 +76,7 @@ discovery:
           {
               "x-aws-idp-rule-type": "policy_rules",
               "description": "All rules extracted from the policy document",
+              "input_kind": "policy",
               "rule_properties": {
                   "bundled_services_not_separate": {
                       "description": "Are bundled services (exploration, lysis of adhesions, closure, anesthesia) NOT reported separately from the primary surgical procedure?",
@@ -88,7 +100,7 @@ discovery:
       </output-format>
 
       <final-instructions>
-      Extract rules from the attached policy document by:
+      Extract rules from the attached document by:
       1. Reading every page systematically to identify all stated rules
       2. Giving each rule a short, descriptive snake_case name
       3. Phrasing each rule as a yes/no validation question

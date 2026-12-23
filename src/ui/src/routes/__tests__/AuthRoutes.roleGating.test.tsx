@@ -58,7 +58,7 @@ vi.mock('../../components/agent-chat/QuickStartWidget', () => ({ default: () => 
 // The provider polls the API on mount; the role branches do not need it.
 vi.mock('../../contexts/inbox', () => ({ InboxProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   Routes: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Route: () => null,
   Navigate: () => null,

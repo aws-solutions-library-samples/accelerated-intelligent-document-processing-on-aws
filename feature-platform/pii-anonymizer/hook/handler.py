@@ -15,23 +15,32 @@ extension point — FIRST in the workflow, before the BDA/pipeline routing — w
 
 What it does, per document:
   1. Resolve the document (compressed reference -> Working bucket JSON).
-  2. RE-ENTRANCY GUARD: if the document's name already carries the REDACTED
-     marker (stem ends with e.g. "(REDACTED)"), do nothing (halt=false). This is
-     the hard stop against an infinite redaction loop — the redacted copy we
-     write lands back in the Input bucket and re-triggers processing, and MUST
-     NOT be redacted again. Belt-and-suspenders on top of the companion config
-     version having no preprocessing hook.
-  3. Read this hook's settings from the dispatcher-flattened `argsMap` (generic
+  2. Read this hook's settings from the dispatcher-flattened `argsMap` (generic
      key/value args on the `preprocessing` section): mode, companion_config_version,
      model_id/model_provider, redaction_mode, detection_dpi, store_mapping. This
      keeps the preprocessing step hook-agnostic — no PII-specific config fields.
+  3. RE-ENTRANCY GUARD: do nothing (halt=false) for a redacted copy this hook
+     wrote, recognised by the `submission-source` metadata the hook stamps on it
+     (or, for a copy written before that, the companion profile plus the
+     REDACTED marker in its name). The copy lands back in the Input bucket and
+     re-triggers processing, and MUST NOT be redacted again. The primary guard
+     is that the companion profile has no preprocessing hook, so this hook never
+     sees a copy; this is the stop against a loop when it does. The name alone
+     never exempts a document: an upload is redacted whatever it is called.
   4. Run the vendored pii-anonymizer detector+redactor over the source document
      (PDFs go through the image path -> redacted PDF; text/office paths keep
      their native type) writing a redacted copy to a Working-bucket scratch key.
+     A document the hook cannot redact (an unsupported format) stops the run in
+     redactcopy_and_stop mode — it must not continue unredacted — and passes
+     through with a warning in redactcopy_and_continue mode, where the original
+     is processed anyway.
   5. Copy the redacted copy into the Input bucket beside the original with the
      REDACTED marker in its name (e.g. report(REDACTED).pdf), stamping S3
      metadata `config-version=<companion version>` so the spawned execution
-     processes it normally (no preprocessing hook).
+     processes it normally (no preprocessing hook). When the original carries
+     caller-supplied attributes, the copy carries them too: as a sidecar written
+     beside the copy first and named in its metadata, or as inline S3 metadata
+     when a sidecar cannot be used and the set fits there.
   5b. OPTIONAL (store_mapping=true): persist the original->synthetic mapping,
      CMK-encrypted, in the FEATURE-OWNED mapping DynamoDB table (never a
      host-proxyable bucket) for the RBAC-gated Redaction Report view.
@@ -82,10 +91,17 @@ _AUDIT_TABLE = os.environ.get("AUDIT_TABLE_NAME", "")
 # read via the feature API's RBAC-gated route.
 _MAPPING_TABLE = os.environ.get("MAPPING_TABLE_NAME", "")
 # Marker suffix appended to the redacted copy's document id / key stem, e.g.
-# `report.pdf` -> `report(REDACTED).pdf`. The re-entrancy guard refuses to run
-# on any key whose stem already ends with this marker (prevents an infinite
-# redaction loop, since the copy re-enters the Input bucket).
+# `report.pdf` -> `report(REDACTED).pdf`. The re-entrancy guard skips a key whose
+# name carries this marker only as a fallback for older copies, and only together
+# with the companion profile (see _is_hook_written_copy): the name is chosen by
+# whoever uploads, so on its own it exempts nothing.
 _REDACTED_SUFFIX = os.environ.get("REDACTED_SUFFIX", "(REDACTED)")
+# The ``submission-source`` metadata stamped on every redacted copy. It names this
+# hook as one of the deployment's own producers (held equal to
+# ``idp_common.config.prefix_mappings.SUBMISSION_SOURCE_PII_ANONYMIZER`` by
+# ``tests/test_handler.py``), which exempts the copy from prefix mappings, and it
+# is how the re-entrancy guard recognises a copy (``_is_hook_written_copy``).
+_SUBMISSION_SOURCE = "pii-anonymizer"
 # Fallback companion version name if the hook args omit one.
 _DEFAULT_COMPANION_VERSION = os.environ.get(
     "DEFAULT_COMPANION_CONFIG_VERSION", "default"
@@ -98,6 +114,37 @@ _DEFAULT_COMPANION_VERSION = os.environ.get(
 _MODE_STOP = "redactcopy_and_stop"
 _MODE_CONTINUE = "redactcopy_and_continue"
 _VALID_MODES = {_MODE_STOP, _MODE_CONTINUE}
+
+# Caller-supplied document attributes (#1851). The redacted copy is processed as
+# a document of its own, so it carries the original's attributes the way any
+# producer attaches them: as a JSON sidecar beside the copy, named by S3
+# metadata, and, where a sidecar cannot be used, as inline ``idp-attr-*`` user
+# metadata when the set fits there by the rule
+# ``idp_common.document_attributes.encode_for_upload`` applies. The sidecar comes
+# first because it holds any valid set byte for byte. These names and the inline
+# limit are the published upload contract in ``idp_common.document_attributes``
+# (METADATA_PREFIX, SIDECAR_URI_METADATA_KEY, SIDECAR_SUFFIX,
+# S3_METADATA_LIMIT_BYTES). This hook does not depend on ``idp_common``, so they
+# are spelled here and held equal to the library's, and the inline decision to
+# ``encode_for_upload``'s, by ``tests/test_handler.py``. The rules themselves
+# (key pattern, value types, bounds) are NOT restated: intake re-validates the
+# attributes with the library, exactly as it does for any producer.
+_ATTRIBUTES_INLINE_PREFIX = "idp-attr-"
+_ATTRIBUTES_URI_METADATA_KEY = "idp-attributes-uri"
+_ATTRIBUTES_SIDECAR_SUFFIX = ".idp-attributes.json"
+_S3_METADATA_LIMIT_BYTES = 2 * 1024
+
+# How the original's attributes reached the redacted copy, recorded in the audit
+# row as ``attributesCarried`` so a copy that lost them is visible in the
+# Redaction Report rather than only in this hook's log.
+_ATTRIBUTES_NONE = "none"  # the original carries no attributes
+_ATTRIBUTES_INLINE = "inline"
+# Inline, with the leading, trailing and repeated whitespace of some values
+# collapsed: a header cannot carry it, and a trimmed value is a smaller loss than
+# dropping the whole set.
+_ATTRIBUTES_INLINE_TRIMMED = "inline-trimmed"
+_ATTRIBUTES_SIDECAR = "sidecar"
+_ATTRIBUTES_DROPPED = "dropped"
 
 _s3 = boto3.client("s3")
 _dynamodb = boto3.resource("dynamodb")
@@ -447,17 +494,171 @@ def _stem_ext(key: str) -> tuple[str, str]:
 
 
 def _is_redacted_key(input_key: str) -> bool:
-    """Belt-and-suspenders re-entrancy guard: True if this key looks like a
-    redacted copy (stem ends with the marker).
+    """True if this key's stem ends with the REDACTED marker, the shape of a key
+    ``_redacted_input_key`` writes.
 
-    The PRIMARY guard against infinite redaction is that the redacted copy is
-    stamped with the COMPANION config version, which has NO preprocessing hook —
-    so this hook never runs on a copy. This filename check is a secondary
-    safety net. It is fail-SAFE: a user who literally names a source
-    `report(REDACTED).pdf` is passed through un-redacted (redaction skipped),
-    which never leaks PII — it just doesn't redact that oddly-named file."""
+    Not a guard on its own: the uploader chooses the name, and skipping
+    redaction for any document named ``report(REDACTED).pdf`` would process it
+    unredacted under the profile whose purpose is redaction. It is one of the two
+    signals the fallback in ``_is_hook_written_copy`` requires."""
     stem, _ = _stem_ext(input_key.lstrip("/"))
     return stem.endswith(_REDACTED_SUFFIX)
+
+
+def _is_hook_written_copy(
+    document: Dict[str, Any], input_key: str, companion_version: str
+) -> bool:
+    """Re-entrancy guard: True for a redacted copy this hook wrote.
+
+    The PRIMARY guard against a redaction loop is that the companion profile has
+    no preprocessing hook, so this hook never runs on a copy. This check is the
+    stop for a copy that reaches it anyway (for example under a pair made before
+    the Config Pairing wizard switched preprocessing off on the companion).
+
+    A copy is recognised by the ``submission-source`` metadata the hook writes on
+    it (``_SUBMISSION_SOURCE``), which intake records on the document as
+    ``submission_source``. A browser upload cannot set that key: the web upload is
+    a presigned POST whose policy lists every field it accepts (see
+    ``idp_common.config.prefix_mappings``). It does not depend on the copy's name
+    or on which profile's hook arguments are in force, so it holds however the
+    profiles are paired.
+
+    Copies written before the hook stamped ``submission-source`` lack it. For
+    those the fallback is a document processed under the companion profile (the
+    hook stamps it on every copy) whose name also carries the marker. The profile
+    is what makes that skip safe: under the initiating profile a document is
+    redacted whatever it is named, and an uploader who chose the companion
+    profile directly has chosen no redaction. The marker keeps the fallback from
+    skipping originals where the companion profile is the initiating profile
+    itself (``companion_config_version`` unset, so ``default``, on a hook
+    registered on ``default``)."""
+    if document.get("submission_source") == _SUBMISSION_SOURCE:
+        return True
+    config_version = document.get("config_version")
+    return (
+        bool(config_version)
+        and config_version == companion_version
+        and _is_redacted_key(input_key)
+    )
+
+
+def _collapsed(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _inline_attribute_metadata(
+    attributes: Dict[str, Any], base_metadata: Dict[str, str]
+) -> Optional[tuple[Dict[str, str], list[str]]]:
+    """The inline ``idp-attr-*`` metadata for ``attributes`` and the keys whose
+    values it trims, or None if inline metadata won't do.
+
+    ``encode_for_upload`` inlines only a set intake will read back exactly: every
+    value a printable-ASCII string with no leading, trailing or repeated
+    whitespace (a header's surrounding whitespace is stripped in transit), no key
+    holding ``-`` (the inline route turns ``-`` into ``_``), and the copy's whole
+    metadata block, ``base_metadata`` included, within S3's limit. This hook
+    reaches inline metadata only when it cannot write a sidecar, so it relaxes
+    the whitespace rule: such a value is inlined with its whitespace collapsed
+    and its key is returned, because a trimmed value loses less than dropping the
+    set. Every other condition is the library's.
+    """
+    if not all(
+        isinstance(v, str) and v.isascii() and v.isprintable() and "-" not in k
+        for k, v in attributes.items()
+    ):
+        return None
+    trimmed = sorted(k for k, v in attributes.items() if _collapsed(v) != v)
+    inline = {
+        _ATTRIBUTES_INLINE_PREFIX + k.replace("_", "-"): _collapsed(v)
+        for k, v in attributes.items()
+    }
+    size = sum(len(n) + len(v) for n, v in {**base_metadata, **inline}.items())
+    return (inline, trimmed) if size <= _S3_METADATA_LIMIT_BYTES else None
+
+
+def _carry_attributes(
+    document: Dict[str, Any], redacted_key: str, base_metadata: Dict[str, str]
+) -> tuple[Dict[str, str], str]:
+    """Carry the original's attributes onto the redacted copy.
+
+    Returns ``(metadata, outcome)``: the S3 metadata to add to the copy, and one
+    of the ``_ATTRIBUTES_*`` outcomes for the audit row. A document without
+    attributes gets ``({}, "none")``, so it produces exactly the copy it did
+    before.
+
+    The set is written to ``<redacted key>.idp-attributes.json`` in the Input
+    bucket and the returned metadata names it. A sidecar holds any valid set
+    byte for byte. It is written BEFORE the copy, because the copy's arrival is
+    what starts intake, and intake reads the sidecar once. Its key is derived
+    from the redacted key, so a retry overwrites the same object, and the host
+    deletes it with the copy. The key contains the REDACTED marker, which is what
+    the role's Input-bucket ``s3:PutObject`` grant (``*${RedactedSuffix}*``)
+    requires.
+
+    Two cases cannot use a sidecar: a URI that is not printable ASCII (the copy's
+    key is not), since S3 user metadata is ASCII-only, and a failed sidecar write
+    (for example a throttle; if that write did land and the copy then fails, the
+    sidecar is left behind until the retry overwrites it or the Input bucket's
+    lifecycle rule expires it). Then the set goes inline as ``idp-attr-*``
+    metadata when it fits there by ``encode_for_upload``'s rule
+    (``_inline_attribute_metadata``), which does not depend on the key, except
+    that a value with leading, trailing or repeated whitespace is inlined with it
+    collapsed; the outcome is then ``"inline-trimmed"`` and a warning names the
+    keys.
+
+    Best-effort, like the rest of the stack's attribute handling: a set that fits
+    neither is dropped, the copy is still written and processes without
+    attributes, the outcome is ``"dropped"`` (shown in the Redaction Report) and a
+    warning is logged here.
+
+    The values are the original's stored attributes, already validated at the
+    original's intake; they are never logged here.
+    """
+    attributes = document.get("attributes")
+    if not isinstance(attributes, dict) or not attributes:
+        return {}, _ATTRIBUTES_NONE
+    sidecar_key = redacted_key + _ATTRIBUTES_SIDECAR_SUFFIX
+    uri = f"s3://{_INPUT_BUCKET}/{sidecar_key}"
+    if not (uri.isascii() and uri.isprintable()):
+        reason = (
+            "the copy's key is not printable ASCII, which the S3 user metadata "
+            "naming a sidecar cannot carry"
+        )
+    else:
+        body = json.dumps(
+            attributes, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        try:
+            _s3.put_object(
+                Bucket=_INPUT_BUCKET,
+                Key=sidecar_key,
+                Body=body,
+                ContentType="application/json",
+            )
+            return {_ATTRIBUTES_URI_METADATA_KEY: uri}, _ATTRIBUTES_SIDECAR
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            reason = (
+                f"the attributes sidecar could not be written ({type(exc).__name__})"
+            )
+    carried = _inline_attribute_metadata(attributes, base_metadata)
+    if carried is not None:
+        inline, trimmed = carried
+        if not trimmed:
+            return inline, _ATTRIBUTES_INLINE
+        # Keys only: the values are producer data and are never logged.
+        logger.warning(
+            "Redacted copy carries the original's attributes inline with the "
+            "whitespace of %s collapsed: %s, and inline metadata cannot carry it",
+            ", ".join(repr(k) for k in trimmed),
+            reason,
+        )
+        return inline, _ATTRIBUTES_INLINE_TRIMMED
+    logger.warning(
+        "Redacted copy written without the original's attributes: %s, and the set "
+        "does not fit inline metadata",
+        reason,
+    )
+    return {}, _ATTRIBUTES_DROPPED
 
 
 def _redacted_input_key(input_key: str, out_ext: Optional[str] = None) -> str:
@@ -553,15 +754,12 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     if not input_key:
         return _skip(document_id, "document has no input_key")
 
-    # (2) RE-ENTRANCY GUARD — never redact a redacted copy. Fail closed.
-    if _is_redacted_key(input_key):
-        return _skip(document_id, "input is already a redacted copy (REDACTED marker)")
-
-    # (3) settings from the hook's generic args (the dispatcher-flattened
+    # (2) settings from the hook's generic args (the dispatcher-flattened
     # argsMap). This keeps the pipeline hook-agnostic — all PII specifics live
     # in the hook's args, not in named config fields.
     args = event.get("argsMap") or {}
-    version = document.get("config_version") or _DEFAULT_COMPANION_VERSION
+    raw_version = document.get("config_version")
+    version = raw_version or _DEFAULT_COMPANION_VERSION
     mode = args.get("mode") or _MODE_STOP
     if mode not in _VALID_MODES:
         logger.warning("Unknown mode %r; defaulting to %s", mode, _MODE_STOP)
@@ -572,49 +770,104 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     store_mapping = str(args.get("store_mapping", "false")).lower() == "true"
     pii_config = _build_pii_config(args)
 
+    # (3) RE-ENTRANCY GUARD — never redact a redacted copy this hook wrote. The
+    # copy is identified by metadata the hook writes, not by its name alone (see
+    # _is_hook_written_copy).
+    if _is_hook_written_copy(document, input_key, companion_version):
+        logger.warning(
+            "Profile %r runs this preprocessing hook on a redacted copy; the "
+            "companion profile should not run it (run the Config Pairing wizard "
+            "again to switch it off).",
+            raw_version,
+        )
+        return _skip(document_id, "input is a redacted copy written by this hook")
+    if _is_redacted_key(input_key):
+        logger.info(
+            "%s carries the REDACTED marker but is not a copy this hook wrote; "
+            "redacting it like any other document",
+            input_key,
+        )
+
     if not _INPUT_BUCKET or not _WORKING_BUCKET:
+        if mode == _MODE_STOP:
+            raise RuntimeError(
+                f"Cannot redact {input_key}: the hook's INPUT_BUCKET/WORKING_BUCKET "
+                "environment is not set. (Failing rather than passing it through: "
+                "an unredacted document must not continue.)"
+            )
         return _skip(document_id, "INPUT_BUCKET/WORKING_BUCKET env not set")
 
     # (4) redact to a Working-bucket scratch key
     redaction = _redact_to_scratch(document, pii_config, document_id or "doc")
     if redaction is None:
-        # Unsupported format. Do NOT halt — let the original process normally
-        # rather than silently dropping the document.
-        return _skip(document_id, "unsupported format; passed through unredacted")
+        # Unsupported format: no redacted copy exists.
+        ext = _ext_of(input_key)
+        if mode == _MODE_STOP:
+            # Stop mode processes only a redacted copy, so the original must not
+            # continue; the shipped preset's onError=fail stops the run here,
+            # the same outcome as the legacy .doc refusal.
+            raise RuntimeError(
+                f"Cannot redact {input_key}: .{ext or '(no extension)'} is not a "
+                "format this hook can redact, so the document was not processed. "
+                "Supported: PDF, .docx, .xlsx, .xls, .txt, .csv and images ("
+                + ", ".join(f".{e}" for e in sorted(_IMAGE_EXTS))
+                + "). (Failing rather than passing it through: an unredacted "
+                "document must not continue.)"
+            )
+        # Continue mode processes the original by design; say that no redacted
+        # copy was made for it.
+        logger.warning(
+            "No redacted copy made for %s: .%s is not a format this hook can "
+            "redact; the original continues unredacted (redactcopy_and_continue)",
+            input_key,
+            ext,
+        )
+        return _skip(
+            document_id, "unsupported format; no redacted copy, original continues"
+        )
 
     # (5) copy the redacted copy into the Input bucket beside the original with
     # the REDACTED marker, stamping the companion config-version as S3 metadata
     # so the spawned execution processes it normally (no preprocessing hook).
     redacted_key = _redacted_input_key(input_key, redaction.get("out_ext"))
+    copy_metadata = {
+        "config-version": companion_version,
+        # ``submission-source`` marks this as a submission the deployment made
+        # itself, which exempts it from config prefix mappings
+        # (idp_common.config.prefix_mappings). Without it the copy is an
+        # ordinary upload as far as ingest is concerned, and because
+        # ``_redacted_input_key`` writes it BESIDE the original, any mapping
+        # governing the original's prefix governs the copy too. Two outcomes,
+        # both wrong:
+        #
+        #  * under a mapping's default precedence the copy is processed under
+        #    the mapped profile instead of the companion one, so it runs with
+        #    whatever hooks that profile registers rather than with none;
+        #  * under a mapping in ``reject`` mode the copy is REFUSED at ingest —
+        #    and in ``redactcopy_and_stop`` this hook returns ``halt=true``,
+        #    after which the host deletes the original. The original is gone and
+        #    the redacted copy never processes, which is unrecoverable loss of
+        #    the document from one mapping an admin typed.
+        #
+        # The same value is what the re-entrancy guard at step (3) recognises
+        # the copy by when it comes back (``_SUBMISSION_SOURCE``). It is spelled
+        # as a literal here, not as that constant, because
+        # scripts/tests/test_internal_submission_sources.py derives the set of
+        # values producers write by reading literal ``submission-source`` writes
+        # from source; tests/test_handler.py holds the two spellings equal.
+        "submission-source": "pii-anonymizer",
+    }
+    # The original's caller-supplied attributes, by sidecar or inline (nothing
+    # when it has none). See _carry_attributes.
+    attribute_metadata, attributes_carried = _carry_attributes(
+        document, redacted_key, copy_metadata
+    )
     _s3.copy_object(
         CopySource={"Bucket": _WORKING_BUCKET, "Key": redaction["scratch_key"]},
         Bucket=_INPUT_BUCKET,
         Key=redacted_key,
         MetadataDirective="REPLACE",
-        Metadata={
-            "config-version": companion_version,
-            # ``submission-source`` marks this as a submission the deployment made
-            # itself, which exempts it from config prefix mappings
-            # (idp_common.config.prefix_mappings). Without it the copy is an
-            # ordinary upload as far as ingest is concerned, and because
-            # ``_redacted_input_key`` writes it BESIDE the original, any mapping
-            # governing the original's prefix governs the copy too. Two outcomes,
-            # both wrong:
-            #
-            #  * under a mapping's default precedence the copy is processed under
-            #    the mapped profile instead of the companion one, so it runs with
-            #    whatever hooks that profile registers rather than with none;
-            #  * under a mapping in ``reject`` mode the copy is REFUSED at ingest —
-            #    and in ``redactcopy_and_stop`` this hook returns ``halt=true``,
-            #    after which the host deletes the original. The original is gone and
-            #    the redacted copy never processes, which is unrecoverable loss of
-            #    the document from one mapping an admin typed.
-            #
-            # The re-entrancy guard at step (2) is unaffected either way: it is the
-            # ``_is_redacted_key`` filename check, which is a hard stop that does not
-            # depend on the configuration the copy runs under.
-            "submission-source": "pii-anonymizer",
-        },
+        Metadata={**copy_metadata, **attribute_metadata},
     )
     logger.info(
         "Wrote redacted copy s3://%s/%s (config-version=%s, pii_count=%s, mode=%s)",
@@ -657,6 +910,9 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             "replacements": int(redaction.get("replacements") or 0),
             "halted": halt,
             "mappingStored": mapping_stored,
+            # How the original's attributes reached the copy (none, inline,
+            # sidecar or dropped): never the attributes themselves.
+            "attributesCarried": attributes_carried,
             "executionArn": event.get("executionArn") or "",
         }
     )

@@ -14,7 +14,7 @@ import os
 
 import boto3
 
-from idp_common.bedrock.client import BedrockClient
+from idp_common.bedrock.client import LAMBDA_HOOK_MODEL_ID, BedrockClient
 from idp_common.discovery.discovered_text import clean_report
 from idp_common.discovery.discovery_agent import DiscoveredClass, DiscoveryAgent
 
@@ -24,6 +24,30 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 DISCOVERY_BUCKET = os.environ.get("DISCOVERY_BUCKET", "")
+
+
+def _reflection_lambda_hook(config_version):
+    """``(analysis_model_id, model_lambda_hook_arn)`` when the profile uses a hook.
+
+    The reflection report runs on the built-in analysis model, as it always has,
+    unless the profile's ``discovery.multi_document.analysis_model_id`` is
+    ``LambdaHook``: then it goes to that profile's hook, so a deployment that
+    routes every model call through a hook does not send this one to Bedrock.
+    ``(None, None)`` otherwise, including when the profile cannot be read.
+    """
+    try:
+        from idp_common.config import ConfigurationReader
+
+        full_config = ConfigurationReader().get_merged_configuration(
+            version=config_version if config_version else None
+        )
+        multi_doc = (full_config.get("discovery") or {}).get("multi_document") or {}
+    except Exception as e:
+        logger.warning(f"Could not read the multi_document config for reflection: {e}")
+        return None, None
+    if multi_doc.get("analysis_model_id") != LAMBDA_HOOK_MODEL_ID:
+        return None, None
+    return LAMBDA_HOOK_MODEL_ID, multi_doc.get("model_lambda_hook_arn")
 
 
 def handler(event, context):
@@ -68,11 +92,22 @@ def handler(event, context):
         )
         discovered_classes.append(dc)
 
+    # The reflection call goes to Bedrock unless the profile names the hook, so
+    # a profile made hook-only after the analysis step is refused here, before
+    # it, as in the embed and analyze steps (#2777). HookOnlyPolicyUnconfirmed is
+    # retried by the state machine.
+    from idp_common.config.hook_only import refuse_if_job_profile_is_hook_only
+
+    refuse_if_job_profile_is_hook_only("multi_document_discovery", config_version)
+
     # Generate reflection report
     bedrock_client = BedrockClient(region=os.environ.get("AWS_REGION"))
+    hook_model_id, hook_arn = _reflection_lambda_hook(config_version)
     agent = DiscoveryAgent(
+        analysis_model_id=hook_model_id,
         bedrock_client=bedrock_client,
         region=os.environ.get("AWS_REGION"),
+        model_lambda_hook_arn=hook_arn,
     )
 
     try:

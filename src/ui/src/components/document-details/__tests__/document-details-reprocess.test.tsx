@@ -13,7 +13,7 @@
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Confirm = (version?: string, revision?: number, startStep?: string) => Promise<unknown>;

@@ -32,6 +32,11 @@ interface ConfigRevisionHistoryPanelProps {
   onDismiss: () => void;
   /** Called after a restore so the parent can reload the open configuration. */
   onRestored?: (newRevision: number) => void;
+  /**
+   * The profile is `default` or stack-managed, which only an Admin may write, so a
+   * restore is offered to Admins only. The server refuses it to anyone else.
+   */
+  adminOnly?: boolean;
 }
 
 const BADGE_TOOLTIPS = {
@@ -63,6 +68,7 @@ const ConfigRevisionHistoryPanel = ({
   visible,
   onDismiss,
   onRestored,
+  adminOnly = false,
 }: ConfigRevisionHistoryPanelProps): React.JSX.Element => {
   const { isAdmin, canWrite } = useUserRole();
   const { locale } = useFormatters();
@@ -258,7 +264,7 @@ const ConfigRevisionHistoryPanel = ({
                     {
                       id: 'restore',
                       text: 'Restore this revision',
-                      disabled: !canWrite || !!item.published,
+                      disabled: !canWrite || (adminOnly && !isAdmin) || !!item.published,
                       disabledReason: item.published
                         ? 'This is already the current configuration'
                         : 'You do not have permission to change this configuration',

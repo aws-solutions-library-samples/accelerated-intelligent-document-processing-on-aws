@@ -20,7 +20,7 @@
 #
 # See docs/classification.md#excluding-static-pages for details.
 
-use_bda: false
+use_aws_blueprints: false
 
 notes: "DS-11 US Passport Application sample - demonstrates excluding static instruction/legal pages from extraction using x-aws-idp-exclude-from-processing."
 

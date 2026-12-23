@@ -18,15 +18,15 @@ The primary cost drivers for the GenAI IDP Accelerator solution include:
 
 ### 1. Document Processing Services
 
-Both processing modes are present in every deployment, and the `use_bda`
+Both processing modes are present in every deployment, and the `use_aws_blueprints`
 configuration flag selects which one runs. Document-processing cost therefore
 follows the mode each document was processed under, not a deployment-time choice.
 
-#### BDA mode (`use_bda: true`)
+#### Blueprint mode (`use_aws_blueprints: true`)
 - **Bedrock Data Automation**: The main cost component in this mode, charged per document processed.
 - **Amazon Bedrock**: Used for summarization (if enabled) and the shared tail.
 
-#### Pipeline mode (`use_bda: false`, the default)
+#### Pipeline mode (`use_aws_blueprints: false`, the default)
 - **Amazon Textract**: Costs based on the number of pages processed, when the Textract OCR backend is used.
 - **Converted documents** (text, CSV, Excel and Word files): no per-page charge. The OCR step renders these pages itself with local libraries instead of calling an OCR service, so their `converted/document_conversion` metering row is priced at $0.00. What they cost is the Lambda compute that rendering uses, which is metered and priced with the rest of that function's work.
 - **Amazon Bedrock**: Costs based on the models used, input tokens processed, and output tokens generated — across classification, extraction, assessment and summarization. This is normally the largest line in this mode.
@@ -39,7 +39,7 @@ follows the mode each document was processed under, not a deployment-time choice
 
 ### 3. Processing Infrastructure
 
-- **AWS Lambda**: Costs based on request count, duration, and memory usage.
+- **AWS Lambda**: Costs based on request count, duration, and memory usage. Every function in the solution runs on arm64, so the default pricing uses the arm64 `us-east-1` list prices: $0.0000133334 per GB-second (`lambda/duration`) and $0.20 per million requests (`lambda/requests`).
 - **AWS Step Functions**: Costs based on state transitions for workflow orchestration.
 - **Amazon SQS**: Costs based on message count for document queue management.
 
@@ -84,7 +84,7 @@ as long as it is running.
    - Select processing options based on document requirements
 
 3. **Implement prompt caching**:
-   - The solution supports prompt caching, which bills a cached prompt prefix at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5) when it is read again within five minutes
+   - The solution supports prompt caching, which bills a cached prompt prefix at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6) when it is read again within five minutes
    - It can also cost more: a cached prefix that is not read again within that window is billed at about 25% more than with no cache point (on the prefix only, not the whole request), and a prefix below the model's minimum (1,024 tokens on Claude Sonnet 5) is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
    - Especially effective when using few-shot examples, as these can be cached across invocations
 
@@ -129,17 +129,23 @@ calls of the failed attempt are not counted; only the attempt that finishes is.
 **A classification or summarization attempt that fails transiently records what it
 spent.** The step is retried, so the document keeps its `CLASSIFYING` or `SUMMARIZING`
 status rather than being shown as failed, and the usage of the calls the attempt
-completed is written to the document's tracking record. If the execution then ends
-unsuccessfully, that usage is in what it reports, but only for the **most recent**
-failed attempt: each attempt starts by writing the document it was given, which
-replaces the record's usage, so a step that failed transiently several times reports
-the last failed attempt's calls and not the earlier ones'. At page-level
-classification the pages earlier attempts classified are restored from the page
-cache on every attempt, so they stay counted. If a retry succeeds, the reported
-usage is the succeeding attempt's: at page-level classification that includes the
-pages the failed attempt classified, because the retry reuses them from the page cache,
-but under summarization, split-then-classify or packet granularity the failed
-attempt's calls are not in it.
+completed is kept on the document's tracking record, under the execution and the
+attempt. Every failed attempt is kept, so a step that failed transiently several times
+counts all of them, each once. The workflow tracker adds them to the execution's usage
+when the execution ends, whether it then fails or a retry succeeds, so the usage
+reported for the execution and the document's **Estimated Cost** both include them.
+Page-level classification works differently: the pages each attempt classified are
+cached, and every later attempt restores them with their usage, so their usage is
+already in the attempt that finishes and is not kept apart. While a retry is in
+progress, the **Estimated Cost** does not yet include the failed attempts' usage.
+
+**Pages an OCR retry recovers are counted.** When the OCR step is retried, for
+example after Textract or Bedrock throttling, the retry reuses the pages the failed
+attempt had finished instead of processing them again. This happens only for PDFs,
+the one input whose pages a retry skips. Each page of a PDF stores the usage it was
+billed for next to its OCR output, and the retry adds that usage back, so the
+document's OCR usage counts every page once however many attempts it took. See
+[the OCR module README](../lib/idp_common_pkg/idp_common/ocr/README.md#pages-recovered-by-a-retry-are-still-metered).
 
 **A workflow that fails still reports what it spent.** A workflow execution that
 ends `FAILED`, `TIMED_OUT` or `ABORTED` writes its usage to the reporting `metering`
@@ -186,7 +192,10 @@ backend refuses to store one.
 A custom table saved by an earlier release can still hold such a value. It still
 loads, and the page lists the value for correction. A value whose only problem is
 surrounding spaces is still priced, because the reports and the web UI both read it.
-Any other invalid value is reported as unpriced until it is corrected.
+Any other invalid value is reported as unpriced until it is corrected, in the cost
+reports and in the document's Estimated Cost table alike. That holds even for a unit
+that would cost nothing if the table did not list it (one the solution treats as
+non-chargeable, such as Bedrock `totalTokens`) and for a row whose count is 0.
 
 The Pricing page saves the whole table, and the stack prices with the shipped
 defaults with your saved table laid over them, model by model and unit by unit:
@@ -196,6 +205,10 @@ defaults with your saved table laid over them, model by model and unit by unit:
 - A default unit or model your saved table does not mention is priced at its
   default rate. So a model that a later release adds to `pricing.yaml` is priced
   on a stack that saved the page before the upgrade.
+- A model listed more than once is one model: its units are combined, and for a
+  unit more than one row lists, the last row's rate applies. The cost reports,
+  the hourly control-plane cost table and the document's Estimated Cost table
+  all read a repeated name this way.
 
 Two consequences follow:
 
@@ -273,7 +286,7 @@ companion metric:
 | Metric | Unit | Meaning |
 |---|---|---|
 | `DocumentEstimatedCost` | None (USD) | One datapoint per completed run of a document, carrying exactly the cost written to that run's metering rows: a reprocess or a finished review emits the cost of the stages it ran, not the document's total. Use `Sum` over a period for spend in that period, `Average` for cost per run, `Maximum` for the most expensive single run, `SampleCount` for runs completed |
-| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
+| `UnpricedMeteringRows` | Count | How many of that document's metering rows had no price in `pricing.yaml`, or listed a unit whose price cannot be read. **Read this alongside the cost.** A non-zero value means the cost figure is short by an unknown amount, which is what a model missing from the pricing table looks like |
 
 A document for which *no* row could be priced emits **no** cost datapoint rather
 than a zero — a zero would read as a free document, pull the average down and
@@ -356,7 +369,9 @@ as means over the nineteen configurations of the grid
 ([§5.5](benchmarking/config-guidance.md#55-recommendations-by-document-profile)).
 The whole grid of 133 runs over seven statements (from a one-page, 5-row form to
 17 pages and 800 rows, both extraction modes) cost **$53.39** with the shipped
-default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5;
+default, **$87.51** with Claude Opus 5.5 and **$107.68** with Claude Opus 5 (both priced
+at the `global.` rates; Opus 5.5's `us.` rates are 10% higher since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812));
 GPT-6 Astra cost at least $141.45, a lower bound because its long-context pricing
 band is not modelled
 ([§5.1](benchmarking/config-guidance.md#51-extraction-model--the-full-grid)). A
@@ -426,8 +441,8 @@ By default, Bedrock usage appears in AWS Cost Explorer as a single line item per
 
 #### Step 2 — Update the IDP Configuration (No Code Change Needed)
 
-1. In the IDP web UI, go to **View/Edit Configuration**
-2. Toggle to **JSON View** or **YAML View**
+1. In the IDP web UI, go to **Configuration › View/Edit Configuration** and open the profile from **Configuration Profiles**
+2. Choose **View › JSON View** or **View › YAML View**
 3. Find the `model` or `model_id` fields in the relevant processing step sections — for example:
    - **Classification**: `classification.combined.llm.model` (or, under `strategy: split_then_classify`, each call's `llm.model`: `classification.split_then_classify.splitting.llm.model` and `classification.split_then_classify.section_classification.llm.model`)
    - **Extraction**: `extraction.model`

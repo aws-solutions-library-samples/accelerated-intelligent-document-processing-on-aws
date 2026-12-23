@@ -56,7 +56,7 @@ def _run_job(payload):
     Runs on a background thread; never raises into the caller — terminal status
     is written to the tracking table via _post_status.
     """
-    from idp_common.synthesis import engine, packet_io
+    from idp_common.synthesis import engine, generator_model_id, packet_io
 
     job_id = payload["jobId"]
     test_set_id = payload["testSetId"]
@@ -68,7 +68,9 @@ def _run_job(payload):
     augment = bool(payload.get("augment", False))
     append = bool(payload.get("append", False))
     extra = payload.get("scenario") or payload.get("extra", "")
-    model_id = payload.get("modelId") or os.environ.get("GENERATOR_MODEL_ID")
+    model_id = generator_model_id(
+        payload.get("modelId"), region=os.environ.get("STACK_REGION") or None
+    )
     allowed_field_names = set(payload.get("allowedFieldNames", []))
 
     work_dir = tempfile.mkdtemp(prefix="synthesis-runtime-")
@@ -86,6 +88,9 @@ def _run_job(payload):
             augment=augment,
             extra=extra,
             model_id=model_id,
+            # Explicit, because the runtime's environment need not carry
+            # AWS_REGION: the roles SEED runs on are translated for it.
+            region=os.environ.get("STACK_REGION") or None,
         )
 
         def _status(pct, msg):

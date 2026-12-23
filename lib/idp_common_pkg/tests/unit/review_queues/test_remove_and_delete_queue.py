@@ -1,11 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Admin "Remove from queue" and deleting a queue that holds items (moto HITLTable).
+"""Admin "Skip review" and deleting a queue that holds items (moto HITLTable).
 
-Remove takes an OPEN or assigned item out of review: it goes to FINALIZING with
-disposition ``removed``, its finalize run completes the document with the machine
-results, and the review status object is deleted rather than written. Deleting a
+Skip review takes an OPEN or assigned item out of review: it goes to FINALIZING with
+disposition ``skipped``, its finalize run completes the document with the machine
+results, and the review status object is written as ``not_reviewed``. Deleting a
 queue moves its items to the Default queue, and is refused while one of them is
 being finalized.
 """
@@ -21,11 +21,13 @@ from idp_common.review_queues.directory import QueueDirectory
 from idp_common.review_queues.exceptions import (
     ReviewAccessDenied,
     ReviewConflict,
+    ReviewHeldByOther,
     ReviewValidationError,
 )
 from idp_common.review_queues.models import (
     CallerContext,
     ReviewItemRecord,
+    RunRef,
     TrackerReviewContext,
 )
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
@@ -47,6 +49,7 @@ ANN = CallerContext(
     groups=frozenset({"Annotator"}),
 )
 CYCLE = "0" * 21
+REASON = "Other (see note)"
 
 
 @pytest.fixture
@@ -102,28 +105,51 @@ def _history_events(service, doc_key):
 
 
 @pytest.mark.unit
-class TestRemove:
-    def test_an_open_item_goes_to_finalizing_as_removed(self, service):
+class TestSkipReview:
+    """An Admin's Skip review is Skip All Reviews on one item (``review_queue``)."""
+
+    def test_an_open_item_goes_to_finalizing_as_skipped(self, service):
         _seed(service, "a.pdf")
-        view = service.remove(ADMIN, "a.pdf", CYCLE, note="duplicate upload")
+        view, _sent = service.skip_all_reviews(
+            ADMIN,
+            "a.pdf",
+            CYCLE,
+            reason=REASON,
+            review_note="duplicate upload",
+            source="review_queue",
+        )
         stored = service.store.get_item("a.pdf")
-        assert (stored.state, stored.disposition) == ("FINALIZING", "removed")
+        assert (stored.state, stored.disposition) == ("FINALIZING", "skipped")
         assert stored.disposed_by == ADMIN.email
-        assert view.disposition == "removed"
+        assert view.review_result == "skipped"
+        latest = stored.recorded_results[-1]
+        assert (latest.review_reason, latest.review_note, latest.reviewed_by) == (
+            REASON,
+            "duplicate upload",
+            ADMIN.email,
+        )
         service.finalize_sender.send.assert_called_once()
-        assert _history_events(service, "a.pdf") == ["removed"]
+        assert _history_events(service, "a.pdf") == ["skipped"]
         [entry] = service.store.list_history("a.pdf", CYCLE)
-        assert entry.details == {"note": "duplicate upload"}
+        assert entry.details == {
+            "reason": REASON,
+            "note": "duplicate upload",
+            "source": "review_queue",
+            "result": "skipped",
+            "review": latest.model_dump(exclude_none=True),
+        }
         service.notify.claim_released.assert_not_called()
 
     def test_an_assigned_item_is_released_and_its_annotator_told(self, service):
         _seed(service, "b.pdf", state="CLAIMED", owner=ANN)
-        service.remove(ADMIN, "b.pdf", CYCLE)
+        service.skip_all_reviews(
+            ADMIN, "b.pdf", CYCLE, reason=REASON, source="review_queue"
+        )
         stored = service.store.get_item("b.pdf")
         assert stored.state == "FINALIZING" and stored.owner_key is None
         service.notify.claim_released.assert_called_once()
         _item, email, reason = service.notify.claim_released.call_args.args
-        assert (email, reason) == (ANN.email, "removed")
+        assert (email, reason) == (ANN.email, "skipped")
         # The assignee's open-claim counter is decremented.
         assert service.store.counter(ANN.reviewer_key) == -1
 
@@ -131,15 +157,22 @@ class TestRemove:
     def test_only_open_or_assigned_items(self, service, state):
         _seed(service, "c.pdf", state=state)
         with pytest.raises(ReviewConflict) as exc:
-            service.remove(ADMIN, "c.pdf", CYCLE)
+            service.skip_all_reviews(
+                ADMIN, "c.pdf", CYCLE, reason=REASON, source="review_queue"
+            )
         assert exc.value.code == "INVALID_STATE"
 
-    def test_admin_only(self, service):
-        _seed(service, "d.pdf", state="CLAIMED", owner=ANN)
-        with pytest.raises(ReviewAccessDenied) as exc:
-            service.remove(ANN, "d.pdf", CYCLE)
-        assert exc.value.code == "ROLE"
+    def test_another_reviewers_claim_is_refused_to_a_non_admin(self, service):
+        # Skip review itself is Admin only in the resolver (skipReviewItem).
+        _seed(service, "d.pdf", state="CLAIMED", owner=ADMIN)
+        with pytest.raises(ReviewHeldByOther):
+            service.skip_all_reviews(
+                ANN, "d.pdf", CYCLE, reason=REASON, source="review_queue"
+            )
         assert service.store.get_item("d.pdf").state == "CLAIMED"
+
+    def test_remove_is_gone(self, service):
+        assert not hasattr(service, "remove")
 
 
 def _finalize_ctx(item):
@@ -149,10 +182,12 @@ def _finalize_ctx(item):
 
 
 @pytest.mark.unit
-class TestRemovedFinalizeRun:
-    def test_the_document_completes_and_its_status_object_is_deleted(self, service):
-        _seed(service, "e.pdf")
-        service.remove(ADMIN, "e.pdf", CYCLE)
+class TestSkippedFinalizeRun:
+    def test_skipped_publishes_not_reviewed_and_keeps_status_uri(self, service):
+        _seed(service, "e.pdf", phase1_run_id="run-1")
+        service.skip_all_reviews(
+            ADMIN, "e.pdf", CYCLE, reason=REASON, source="review_queue"
+        )
         item = service.store.get_item("e.pdf")
         ctx = tracker.load_context(
             "finalize", item.finalize_token, "e.pdf", None, service.store
@@ -163,7 +198,7 @@ class TestRemovedFinalizeRun:
         tracker.after_completion(
             ctx,
             workflow_status="SUCCEEDED",
-            run_ref=None,
+            run_ref=RunRef(run_id="run-2", manifest_uri="s3://out/m.json"),
             document=SimpleNamespace(metering={}),
             store=service.store,
             s3=s3,
@@ -172,20 +207,25 @@ class TestRemovedFinalizeRun:
             document_service=documents,
             retention_days=30,
         )
-        s3.delete_content.assert_called_once_with("out", "e.pdf/review/status.json")
-        s3.write_content.assert_not_called()
+        s3.delete_content.assert_not_called()
+        s3.write_content.assert_called_once()
+        body = s3.write_content.call_args.args[0]
+        assert (body["status"], body["disposition"]) == ("not_reviewed", None)
+        assert body["review_result"] == "skipped"
+        assert body["final_output"]["run_id"] == "run-2"
         (attrs,) = documents.update_review_attributes.call_args.args[1:2]
-        assert "ReviewStatusUri" not in attrs
+        assert attrs["ReviewStatusUri"] == "s3://out/e.pdf/review/status.json"
+        assert attrs["ReviewResult"] == "skipped"
         assert (
             "ReviewStatusUri"
-            in documents.update_review_attributes.call_args.kwargs["remove_attrs"]
+            not in documents.update_review_attributes.call_args.kwargs["remove_attrs"]
         )
         done = service.store.get_item("e.pdf")
         assert (done.state, done.disposition) == (
             QueueItemState.COMPLETE.value,
-            "removed",
+            "skipped",
         )
-        assert tracker.reporting_info(ctx).disposition == "removed"
+        assert tracker.reporting_info(ctx).disposition == "skipped"
 
     def test_a_completed_review_still_publishes_its_status_object(self, service):
         _seed(service, "f.pdf", state="CLAIMED", owner=ANN)

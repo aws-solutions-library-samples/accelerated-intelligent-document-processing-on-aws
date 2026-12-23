@@ -81,9 +81,13 @@ class TestBulkSkipRequest:
         with pytest.raises(ValidationError):
             _profile(**kw)
 
-    def test_note_is_trimmed_and_blank_is_none(self):
-        assert _profile(note="  hi  ").note == "hi"
-        assert _profile(note="   ").note is None
+    def test_review_note_is_trimmed_and_blank_is_none(self):
+        assert _profile(review_note="  hi  ").review_note == "hi"
+        assert _profile(review_note="   ").review_note is None
+
+    def test_note_is_not_an_alias(self):
+        with pytest.raises(ValidationError):
+            _profile(note="hi")
 
     def test_client_request_id_shape(self):
         with pytest.raises(ValidationError):

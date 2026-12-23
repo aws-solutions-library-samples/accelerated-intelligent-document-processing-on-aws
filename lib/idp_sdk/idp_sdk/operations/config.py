@@ -313,6 +313,7 @@ class ConfigOperation:
         pattern: str = "pattern-2",
         show_merged: bool = False,
         strict: bool = False,
+        region: Optional[str] = None,
         **kwargs,
     ) -> ConfigValidationResult:
         """Validate a configuration file against system defaults.
@@ -323,6 +324,13 @@ class ConfigOperation:
             show_merged: Include merged configuration in result
             strict: If True, report deprecated/unknown fields as errors
                     (the caller decides whether to fail — the SDK only reports them)
+            region: The Region of the stack the configuration is for. When given,
+                    a model ID whose cross-Region inference-profile prefix that
+                    Region cannot call (an ``eu.`` profile for ``us-east-1``) is an
+                    error. Not taken from the client or the environment: validation
+                    is offline and names no stack, so an ambient Region could be
+                    another stack's. ``upload`` passes the Region it finds the
+                    stack in.
             **kwargs: Additional parameters
 
         Returns:
@@ -368,7 +376,7 @@ class ConfigOperation:
             )
 
         try:
-            result = validate_config(user_config, pattern=pattern)
+            result = validate_config(user_config, pattern=pattern, region=region)
         except ImportError as e:
             return ConfigOperation._validation_unavailable(e, document_loaded=True)
 
@@ -700,7 +708,7 @@ class ConfigOperation:
             )
 
             if not pattern:
-                # BDA mode is `use_bda`, which is the flag the pipeline itself
+                # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), the flag the pipeline itself
                 # branches on. This used to sniff
                 # `classification.classificationMethod == "bda"` — a THIRD value
                 # that key never legitimately held (its enum was
@@ -711,10 +719,10 @@ class ConfigOperation:
                 # YAML, DynamoDB or UI round-trip can deliver this flag as the
                 # string "false", which is truthy, and the wrong answer here
                 # merges a pipeline configuration onto the BDA defaults.
-                from idp_common.config.flags import flag_is_true
+                from idp_common.config.flags import blueprint_mode_value, flag_is_true
 
                 uses_bda = bool(
-                    config_data and flag_is_true(config_data.get("use_bda"))
+                    config_data and flag_is_true(blueprint_mode_value(config_data))
                 )
                 pattern = "pattern-1" if uses_bda else "pattern-2"
 
@@ -840,7 +848,15 @@ class ConfigOperation:
         # `config-validate`, never the command that stores the configuration.
         validation_warnings: list[str] = []
         if validate:
-            result = self.validate(config_file, pattern=pattern or "pattern-2")
+            from idp_sdk._core.region import resolve_region
+
+            # The Region the stack is looked up in (see _configure_config_env), so
+            # a model ID that Region cannot call is refused before it is stored.
+            result = self.validate(
+                config_file,
+                pattern=pattern or "pattern-2",
+                region=resolve_region(self._client._region),
+            )
             validation_warnings = list(result.warnings)
             if not result.valid:
                 # The gate holds either way — an unchecked configuration is not
@@ -1088,7 +1104,7 @@ class ConfigOperation:
     ) -> ConfigActivateResult:
         """Activate a configuration version in a deployed IDP stack.
 
-        If the configuration has use_bda=True, performs BDA blueprint sync
+        If the configuration has use_aws_blueprints=True, performs BDA blueprint sync
         before activation (matches CLI and Web UI behavior).
 
         Args:
@@ -1138,11 +1154,7 @@ class ConfigOperation:
                 )
 
             # Enhancement 2: BDA blueprint sync before activation
-            use_bda = (
-                existing_config.use_bda
-                if hasattr(existing_config, "use_bda")
-                else False
-            )
+            use_bda = bool(getattr(existing_config, "use_aws_blueprints", False))
 
             bda_synced = False
             # `bda_classes_synced`, `bda_classes_failed`, `bda_orphaned_arns` and
@@ -1159,15 +1171,19 @@ class ConfigOperation:
                     config_version,
                 )
                 try:
-                    from idp_common.bda.bda_blueprint_service import (
-                        BdaBlueprintService,
+                    from idp_common.blueprints.backend import linked_project_for_sync
+                    from idp_common.blueprints.service import (
+                        BlueprintService,
                         classes_not_sent,
                     )
 
-                    bda_project_arn = manager.get_bda_project_arn(config_version)
-                    bda_service = BdaBlueprintService(
+                    bda_project_arn, bda_backend = linked_project_for_sync(
+                        manager, config_version
+                    )
+                    bda_service = BlueprintService(
                         dataAutomationProjectArn=bda_project_arn,
                         region=self._client._region,
+                        backend=bda_backend,
                     )
 
                     if not bda_project_arn:
@@ -1310,6 +1326,7 @@ class ConfigOperation:
         model_id: Optional[str] = None,
         generate_test_set: bool = True,
         status_callback: Optional[Callable[[float, str], None]] = None,
+        model_lambda_hook_arn: Optional[str] = None,
     ) -> ConfigBootstrapResult:
         """Author a document class from a description and save it to a profile.
 
@@ -1337,6 +1354,11 @@ class ConfigOperation:
             generate_test_set: ``False`` skips the synthetic test set even when
                 the generator and a ``TEST_SET_BUCKET`` are available.
             status_callback: ``callable(percent, message)`` for progress.
+            model_lambda_hook_arn: Send every schema-authoring and
+                catalog-matching model call to this ``GENAIIDP-`` Lambda function
+                instead of Bedrock. Implies ``model_id='LambdaHook'`` (any other
+                ``model_id`` raises ``ValueError``), and skips the synthetic test
+                set, because the document generator calls Bedrock directly.
 
         Returns:
             ConfigBootstrapResult. ``success`` false carries ``error``; ``success``
@@ -1367,6 +1389,7 @@ class ConfigOperation:
             quality_threshold=quality_threshold,
             augment=augment,
             model_id=model_id,
+            model_lambda_hook_arn=model_lambda_hook_arn,
         )
         result = bootstrap_mod.run_bootstrap(
             request,
@@ -1506,7 +1529,7 @@ class ConfigOperation:
 
         return None
 
-    def sync_bda(
+    def sync_blueprints(
         self,
         direction: str = "bidirectional",
         mode: str = "replace",
@@ -1516,11 +1539,13 @@ class ConfigOperation:
         config_profile: Optional[str] = None,
         **kwargs,
     ) -> ConfigSyncBdaResult:
-        """Synchronize document class schemas between IDP configuration and BDA blueprints.
+        """Synchronize document class schemas between IDP configuration and blueprints.
 
         Performs bidirectional or one-way synchronization between the IDP
-        configuration's document classes and BDA (Bedrock Data Automation)
-        blueprints.
+        configuration's document classes and the blueprints of its Blueprint mode
+        project, on the service the profile's ``blueprint_service`` selects (Amazon
+        Bedrock Data Automation or Amazon Textract Insights). ``sync_bda`` is this
+        method's former name and remains an alias.
 
         ``'cleanup_orphaned'`` is not a sync: it deletes every blueprint carrying the
         stack's name prefix that no class in the named profile accounts for. That is an
@@ -1559,8 +1584,8 @@ class ConfigOperation:
 
         try:
             os.environ["STACK_NAME"] = name
-            from idp_common.bda.bda_blueprint_service import (
-                BdaBlueprintService,
+            from idp_common.blueprints.service import (
+                BlueprintService,
                 classes_not_sent,
             )
             from idp_common.config.configuration_manager import ConfigurationManager
@@ -1613,11 +1638,16 @@ class ConfigOperation:
                 if refusal is not None:
                     return refusal
 
-            # Get or create BDA project ARN
-            bda_project_arn = manager.get_bda_project_arn(config_version)
-            bda_service = BdaBlueprintService(
+            # Get or create the project ARN, on the service blueprint_service selects
+            from idp_common.blueprints.backend import linked_project_for_sync
+
+            bda_project_arn, bda_backend = linked_project_for_sync(
+                manager, config_version, direction
+            )
+            bda_service = BlueprintService(
                 dataAutomationProjectArn=bda_project_arn,
                 region=self._client._region,
+                backend=bda_backend,
             )
 
             if not bda_project_arn:
@@ -1715,7 +1745,7 @@ class ConfigOperation:
                     f"A BDA sync status entry carries no {missing_key} key, so "
                     "the classes the sync processed cannot be named. Those "
                     "entries are produced by "
-                    "BdaBlueprintService.create_blueprints_from_custom_configuration; "
+                    "BlueprintService.create_blueprints_from_custom_configuration; "
                     "a rename of that key has to be made here too."
                 ) from missing_key
 
@@ -1779,3 +1809,7 @@ class ConfigOperation:
                 orphaned_blueprint_arns=failed_orphans,
                 error=str(e),
             )
+
+    #: ``sync_blueprints`` under its name from before Blueprint mode served two
+    #: services.
+    sync_bda = sync_blueprints

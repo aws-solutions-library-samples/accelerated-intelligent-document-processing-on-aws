@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import MagicMock
 
@@ -400,3 +401,75 @@ def test_a_rule_whose_description_is_empty_is_refused_rather_than_dropped():
         "runtime drops it silently, so the ruleset persists one rule short."
     )
     assert "blank" in error
+
+
+# ---------------------------------------------------------------------------
+# General rules: the prompts ask for them, and their own examples are general
+# ---------------------------------------------------------------------------
+
+
+def _example_rule_classes(text: str) -> List[Dict[str, Any]]:
+    parsed = json.loads(extract_json_from_text(text))
+    return parsed if isinstance(parsed, list) else [parsed]
+
+
+def _fallback_discovery() -> RulesDiscovery:
+    discovery = RulesDiscovery(
+        input_bucket="b", input_prefix="k.pdf", config=IDPConfig()
+    )
+    discovery.bedrock_client = MagicMock()
+    return discovery
+
+
+def test_shipped_example_passes_the_specificity_check():
+    """The prompt's own example would not be flagged as document-specific."""
+    from idp_common.config.rule_specificity import find_document_specific_rules
+
+    config = load_shipped_rule_discovery_config()
+    classes = _example_rule_classes(_shipped_output_format_example(config))
+    assert classes and classes[0]["rule_properties"]
+    assert find_document_specific_rules(classes) == []
+
+
+def test_shipped_example_declares_input_kind():
+    config = load_shipped_rule_discovery_config()
+    classes = _example_rule_classes(_shipped_output_format_example(config))
+    assert {rc.get("input_kind") for rc in classes} == {"policy"}
+
+
+def test_fallback_sample_passes_the_specificity_check():
+    from idp_common.config.rule_specificity import find_document_specific_rules
+
+    discovery = _fallback_discovery()
+    classes = _example_rule_classes(discovery._sample_rule_output_format())
+    assert sum(len(rc["rule_properties"]) for rc in classes) > 1
+    assert find_document_specific_rules(classes) == []
+    assert "(30000-39999)" in discovery._sample_rule_output_format()
+    assert discovery._validate_rules_response(classes)[0]
+
+
+def test_prompts_ask_for_general_rules_and_input_kind():
+    """The YAML default, the code fallback and the agentic schema ask for general
+    rules and the policy-or-sample judgment, and none asks for verbatim values."""
+    from idp_common.discovery.models import PolicyRuleClass, RuleProperty
+
+    config = load_shipped_rule_discovery_config()
+    notebook = (
+        Path(__file__).resolve().parents[5]
+        / "notebooks/examples/config/rules_discovery.yaml"
+    ).read_text()
+    prompts = {
+        "yaml": config.discovery.rules.task_prompt,
+        "notebook": notebook,
+        "fallback": _fallback_discovery()._prompt_rules_discovery(),
+    }
+    for name, prompt in prompts.items():
+        assert "general requirement" in prompt, name
+        assert "input_kind" in prompt, name
+        assert "VERBATIM" not in prompt, name
+        assert "Include specific codes, numbers" not in prompt, name
+
+    rule_description = RuleProperty.model_fields["description"].description or ""
+    assert "general requirement" in rule_description
+    assert "VERBATIM" not in rule_description
+    assert "input_kind" in PolicyRuleClass.model_fields

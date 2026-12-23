@@ -21,23 +21,119 @@ import {
   Alert,
 } from '@cloudscape-design/components';
 import type { BoxProps } from '@cloudscape-design/components';
-import { useNavigate } from 'react-router-dom';
-import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
+import { useNavigate } from 'react-router';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
+import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
 import RoutingLayout from '../config-routing/RoutingLayout';
 import type { RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import useUserRole from '../../hooks/use-user-role';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
+import { blueprintService, blueprintServiceName, isBlueprintModeFlagPath, usesAwsBlueprints } from '../../utils/blueprint-mode';
+import {
+  HOOK_ONLY_POLICY,
+  hookOnlyFieldRule,
+  isHookOnlyProfile,
+  isRejectedValue,
+  type HookOnlyFieldRule,
+} from '../../utils/hook-only-policy';
+import { HookOnlyProfileContext } from '../../contexts/hook-only-profile';
+import { hookOnlyFieldMessages, hookOnlyOptionMessage, hookOnlySettingMessage } from '../common/hook-only-messages';
 
-const messages = defineMessages<{ routingTab: NoMessageValues }>({
+const messages = defineMessages<{
+  routingTab: NoMessageValues;
+  generateWritersOnly: NoMessageValues;
+  blueprintModeOn: { readonly service: string };
+  blueprintModeOff: NoMessageValues;
+}>({
+  blueprintModeOn: {
+    id: 'configuration.builder.blueprintModeOn',
+    defaultMessage:
+      'Switching to Blueprint mode replaces the OCR / Classification / Extraction steps with {service}. Those sections are hidden and the Blueprint mode settings apply instead. Save to keep this change.',
+    description:
+      'Warning under the Blueprint mode toggle of the configuration form after it was turned on and not yet saved. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
+  },
+  blueprintModeOff: {
+    id: 'configuration.builder.blueprintModeOff',
+    defaultMessage:
+      'Switching off Blueprint mode restores the OCR / Classification / Extraction pipeline and hides the Blueprint mode settings. Save to keep this change.',
+    description: 'Warning under the Blueprint mode toggle of the configuration form after it was turned off and not yet saved.',
+  },
   routingTab: {
     id: 'configuration.builder.routingTab',
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
   },
+  generateWritersOnly: {
+    id: 'configuration.builder.generateWritersOnly',
+    defaultMessage: 'Generating a test set is available to Admins and Authors.',
+    description:
+      'Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author.',
+  },
 });
+
+const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onClick: () => void }): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <Button iconName="add-plus" onClick={onClick} disabled={!canWrite} disabledReason={intl.formatMessage(messages.generateWritersOnly)}>
+      Generate test set
+    </Button>
+  );
+};
+
+// Its own component so that `useIntl` runs only once the Blueprint-mode toggle has changed.
+const BlueprintModeChangeWarning = ({
+  turnedOn,
+  formValues,
+}: {
+  turnedOn: boolean;
+  formValues: Record<string, unknown>;
+}): React.JSX.Element => {
+  const intl = useIntl();
+  return turnedOn ? (
+    <FormattedMessage {...messages.blueprintModeOn} values={{ service: blueprintServiceName(blueprintService(formValues), intl) }} />
+  ) : (
+    <FormattedMessage {...messages.blueprintModeOff} />
+  );
+};
+
+/**
+ * What a field says in a hook-only profile (see utils/hook-only-policy.ts): the
+ * constraint under it, and a warning when its current value is one a save is refused
+ * for. Built only while the edited profile is hook-only, so a form without the setting
+ * renders exactly as before.
+ */
+const hookOnlyNotes = (
+  rule: HookOnlyFieldRule,
+  value: unknown,
+  hasChoices: boolean,
+): { constraint: React.ReactNode; warning?: React.ReactNode } => {
+  if (rule.kind === 'refused_feature') {
+    return { constraint: <FormattedMessage {...hookOnlySettingMessage(rule.feature)} /> };
+  }
+  if (rule.kind === 'rejected_option') {
+    const reason = <FormattedMessage {...hookOnlyOptionMessage(rule.option)} />;
+    return isRejectedValue(rule, value) ? { constraint: undefined, warning: reason } : { constraint: reason };
+  }
+  const named = value !== undefined && value !== null && String(value) !== '' ? String(value) : null;
+  return {
+    constraint: (
+      <FormattedMessage
+        {...(!hasChoices
+          ? hookOnlyFieldMessages.enterLambdaHook
+          : rule.emptyAllowed
+            ? hookOnlyFieldMessages.lambdaHookOrEmpty
+            : hookOnlyFieldMessages.lambdaHookOnly)}
+      />
+    ),
+    warning:
+      named && named !== HOOK_ONLY_POLICY.lambdaHookModel ? (
+        <FormattedMessage {...hookOnlyFieldMessages.valueNotAllowed} values={{ value: named }} />
+      ) : undefined,
+  };
+};
 
 // Turn a schema key into a concise, human-readable field label.
 // e.g. "assessment_integration" -> "Assessment Integration",
@@ -113,6 +209,12 @@ const _CLAUDE_EFFORT_TOKENS = [
   // 400, which is why the comment above excludes it by name. Default 'medium' per
   // the model card, and unlike Opus 5.5 thinking can still be disabled here.
   'claude-haiku-5-5',
+  // Sonnet 5.6 and Opus 5.6, redundant by substring and listed for the same reason
+  // as the 5.5 entries. All five levels accepted (verified live on Converse, us.
+  // profiles, us-east-1, 2026-12-21); card default 'medium'. Thinking cannot be
+  // disabled on either, so effort is their only thinking control.
+  'claude-sonnet-5-6',
+  'claude-opus-5-6',
 ];
 function modelSupportsReasoningEffort(modelId: unknown): boolean {
   if (typeof modelId !== 'string' || !modelId) {
@@ -625,6 +727,8 @@ interface ConfigBuilderProps {
   ruleSchema?: Record<string, unknown> | unknown[] | null;
   onRuleSchemaChange?: ((schema: unknown, isDirty: boolean) => void) | null;
   onRuleSchemaValidate?: ((isValid: boolean, errors: unknown[]) => void) | null;
+  /** What the server found about the policy rules (document-specific values), for the Policy Schema tab. */
+  policyRuleFindings?: PolicyRuleFindings | null;
   highlightClassName?: string | null;
   versionDescription?: string;
   onDescriptionChange?: ((description: string) => void) | null;
@@ -660,6 +764,7 @@ const ConfigBuilder = ({
   ruleSchema = null,
   onRuleSchemaChange = null,
   onRuleSchemaValidate = null,
+  policyRuleFindings = null,
   highlightClassName = null,
   versionDescription = '',
   onDescriptionChange = null,
@@ -673,7 +778,10 @@ const ConfigBuilder = ({
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
-  const { isAdmin } = useUserRole();
+  const { isAdmin, canWrite } = useUserRole();
+  // The profile being edited is hook-only: its model choices offer only LambdaHook, and
+  // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
+  const hookOnly = isHookOnlyProfile(formValues);
 
   // Deep-link to Test Studio with the generate modal pre-filled for this version.
   const goGenerateTestSet = (): void => {
@@ -1038,7 +1146,7 @@ const ConfigBuilder = ({
         if (getValueAtPath(formValues, siblingPath) !== undefined) {
           dependencyPath = siblingPath;
         } else {
-          // Fall back to top-level field (e.g., use_bda is at root, not inside assessment)
+          // Fall back to top-level field (e.g., use_aws_blueprints is at root, not inside assessment)
           dependencyPath = dependencyField;
         }
       }
@@ -1745,6 +1853,10 @@ const ConfigBuilder = ({
       displayValue = property.default;
     }
 
+    // In a hook-only profile: what this setting may hold (null for a setting it leaves alone).
+    const hookRule = hookOnly ? hookOnlyFieldRule(path) : null;
+    const hookDisabled = hookRule?.kind === 'refused_feature';
+
     // Dependencies are now checked in the main renderField function
 
     // If this is an object type, it should be rendered as an object field, not an input field
@@ -1843,11 +1955,16 @@ const ConfigBuilder = ({
       );
     } else if (property.enum) {
       const labelFor = (opt: string): string => enumOptionLabel(property, opt);
+      let choices = property.enum as string[];
+      // An empty escalation model calls no Bedrock model (the server accepts it), so it stays offered.
+      if (hookRule?.kind === 'hookable') choices = [...(hookRule.emptyAllowed ? [''] : []), HOOK_ONLY_POLICY.lambdaHookModel];
+      else if (hookRule?.kind === 'rejected_option') choices = choices.filter((opt) => !isRejectedValue(hookRule, opt));
       input = (
         <Select
           selectedOption={{ value: String(displayValue || ''), label: labelFor(String(displayValue || '')) }}
           onChange={({ detail }) => updateValue(path, detail.selectedOption.value)}
-          options={(property.enum as string[]).map((opt: string) => ({ value: opt, label: labelFor(opt) }))}
+          options={choices.map((opt: string) => ({ value: opt, label: labelFor(opt) }))}
+          disabled={hookDisabled}
         />
       );
     } else if (
@@ -1879,6 +1996,7 @@ const ConfigBuilder = ({
             onChange={({ detail }) => updateValue(path, detail.value)}
             rows={isPromptField ? 8 : 3}
             className="expandable-textarea"
+            disabled={hookDisabled}
           />
           {isPromptField && (
             <Box textAlign="right">
@@ -1894,21 +2012,24 @@ const ConfigBuilder = ({
         </SpaceBetween>
       );
     } else if (property.type === 'boolean') {
-      // The use_bda toggle changes the entire pipeline shape (Textract-based
-      // OCR/Classification/Extraction vs. Bedrock Data Automation). Surface an
-      // inline warning (S4) when the pending value differs from what's saved, so
-      // the large section swap isn't a silent surprise.
-      const isUseBda = path === 'use_bda';
-      const savedUseBda = isUseBda && mergedConfig ? !!getValueAtPath(mergedConfig, 'use_bda') : undefined;
+      // The Blueprint-mode toggle (use_aws_blueprints, use_bda before it) changes the
+      // entire pipeline shape (step-by-step OCR/Classification/Extraction vs. one AWS
+      // managed blueprint service). Surface an inline warning (S4) when the pending
+      // value differs from what's saved, so the large section swap isn't a silent surprise.
+      const isUseBda = isBlueprintModeFlagPath(path);
+      const savedUseBda = isUseBda && mergedConfig ? usesAwsBlueprints(mergedConfig) : undefined;
       const useBdaChanged = isUseBda && savedUseBda !== undefined && savedUseBda !== !!displayValue;
-      const toggle = <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} />;
+      // A hook-only profile cannot turn on an option with no hook path (Blueprint mode),
+      // but a profile that already has it on can still turn it off.
+      const toggleRefused = hookDisabled || (isRejectedValue(hookRule, !displayValue) && !isRejectedValue(hookRule, !!displayValue));
+      const toggle = (
+        <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} disabled={toggleRefused} />
+      );
       input = useBdaChanged ? (
         <SpaceBetween size="xs">
           {toggle}
           <Alert type="warning">
-            {displayValue
-              ? 'Switching to BDA mode replaces the Textract OCR / Classification / Extraction steps with Bedrock Data Automation. Those sections are hidden and BDA settings apply instead. Save to keep this change.'
-              : 'Switching off BDA mode restores the Textract-based OCR / Classification / Extraction pipeline and hides the BDA settings. Save to keep this change.'}
+            <BlueprintModeChangeWarning turnedOn={!!displayValue} formValues={formValues} />
           </Alert>
         </SpaceBetween>
       ) : (
@@ -1932,6 +2053,7 @@ const ConfigBuilder = ({
             updateValue(path, finalValue);
           }}
           placeholder={undefined}
+          disabled={hookDisabled}
         />
       );
     }
@@ -1956,8 +2078,16 @@ const ConfigBuilder = ({
       </ExtBox>
     );
 
-    // Use standard constraints
-    const finalConstraints = constraints.length > 0 ? constraints : undefined;
+    // Use standard constraints, after what a hook-only profile says about the field.
+    const hookNotes = hookRule ? hookOnlyNotes(hookRule, displayValue, Boolean(property.enum)) : null;
+    const finalConstraints = hookNotes?.constraint ? (
+      <>
+        {hookNotes.constraint}
+        {constraints.length > 0 ? ` ${constraints}` : null}
+      </>
+    ) : constraints.length > 0 ? (
+      constraints
+    ) : undefined;
 
     // Build CSS class: modified-field (different from default), unsaved-field (unsaved edit)
     const fieldClasses = ['compact-form-field'];
@@ -1982,6 +2112,7 @@ const ConfigBuilder = ({
         // present and reserves its spacing. See the same guard below.
         description={fieldDescription?.trim() ? <FieldDescription>{fieldDescription}</FieldDescription> : undefined}
         constraintText={finalConstraints}
+        warningText={hookNotes?.warning}
         stretch
         className={fieldClasses.join(' ')}
       >
@@ -2130,18 +2261,19 @@ const ConfigBuilder = ({
               <SpaceBetween size="s">
                 {generatorAvailable && (
                   <Box float="right">
-                    <Button iconName="add-plus" onClick={goGenerateTestSet}>
-                      Generate test set
-                    </Button>
+                    <GenerateTestSetButton canWrite={canWrite} onClick={goGenerateTestSet} />
                   </Box>
                 )}
                 <ExtBox style={{ height: 'calc(70vh - 60px)' }}>
-                  <SchemaBuilder
-                    key={`schema-${currentVersionName || 'default'}`}
-                    initialSchema={extractionSchema as Record<string, unknown> | null}
-                    onChange={onSchemaChange}
-                    onValidate={onSchemaValidate}
-                  />
+                  {/* The class editor's model overrides follow the profile's hook-only setting. */}
+                  <HookOnlyProfileContext.Provider value={hookOnly}>
+                    <SchemaBuilder
+                      key={`schema-${currentVersionName || 'default'}`}
+                      initialSchema={extractionSchema as Record<string, unknown> | null}
+                      onChange={onSchemaChange}
+                      onValidate={onSchemaValidate}
+                    />
+                  </HookOnlyProfileContext.Provider>
                 </ExtBox>
               </SpaceBetween>
             ),
@@ -2160,6 +2292,7 @@ const ConfigBuilder = ({
                         onValidate={onRuleSchemaValidate}
                         isRuleSchema={true}
                         highlightClassName={highlightClassName}
+                        policyRuleFindings={policyRuleFindings}
                       />
                     </ExtBox>
                   ),

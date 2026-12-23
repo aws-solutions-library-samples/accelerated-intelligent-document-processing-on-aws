@@ -34,6 +34,14 @@ def test_list_returns_zero(rp, monkeypatch, capsys):
     assert "zapdast" in out and "jobsapi" in out and "tenancy" in out
 
 
+def test_list_names_continuum_but_the_runner_does_not_run_it(rp, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "--list"])
+    assert rp.main() == 0
+    assert "continuum" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "continuum"])
+    assert rp.main() == 2
+
+
 def test_unknown_probe_errs(rp, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "nope"])
     assert rp.main() == 2
@@ -116,3 +124,43 @@ def test_self_deploy_requires_template_url(rp, monkeypatch):
     # No --stack-name and no --template-url → self-deploy mode can't proceed.
     monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "zapdast"])
     assert rp.main() == 2
+
+
+def test_every_probe_names_its_make_target_and_each_target_exists(rp):
+    """The listing prints MAKE_TARGETS, so a probe missing from it, or a target the
+    Makefile does not define, would tell the reader to run a command that fails."""
+    import re
+
+    makefile = open(os.path.join(_SDLC, os.pardir, os.pardir, "Makefile")).read()
+    defined = set(re.findall(r"^([A-Za-z0-9_-]+):", makefile, re.MULTILINE))
+    suffixes = {p.stack_suffix for p in rp.cbd.PROBE_VARIANTS}
+    assert set(rp.MAKE_TARGETS) == suffixes
+    for suffix, target in rp.MAKE_TARGETS.items():
+        assert target is None or target in defined, (suffix, target)
+
+
+def test_the_listing_prints_the_real_target(rp, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_stacktest.py", "--list"])
+    assert rp.main() == 0
+    out = capsys.readouterr().out
+    assert "make stacktest-pii-tokenize" in out
+    assert "make stacktest-hosting-global" in out
+    assert "make stacktest-piitok" not in out and "make stacktest-apigw)" not in out
+
+
+def test_piitok_refuses_an_existing_stack_and_runs_no_validator(
+    rp, monkeypatch, capsys
+):
+    calls = []
+    _fake_probes(
+        rp,
+        monkeypatch,
+        "piitok",
+        lambda stack: calls.append(stack) or {"success": True},
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["run_stacktest.py", "piitok", "--stack-name", "someone-else"]
+    )
+    assert rp.main() == 2
+    assert calls == []
+    assert "make stacktest-pii-tokenize" in capsys.readouterr().out

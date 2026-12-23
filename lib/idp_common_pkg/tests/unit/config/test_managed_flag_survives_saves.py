@@ -82,7 +82,11 @@ def _stack_shaped(preset: Path) -> Dict[str, Any]:
     body = yaml.safe_load(preset.read_text())
     body.pop("description", None)
     body.pop("pricing", None)
-    pattern = "pattern-1" if str(body.get("use_bda")).lower() == "true" else "pattern-2"
+    pattern = (
+        "pattern-1"
+        if str(body.get("use_aws_blueprints")).lower() == "true"
+        else "pattern-2"
+    )
     return merge_config_with_defaults(body, pattern=pattern, validate=False)
 
 
@@ -176,7 +180,7 @@ def _via_classes_discovery(mgr: ConfigurationManager, name: str) -> None:
 
 
 def _via_blueprint_optimizer(mgr: ConfigurationManager, name: str) -> None:
-    from idp_common.bda.blueprint_optimizer import BlueprintOptimizer
+    from idp_common.blueprints.optimizer import BlueprintOptimizer
 
     optimizer = object.__new__(BlueprintOptimizer)
     optimizer.config_manager = mgr
@@ -247,7 +251,7 @@ def _via_discovery_upload_resolver(mgr: ConfigurationManager, name: str) -> None
 def _via_bda_blueprint_service_class_write(
     mgr: ConfigurationManager, name: str
 ) -> None:
-    # Every class write in `BdaBlueprintService` is this one call; the service's
+    # Every class write in `BlueprintService` is this one call; the service's
     # BDA project calls around it are not on the save path.
     classes = mgr.get_raw_configuration(CONFIG_TYPE_CONFIG, name).get("classes", [])
     mgr.handle_update_custom_configuration(
@@ -452,7 +456,6 @@ def test_a_body_saved_without_managed_never_puts_it_in_the_body(manager, name):
 
 @pytest.fixture
 def update_configuration_module(monkeypatch):
-    monkeypatch.setitem(sys.modules, "cfnresponse", MagicMock())
     monkeypatch.syspath_prepend(str(_UPDATE_CONFIGURATION_DIR))
     sys.modules.pop("index", None)
     module = importlib.import_module("index")
@@ -685,3 +688,65 @@ def test_the_bypass_writer_does_not_read_an_unparseable_flag_as_managed(
     )
 
     assert _head(manager, "p")["Managed"] is False
+
+
+def _listed(mgr: ConfigurationManager, name: str) -> Dict[str, Any]:
+    return {v["versionName"]: v for v in mgr.list_config_versions()}[name]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("where", sorted(_FLAG_LOCATIONS))
+@pytest.mark.parametrize("stored", _STORED_FLAG_VALUES, ids=repr)
+def test_the_listing_reports_the_write_checks_decision(manager, stored, where):
+    """`adminOnlyWrite` in the listing is `profile_write_refusal`'s decision.
+
+    The web UI's profile pickers offer a profile to a caller who is not an Admin
+    only when the listing says so, and the write routes refuse by
+    `profile_write_refusal`; reading the stored flag differently would offer a
+    profile the server then refuses, or hide one it would accept."""
+    body = _stack_shaped(_DEFAULT_PRESET)
+    body.pop("managed", None)
+    manager.save_configuration(CONFIG_TYPE_CONFIG, copy.deepcopy(body), version="p")
+    _store_flag(manager, "p", where, stored)
+    expected = manager.get_configuration(CONFIG_TYPE_CONFIG, "p").managed
+
+    listed = _listed(manager, "p")
+
+    assert listed["managed"] is expected
+    assert listed["adminOnlyWrite"] is (manager.profile_write_refusal("p") is not None)
+    assert listed["adminOnlyWrite"] is expected
+
+
+@pytest.mark.unit
+def test_the_listing_marks_default_and_managed_profiles_admin_only(manager):
+    name = MANAGED_PRESETS[0]
+    _seed_managed(manager, name)
+    manager.save_configuration(
+        CONFIG_TYPE_CONFIG, _stack_shaped(_DEFAULT_PRESET), version="team"
+    )
+
+    listing = {
+        v["versionName"]: v["adminOnlyWrite"] for v in manager.list_config_versions()
+    }
+
+    assert listing == {DEFAULT_VERSION: True, name: True, "team": False}
+    for profile, admin_only in listing.items():
+        assert admin_only is (manager.profile_write_refusal(profile) is not None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stored", _UNREADABLE_FLAG_VALUES, ids=repr)
+def test_an_unparseable_flag_is_listed_admin_only_without_hiding_other_profiles(
+    manager, stored
+):
+    """The write check cannot read such a profile, so no Author write succeeds."""
+    body = _stack_shaped(_DEFAULT_PRESET)
+    manager.save_configuration(CONFIG_TYPE_CONFIG, copy.deepcopy(body), version="p")
+    manager.save_configuration(CONFIG_TYPE_CONFIG, copy.deepcopy(body), version="q")
+    _rewrite_head(manager, "p", Managed=stored)
+
+    assert _listed(manager, "p")["adminOnlyWrite"] is True
+    # Not reported as stack-managed: that would make the profile read-only in the
+    # editor for everyone on what may be a transient failure.
+    assert _listed(manager, "p")["managed"] is False
+    assert _listed(manager, "q")["adminOnlyWrite"] is False

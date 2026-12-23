@@ -16,7 +16,7 @@ Completing the review decides where the run after it starts
 (``idp_common.run_plan.restart``). A section the regroup added, or whose pages it
 changed, is extracted again, and the corrections saved for it are then set on its
 new result (``apply_review``). A BDA run cannot extract a section again, so the
-resolver refuses a regroup of a document that is processed in BDA mode.
+resolver refuses a regroup of a document that is processed in Blueprint mode.
 """
 
 from __future__ import annotations
@@ -47,6 +47,11 @@ def regroup_refusal(store: Any, doc_key: str, reviewer_key: str) -> Optional[str
     if item.owner_key != reviewer_key:
         logger.warning("Rejecting regroup of an in-review document: NOT_LEASE_HOLDER")
         return "NOT_LEASE_HOLDER: this item is assigned to someone else"
+    if getattr(item, "extracted_data", None) in ("view_only", "hidden"):
+        # The queue shows the extracted data read-only or not at all: regrouping
+        # is a correction, so the service refuses it.
+        logger.warning("Rejecting regroup of an in-review document: read-only queue")
+        return "CORRECTIONS_NOT_ALLOWED: this queue's extracted data is view only or hidden"
     return None
 
 

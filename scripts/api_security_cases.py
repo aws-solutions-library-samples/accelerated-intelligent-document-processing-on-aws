@@ -95,6 +95,25 @@ SEC_SCOPED_TOKENS = "SEC-2.1-SCOPE-PAGE-TOKENS"
 UNREADABLE_BODY = "__unreadable_body__"
 
 
+def tamper_sealed_token(token: str) -> str:
+    """Return ``token`` with one byte of its sealed ciphertext changed.
+
+    The ciphertext is the base64url segment after the last ``.``. Its final
+    character can carry only padding bits, so changing that character may decode
+    to the same bytes and leave the token valid. A character in the middle of
+    the segment always carries six data bits, so changing it changes the
+    decoded ciphertext. If ``token`` has no such segment, the middle character
+    of the whole string is changed instead.
+    """
+    head, dot, body = token.rpartition(".")
+    if not dot or len(body) < 4:
+        head, body = "", token
+    i = len(body) // 2
+    replacement = "A" if body[i] != "A" else "B"
+    changed = body[:i] + replacement + body[i + 1 :]
+    return f"{head}{dot}{changed}" if dot and head else changed
+
+
 def _iso_ms(moment: datetime) -> str:
     """UTC ISO-8601 with millisecond precision, the form the bulk API takes."""
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + (
@@ -1480,8 +1499,7 @@ def _run_scoped_reviewer_checks(
     one_queue = {"queueName": seeded["queue_id"], "claimable": False, "limit": 2}
     forged = [("v1 cursor naming an out-of-scope item", one_queue, old_cursor)]
     if first_token:
-        last = first_token[-1]
-        tampered = first_token[:-1] + ("A" if last != "A" else "B")
+        tampered = tamper_sealed_token(first_token)
         forged = [
             (
                 "one-queue token on the all-queues listing",

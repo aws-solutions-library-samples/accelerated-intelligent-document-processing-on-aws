@@ -5,7 +5,7 @@
 // queue item, an Annotator returns to Home › Tasks and an Admin (or an Author on a test
 // set) to the queue the item belongs to.
 import { useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 
 import useAppContext from '../../contexts/app';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';

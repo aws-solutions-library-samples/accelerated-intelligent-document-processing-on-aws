@@ -43,10 +43,12 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 from idp_common.config import configuration_manager as cm
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
     _is_full_config,
+    label_change_refusal,
 )
 from idp_common.config.constants import (
     ACTIVE_POINTER_KEY,
@@ -162,7 +164,7 @@ class TestIsFullConfig:
         )
 
     def test_non_section_keys_do_not_count_toward_the_threshold(self):
-        """`notes`/`use_bda`/`config_format_version` are not config sections.
+        """`notes`/`use_aws_blueprints`/`config_format_version` are not config sections.
 
         migrate_config() stamps config_format_version onto every raw read, so if
         arbitrary keys counted, a two-key sparse delta would start reading as
@@ -170,7 +172,7 @@ class TestIsFullConfig:
         """
         raw = {
             "notes": "x",
-            "use_bda": True,
+            "use_aws_blueprints": True,
             "config_format_version": "0.7",
             "managed": False,
             "test_set": "a",
@@ -219,7 +221,9 @@ class TestInit:
         with patch("idp_common.config.configuration_manager.boto3") as mock_boto3:
             manager = ConfigurationManager(region="us-west-2")
         assert manager.region == "us-west-2"
-        mock_boto3.resource.assert_called_once_with("dynamodb", region_name="us-west-2")
+        mock_boto3.resource.assert_called_once_with(
+            "dynamodb", region_name="us-west-2", config=DYNAMODB_RETRY_CONFIG
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1263,6 +1267,125 @@ class TestBdaProjectTracking:
 # ---------------------------------------------------------------------------
 
 
+OTHER_ARN = ARN + "-other"
+
+
+@pytest.mark.unit
+@mock_aws
+class TestBdaProjectOwnedBy:
+    """Deleting a profile deletes its linked BDA project only when this is True."""
+
+    def _seed(self, monkeypatch):
+        table = _make_table()
+        manager = _manager(monkeypatch)
+        for profile in ("a", "b"):
+            manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=profile)
+        table.put_item(Item={"Configuration": "BdaProject#a", "ProjectArn": ARN})
+        manager.set_bda_project_arn("a", ARN)
+        return manager, table
+
+    def test_owned_when_the_row_names_it_and_no_other_profile_links_it(
+        self, monkeypatch
+    ):
+        manager, _ = self._seed(monkeypatch)
+        assert manager.bda_project_owned_by("a", ARN) is True
+
+    def test_not_owned_while_another_profile_links_it(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        manager.set_bda_project_arn("b", ARN)
+        assert manager.bda_project_owned_by("a", ARN) is False
+
+    def test_not_owned_by_a_profile_with_no_tracking_row(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        manager.set_bda_project_arn("b", ARN)
+        assert manager.bda_project_owned_by("b", ARN) is False
+
+    def test_not_owned_when_the_row_names_another_project(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        assert manager.bda_project_owned_by("a", OTHER_ARN) is False
+
+    def test_an_empty_arn_is_never_owned_and_reads_nothing(self):
+        mock_table = Mock()
+        manager = _mock_table_manager(mock_table)
+        assert manager.bda_project_owned_by("a", "") is False
+        mock_table.get_item.assert_not_called()
+
+    def test_every_page_is_read_before_answering(self):
+        """A link from another profile on a later page must still be seen."""
+        mock_table = Mock()
+        mock_table.get_item.return_value = {
+            "Item": {"Configuration": "BdaProject#a", "ProjectArn": ARN}
+        }
+        mock_table.scan.side_effect = [
+            {
+                "Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#a"}],
+                "LastEvaluatedKey": {"Configuration": "k1"},
+            },
+            {"Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#b"}]},
+        ]
+        manager = _mock_table_manager(mock_table)
+
+        assert manager.bda_project_owned_by("a", ARN) is False
+        assert mock_table.scan.call_count == 2
+        second = mock_table.scan.call_args_list[1].kwargs
+        assert second["ExclusiveStartKey"] == {"Configuration": "k1"}
+        assert second["ConsistentRead"] is True
+
+    def test_owned_after_reading_every_page(self):
+        mock_table = Mock()
+        mock_table.get_item.return_value = {
+            "Item": {"Configuration": "BdaProject#a", "ProjectArn": ARN}
+        }
+        mock_table.scan.side_effect = [
+            {"Items": [], "LastEvaluatedKey": {"Configuration": "k1"}},
+            {"Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#a"}]},
+        ]
+        manager = _mock_table_manager(mock_table)
+
+        assert manager.bda_project_owned_by("a", ARN) is True
+        assert mock_table.scan.call_count == 2
+
+    @pytest.mark.parametrize("failing", ["get_item", "scan"])
+    def test_a_failed_read_raises_rather_than_answering(self, failing):
+        """An unreadable answer must never read as owned."""
+        mock_table = Mock()
+        mock_table.get_item.return_value = {
+            "Item": {"Configuration": "BdaProject#a", "ProjectArn": ARN}
+        }
+        mock_table.scan.return_value = {"Items": []}
+        getattr(mock_table, failing).side_effect = _client_error(
+            "ProvisionedThroughputExceededException"
+        )
+        manager = _mock_table_manager(mock_table)
+
+        with pytest.raises(ClientError):
+            manager.bda_project_owned_by("a", ARN)
+
+
+@pytest.mark.unit
+class TestLabelChangeRefusal:
+    @pytest.mark.parametrize(
+        "stored, requested",
+        [(None, "new"), ("", "new"), ("keep", "keep"), (None, None)],
+    )
+    def test_allowed(self, stored, requested):
+        assert label_change_refusal(stored, requested) is None
+
+    @pytest.mark.parametrize("requested", [None, "other"])
+    def test_clearing_or_replacing_an_existing_label_is_refused(self, requested):
+        assert "only an Admin" in (label_change_refusal("keep", requested) or "")
+
+
+@pytest.mark.unit
+class TestResolveAgainstDefaultWithNothingToReturn:
+    def test_no_default_and_no_unresolved_configuration_answers_none(self, caplog):
+        manager = _mock_table_manager(Mock())
+        with caplog.at_level("WARNING"):
+            result = manager._resolve_against_default("p", {}, None, lambda: None)
+        assert result == (None, False)
+        assert "cannot create merged config" in caplog.text
+
+
 @pytest.mark.unit
 @mock_aws
 class TestDeleteConfiguration:
@@ -1781,14 +1904,14 @@ class TestNullMeansRestoreToDefault:
         _make_table()
         manager = _manager(monkeypatch)
         _seed_default(manager)
-        target = {"notes": "customised", "use_bda": False}
+        target = {"notes": "customised", "use_aws_blueprints": False}
 
         manager._apply_deltas_with_default_restore(
-            target, {"notes": None, "use_bda": True}, "lending"
+            target, {"notes": None, "use_aws_blueprints": True}, "lending"
         )
 
         assert target["notes"] == "seeded-default-notes"
-        assert target["use_bda"] is True
+        assert target["use_aws_blueprints"] is True
 
     def test_a_null_restore_survives_an_end_to_end_update(self, monkeypatch):
         """The same thing through handle_update_custom_configuration, which is
@@ -1801,35 +1924,37 @@ class TestNullMeansRestoreToDefault:
         )
 
         manager.handle_update_custom_configuration(
-            {"notes": None, "use_bda": True}, version="lending"
+            {"notes": None, "use_aws_blueprints": True}, version="lending"
         )
 
         loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "lending")
         assert isinstance(loaded, IDPConfig)
         assert loaded.notes == "seeded-default-notes"
-        assert loaded.use_bda is True
+        assert loaded.use_aws_blueprints is True
 
     def test_setting_use_bda_false_through_an_update_is_persisted_as_false(
         self, monkeypatch
     ):
-        """`use_bda` defaults to False, so a False that were mistaken for a
+        """`use_aws_blueprints` defaults to False, so a False that were mistaken for a
         restore would look correct here — pin it against a default of True."""
         _make_table()
         manager = _manager(monkeypatch)
         manager.save_configuration(
-            CONFIG_TYPE_CONFIG, IDPConfig(use_bda=True), version=DEFAULT_VERSION
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(use_aws_blueprints=True),
+            version=DEFAULT_VERSION,
         )
         manager.save_configuration(
-            CONFIG_TYPE_CONFIG, IDPConfig(use_bda=True), version="lending"
+            CONFIG_TYPE_CONFIG, IDPConfig(use_aws_blueprints=True), version="lending"
         )
 
         manager.handle_update_custom_configuration(
-            {"use_bda": False}, version="lending"
+            {"use_aws_blueprints": False}, version="lending"
         )
 
         loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "lending")
         assert isinstance(loaded, IDPConfig)
-        assert loaded.use_bda is False
+        assert loaded.use_aws_blueprints is False
 
 
 # ---------------------------------------------------------------------------
@@ -2295,6 +2420,70 @@ class TestRevisionHelpers:
 
         assert manager.list_revisions("a")[0]["label"] is None
 
+    @pytest.mark.parametrize("requested", ["", "other"])
+    def test_without_may_replace_label_an_existing_label_is_kept(
+        self, monkeypatch, requested
+    ):
+        """Clearing a label would let retention delete the revision, which only
+        an Admin may do, so a caller who is not one may not clear or replace it."""
+        _make_table(with_bucket=True)
+        manager = _manager(monkeypatch, with_bucket=True)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="x"), version="a"
+        )
+        manager.label_revision("a", 1, label="keepme")
+
+        with pytest.raises(PermissionError, match="only an Admin"):
+            manager.label_revision("a", 1, label=requested, may_replace_label=False)
+
+        assert manager.list_revisions("a")[0]["label"] == "keepme"
+
+    def test_without_may_replace_label_an_unlabelled_revision_is_labelled(
+        self, monkeypatch
+    ):
+        _make_table(with_bucket=True)
+        manager = _manager(monkeypatch, with_bucket=True)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="x"), version="a"
+        )
+
+        assert manager.label_revision("a", 1, label="mine", may_replace_label=False)
+        assert manager.label_revision(
+            "a", 1, label="mine", notes="same label", may_replace_label=False
+        )
+
+        entry = manager.list_revisions("a")[0]
+        assert (entry["label"], entry["notes"]) == ("mine", "same label")
+
+    def test_the_label_rule_reads_the_label_inside_the_guarded_write(self, monkeypatch):
+        """A label set between the read and the write must still be seen: the
+        write is conditional on the index, so it retries on a fresh read, and the
+        rule is decided again on the entry that write would replace."""
+        _make_table(with_bucket=True)
+        manager = _manager(monkeypatch, with_bucket=True)
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(notes="x"), version="a"
+        )
+        original = manager.revisions._read_index_item
+        state = {"labelled": False}
+
+        def read_after_a_concurrent_label(profile):
+            item = original(profile)
+            if not state["labelled"]:
+                # The copy returned is unlabelled; the stored entry is not.
+                state["labelled"] = True
+                manager.label_revision("a", 1, label="set meanwhile")
+            return item
+
+        monkeypatch.setattr(
+            manager.revisions, "_read_index_item", read_after_a_concurrent_label
+        )
+
+        with pytest.raises(PermissionError):
+            manager.label_revision("a", 1, label="", may_replace_label=False)
+
+        assert manager.list_revisions("a")[0]["label"] == "set meanwhile"
+
     def test_label_revision_with_nothing_to_change_reports_false_and_writes_nothing(
         self, monkeypatch
     ):
@@ -2471,9 +2660,10 @@ class TestRevisionHelpers:
 @pytest.mark.unit
 @mock_aws
 class TestWriteRecordAndCompression:
-    def test_the_save_proceeds_when_reading_head_metadata_fails(self, monkeypatch):
-        """A failed preservation read loses the BDA link but must not lose the
-        configuration edit."""
+    def test_the_save_is_refused_when_reading_head_metadata_fails(self, monkeypatch):
+        """A head write is conditional on the head it replaces, so a head that
+        cannot be read is not written blind: the save fails, and the stored
+        configuration and its BDA link are both kept."""
         _make_table()
         manager = _manager(monkeypatch)
         manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="p")
@@ -2482,23 +2672,25 @@ class TestWriteRecordAndCompression:
         real_get_item = manager.table.get_item
 
         def flaky(**kwargs):
-            if "ProjectionExpression" in kwargs and "BdaProjectArn" in kwargs.get(
-                "ProjectionExpression", ""
+            if (
+                "BdaProjectArn"
+                in (kwargs.get("ExpressionAttributeNames") or {}).values()
             ):
                 raise _client_error("ProvisionedThroughputExceeded")
             return real_get_item(**kwargs)
 
-        with patch.object(manager.table, "get_item", side_effect=flaky):
+        with (
+            patch.object(manager.table, "get_item", side_effect=flaky),
+            pytest.raises(ClientError),
+        ):
             manager.save_configuration(
                 CONFIG_TYPE_CONFIG, IDPConfig(notes="edited"), version="p"
             )
 
         loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "p")
         assert isinstance(loaded, IDPConfig)
-        assert loaded.notes == "edited"
-        assert manager.get_bda_project_arn("p") is None, (
-            "the head field could not be read back, so it is genuinely lost"
-        )
+        assert loaded.notes is None
+        assert manager.get_bda_project_arn("p") == ARN
 
     def test_an_explicit_log_identifier_is_accepted(self, monkeypatch, caplog):
         _make_table()

@@ -41,7 +41,9 @@ def processing_mode(execution_input):
     if run_plan.get("mode") in ("pipeline", "bda"):
         return run_plan["mode"]
     wrapper = execution_input.get("document") or {}
-    return "bda" if wrapper.get("use_bda") is True else "pipeline"
+    # `use_bda` first: the field CheckProcessingMode reads in this release.
+    flag = wrapper.get("use_bda", wrapper.get("use_aws_blueprints"))
+    return "bda" if flag is True else "pipeline"
 
 
 def handler(event, context):

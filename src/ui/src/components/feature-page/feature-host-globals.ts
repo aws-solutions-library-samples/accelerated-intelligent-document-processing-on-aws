@@ -3,7 +3,7 @@
 
 /**
  * Exposes the host's React / ReactDOM / Cloudscape / aws-amplify /
- * aws-amplify/api / react-router-dom / recharts instances as `window.*` globals
+ * aws-amplify/api / React Router / recharts instances as `window.*` globals
  * so that feature UMD bundles (built with rollup externals mapped to `React`,
  * `ReactDOM`, `ReactRouterDOM`, `awsAmplify`, `awsAmplifyApi`,
  * `CloudscapeComponents`, `Recharts`, `CloudscapeDesignTokens`) can resolve
@@ -29,7 +29,8 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';
-import * as ReactRouterDOM from 'react-router-dom';
+import * as ReactRouter from 'react-router';
+import { HydratedRouter, RouterProvider } from 'react-router/dom';
 import * as awsAmplify from 'aws-amplify';
 import * as awsAmplifyApi from 'aws-amplify/api';
 import * as CloudscapeComponents from '@cloudscape-design/components';
@@ -76,7 +77,11 @@ export function installFeatureHostGlobals(): void {
   // exports into the `ReactDOM` namespace so both `react-dom` and
   // `react-dom/client` externals resolve to the same global.
   w.ReactDOM = { ...(ReactDOM as object), ...(ReactDOMClient as object) };
-  w.ReactRouterDOM = ReactRouterDOM;
+  // Features externalise `react-router-dom` as `ReactRouterDOM`. In React Router 7
+  // that package is `export * from 'react-router'` plus the two DOM-only
+  // components from `react-router/dom`; the host depends on `react-router`
+  // directly, so the global is assembled to that same shape.
+  w.ReactRouterDOM = { ...(ReactRouter as object), HydratedRouter, RouterProvider };
   w.awsAmplify = awsAmplify;
   // `generateClient` (the GraphQL client factory) lives in the `aws-amplify/api`
   // subpath, NOT the root namespace. Features that call the host's AppSync API

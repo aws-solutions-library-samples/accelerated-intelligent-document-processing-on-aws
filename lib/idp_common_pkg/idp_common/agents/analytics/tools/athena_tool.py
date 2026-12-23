@@ -12,13 +12,60 @@ from typing import Any, Dict
 import boto3
 from strands import tool
 
+from ...common import caller_context
 from ..analytics_logger import analytics_logger
+from ..query_scope import QueryLimits, scope_query
 from ..query_validation import QueryNotAllowedError, validate_read_only_query
 
 logger = logging.getLogger(__name__)
 
 # Maximum number of rows that can be returned directly when return_full_query_results=True
 MAX_ROWS_TO_RETURN_DIRECTLY = 100
+
+
+#: The refusal when the caller's limits cannot be read. ``caller_context`` raises
+#: the document APIs' refusal, which names a document; this one names the query.
+LIMITS_UNREADABLE = (
+    "The query was not run: the access limits of the user this question is for "
+    "could not be determined."
+)
+
+
+def _limit_to_caller(query: str, config: Dict[str, Any]) -> str:
+    """The statement to send for ``query``: the query limited to the rows the
+    recorded caller may read, or the query itself for an unrestricted caller.
+
+    Raises ``QueryNotAllowedError`` when the query cannot be limited, and
+    ``PermissionError`` when the caller's limits cannot be read.
+    """
+    try:
+        limits = caller_context.reporting_limits()
+    except PermissionError as e:
+        raise PermissionError(LIMITS_UNREADABLE) from e
+    if limits.unrestricted:
+        return query
+
+    def _test_runs():
+        try:
+            return caller_context.studio_run_submissions()
+        except caller_context.StudioRunsUnavailable:
+            raise
+        except Exception as e:
+            logger.warning(
+                f"Denied an analytics query: Test Studio runs could not be read: {e}"
+            )
+            raise PermissionError(LIMITS_UNREADABLE) from e
+
+    statement = scope_query(
+        query,
+        QueryLimits(
+            config_scope=limits.config_scope, hide_test_runs=limits.hide_test_runs
+        ),
+        database=str(config.get("athena_database") or ""),
+        test_runs=_test_runs,
+    )
+    logger.info("Analytics query limited to the caller's configuration scope")
+    return statement
 
 
 @tool
@@ -31,6 +78,14 @@ def run_athena_query(
     The query must be exactly one read-only statement: a SELECT (optionally starting
     with WITH), or a SHOW or DESCRIBE statement. Anything else is refused without
     being sent to Athena, and the response explains why.
+
+    The query runs within the signed-in caller's limits (``caller_context``): for a
+    caller with a configuration-profile scope, or without Test Studio, every
+    reporting table it reads is replaced by a subquery keeping only the rows that
+    caller may read (``query_scope``), and a query that cannot be limited that way
+    is refused; for such a caller SHOW and DESCRIBE are refused too, and table
+    schemas come from get_table_info. An unrestricted caller's query runs as
+    written.
 
     Uses boto3 to execute the query on Athena. Query results are stored in s3.
     Successful execution will return a dict with result_column_metadata,
@@ -58,7 +113,8 @@ def run_athena_query(
         # so this check runs before anything else is done with it.
         try:
             query = validate_read_only_query(query)
-        except QueryNotAllowedError as e:
+            statement = _limit_to_caller(query, config)
+        except (QueryNotAllowedError, PermissionError) as e:
             logger.warning(f"Query not run: {e}")
             result = {
                 "success": False,
@@ -73,10 +129,10 @@ def run_athena_query(
         athena_client = boto3.client("athena", region_name=config.get("aws_region"))
 
         # Start query execution
-        analytics_logger.log_query(query)
+        analytics_logger.log_query(statement)
         logger.info(f"return_full_query_results: [{return_full_query_results}]")
         response = athena_client.start_query_execution(
-            QueryString=query,
+            QueryString=statement,
             QueryExecutionContext={"Database": config["athena_database"]},
             ResultConfiguration={"OutputLocation": config["athena_output_location"]},
         )
@@ -252,6 +308,15 @@ def run_athena_query(
                 "athena_error_details": error_details,
                 "query": query,
             }
+            if statement != query:
+                # The statement Athena ran is the query with row limits added, so
+                # an error can name a column (config_version, document_id) the
+                # agent's own query never mentions.
+                result["note"] = (
+                    "Row limits for the user's access were added to this query "
+                    "before it ran; an error naming config_version or document_id "
+                    "comes from those limits."
+                )
             analytics_logger.log_content("run_athena_query", result)
             logger.info(f"return_full_query_results: [{return_full_query_results}]")
             return result

@@ -214,3 +214,31 @@ def test_client_error_does_not_crash(reload_module):
     assert result["checkEnabled"] is True
     assert result["latestVersion"] is None
     assert "ThrottlingException" in (result["errorMessage"] or "")
+
+
+@pytest.mark.unit
+def test_an_aws_errors_message_is_not_returned(reload_module):
+    """Every signed-in user reads this; the code is kept, the message is not.
+
+    The message of an AWS refusal names this function's assumed role.
+    """
+    from botocore.exceptions import ClientError
+
+    mod = reload_module(
+        {
+            "PUBLIC_ARTIFACTS_BUCKET": "bucket",
+            "PUBLIC_ARTIFACTS_PREFIX": "artifacts/genai-idp",
+        }
+    )
+    mod._CACHE.update(timestamp=0.0, value=None)
+    role = "arn:aws:sts::123456789012:assumed-role/IDP-VersionCheckRole/fn"
+    s3_client = MagicMock()
+    s3_client.get_object.side_effect = ClientError(
+        {"Error": {"Code": "KMS.AccessDeniedException", "Message": f"User: {role}"}},
+        "GetObject",
+    )
+    with patch.object(mod.boto3, "client", return_value=s3_client):
+        result = mod.lambda_handler({}, None)
+
+    assert "KMS.AccessDeniedException" in result["errorMessage"]
+    assert role not in result["errorMessage"]

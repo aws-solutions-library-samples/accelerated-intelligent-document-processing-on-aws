@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
 import { ConsoleLogger } from 'aws-amplify/utils';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 
 import { Button, useAuthenticator } from '@aws-amplify/ui-react';
 import { Spinner } from '@cloudscape-design/components';
@@ -13,6 +13,7 @@ import { InboxProvider } from '../contexts/inbox';
 import { ReviewWorkProvider } from '../contexts/review-work';
 import useParameterStore from '../hooks/use-parameter-store';
 import useAppContext from '../contexts/app';
+import { TEST_STUDIO_GROUPS } from '../components/common/test-studio-groups';
 import useUserRole from '../hooks/use-user-role';
 
 import DocumentEditRoute from './DocumentEditRoute';
@@ -21,6 +22,7 @@ import DocumentsQueryRoutes from './DocumentsQueryRoutes';
 import DocumentsAnalyticsRoutes from './DocumentsAnalyticsRoutes';
 import TestStudioRoutes from './TestStudioRoutes';
 import RequireRole from './RequireRole';
+import { AGENT_CHAT_ROLES, DOCUMENT_AGENTS_ROLES } from './page-roles';
 import AgentChatRoutes from './AgentChatRoutes';
 import QuickStartWidget from '../components/agent-chat/QuickStartWidget';
 import useQuickStartAvailable from '../hooks/use-quick-start-available';
@@ -61,8 +63,9 @@ const messages = defineMessages<{ signOut: NoMessageValues }>({
   },
 });
 
-// Who opens Test Studio. A Reviewer works Production review queues only.
-const TEST_STUDIO_ROLES = ['Admin', 'Author', 'Annotator', 'Viewer'] as const;
+// Who opens Test Studio: the groups the API serves Test Studio and its run documents to.
+// A Reviewer works Production review queues only, and a Viewer is not shown Test Studio runs.
+const TEST_STUDIO_ROLES = TEST_STUDIO_GROUPS;
 
 interface AuthRoutesProps {
   redirectParam: string;
@@ -219,10 +222,24 @@ const AuthRoutes = ({ redirectParam }: AuthRoutesProps): React.JSX.Element => {
   ) : (
     <Routes>
       <Route path={WELCOME_PATH} element={<WelcomePage />} />
-      <Route path={`${AGENT_CHAT_PATH}/*`} element={<AgentChatRoutes />} />
+      <Route
+        path={`${AGENT_CHAT_PATH}/*`}
+        element={
+          <RequireRole roles={AGENT_CHAT_ROLES}>
+            <AgentChatRoutes />
+          </RequireRole>
+        }
+      />
       <Route path={`${FEATURES_PATH_PREFIX}/*`} element={<FeaturesRoutes />} />
       <Route path={`${DOCUMENTS_KB_QUERY_PATH}/*`} element={<DocumentsQueryRoutes />} />
-      <Route path={`${DOCUMENTS_ANALYTICS_PATH}/*`} element={<DocumentsAnalyticsRoutes />} />
+      <Route
+        path={`${DOCUMENTS_ANALYTICS_PATH}/*`}
+        element={
+          <RequireRole roles={DOCUMENT_AGENTS_ROLES}>
+            <DocumentsAnalyticsRoutes />
+          </RequireRole>
+        }
+      />
       {/* Test Studio is not a Reviewer's: a Reviewer who also holds one of these roles keeps it. */}
       <Route
         path={`${TEST_STUDIO_PATH}/*`}

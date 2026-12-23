@@ -19,6 +19,7 @@ import {
   SegmentedControl,
   Checkbox,
   Box,
+  Textarea,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import yaml from 'js-yaml';
@@ -37,6 +38,7 @@ const logger = new ConsoleLogger('UploadDocumentPanel');
 
 import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
+import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
 
 const client = generateClient();
 
@@ -92,10 +94,14 @@ const messages = defineMessages<{
   autoImportLabel: { readonly configId: string };
   autoImportHint: { readonly configId: string };
   autoImportAlreadyImported: { readonly configId: string };
+  autoImportUnavailable: { readonly configId: string };
   resultsTitle: NoMessageValues;
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
   resultsObjectKey: { readonly key: string };
+  attributesLabel: NoMessageValues;
+  attributesDescription: { readonly example: string };
+  attributesInvalid: { readonly example: string };
 }>({
   title: {
     id: 'documents.upload.title',
@@ -286,9 +292,16 @@ const messages = defineMessages<{
   autoImportAlreadyImported: {
     id: 'documents.upload.autoImport.alreadyImported',
     defaultMessage:
-      'This sample is tuned for the already-imported “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.',
+      'This sample is tuned for the “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.',
     description:
-      'Shown when the configuration the selected sample is tuned for is already imported as a profile. {configId} is the name of that profile.',
+      'Shown when the configuration profile the selected sample is tuned for exists, whether the stack deployed it or it was imported earlier. {configId} is the name of that profile.',
+  },
+  autoImportUnavailable: {
+    id: 'documents.upload.autoImport.unavailable',
+    defaultMessage:
+      'The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.',
+    description:
+      "Error when the configuration a sample is tuned for could not be read from the configuration library. The commonest cause is a stack-managed profile outside the user's configuration scope, which has no library copy. {configId} is the profile name; the quoted phrase is the checkbox label above it.",
   },
   resultsTitle: {
     id: 'documents.upload.results.title',
@@ -310,6 +323,25 @@ const messages = defineMessages<{
     id: 'documents.upload.results.objectKey',
     defaultMessage: 'Object Key: {key}',
     description: 'Line under a successful upload result. {key} is the S3 object key the file was stored under.',
+  },
+  attributesLabel: {
+    id: 'documents.upload.attributes.label',
+    defaultMessage: 'Document attributes (optional)',
+    description:
+      'Label of the optional field on the Upload Documents page where the user types caller-supplied document attributes, as a JSON object, to attach to every uploaded file.',
+  },
+  attributesDescription: {
+    id: 'documents.upload.attributes.description',
+    defaultMessage:
+      'A JSON object of key to value stored with each document and returned with its results, for example {example}. Keys use lower-case letters, digits, _ and -.',
+    description:
+      'Help text under the document attributes field on the Upload Documents page. {example} is a sample JSON object, shown as plain text; leave it as it is.',
+  },
+  attributesInvalid: {
+    id: 'documents.upload.attributes.invalid',
+    defaultMessage: 'Document attributes must be a JSON object, such as {example}.',
+    description:
+      'Error on the Upload Documents page when the document attributes field is not a JSON object. {example} is a sample JSON object; leave it as it is.',
   },
 });
 
@@ -341,6 +373,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const [uploadStatus, setUploadStatus] = useState<UploadStatusItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [prefix, setPrefix] = useState('');
+  const [attributesText, setAttributesText] = useState('');
   const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
   // null = the profile's current configuration.
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
@@ -426,14 +459,19 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     setAssignment(null);
     let cancelled = false;
     const timer = setTimeout(async () => {
-      const result = await previewAssignment(probeKey, selectedVersion?.value, selectedRevision);
+      // The attributes the upload will carry, so the preview applies the
+      // attribute mappings ingest will apply (#1851). Text that is not a JSON
+      // object is previewed as no attributes; the upload refuses it anyway.
+      const attributesJson = attributesArgument(attributesText);
+      const attributes = attributesJson ? (JSON.parse(attributesJson) as Record<string, unknown>) : null;
+      const result = await previewAssignment(probeKey, selectedVersion?.value, selectedRevision, attributes);
       if (!cancelled) setAssignment(result);
     }, 400);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [probeKey, selectedVersion?.value, selectedRevision, previewAssignment]);
+  }, [probeKey, selectedVersion?.value, selectedRevision, attributesText, previewAssignment]);
 
   // Load the bundled sample manifest the first time the user switches to it.
   useEffect(() => {
@@ -518,7 +556,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       isJson = true;
     }
     if (!file) {
-      throw new Error(`Could not load configuration '${configId}' from the library`);
+      // Most often a stack-managed profile outside the user's scope, which has no
+      // library copy; getFile also returns null on a failed request.
+      throw new Error(intl.formatMessage(messages.autoImportUnavailable, { configId }));
     }
     const parsed = isJson ? JSON.parse(file.content) : yaml.load(file.content);
     if (!parsed || typeof parsed !== 'object') {
@@ -538,6 +578,11 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const uploadLocalFiles = async () => {
     if (selectedFiles.length === 0) {
       setError(intl.formatMessage(messages.errorNoFiles));
+      return;
+    }
+    const attributes = attributesArgument(attributesText);
+    if (attributes === null) {
+      setError(intl.formatMessage(messages.attributesInvalid, { example: ATTRIBUTES_EXAMPLE }));
       return;
     }
 
@@ -566,6 +611,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
               bucket: (settings as Record<string, unknown>).InputBucket as string, // Explicitly pass the input bucket
               version: selectedVersion?.value, // Pass selected version (optional)
               revision: selectedRevision ?? undefined, // Pin a revision (optional)
+              attributes, // Document attributes as JSON text (optional)
             },
           });
 
@@ -732,8 +778,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       );
     }
 
-    // Everything below this point describes a mapping, so there has to be one.
-    if (!assignment.mappingPrefix) return null;
+    // Everything below this point describes a mapping, so there has to be one: a
+    // prefix mapping, or an attribute mapping that decided with no prefix mapping.
+    if (!assignment.mappingPrefix && assignment.source !== 'attribute-mapping') return null;
     if (assignment.conflict) {
       const mappingWins = assignment.source === 'prefix-mapping';
       return (
@@ -829,6 +876,22 @@ const UploadDocumentPanel = (): React.JSX.Element => {
               showFileSize
               showFileLastModified
               {...({ showFileThumbnail: true, tokenLimit: 10, disabled: isUploading } as Record<string, unknown>)}
+            />
+          </FormField>
+        )}
+
+        {!isSampleMode && (
+          <FormField
+            label={intl.formatMessage(messages.attributesLabel)}
+            description={intl.formatMessage(messages.attributesDescription, { example: ATTRIBUTES_EXAMPLE })}
+          >
+            <Textarea
+              value={attributesText}
+              onChange={({ detail }) => setAttributesText(detail.value)}
+              placeholder={ATTRIBUTES_EXAMPLE}
+              disabled={isUploading}
+              rows={3}
+              ariaLabel={intl.formatMessage(messages.attributesLabel)}
             />
           </FormField>
         )}

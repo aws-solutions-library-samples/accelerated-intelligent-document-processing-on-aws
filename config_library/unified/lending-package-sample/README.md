@@ -7,7 +7,7 @@ This directory contains the default-lending configuration for the GenAI IDP Acce
 
 ## Processing Mode
 
-**Default Mode**: Pipeline (use_bda: false) — Uses Amazon Textract for OCR, then Bedrock LLM (Nova/Claude) for classification, extraction, assessment, and summarization. Set use_bda: true for BDA mode.
+**Default Mode**: Pipeline (use_aws_blueprints: false) — Uses Amazon Textract for OCR, then Bedrock LLM (Nova/Claude) for classification, extraction, assessment, and summarization. Set use_aws_blueprints: true for Blueprint mode.
 
 ## Validation Level
 

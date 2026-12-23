@@ -4,7 +4,6 @@
 """
 Lambda function to summarize document content using the SummarizationService from idp_common.
 """
-import copy
 import json
 import os
 import logging
@@ -14,6 +13,7 @@ import time
 from idp_common import get_config, summarization
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
+from idp_common.dynamodb.service import record_failed_attempt
 from idp_common.utils import (
     calculate_lambda_metering,
     failure_metering,
@@ -25,7 +25,7 @@ from idp_common.utils.transient_errors import is_transient_error, raise_if_trans
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 
 def handler(event, context):
     """Summarize one document. See ``_handle``.
@@ -94,9 +94,9 @@ def _handle(event, context):
         document_service = create_document_service()
         logger.info(f"Updating document status to {document.status}")
         document_service.update_document(document)
-        # The document as this attempt started it, before the service mutates it.
-        # A transient failure writes this back with the attempt's usage added.
-        attempt_start = copy.deepcopy(document)
+        # Set once the attempt's own record exists, which a failed attempt's
+        # usage is recorded on.
+        tracked_key = document.input_key
         
         # Load configuration - use document's version if specified, otherwise use active version
         config_version = getattr(document, 'config_version', None)
@@ -160,11 +160,20 @@ def _handle(event, context):
             # Step Functions retries the step, so the document is not FAILED: it
             # keeps its SUMMARIZING status, and only a final failure is persisted.
             # The model calls the attempt completed were billed, so their usage
-            # (attached to the error by the service) goes onto the tracking
-            # record, which is what an execution that ends unsuccessfully
-            # reports (#2122).
-            if 'attempt_start' in locals():
-                _record_transient_attempt(attempt_start, e)
+            # (attached to the error by the service) is recorded with every other
+            # failed attempt of the execution, apart from the row's Metering that
+            # the next attempt's first write replaces. The workflow tracker adds
+            # it to the execution's usage, whether it fails or later succeeds
+            # (#2122, #2155).
+            if 'tracked_key' in locals():
+                record_failed_attempt(
+                    document_service,
+                    tracked_key,
+                    event.get('execution_arn'),
+                    context,
+                    failure_metering(e),
+                    'summarization',
+                )
             raise
 
         # Update document status to FAILED if we have a document object
@@ -180,29 +189,3 @@ def _handle(event, context):
             
         raise e
 
-
-def _record_transient_attempt(attempt_start, error):
-    """Write the attempt's usage to the tracking record, leaving its status alone.
-
-    ``attempt_start`` is the document as the attempt wrote it at its start, with
-    status SUMMARIZING. A failure here is logged rather than raised, so it cannot
-    replace the transient error Step Functions retries on.
-    """
-    attempt_metering = failure_metering(error)
-    if not attempt_metering:
-        return
-    try:
-        attempt_start.metering = merge_metering_data(
-            copy.deepcopy(attempt_start.metering), attempt_metering
-        )
-        logger.info(
-            "Recording the usage of the summarization attempt that failed with a "
-            "transient error; the document stays %s for the retry",
-            attempt_start.status,
-        )
-        create_document_service().update_document(attempt_start)
-    except Exception as record_error:
-        logger.error(
-            f"Failed to record the failed attempt's usage: {record_error}",
-            exc_info=True,
-        )

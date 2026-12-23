@@ -104,7 +104,10 @@ export default tseslint.config(
 
       // Import rules. `virtual:` is the Vite virtual-module scheme (the i18n catalogs,
       // served by scripts/i18n/vite-plugin-catalogs.mjs), which the node resolver cannot see.
-      'import-x/no-unresolved': ['error', { ignore: ['\\.css$', '^virtual:'] }],
+      // `@feature-platform/` is an alias only Vitest defines (vite.config.js `test.alias`),
+      // for host tests that drive extension code; src/test-utils/feature-platform.d.ts
+      // declares what they import, so the lint and tsc pass on src/ui alone.
+      'import-x/no-unresolved': ['error', { ignore: ['\\.css$', '^virtual:', '^@feature-platform/'] }],
       'import-x/extensions': [
         'error',
         'ignorePackages',

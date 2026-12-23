@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Threat Model
 
-This solution ships with a STRIDE threat model: **123 threats** across the
+This solution ships with a STRIDE threat model: **141 threats** across the
 architecture, the processing pipeline, the web UI and API, the agent and chat
 features, the extensibility points, and the analytics stack, each with a risk
 score, the controls that address it, and — where a control does not fully cover
@@ -15,7 +15,7 @@ the threat — the residual risk stated plainly.
 
 It lives in the repository under
 [`security/threat-modeling/`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/tree/develop/security/threat-modeling)
-rather than on this documentation site, because it is a 24-document corpus that is
+rather than on this documentation site, because it is a corpus of documents that is
 read alongside the templates and code. This page is the entry point to it: what it
 covers, how to read a threat entry, and how the model is kept from going stale.
 
@@ -77,18 +77,15 @@ the strength of it. A threat model that counts intentions as controls is more
 dangerous than one that is merely out of date, because it reads as assurance.
 
 And the corpus does not claim uniform freshness. Each document records the release
-it was last verified against in an **Applies to release** row, and those rows fall
-into three categories rather than two. Of the 23 documents that carry the row, six
-were **re-derived from source** in the most recent review — the two architecture
-documents and the four feature-threat documents the README names. Six more read the
-same release because they are **regenerated or reconciled from those sources**
-rather than independently re-verified: the risk matrix, the STRIDE analysis, the
-threat-ID glossary, the executive summary, the implementation guide and the README
-itself are summaries whose content is derived from the per-surface documents, so
-they move whenever those move. The remaining eleven were **carried forward** and
-still name the older release they were last verified against (ten at v0.6.3, one at
-v0.6.5.dev1); their counts and cross-references were reconciled, but their threat
-entries were not re-checked against code.
+it was last verified against in an **Applies to release** row, and a row moves only
+when that document was checked as a whole against the code. In the most recent
+review, against 0.7.0, every document that carries the row was checked that way,
+including the derived summaries — the risk matrix, the STRIDE analysis, the
+threat-ID glossary, the executive summary and the implementation guide — whose
+content follows the per-surface documents. The README's "What reviewed covers"
+section says what that review checked and what it did not: nothing was measured
+against a deployed stack, and test citations were checked to exist rather than
+matched to each mitigation.
 
 The distinction matters when reading a status column. A derived summary is exactly
 as current as the sources it was regenerated from, and no more; a carried-forward

@@ -27,6 +27,7 @@ from idp_common.monitoring.cloudwatch_logs_service import (
     search_stack_wide,
 )
 
+from ...common.caller_context import authorize_document, authorize_stack_wide_read
 from ..config import create_error_response
 from .dynamodb_tool import fetch_document_record
 from .xray_tool import extract_lambda_request_ids
@@ -53,11 +54,21 @@ def _resolve_max_log_events(requested: Optional[int], configured: int) -> int:
     does a count below 1: CloudWatch Logs cannot be sent one, because the
     ``FilterLogEvents`` ``limit`` has a minimum of 1, and a rejected request reads
     as "no events found". The configuration model holds the configured value above
-    0. A count of 1 or more is used as given.
+    0. A count of 1 or more is used as given, up to that maximum.
     """
     if requested is not None and requested >= 1:
-        return requested
+        return min(requested, MAX_LOG_EVENTS)
     return min(configured, MAX_LOG_EVENTS)
+
+
+def _resolve_bounded(requested: Optional[int], configured: int, maximum: int) -> int:
+    """A caller-supplied count or window, or the configured default, within
+    ``maximum``. The arguments come from the model, which takes them from the
+    user's question, so the advertised maximum is applied to them as well as to
+    the configured default."""
+    if requested is not None and requested >= 1:
+        return min(requested, maximum)
+    return min(configured, maximum)
 
 
 def _get_params() -> Dict[str, Any]:
@@ -133,14 +144,20 @@ def search_cloudwatch_logs(
         Dict containing error events, search metadata, and processing context
     """
     try:
+        # A document's own logs are read on that document's authority; a search
+        # across the stack returns log lines of every document, so it takes the
+        # rule of the other reads across every document.
+        if document_id:
+            authorize_document(document_id)
+        else:
+            authorize_stack_wide_read("search_cloudwatch_logs")
+
         params = _get_params()
-        effective_hours_back = (
-            min(params["lookback_hours"], MAX_HOURS_BACK)
-            if hours_back is None
-            else hours_back
+        effective_hours_back = _resolve_bounded(
+            hours_back, params["lookback_hours"], MAX_HOURS_BACK
         )
-        effective_max_log_groups = max_log_groups or min(
-            params["max_log_groups"], MAX_LOG_GROUPS
+        effective_max_log_groups = _resolve_bounded(
+            max_log_groups, params["max_log_groups"], MAX_LOG_GROUPS
         )
         effective_max_log_events = _resolve_max_log_events(
             max_log_events, params["max_log_events"]
@@ -167,6 +184,8 @@ def search_cloudwatch_logs(
                 ttl,
             )
 
+    except PermissionError as e:
+        return create_error_response(str(e), document_id=document_id, events_found=0)
     except Exception as e:
         logger.error("CloudWatch log search failed: %s", e)
         return create_error_response(str(e), document_id=document_id, events_found=0)
@@ -203,11 +222,10 @@ def search_performance_issues(
         Dict containing performance events, search metadata, and infrastructure context
     """
     try:
+        authorize_stack_wide_read("search_performance_issues")
         params = _get_params()
-        effective_hours_back = (
-            min(params["lookback_hours"], MAX_HOURS_BACK)
-            if hours_back is None
-            else hours_back
+        effective_hours_back = _resolve_bounded(
+            hours_back, params["lookback_hours"], MAX_HOURS_BACK
         )
         effective_max_log_events = _resolve_max_log_events(
             max_log_events, params["max_log_events"]
@@ -277,6 +295,8 @@ def search_performance_issues(
         logger.info("Performance search response: %s", response)
         return response
 
+    except PermissionError as e:
+        return create_error_response(str(e), events_found=0)
     except Exception as e:
         logger.error("Performance search failed: %s", e)
         return create_error_response(str(e), events_found=0)

@@ -87,6 +87,7 @@ const renderThumbnail = async (bucket: string, inputKey: string): Promise<string
     url: presignedUrl,
     disableAutoFetch: true,
     disableStream: false,
+    isEvalSupported: false,
   }).promise;
   try {
     const page = await pdf.getPage(1);

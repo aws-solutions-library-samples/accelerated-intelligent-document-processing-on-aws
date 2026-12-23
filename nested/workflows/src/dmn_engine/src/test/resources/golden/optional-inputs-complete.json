@@ -1,0 +1,114 @@
+{
+  "description" : "The received date and the allowance are null by design, and the outcome is decided",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "optional-inputs.dmn" ],
+    "decisions" : [ "Outcome" ],
+    "context" : {
+      "Service date" : "2026-03-10",
+      "Received date" : null,
+      "Filing window" : 90,
+      "Start date" : "2026-01-01",
+      "End date" : "2026-12-31",
+      "Amount" : 120,
+      "Allowance remaining" : null,
+      "Status" : "active"
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "optional-inputs",
+      "namespace" : "urn:idp:workflows:test:optional-inputs"
+    },
+    "decisions" : [ {
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "id" : "in_term",
+      "name" : "In term",
+      "status" : "SUCCEEDED",
+      "result" : true
+    }, {
+      "id" : "late",
+      "name" : "Late",
+      "status" : "SUCCEEDED",
+      "result" : false
+    }, {
+      "id" : "covered",
+      "name" : "Covered amount",
+      "status" : "SUCCEEDED",
+      "result" : 120
+    }, {
+      "id" : "outcome",
+      "name" : "Outcome",
+      "status" : "SUCCEEDED",
+      "result" : "pay"
+    } ],
+    "trace" : [ {
+      "kind" : "decision",
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "inputs" : {
+        "Service date" : "2026-03-10",
+        "Received date" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "late",
+      "name" : "Late",
+      "inputs" : {
+        "Days to receipt" : null,
+        "Filing window" : 90
+      },
+      "status" : "SUCCEEDED",
+      "result" : false
+    }, {
+      "kind" : "decision",
+      "id" : "in_term",
+      "name" : "In term",
+      "inputs" : {
+        "Service date" : "2026-03-10",
+        "Start date" : "2026-01-01",
+        "End date" : "2026-12-31"
+      },
+      "status" : "SUCCEEDED",
+      "result" : true
+    }, {
+      "kind" : "decision",
+      "id" : "covered",
+      "name" : "Covered amount",
+      "inputs" : {
+        "In term" : true,
+        "Amount" : 120,
+        "Allowance remaining" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : 120
+    }, {
+      "kind" : "decision_table",
+      "node" : "Outcome",
+      "table" : "Outcome",
+      "matchedRules" : [ "outcome-pay" ],
+      "selectedRules" : [ "outcome-pay" ],
+      "matchedRows" : [ 3 ],
+      "selectedRows" : [ 3 ]
+    }, {
+      "kind" : "decision",
+      "id" : "outcome",
+      "name" : "Outcome",
+      "inputs" : {
+        "Status" : "active",
+        "Late" : false,
+        "Covered amount" : 120
+      },
+      "status" : "SUCCEEDED",
+      "result" : "pay"
+    } ],
+    "messages" : [ ]
+  }
+}

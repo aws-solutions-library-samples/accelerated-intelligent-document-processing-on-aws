@@ -11,6 +11,7 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { IntlProvider } from 'react-intl';
 
 import PromptPreview from '../PromptPreview';
 import { isPromptKey, stripPromptComments, stripPromptCommentsInConfig } from '../promptComments';
@@ -104,6 +105,8 @@ describe('PromptPreview with commented prompts', () => {
           },
         }}
       />,
+      // The preview's text is react-intl messages, which need a provider; English is inline.
+      { wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider> },
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { expanded: false, name: /Processing Step/i }));

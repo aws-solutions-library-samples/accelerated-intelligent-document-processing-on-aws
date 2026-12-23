@@ -43,12 +43,21 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: tests inherit them too, and a test calling main() would then act as the weekly
 #: run it is sitting in: on the eu-central-1 schedule, `IDP_TEST_REGION` made six
 #: tests fail and the run never reached its deploy. A test that needs one sets it.
+#: Every variable a `$CI_PIPELINE_SOURCE == "schedule" && $IDP_...` rule in
+#: .gitlab-ci.yml reads belongs here; test_ci_run_selectors.py derives that set
+#: from the file and fails on one this list misses, which is how the weekly
+#: Terraform-upgrade schedule's own variable once failed five tests in its run.
 CI_RUN_SELECTORS = (
     "CI_PIPELINE_SOURCE",
     "IDP_TEST_REGION",
     "IDP_RUN_PROBES",
     "IDP_IAC",
     "IDP_RUN_TERRAFORM_MIGRATION",
+    "IDP_RUN_TERRAFORM_UPGRADE",
+    "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION",
+    "IDP_RUN_CFN_UPGRADE",
+    "IDP_RUN_LOAD_PROBE",
+    "IDP_EDGE_SWEEP",
 )
 
 
@@ -59,7 +68,13 @@ def _no_inherited_run_selectors(monkeypatch):
 
 
 @pytest.fixture
-def cbd():
+def real_stack_delete_confirmation():
+    """Request this to let `cbd`'s cleanup_stack read the stack's status for real
+    (through whatever boto3 client the test installs) instead of the stub below."""
+
+
+@pytest.fixture
+def cbd(request, monkeypatch):
     """Import (and reset per-test global state on) the harness module."""
     import codebuild_deployment as module
 
@@ -68,6 +83,19 @@ def cbd():
     module.ABORT_TESTS.clear()
     if hasattr(module._thread_local, "never_abort"):
         del module._thread_local.never_abort
+    # cleanup_stack reads the stack's status back after its delete and polls a
+    # stack still deleting for up to STACK_DELETE_CONFIRM_SECONDS (#2753). A test
+    # that reaches it without installing a CloudFormation client would, with
+    # credentials in the environment, poll a real account for that long; so the
+    # stack reads as deleted unless the test asks for the real read.
+    if "real_stack_delete_confirmation" not in request.fixturenames:
+        monkeypatch.setattr(
+            module,
+            "_confirm_stack_deleted",
+            lambda stack_name: module.teardown_sweeps.StackDeleteOutcome(
+                stack_name, "DELETE_COMPLETE"
+            ),
+        )
     yield module
     module.ABORT_TESTS.clear()
     if hasattr(module._thread_local, "never_abort"):

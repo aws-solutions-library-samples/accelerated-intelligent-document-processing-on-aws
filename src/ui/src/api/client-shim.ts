@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // GraphQL-shaped client used across the UI. AWS AppSync has been removed; the
-// app talks to an API Gateway HTTP API via the thin REST client. Call sites
+// app talks to an API Gateway REST API via the thin REST client. Call sites
 // keep the historical shape:
 //
 //   import { generateClient } from '../api/client-shim';
 //   const client = generateClient();
 //   await client.graphql({ query, variables });
 //
-// `graphql()` POSTs queries/mutations to ${VITE_API_BASE_URL}/op/<field>;
+// `graphql()` POSTs queries/mutations to ${apiBaseUrl}/op/<field>;
 // subscriptions are replaced by polling (see use-polling.ts) and the streaming
 // chat client (stream-client.ts). Amplify is still used for Cognito auth only.
 import { createRestClient } from './rest-client';

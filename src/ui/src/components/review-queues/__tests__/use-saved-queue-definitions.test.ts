@@ -23,7 +23,7 @@ const def = (over: Partial<ReviewQueueDefinition> = {}): ReviewQueueDefinition =
     priority: 50,
     checklist: [],
     rejectReasons: [],
-    skipReasons: [],
+    releaseReasons: [],
     timeLimitMinutes: 60,
     eligibleAnnotators: [],
     isDefaultQueue: true,

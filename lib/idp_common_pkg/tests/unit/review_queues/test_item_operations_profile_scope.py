@@ -25,7 +25,7 @@ from idp_common.review_queues.models import (
 )
 from idp_common.review_queues.queue_defs import (
     DEFAULT_REJECT_REASONS,
-    DEFAULT_SKIP_REASONS,
+    DEFAULT_RELEASE_REASONS,
     QueueDefinition,
 )
 from idp_common.review_queues.service import ReviewQueueService
@@ -102,7 +102,7 @@ OPERATIONS = [
     ("get_item_detail", lambda s, c, k: s.get_item_detail(c, k)),
     ("claim", lambda s, c, k: s.claim(c, k, CYCLE)),
     ("renew", lambda s, c, k: s.renew(c, k, CYCLE)),
-    ("release", lambda s, c, k: s.release(c, k, CYCLE, DEFAULT_SKIP_REASONS[0])),
+    ("release", lambda s, c, k: s.release(c, k, CYCLE, DEFAULT_RELEASE_REASONS[0])),
     ("save_draft", lambda s, c, k: s.save_draft(c, k, CYCLE, "1", {"a": 1}, None)),
     ("complete", lambda s, c, k: s.complete(c, k, CYCLE)),
     ("reject", lambda s, c, k: s.reject(c, k, CYCLE, DEFAULT_REJECT_REASONS[0])),

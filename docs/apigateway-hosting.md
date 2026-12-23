@@ -82,6 +82,11 @@ The Web UI and the data API are served from **one origin and one stage**, so:
 > the other gateway-level errors carry the same headers minus the CSP (they are
 > JSON error bodies, already `nosniff`). Keep the two policies in sync when
 > either changes.
+>
+> **Error bodies**: a 404 or 500 from either S3-proxy method returns a fixed
+> plain-text body (`Not Found` or `Internal Server Error`), never the error
+> document S3 returned to API Gateway, which describes the signed request (the
+> bucket, the account and the integration role).
 
 ### How the SPA is served
 
@@ -92,13 +97,19 @@ The Web UI and the data API are served from **one origin and one stage**, so:
   intact. The JSON data path is unaffected — the dispatcher base64-decodes
   request bodies.
 - The SPA uses **HashRouter**, so client-side routes live in the URL fragment
-  (`/api/#/...`) and need no server-side rewrite — deep links are served by
-  `index.html` at `/`, and a genuinely nonexistent asset path returns 404 (the
-  `{proxy+}` route maps each path to the matching S3 key; there is no
-  rewrite-to-`index.html` because hash routing makes it unnecessary).
-- Because the API serves under the stage prefix `/api`, the UI is **built with
-  Vite `base=/api/`** (CodeBuild sets `VITE_UI_BASE_PATH=/api/` automatically in
-  this mode), so every asset URL resolves under `/api/`.
+  (`/api/index.html#/...`) and need no server-side rewrite, and a genuinely
+  nonexistent asset path returns 404 (the `{proxy+}` route maps each path to the
+  matching S3 key; there is no rewrite-to-`index.html` because hash routing makes
+  it unnecessary).
+- The UI is built with **relative asset URLs**, the same bundle for both hosting
+  modes, and reads its stack values from `runtime-config.json` beside
+  `index.html` (see [Runtime configuration](./web-ui.md#runtime-configuration-runtime-configjson)).
+  Relative URLs resolve under `/api/` only from a page URL that ends in a slash or
+  a file name, and API Gateway sends `/api` and `/api/` to the same stage-root
+  method, so `GET /api` and `GET /api/` both answer **302 to `/api/index.html`**,
+  keeping the query string (the sign-in return from an external IdP carries
+  `?code=...&state=...`). The application's address in this mode is therefore
+  `/api/index.html#/...`.
 
 ## Configuration
 
@@ -156,9 +167,16 @@ The UI URL in API Gateway mode is an output of the API resolvers nested stack,
 which is created *after* the Cognito user-pool client. To avoid a circular
 CloudFormation dependency, the stack registers the API Gateway callback / logout
 URLs on the Cognito client via a post-deploy custom resource
-(`WebUIClientOAuthUrls`) rather than declaring them inline. This is transparent —
+(`WebUIClientOAuthUrlsG2`) rather than declaring them inline. This is transparent —
 no action is required — but note that if you use an **External IdP**, the OAuth
 redirect URL is `https://<api-id>.execute-api.<region>.amazonaws.com/api/`.
+
+The [Terraform module](terraform.md) gives those URL lists one writer. The Cognito
+client ignores later changes to its callback and logout URLs, and
+`WebUIClientOAuthUrlsG2` writes them in every hosting mode: the URLs the template
+declares, plus the API Gateway URLs in this mode. It runs again whenever the
+declared URLs change, so a changed `CustomDomainUrl` still reaches the client, and
+a second `terraform apply` leaves the client as it is.
 
 If you front the app with a **custom domain**, set `CustomDomainUrl`; the Web UI
 then uses `window.location.origin` for OAuth redirects so both the API Gateway
@@ -191,14 +209,22 @@ If you previously deployed with `WebUIHosting=ALB`:
 
 ## Troubleshooting
 
-- **UI loads but assets 404**: confirm the build ran with
-  `VITE_UI_BASE_PATH=/api/` (CodeBuild sets this automatically when
-  `WebUIHosting=APIGateway`). Asset URLs in `index.html` must start with `/api/`.
+- **Blank page, assets 403 or 404**: open the UI at `/api/` or
+  `/api/index.html`, which is where `GET /api` redirects. Asset URLs in
+  `index.html` are relative (`./assets/...`) and must resolve under `/api/`; a
+  stage that still answers `GET /api/` with `index.html` itself instead of a 302
+  was deployed from an older template.
+- **"The web UI could not load its configuration"**: `runtime-config.json` beside
+  `index.html` is missing or invalid; the page names the problem. The stack's
+  `WebUIDeployment` custom resource writes it when the stack is created and on every
+  update that changes one of its values, so check that resource in the stack's
+  events and its function's log group (`WebUIDeployerLogGroup`) (see
+  [Runtime configuration](./web-ui.md#runtime-configuration-runtime-configjson)).
 - **UI unreachable in PRIVATE mode**: verify you are inside the VPC and the
   execute-api endpoint has `PrivateDnsEnabled: true`; check the endpoint SG
   allows 443 from your client.
 - **403 on the UI with WAF enabled**: your client IP is not in
   `WAFAllowedIPv4Ranges`.
 - **OAuth redirect_mismatch with External IdP**: confirm the
-  `WebUIClientOAuthUrls` custom resource succeeded (CloudWatch logs) and the
+  `WebUIClientOAuthUrlsG2` custom resource succeeded (CloudWatch logs) and the
   client's callback URLs include the execute-api `/api/` URL.

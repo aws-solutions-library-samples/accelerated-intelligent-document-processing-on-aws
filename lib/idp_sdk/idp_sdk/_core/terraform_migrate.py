@@ -71,10 +71,24 @@ INFERRED = "inferred"
 
 # The user pool groups the module declares, by group name.
 MODULE_GROUPS = {
-    "Admin": "awscc_cognito_user_pool_group.admin_group",
-    "Author": "awscc_cognito_user_pool_group.author_group",
-    "Reviewer": "awscc_cognito_user_pool_group.reviewer_group",
-    "Viewer": "awscc_cognito_user_pool_group.viewer_group",
+    "Admin": "aws_cognito_user_group.admin_group",
+    "Author": "aws_cognito_user_group.author_group",
+    "Reviewer": "aws_cognito_user_group.reviewer_group",
+    "Viewer": "aws_cognito_user_group.viewer_group",
+}
+# The address each new-module target had in modules that still created it
+# through awscc. A migration onto such a release (an older pinned module) imports
+# there instead; ``_declared`` picks whichever the installed module declares.
+EARLIER_AWSCC_ADDRESSES = {
+    "aws_kms_key.customer_managed_encryption_key": (
+        "awscc_kms_key.customer_managed_encryption_key"
+    ),
+    **{
+        address: address.replace(
+            "aws_cognito_user_group.", "awscc_cognito_user_pool_group."
+        )
+        for address in MODULE_GROUPS.values()
+    },
 }
 ADMIN_USER_ADDRESS = "aws_cognito_user.admin_user"
 ADMIN_GROUP_ATTACHMENT_ADDRESS = (
@@ -498,7 +512,7 @@ KINDS: Tuple[ResourceKind, ...] = (
         MEASURED,
         "Encrypts the adopted buckets and tables. The module's key policy "
         "replaces the old one.",
-        "awscc_kms_key.customer_managed_encryption_key",
+        "aws_kms_key.customer_managed_encryption_key",
     ),
     # --- Cognito ---------------------------------------------------------------
     ResourceKind(
@@ -967,7 +981,9 @@ _ROLE_ARN_LINE = re.compile(r'^\s*role_arn\s*=\s*("(?:[^"\\]|\\.)*")\s*$', re.M)
 
 def terraform_role_arn(main_tf: Path) -> Optional[str]:
     """The role the new deployment's ``aws`` and ``awscc`` providers assume, read
-    from its ``main.tf``; None when they assume none.
+    from its ``main.tf``; None when they assume none. A ``main.tf`` with no
+    ``awscc`` block (a module that creates nothing through it) is read by its
+    ``aws`` block alone.
 
     The migration's own AWS calls use the same identity, so they read and change
     the account Terraform deploys to. Refuses when it cannot tell: no
@@ -985,6 +1001,11 @@ def terraform_role_arn(main_tf: Path) -> Optional[str]:
     for name in ("aws", "awscc"):
         m = re.search(_PROVIDER_BLOCK.format(name=name), text, re.S | re.M)
         if not m:
+            if name == "awscc":
+                # A module with no awscc resource gets no awscc block
+                # (render_main_tf), so only the aws provider makes calls.
+                roles[name] = roles["aws"]
+                continue
             raise IDPConfigurationError(
                 f'{path} has no provider "{name}" block, so this command cannot '
                 "tell which credentials Terraform uses"
@@ -1117,15 +1138,29 @@ def _import_id(new_type: str, inst: OldInstance, pool_id: Optional[str]) -> str:
         return a["bucket"]
     if new_type == "aws_dynamodb_table":
         return a["name"]
-    if new_type == "awscc_kms_key":
+    if new_type in ("aws_kms_key", "awscc_kms_key"):
         return a.get("key_id") or a["id"]
     if new_type == "aws_cognito_user_pool":
         return a["id"]
+    if new_type == "aws_cognito_user_group":
+        return f"{pool_id}/{a['name']}"
     if new_type == "awscc_cognito_user_pool_group":
         return f"{pool_id}|{a['name']}"
     if new_type == "aws_cognito_user":
         return f"{pool_id}/{a['username']}"
     raise IDPConfigurationError(f"no import id rule for {new_type}")
+
+
+def _declared(module: Any, address: str) -> str:
+    """``module.resource_address(address)``, or, for a module from before the
+    target was hashicorp/aws, the address it had then (EARLIER_AWSCC_ADDRESSES)."""
+    try:
+        return module.resource_address(address)
+    except IDPConfigurationError:
+        earlier = EARLIER_AWSCC_ADDRESSES.get(address)
+        if earlier is None:
+            raise
+        return module.resource_address(earlier)
 
 
 def _resource_type(address: str) -> str:
@@ -1249,12 +1284,8 @@ def build_plan(
         elif kind.kind in ("user_pool_group", "admin_group"):
             group = inst.attributes.get("name")
             if group in MODULE_GROUPS:
-                pr.new_address = MODULE_PREFIX + module.resource_address(
-                    MODULE_GROUPS[group]
-                )
-                pr.import_id = _import_id(
-                    "awscc_cognito_user_pool_group", inst, pool_id
-                )
+                pr.new_address = MODULE_PREFIX + _declared(module, MODULE_GROUPS[group])
+                pr.import_id = _import_id(_resource_type(pr.new_address), inst, pool_id)
                 pr.detach = True
             else:
                 pr.verdict = KEEP_UNMANAGED
@@ -1278,8 +1309,8 @@ def build_plan(
             pr.detach = True
         elif kind.verdict in (ADOPT, ADOPT_AFTER_FIX):
             assert kind.new_address  # every adopted kind names one
-            pr.new_address = MODULE_PREFIX + module.resource_address(kind.new_address)
-            pr.import_id = _import_id(_resource_type(kind.new_address), inst, pool_id)
+            pr.new_address = MODULE_PREFIX + _declared(module, kind.new_address)
+            pr.import_id = _import_id(_resource_type(pr.new_address), inst, pool_id)
             pr.detach = True
             if kind.kind == "user_pool":
                 pr.import_in_adopt_tf = False
@@ -2899,11 +2930,13 @@ def _prior_state_values(plan_json: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 IMPORT_IDENTITY: Dict[str, Tuple[str, ...]] = {
     "aws_s3_bucket": ("bucket",),
     "aws_dynamodb_table": ("name",),
+    "aws_kms_key": ("key_id",),
     "awscc_kms_key": ("key_id",),
     "aws_cognito_user_pool": ("id",),
 }
 IMPORT_COMPOSITE_IDENTITY: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "aws_cognito_user": ("/", ("user_pool_id", "username")),
+    "aws_cognito_user_group": ("/", ("user_pool_id", "name")),
     "awscc_cognito_user_pool_group": ("|", ("user_pool_id", "group_name")),
     "aws_cognito_user_in_group": (",", ("user_pool_id", "group_name", "username")),
 }

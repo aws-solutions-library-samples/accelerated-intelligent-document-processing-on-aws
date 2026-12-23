@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common.api_adapter import caller_error_text  # type: ignore
 from idp_common.review_queues.testset_docs import (  # type: ignore
     TestSetDocStore,
     mark_summaries_ready,
@@ -230,10 +231,20 @@ def handler(event, context):
             _build_summaries(test_set_id)
 
         except Exception as e:
-            logger.error(f"Error processing test set {test_set_id}: {str(e)}")
+            # The set's record is read back by the UI: a ValueError is a refusal
+            # written for the user and is stored as written; anything else (an S3
+            # or DynamoDB error, whose text names the role and the account) is
+            # logged in full and stored as a request id.
+            error_text = caller_error_text(
+                e, operation="test set file copy", context=context
+            )
             if "test_set_id" in locals() and "tracking_table" in locals():
                 _update_test_set_status(
-                    tracking_table, test_set_id, "FAILED", error=str(e)
+                    tracking_table,
+                    test_set_id,
+                    "FAILED",
+                    error=error_text,
+                    file_count=_recount_after_failure(test_set_id),
                 )
 
     return {"statusCode": 200}
@@ -512,6 +523,21 @@ def _copy_baseline_from_testset(test_set_id, files):
             logger.warning(
                 f"Unexpected file path format for testset baseline: {file_key}"
             )
+
+
+def _recount_after_failure(test_set_id):
+    """The set's file count from storage after a failed copy, or None if unreadable.
+
+    A new set's stored count is the one its creator supplied, before the copy found
+    what the pattern matches. A copy that fails (a pattern matching nothing, say)
+    would otherwise leave that number on the set for good, and readers that size
+    work by it would size it by a count nothing ever reconciled.
+    """
+    try:
+        return _count_test_set_files(test_set_id)
+    except Exception as e:  # noqa: BLE001 — the FAILED status must still be written
+        logger.warning(f"Could not recount test set {test_set_id} after a failure: {e}")
+        return None
 
 
 def _count_test_set_files(test_set_id):

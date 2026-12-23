@@ -312,8 +312,11 @@ def _unselected_method_block(classification: Dict[str, Any], path: str) -> bool:
 #:
 #: * ``document_shape.pageOrder: scan`` (#623): a release that predates the key
 #:   classifies pages in scan order, which is what ``scan`` names.
+#: * ``prompt_attributes: []`` (#1851): a release that predates the key sends no
+#:   document attributes to the model, which is what an empty list asks for.
 _INERT_AT_PRIOR_BEHAVIOUR: Tuple[Tuple[Tuple[str, ...], Any], ...] = (
     (("document_shape", "pageOrder"), "scan"),
+    (("prompt_attributes",), []),
 )
 
 

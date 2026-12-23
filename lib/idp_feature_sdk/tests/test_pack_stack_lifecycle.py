@@ -26,7 +26,7 @@ similar from the outside and three of which a naive wait loop reports wrongly:
 what the wrapper declares, because CloudFormation rejects an undeclared parameter
 outright — so a wrapper that does not take `AdminEmail` must not have one forced
 on it, and a `--parameters` override naming something the wrapper has never heard
-of must be dropped rather than passed through.
+of is refused before anything is submitted, naming the parameters it does take.
 
 The bucket-policy helpers are here because their failure is the mirror image:
 `apply_enforce_ssl_only` is additive hardening and must preserve an operator's own
@@ -290,18 +290,18 @@ def test_the_wait_polls_until_the_terminal_success_state(aws_env) -> None:
 def test_a_stack_that_vanishes_mid_wait_is_reported_with_its_last_status(
     aws_env,
 ) -> None:
-    """What `OnFailure=DELETE` produces. The wait polls by StackId precisely so it
-    keeps working after the named stack is gone; when even the id 404s, the last
-    status observed is the only diagnostic there is, so it has to be in the
-    message rather than a bare "stack not found"."""
+    """The wait polls by StackId so it keeps working after the named stack is
+    gone; a stack OnFailure=DELETE removed still answers by id, with a DELETE_*
+    status, and is caught by the test below. When even the id is unknown (its
+    history expired, or the region or account changed), the last status observed
+    is the only diagnostic there is, so it has to be in the message."""
     cfn = _ScriptedCfn([None, "CREATE_IN_PROGRESS", "ROLLBACK_IN_PROGRESS", None])
     with pytest.raises(RuntimeError) as exc:
         create_or_update_stack(
             cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
         )
-    assert "no longer exists" in str(exc.value)
+    assert "no longer known to CloudFormation" in str(exc.value)
     assert "ROLLBACK_IN_PROGRESS" in str(exc.value)
-    assert "OnFailure=DELETE" in str(exc.value)
 
 
 def test_a_terminal_failure_carries_the_first_failure_event_reason(
@@ -457,10 +457,10 @@ class _WrapperCfn:
     Not moto: moto's ``ValidateTemplate`` returns an empty ``Parameters`` list
     when handed a ``TemplateURL`` (it does not parse the fetched object), so every
     assertion about the submitted set would pass vacuously — with nothing
-    declared, ``_maybe_submit`` drops every parameter and there is nothing left to
+    declared, ``deploy_pack`` submits no parameter and there is nothing left to
     be wrong. The declared set is therefore supplied explicitly here, which is
     also the only way to assert the *negative* case (a name the wrapper does not
-    declare being dropped).
+    declare being refused).
     """
 
     def __init__(self, declared: list[str], *, exists: bool = False) -> None:
@@ -471,6 +471,11 @@ class _WrapperCfn:
 
     def validate_template(self, TemplateURL: str):  # noqa: N803 - boto3 casing
         self.validated = TemplateURL
+        return {"Parameters": [{"ParameterKey": k} for k in self._declared]}
+
+    def get_template_summary(self, StackName: str):  # noqa: N803
+        # The running wrapper declares the same parameters (deploy_pack reads its
+        # defaults to move publish-baked ones on an update).
         return {"Parameters": [{"ParameterKey": k} for k in self._declared]}
 
     def describe_stacks(self, StackName: str):  # noqa: N803
@@ -550,11 +555,29 @@ def test_the_derived_host_stack_name_is_capped_at_25_characters(monkeypatch) -> 
     assert host == "a-very-long-wrapper-stack"
 
 
-def test_only_parameters_the_wrapper_declares_are_submitted(monkeypatch) -> None:
-    """CloudFormation rejects an undeclared parameter outright. A `--parameters`
-    override naming something this wrapper does not have would otherwise turn a
-    harmless typo into a refused deploy — and the baked publish-time defaults are
-    what the wrapper is meant to use anyway."""
+def test_a_parameters_key_the_wrapper_does_not_declare_is_refused(monkeypatch) -> None:
+    """CloudFormation rejects an undeclared parameter outright, so an unknown
+    `--parameters` key is refused before anything is submitted, with the keys the
+    wrapper takes. Dropping it instead left a typo looking like a value that had
+    been applied."""
+    cfn = _WrapperCfn(["AdminEmail", "HostStackName", "LogLevel"])
+    _install_cfn(monkeypatch, cfn)
+    with pytest.raises(RuntimeError) as err:
+        deploy_pack(
+            wrapper_url=_WRAPPER_URL,
+            stack_name="claims",
+            admin_email="a@example.com",
+            region="us-east-1",
+            extra_parameters={"LogLevel": "DEBUG", "NotAParameter": "x"},
+            wait=False,
+            console=_console(),
+        )
+    assert "NotAParameter" in str(err.value)
+    assert "AdminEmail, HostStackName, LogLevel" in str(err.value)
+    assert cfn.created == [] and cfn.updated == []
+
+
+def test_a_declared_parameters_key_is_submitted(monkeypatch) -> None:
     cfn = _WrapperCfn(["AdminEmail", "HostStackName", "LogLevel"])
     _install_cfn(monkeypatch, cfn)
     deploy_pack(
@@ -562,13 +585,28 @@ def test_only_parameters_the_wrapper_declares_are_submitted(monkeypatch) -> None
         stack_name="claims",
         admin_email="a@example.com",
         region="us-east-1",
-        extra_parameters={"LogLevel": "DEBUG", "NotAParameter": "x"},
+        extra_parameters={"LogLevel": "DEBUG"},
         wait=False,
         console=_console(),
     )
-    submitted = _submitted(cfn.created[0])
-    assert submitted["LogLevel"] == "DEBUG"
-    assert "NotAParameter" not in submitted
+    assert _submitted(cfn.created[0])["LogLevel"] == "DEBUG"
+
+
+def test_a_parameters_value_wins_over_the_commands_own(monkeypatch) -> None:
+    """As in `idp-cli deploy`, where `--parameters` is applied after the other
+    options: `--parameters AdminEmail=...` overrides `--admin-email`."""
+    cfn = _WrapperCfn(["AdminEmail", "HostStackName"])
+    _install_cfn(monkeypatch, cfn)
+    deploy_pack(
+        wrapper_url=_WRAPPER_URL,
+        stack_name="claims",
+        admin_email="a@example.com",
+        region="us-east-1",
+        extra_parameters={"AdminEmail": "b@example.com"},
+        wait=False,
+        console=_console(),
+    )
+    assert _submitted(cfn.created[0])["AdminEmail"] == "b@example.com"
 
 
 def test_a_wrapper_that_declares_no_admin_email_is_not_given_one(monkeypatch) -> None:
@@ -598,7 +636,6 @@ def test_a_wrapper_declaring_no_parameters_at_all_submits_none(monkeypatch) -> N
         stack_name="claims",
         admin_email="a@example.com",
         region="us-east-1",
-        extra_parameters={"LogLevel": "DEBUG"},
         wait=False,
         console=_console(),
     )
@@ -1211,3 +1248,126 @@ def test_writing_the_public_policy_builds_no_aws_client_of_its_own() -> None:
 
     assert built == [], f"built {len(built)} client(s) of its own: {built}"
     assert s3.policy is not None, "the policy was never written"
+
+
+#: The events a create refused by CloudFormation itself leaves, newest first, as a
+#: CI install recorded them: the change set the SAM transform needs was not
+#: authorized, so no resource ever ran and OnFailure=DELETE removed the stack.
+_REFUSED_CREATE_EVENTS = [
+    {
+        "LogicalResourceId": "s",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ResourceStatus": "DELETE_COMPLETE",
+    },
+    {
+        "LogicalResourceId": "s",
+        "PhysicalResourceId": _ARN,
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ResourceStatus": "DELETE_IN_PROGRESS",
+        "ResourceStatusReason": (
+            "User: arn:aws:sts::123456789012:assumed-role/ci/x is not authorized to "
+            "perform: cloudformation:CreateChangeSet on resource: "
+            "arn:aws:cloudformation:us-east-1:aws:transform/Serverless-2016-10-31 "
+            "because no identity-based policy allows the cloudformation:CreateChangeSet "
+            "action. Delete requested by user."
+        ),
+    },
+    {
+        "LogicalResourceId": "s",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ResourceStatus": "CREATE_IN_PROGRESS",
+        "ResourceStatusReason": "User Initiated",
+    },
+]
+
+
+@pytest.mark.parametrize("terminal", ["DELETE_IN_PROGRESS", "DELETE_COMPLETE"])
+def test_a_create_deleted_by_on_failure_fails_at_once_with_its_cause(
+    aws_env, terminal
+) -> None:
+    """Described by StackId, a stack OnFailure=DELETE removed still answers, with a
+    DELETE_* status, so it never reads as missing. Polling it as "not finished yet"
+    is how a refusal in the first three seconds of a CI install became an hour's
+    wait and a timeout with no cause."""
+    cfn = _ScriptedCfn(
+        [None, "CREATE_IN_PROGRESS", terminal], events=_REFUSED_CREATE_EVENTS
+    )
+    with pytest.raises(RuntimeError) as exc:
+        create_or_update_stack(
+            cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
+        )
+    message = str(exc.value)
+    assert "failed to create and was deleted" in message
+    assert "cloudformation:CreateChangeSet" in message
+    assert cfn.describe_calls == 3, "it stopped at the first DELETE_* status"
+
+
+def test_the_refusal_is_the_reported_failure_reason() -> None:
+    cfn = _ScriptedCfn([], events=_REFUSED_CREATE_EVENTS)
+    reason = _first_failure_reason(cfn, _ARN)
+    assert (
+        reason and "not authorized to perform: cloudformation:CreateChangeSet" in reason
+    )
+
+
+def test_an_update_that_reads_delete_is_not_taken_for_a_failed_create(aws_env) -> None:
+    """The DELETE_* rule is for a create; an update is never deleted by
+    OnFailure, so it keeps the existing paths."""
+    cfn = _ScriptedCfn(["UPDATE_COMPLETE", "DELETE_IN_PROGRESS", "UPDATE_COMPLETE"])
+    arn = create_or_update_stack(
+        cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
+    )
+    assert arn == _ARN and cfn.updated
+
+
+def test_a_nested_stacks_delete_is_not_taken_for_the_cause() -> None:
+    """During an update rollback a nested stack can be deleted after the root
+    records its failure summary; the scan must report the summary, not the
+    nested stack's cleanup."""
+    events = [
+        {
+            "LogicalResourceId": "NESTEDSTACK",
+            "PhysicalResourceId": "arn:aws:cloudformation:us-east-1:123456789012:stack/s-NESTED/def",
+            "ResourceType": "AWS::CloudFormation::Stack",
+            "ResourceStatus": "DELETE_IN_PROGRESS",
+            "ResourceStatusReason": "Resource cleanup",
+        },
+        {
+            "LogicalResourceId": "s",
+            "PhysicalResourceId": _ARN,
+            "ResourceType": "AWS::CloudFormation::Stack",
+            "ResourceStatus": "UPDATE_ROLLBACK_IN_PROGRESS",
+            "ResourceStatusReason": "The following resource(s) failed to update: [Fn].",
+        },
+        {
+            "LogicalResourceId": "s",
+            "PhysicalResourceId": _ARN,
+            "ResourceType": "AWS::CloudFormation::Stack",
+            "ResourceStatus": "UPDATE_IN_PROGRESS",
+            "ResourceStatusReason": "User Initiated",
+        },
+    ]
+    reason = _first_failure_reason(_ScriptedCfn([], events=events), _ARN)
+    assert reason and "failed to update: [Fn]" in reason
+
+
+@pytest.mark.parametrize("existing", [None, "UPDATE_COMPLETE"])
+def test_a_service_role_is_passed_on_create_and_update(aws_env, existing) -> None:
+    cfn = _ScriptedCfn([existing, "CREATE_COMPLETE", "UPDATE_COMPLETE"])
+    create_or_update_stack(
+        cfn=cfn,
+        stack_name="s",
+        template_url="https://b/t.yaml",
+        parameters=[],
+        role_arn="arn:aws:iam::123456789012:role/service",
+    )
+    call = (cfn.updated if existing else cfn.created)[0]
+    assert call["RoleARN"] == "arn:aws:iam::123456789012:role/service"
+
+
+def test_no_service_role_is_sent_when_none_is_given(aws_env) -> None:
+    cfn = _ScriptedCfn([None, "CREATE_COMPLETE"])
+    create_or_update_stack(
+        cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
+    )
+    assert "RoleARN" not in cfn.created[0]

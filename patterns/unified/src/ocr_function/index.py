@@ -15,6 +15,7 @@ import boto3
 from aws_xray_sdk.core import patch_all, xray_recorder
 from idp_common import get_config, metrics, ocr
 from idp_common.docs_service import create_document_service
+from idp_common.lambda_deadline import lambda_deadline_scope, set_lambda_deadline_epoch
 from idp_common.models import Document, Page, Status
 from idp_common.utils import calculate_lambda_metering, merge_metering_data
 from idp_common.utils.transient_errors import (
@@ -56,7 +57,7 @@ THROTTLING_EXCEPTIONS = [
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 
 # Initialize settings
 # AWS_REGION is read in the handler, not here: importing this module must not
@@ -197,12 +198,25 @@ def handler(event, context):
     raised in the handler itself and one the OCR service recorded on a page
     instead of raising (``OcrService.failure_causes``). Hard errors keep their
     own name and are not retried.
+
+    The invocation's deadline is published for the whole call, as the extraction,
+    assessment and evaluation handlers do, so the retry ladders OCR reaches stop
+    before the function is killed on its timeout (which ``OCRStep`` does not
+    retry). The Textract Insights backend's wait for a job slot under the
+    account's concurrent-job limit is one of them (#2662).
     """
-    try:
-        return _handle(event, context)
-    except Exception as e:
-        raise_if_transient(e, where="ocr")
-        raise
+    with lambda_deadline_scope():
+        try:
+            remaining_seconds = context.get_remaining_time_in_millis() / 1000.0
+            deadline_epoch = time.time() + remaining_seconds
+        except Exception:  # noqa: BLE001 - context may be absent in local/test runs
+            deadline_epoch = None
+        set_lambda_deadline_epoch(deadline_epoch)
+        try:
+            return _handle(event, context)
+        except Exception as e:
+            raise_if_transient(e, where="ocr")
+            raise
 
 
 def _handle(event, context):

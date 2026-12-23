@@ -153,7 +153,18 @@ tie-break under `sectionSplitting: disabled` (earliest segment) reads that order
 too. **Within one call the segment reported first wins**, which is the
 order the per-page claim already walks for a windowed packet, so a single call whose
 segments share pages goes through the same claim and fold and every page lands in
-exactly one segment (#1654). A segment that lost pages to an earlier segment of the
+exactly one segment (#1654). **A segment nested inside another of the same call
+keeps the pages they share** (`_page_owners`, decided per page): of the segments
+covering a page, any that strictly encloses another of them is set aside, and the
+first reported of the rest keeps it. So a reply listing a whole-packet segment with
+the documents inside it (1-6 then 2-6, 3-6, …, or 1-4 then 2-2, 3-3, 4-4) keeps
+those documents rather than folding them into one section, wherever it listed them
+(#2389), and segments that only share some pages, or cover the same pages, still
+give a shared page to the one reported first unless that one also encloses another
+segment covering the page. It is per page because no order of
+whole segments gives both rules (1-5, 5-7, 4-5: the third must beat the first, the
+first was reported before the second, the second before the third). Nesting is judged within one
+call, never across windows. A segment that lost pages to another segment of the
 **same call** opens a new document at the next page it keeps, so two same-class
 documents that share a page stay two sections; a page lost to an **earlier window**
 is the leading overlap, and the pages after it continue that window's document. The
@@ -222,9 +233,44 @@ given `fallback_class`.
 
 A packet call's reply that is not JSON — combined, or the splitting call at packet
 granularity — is re-prompted once on the same loop: the request is re-sent with a
-line asking for the JSON only, whatever the validation settings. A second reply that
-is not JSON fails the window with an error naming the document and saying the reply
-could not be parsed, so a one-window document fails with it. A reply cut off at
+line asking for the JSON only, whatever the validation settings. A reply that is JSON
+but not an object holding a `segments` array (a bare array, a string, a number, an
+object carrying other keys), or
+whose every segment `_parse_model_segments` rejected (not an object, a required key
+missing, unreadable, reversed or infinite ordinals, a `type` that is not a string, or no page of
+the document covered), raises `UnusableSegments` and is re-prompted on the same budget, with a line naming
+the required keys (no `type` for the splitting call) and the number of pages shown
+(#2695). The budget is one re-prompt per window for either slip, so a second reply
+that is not JSON, or whose segments are all unusable, fails the window with an error
+naming the document, and a one-window document fails with it. The warning for a
+segment missing a key names the missing keys and the key names the segment carried,
+cut to 40 characters and at most 20 of them; values are never logged, because a
+reply can quote document text. The same bound (`utils.LOGGED_REPLY_TEXT_CHARS` and
+`utils.LOGGED_REPLY_VALUES`, applied by `utils.logged_reply_value` and
+`utils.logged_reply_values`) applies to every value a classification log line takes
+from a reply: a class name in the packet path's parse and validation warnings and in
+the page path's parse, unknown-class, invalid-class, fallback and result lines, and in
+the split-then-classify labeling call's re-prompt and fallback lines; a
+segment's page ordinals; and a confidence, a candidate class name and a candidate
+list in `parse_confidence`, `parse_blueprint_confidence`, `parse_candidates` and
+`confidence_from_candidates`. A list or object there is logged by its type only. The
+page path's parse line names the reply's keys and its class, never the other values,
+so a `classification_reason` is not logged; the class itself, and a stored
+`validation_error`, are kept whole. A segment with unreadable ordinals is logged with
+their types rather than their values.
+`_parse_model_segments` walks a segment's range only over the ordinals that can
+resolve (1 to the number of pages the window showed), so its cost follows the
+document's size rather than the numbers in the reply; a range reaching past the
+window still covers the pages inside it. A reply holding JSON the decoder refuses
+although it is well formed (an integer longer than `sys.get_int_max_str_digits()`,
+4,300 digits by default, or nesting deeper than the recursion limit) raises
+`UnusableSegments` and gets the same re-prompt, metered, unless the reply was cut off
+at `max_tokens`, which fails the window as any cut-off reply does.
+The splitting call drops a `type` that is not a string and keeps the range. An unfenced
+bare array reaches this check as an object without `segments` (the JSON extractor
+returns its first element), and is re-prompted the same way. A reply whose `segments`
+value is empty or falsy (`[]`, `{}`, `null`, `0`, `""`), and an empty object, are not
+re-prompted. A reply cut off at
 `max_tokens` is not re-prompted, because the re-prompt would be cut off too: the
 window fails with an error saying so. A reply to a class re-prompt that cannot be
 used (not JSON, no segments, or no usable segment) keeps the answer already
@@ -290,11 +336,16 @@ ProcessResults with an error no retrier matches.
 The raised `TransientError` carries the usage of the calls the attempt completed (the
 pool's finished calls, the earlier packet windows, and under split-then-classify the
 splitting calls) as its failure metering (`utils.failure_metering`). The
-classification Lambda writes that usage to the tracking record together with the
-document as the attempt started it, with status `CLASSIFYING`, so a retried document
-is never shown half-classified or failed. On the page-level path the pages that
-succeeded are cached and the retry reads their usage back from the cache, so their
-usage is counted once.
+classification Lambda records that usage in the tracking record's
+`FailedAttemptMetering`, under the execution and the attempt (see the DynamoDB
+service's `record_failed_attempt_usage`), and leaves the document as the attempt
+started it, with status `CLASSIFYING`, so a retried document is never shown
+half-classified or failed. Every failed attempt is kept there, and the workflow
+tracker adds them to the execution's usage on failure and on eventual success. The
+page-level path is the exception: the pages that succeeded are cached and every retry
+reads their usage back from the cache, so the Lambda writes the attempt's usage to
+`Metering` with the document as the attempt started it, and those pages are counted
+once.
 
 #### Section classification by a decision model
 
@@ -352,7 +403,11 @@ labelled it, which is how a run's fallback rate is read back.
 
 Model calls go through `BedrockClient.generate_embedding`, whose `usage` argument
 returns the `x-amzn-bedrock-input-token-count` header, and are metered under
-`SectionClassification/bedrock/<model>`. A failed call fails its section; one the
+`SectionClassification/bedrock/<model>`. With `embeddings.model: LambdaHook` each
+call is an `embed` request to `embeddings.model_lambda_hook_arn`
+(`idp_common.bedrock.lambda_hook_protocol`), metered under
+`SectionClassification/lambda_hook/<function>` from the reply's `usage`, and the
+reference cache keys the hook's vectors by its ARN. A failed call fails its section; one the
 client still raises as transient after its own retries reaches the section pool's
 transient handling, so the step is retried, and the LLM is not called instead. Reference vectors are cached
 for the process (`REFERENCE_CACHE_SIZE`, least recently used out) keyed on the
@@ -678,7 +733,21 @@ class *and* confidence, so silence does not count as disagreement.
 `document_shape.maxPagesForClassification` applies only under `disabled`. There,
 `_limit_pages_for_classification` classifies the first N pages and the whole document
 takes the class that vote returns; a document at or under the limit is classified in
-full. `_apply_limited_classification_to_all_pages` then rebuilds the one section
+full. Where `_blank_text_is_no_content` holds (Bedrock backend, a real OCR backend,
+and no call sent page images, including section classification under
+split-then-classify), a page whose OCR text is blank does not count toward N: the
+sample runs from page 1 until it holds N pages with text (`_sample_page_ids`), or is
+every page when fewer have text. Its first round of reads is exactly the first N
+pages, so a document whose first N pages have text reads nothing else; later rounds
+read up to `max_workers` pages at once. On the model path the sampled pages are read
+again to classify them. On a mostly blank document the limit therefore does not cap
+the pages read or, at packet granularity, the pages sent in the one call. A blank page is
+`unclassified` and cannot vote, so a sample of only blank pages, such as a blank
+cover sheet under a limit of 1, used to give every page of the document
+`unclassified` with an issue naming only the sampled page. Blank pages inside the
+sample are classified as they are with no limit. With images on, or a page whose
+text could not be read, the sample is the first N pages as before.
+`_apply_limited_classification_to_all_pages` then rebuilds the one section
 over every page and carries the sample's `errors`, metering, metadata and the
 processing issues on the sample's section onto it, so a warning recorded on the
 sample (an out-of-vocabulary class coerced to the fallback, a page with nothing to
@@ -738,7 +807,10 @@ is how the service does it.
   whose `order` is the page IDs in printed order, or `None` with a `reason_code`.
   The text is each page's `parsed_text_uri`, read once per page in parallel; a
   transient read error is raised so the step retries, rather than being taken as a
-  page with no text.
+  page with no text. Before the header and footer lines are taken, the text is cut
+  at the first note the OCR step appended (the signature summary or the
+  `ocr.mark_handwriting` legend, each recognised by its exact header line after a
+  blank line), and the `(HANDWRITING)` marker is removed from each line.
 - **Classifying in that order** happens in `classify_document`, after the zero-call
   short-circuits and before the strategy dispatch (`_dispatch_classification`). The
   dispatch runs unchanged over a **view** of the document whose page `str(i)` is the
@@ -1000,10 +1072,10 @@ A grouping that is malformed, or names a page the document does not have, raises
 fails the document, because classifying it instead would regroup every section. The
 harvest in the test-set resolver then writes back only the targeted section, and only
 when the run's result for it has the corrected class and the same page indices; the
-BDA branch never runs this step, so under `use_bda: true` the job fails instead. The
+BDA branch never runs this step, so under `use_aws_blueprints: true` the job fails instead. The
 same holds for `document-class`: the harvest writes the run's result only when every
 section it would write came back as the forced class, so a whole-document re-extract
-under `use_bda: true` that comes back classified otherwise fails with nothing written.
+under `use_aws_blueprints: true` that comes back classified otherwise fails with nothing written.
 
 ## Enforcing a Valid Class Vocabulary (Validation + Retry)
 
@@ -1098,6 +1170,7 @@ document-level issue would raise that count and then have no text to show for it
 | `error` | `no_content`, `page_empty` true or absent | `classification_page_no_content` | warning | `classify_page_bedrock` |
 | `error` | `no_content`, `page_empty` false | `classification_failed` | error | `classify_page_bedrock` (a read failed or an artifact is missing) |
 | `error` | `failed` (the default) | `classification_failed` | error | `classify_page_sagemaker` |
+| `error` | `no_content`, `page_empty` true | `classification_page_no_content` | warning | `_blank_packet_document`, for a text-only packet whose every page OCR read as blank |
 | `error` (a content-filter block) | `failed` | `classification_failed` | error | `_classify_pages_multimodal`, for a page whose Bedrock reply a content filter withheld (`_content_filtered_page_result`) |
 | `validation_error` | — | `classification_invalid_class_fallback` | warning | `classify_page_bedrock` |
 
@@ -1122,11 +1195,34 @@ regex match, or a single-class configuration, under a `sectionSplitting` that ne
 no boundary signal goes to `_create_single_class_sections` and calls no model. There
 `_short_circuit_empty_pages` reads each page's text, but only where
 `classify_page_bedrock` would have reported the page (Bedrock backend, combined
-strategy, page granularity, images resolved off; under `maxPagesForClassification`, only the sample `_limit_pages_for_classification` picks), and gives a blank page the same
+strategy, page granularity, images resolved off; under `maxPagesForClassification`, only the sample `_limit_pages_for_classification` picks, reusing the reads it made to pick it), and gives a blank page the same
 `no_content` metadata with `class_before_pin` set to `unclassified`, so the
 recorder words it as a page given the asserted class. A failed read or a missing
 text URI is logged and not reported, and does not fail the document. Everywhere
 else the short-circuits still read nothing.
+
+**A text-only packet that OCR read as entirely blank completes the same way.** A
+packet call is never sent when no page has text and images are off, because every
+page would be the placeholder `[No text content for page N]`. `_packet_text_verdict`
+decides what happens instead, for the combined call and for the split-then-classify
+splitting call alike. It reads every page's text to decide, and returns that text, so
+the packet call, the splitting call and section classification send it rather than
+reading each page again. A page whose read failed is therefore not retried by those
+calls: they send its `[Error loading page N content]` placeholder. With `ocr.backend: none`, or when any page's text could not be
+read (no `parsed_text_uri`, or the read failed), the document fails, with a message
+naming the cause. Otherwise a real OCR backend read every page and found nothing,
+which is what a blank fax looks like: `_blank_packet_document` gives each page the
+result `classify_page_bedrock` gives a blank page (`_create_unclassified_result` with
+`no_content` and `page_empty` true, pinned by `_pin_page_class` under a document-name
+regex match), builds sections through `_apply_section_splitting_strategy`, and lets
+this recorder put the warning on them, with no model call and nothing in
+`document.errors`. The backend is the only signal: OCR with `ocr.backend: none` and
+Textract on a blank page both write `{"text": ""}`. Under split-then-classify the
+shortcut also skips section classification, so it is taken only when that call sends
+no images either. When section classification does send images, labelling the pages
+without it would discard evidence the configuration asks for, and the text-only
+splitting call cannot give it segments, so the document fails with a message naming
+the splitting call's `modality.images`.
 
 `_create_unclassified_result` sets `unclassified_reason`, defaulting to `failed` so
 a call site added later is loud rather than quiet by omission.

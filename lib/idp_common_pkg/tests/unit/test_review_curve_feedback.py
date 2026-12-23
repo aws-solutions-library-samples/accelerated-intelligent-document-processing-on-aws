@@ -532,11 +532,13 @@ class TestRevisionHistory:
         module, table, s3 = review_env
         _seed_review_doc(table, s3)
 
-        saved = {"inference_result": {"vendor": "Acme"}}
-        saved["_editHistory"] = [
+        # The trail is seeded from the stored label, so the long history is stored.
+        previous = dict(DRAFTED_LABEL)
+        previous["_editHistory"] = [
             {"editedBy": f"old{i}"} for i in range(MAX_EDIT_HISTORY_ENTRIES + 10)
         ]
-        append_edit_history(DRAFTED_LABEL, saved, LabelEditor(name="newest"), "")
+        saved = {"inference_result": {"vendor": "Acme"}}
+        append_edit_history(previous, saved, LabelEditor(name="newest"), "")
 
         assert len(saved["_editHistory"]) == MAX_EDIT_HISTORY_ENTRIES
         # The most recent entries are the ones anyone reads, so the cap drops the

@@ -146,9 +146,11 @@ $env:UX_TEST_AWS_ACCOUNT_ID = '<12 digits>'
 
 **`UX_TEST_PERSONAS`** is base64 of a JSON object keyed by Cognito group, each entry
 `{"username": …, "password": …}`, holding every group the flows sign in as. The
-catalogue's personas use Admin, Author, Viewer and Annotator, and the
-profile-limited Annotator signs in with an entry of its own, `Annotator-scoped`,
-which its persona names as `credentials`. A flow whose entry is missing is
+catalogue's personas use Admin, Author, Viewer, Annotator and Reviewer, and the
+profile-limited Annotator and Reviewer sign in with entries of their own,
+`Annotator-scoped` and `Reviewer-scoped`, and the Admin who may see real values in
+place of PII tokens with `Admin-revealer`, which their personas name as
+`credentials`. A flow whose entry is missing is
 `not_run (persona)`; it is never signed in with its group's entry instead. For
 **your own stack** instead of `idp-ux-nightly`, create one long-lived persona per
 entry **in your own terminal**, never through this session, because the command
@@ -159,12 +161,17 @@ python3 scripts/ux_test_session.py setup <stack> --group Author --long-lived --r
 python3 scripts/ux_test_session.py setup <stack> --group Annotator --long-lived --region <region>
 python3 scripts/ux_test_session.py setup <stack> --group Annotator --long-lived \
     --key Annotator-scoped --profiles <profile> --region <region>
+python3 scripts/ux_test_session.py setup <stack> --group Reviewer --long-lived --region <region>
+python3 scripts/ux_test_session.py setup <stack> --group Reviewer --long-lived \
+    --key Reviewer-scoped --profiles <profile> --region <region>
 ```
 
 ```powershell
 py scripts\ux_test_session.py setup <stack> --group Author --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Annotator --long-lived --region <region>
 py scripts\ux_test_session.py setup <stack> --group Annotator --long-lived --key Annotator-scoped --profiles <profile> --region <region>
+py scripts\ux_test_session.py setup <stack> --group Reviewer --long-lived --region <region>
+py scripts\ux_test_session.py setup <stack> --group Reviewer --long-lived --key Reviewer-scoped --profiles <profile> --region <region>
 ```
 
 Merge each printed `persona` entry into the JSON object, base64 it, and export that.
@@ -486,14 +493,24 @@ puts the MR UX test's outcome icons before each label, and the words "blocked" a
 ## On merge requests and at night
 
 The `ai_ux_test_stories` job runs on a non-Draft MR to `develop` that changes
-`CHANGELOG.md`. It scores each catalogue story against the MR's added CHANGELOG
-entries and runs at most two stories and three flows, testing the MR's UI build when
-the MR changes `src/ui`, and otherwise the deployed UI with the MR head's docs; an MR
-that changes neither stops at the precheck in about a minute. It replies once in the
-code-review note's thread, an MR gets at most `mr_runs` runs, counted from the logs
-of its earlier story jobs whether they posted or not, and past that one reply points at
-`make ai-ux-test-stories-local MR=<iid>`. The `ai_ux_test_stories_nightly`
-shards run the nightly set against `idp-ux-nightly` after the deploy, and
+`CHANGELOG.md`. It scores each catalogue story against the MR's added CHANGELOG entries
+and runs at most two stories and three flows, testing the MR's UI build when the MR
+changes `src/ui`, and otherwise the deployed UI with the MR head's docs; an MR that
+changes neither stops at the precheck in about a minute. It replies once in the
+code-review note's thread, an MR gets at most `mr_runs` runs, counted from the logs of
+its earlier story jobs whether they posted or not, and past that one reply points at
+`make ai-ux-test-stories-local MR=<iid>`. The `ai_ux_test_stories_nightly` shards run
+the nightly set, tier `p0`, against `idp-ux-nightly` after the deploy, and once a week
+the full set: on the UTC weekday `UX_TEST_STORIES_FULL_SET_WEEKDAY` names (`sat` in
+the job, read from the pipeline's creation time so every shard agrees; empty on the
+schedule turns it off), the same job passes `--full-set-weekday` and every tier runs,
+`p0` and `p1`, into the same digest, with each shard keeping to the catalogue's
+`full_set_deadline_minutes` instead of `deadline_minutes`. Each shard's dollar cap is
+derived from the flows it planned, each flow's `flow_usd` and one `extended_flow_usd`
+re-run, under the catalogue's `job_usd` ceiling, so a shard can run every flow it
+planned and still re-run one. A `p1` flow is observed only on that night, too seldom
+for the digest's comparison, so read its line in the weekly digest: it is listed, and
+never reported as a regression. The digest job
 `ai_ux_test_stories_digest` writes a digest and, in the scheduled pipeline, compares the
 night with the scheduled nights before it and posts it to Slack when
 `UX_TEST_STORIES_SLACK_WEBHOOK_URL` is set: a Workflow Builder webhook of its own, never
@@ -504,34 +521,43 @@ is model output and never read, and a night is compared only when that row says 
 stack was updated or already up to date and every audit was clean. A bad result counts
 as a regression when a second attempt confirms it; one whose confirming re-run did not
 fit in the night's budget or time is listed too, marked unconfirmed in the digest and on
-Slack, and the record's `reruns_not_run` names it. `UX_TEST_STORIES` set to `mr` or
-`nightly` keeps only that kind, and any other value, `off` among them, turns all three
-off; a manual pipeline on `develop` with `UX_TEST_STORIES_RUN=all` runs the nightly set.
-Every job is `allow_failure` and none is a gate.
+Slack, and the record's `reruns_not_run` names it. An `offered` result is **unproven**
+when every attempt judged `offered` was a `not_offered` persona reporting a
+`commit_point` story done, so nothing was pressed and no attempt saw the control: it is
+re-run like any bad result, but it is never counted as a regression, and the digest
+lists it under **Offered (unproven)**, marked "nothing pressed", with how often the flow
+was good on earlier nights. A re-run that disagreed makes the flow unstable instead, in
+the digest and on Slack. An attempt that reported the control offered
+(`offered_a_control`) proves the offer, and the result counts as any other.
+`UX_TEST_STORIES` set to `mr` or `nightly` keeps only that kind, and any other value,
+`off` among them, turns all three off; a manual pipeline on `develop` with
+`UX_TEST_STORIES_RUN=all` runs the nightly set. Every job is `allow_failure` and none is
+a gate.
 
-**Reading the Slack post.** The status is the night's outcome from its stories:
-`✅ 13 of 13 passed`; `❌ 2 regressions`, for confirmed regressions only;
-`⚠️ harness problem`, for a harness error or an unclean audit; `⚠️ 11 of 13 passed`,
-when a flow did not pass and none is a confirmed regression; or `⏭️ not run`. Once no
-night has been compared for four nights in a row, tonight included and a night with no
-readable digest counted as not compared, the tally carries a warning instead, as
-`⚠️ 13 of 13 passed, not compared for 4 nights`, because in such a run no regression can
-be flagged. A tally that includes permission checks says how many, as
-`✅ 15 of 15 passed, 2 of them permission checks`. The summary lists every flow by its
-catalogue title and persona, one icon per outcome (✅ done, or a permission check that
-held as the docs say, ❌ missed the docs' expectation, ⚠️ did not finish, 🛠️ harness
-error, ⏭️ not run): confirmed regressions first, then the other flows that did not pass,
-each saying why in a few words, then the passes with their steps, then the permission
-checks, each naming the group the task was kept from and the [Permission
+**Reading the Slack post.** The status is the night's outcome from its stories: `✅ 13 of
+13 passed`; `❌ 2 regressions`, for confirmed regressions only; `⚠️ harness problem`, for
+a harness error or an unclean audit; `⚠️ 11 of 13 passed`, when a flow did not pass and
+none is a confirmed regression; or `⏭️ not run`. Once no night has been compared for
+four nights in a row, tonight included and a night with no readable digest counted as
+not compared, the tally carries a warning instead, as `⚠️ 13 of 13 passed, not compared
+for 4 nights`, because in such a run no regression can be flagged. A tally that includes
+permission checks says how many, as `✅ 15 of 15 passed, 2 of them permission checks`.
+The summary lists every flow by its catalogue title and persona, one icon per outcome (✅
+done, or a permission check that held as the docs say, ❌ missed the docs' expectation, ❔
+offered (unproven), ⚠️ did not finish, 🛠️ harness error, ⏭️ not run): confirmed
+regressions first, then the other flows that did not pass, each saying why in a few
+words, then the offered (unproven) ones, then the passes with their steps, then the
+permission checks, each naming the group the task was kept from and the [Permission
 Matrix](../../../docs/rbac.md#permission-matrix) row the story cites, as "correctly not
 offered to a Viewer (permission: Upload documents)". A story that expects the app to
 refuse the attempt reads "correctly kept from" instead, because it also passes when the
 persona found no way to do the task. A night that could not be compared, in a shorter
 run, keeps its ✅ when every story passed and says why on its own line, such as "Not
 compared with earlier nights: the review stack's update could not be confirmed." It
-closes with what the night was compared with, its hesitations and dead ends, and its
-spend against the night's cap, and stays within 2,000 characters of plain text by
-folding passes into "and N more passed" before any failure is cut.
+closes with what the night was compared with, how many offered (unproven) results it
+left out of the regressions, its hesitations and dead ends, and its spend against the
+night's cap, and stays within 2,000 characters of plain text by folding passes into "and
+N more passed" before any failure is cut.
 
 ## Writing a story
 
@@ -607,8 +633,9 @@ must hold (see [The review stack](#the-review-stack-once-by-its-operator)), and
 sign-in.
 
 **When it runs.** `tier = "p0"` is the nightly set, and `p1` stories join it once
-they have run stable; an MR can select a story of either tier, and on a tie the
-`p0` story ranks first. `since` is the release segment that first shipped the
+they have run stable; every tier runs on the weekly full-set night, so a `p1` story
+runs once a week; an MR can select a story of either tier, and on a tie the `p0`
+story ranks first. `since` is the release segment that first shipped the
 behaviour (`0.6.12`, never `0.6.12.dev1`): a stack whose version is older runs the
 story as `not_run (since)`, and a ratchet refuses a `since` above the release
 segment of `VERSION`, so a story for an `[Unreleased]` entry takes develop's current
@@ -715,8 +742,13 @@ not redacted. Its operator, not a story run, does these once:
 
 1. **Personas.** Long-lived Admin, Author, Viewer, Annotator and Reviewer personas, created with
    `scripts/ux_test_session.py setup idp-ux-nightly --group <group> --long-lived --region us-east-1`,
-   and a second Annotator limited to the HITL fixture profile, created with
+   a second Annotator limited to the HITL fixture profile, created with
    `--group Annotator --long-lived --key Annotator-scoped --profiles ux-fixture-hitl`,
+   a second Reviewer limited to the same profile, created with
+   `--group Reviewer --long-lived --key Reviewer-scoped --profiles ux-fixture-hitl`,
+   and a second Admin who also holds the `PiiRevealer` capability group, created with
+   `--group Admin --long-lived --key Admin-revealer --capability PiiRevealer`
+   (`--capability` grants the group to an existing persona too, with no new password),
    all merged into the masked CI variable `UX_TEST_PERSONAS`, which is stored at
    environment scope `ux-review`. The story run jobs declare that environment, as
    `ai_ux_test` does, and receive nothing stored at another scope.
@@ -735,9 +767,14 @@ not redacted. Its operator, not a story run, does these once:
 | `unlabeled-documents` | the same with `--batch-id ux-fixture-unlabeled`, and no baseline | `start-test-set-from-unlabeled` |
 | `feature-platform` | the platform is on by default; install **Sample: Health Insurance Review** from **Extensions → Browse catalog**. Installing it never changes the active configuration: its pipeline hook is in the configuration profile `sample-health-insurance-review`, which is not active, at `rule_validation.postHook`, and that profile is where `change-hook-update-setting` looks for it | the two extension stories |
 | `review-queue-item` | a profile with HITL on: `idp-cli config-download --stack-name idp-ux-nightly --config-profile default --format full --output hitl.yaml`, set `hitl.enabled: true` and `hitl.confidence_threshold: 0.99` so the sample raises alerts, and `idp-cli config-upload --stack-name idp-ux-nightly --config-file hitl.yaml --config-profile ux-fixture-hitl`; list both Annotator personas in the Default queue's **Eligible Annotators** (**Review Studio › Review Management**, the queue's **Settings**); then `idp-cli process --stack-name idp-ux-nightly --dir samples --file-pattern lending_package.pdf --no-recursive --batch-id ux-fixture-hitl-pending --config-profile ux-fixture-hitl`, which leaves it `HITL_IN_PROGRESS`. `default` keeps HITL off, so no other story's document is held | `find-my-review-work`, `take-a-review`, `assign-review-work` |
-| `assigned-review-item` | the same with `--batch-id ux-fixture-hitl-assigned`, then **Assign to…** the Annotator persona from the Default queue's page | `why-is-it-in-review`, `finish-a-review`, `hand-back-a-review`, `open-an-assignment`, `who-is-reviewing` |
+| `assigned-review-item` | the same with `--batch-id ux-fixture-hitl-assigned`, then **Assign to…** the Annotator persona from the Default queue's page | `why-is-it-in-review`, `finish-a-review`, `hand-back-a-review`, `open-an-assignment`, `who-is-reviewing`, `take-over-a-held-review` |
+| `assigned-review-item-reroute` | the Default queue with one reroute reason (key `fraud_team`, target `Fraud team`): add it in the queue's **Settings** › **Reroute reasons** (**Review Studio › Review Management**); then the same sample with `--batch-id ux-fixture-hitl-reroute`, and **Assign to…** the Annotator persona from the Default queue's page | `reroute-a-review` |
 | `out-of-scope-review-item` | a second HITL profile, `ux-fixture-hitl-other`, uploaded the same way, and the same sample with `--batch-id ux-fixture-hitl-other --config-profile ux-fixture-hitl-other`: a queued document outside `Annotator-scoped`'s limit. No verdict can fail on it: a limited Annotator shown it reaches the same verdict, and the leak surfaces only as a **Docs vs screen** note, because the docs say such an item is not listed | the profile-limited Annotator's flows |
 | `test-set-review-queue` | a labelled test set, such as the one created from `ux-fixture-labeled` above, with at least one document nobody is assigned; list the Annotator persona in that set's queue's **Settings** › **Eligible Annotators**, in **Review Management**'s Test Studio queues | `check-test-labels` |
+| `recent-review-items` | the `review-queue-item` sample processed again under `ux-fixture-hitl` and under `ux-fixture-hitl-other`, each with a new `--batch-id` such as `ux-fixture-hitl-week-<date>`, and assigned to nobody. A by-profile skip counts only documents submitted in its date range, which starts at the past seven days, so seed it again each week; a stale fixture makes the story `not_run (precondition)`, skipped rather than failed | `skip-a-week-of-reviews` |
+| `pii-extension` | install **PII Anonymization** from **Extensions → Browse catalog**. Installing it registers no hook in any profile, so it changes no other story's documents | `set-up-placeholder-processing` |
+| `tokenized-document` | on the extension's **Config Pairing** tab, build a **Tokenize and restore** profile from `default`; the wizard names it `default__pii_tokens` and gives it the `value_protection` section the review toggle needs. Then `idp-cli process --stack-name idp-ux-nightly --dir samples --file-pattern lending_package.pdf --no-recursive --batch-id ux-fixture-tokenized --config-profile default__pii_tokens --monitor`. The document is ready when it is `COMPLETED` and its fields show tokens such as `[PII_NAME_0001]`. Its real values expire after the extension's `TokenizeRetentionDays`, 30 by default, so seed it again within that; after it the story is `not_run (precondition)` or ends at the retention warning | `see-real-values` |
+| `reviewer-bulk-job` | a third HITL profile, `ux-fixture-hitl-jobs`, uploaded the same way, and the sample processed under it twice, `--batch-id ux-fixture-jobs-skip` and `--batch-id ux-fixture-jobs-held`; **Assign to…** the Annotator persona the `ux-fixture-jobs-held` item, from the Default queue's page; then, signed in as the Reviewer persona, run **Skip All Reviews by profile…** from the Default queue's **More actions** for `ux-fixture-hitl-jobs` and the past seven days, with a reason. The run is listed in that persona's **Home › Jobs** with one document skipped and one held by another reviewer, and is kept for 30 days, so seed it again within that; once it has gone the story is `not_run (precondition)`, skipped rather than failed. A run this small finishes at once, so there is nothing left to cancel, which is why its story only reads the results | `follow-a-review-clean-up` |
 
 The HITL stories stop before they claim, assign, skip or finish anything, so these
 documents stay in review between runs.

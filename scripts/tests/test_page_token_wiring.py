@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import deployment_key as dk
+import idp_common_carriers
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -34,7 +35,13 @@ PAGE_TOKEN_FUNCTIONS = {
     "BulkReviewResolverFunction": NESTED,
     "ListDocumentsGSIResolverFunction": NESTED,
     "ListDocumentsByDateRangeResolverFunction": NESTED,
+    # listAgentJobs is served by the dispatcher itself (ddb_direct.py).
+    "HttpApiDispatcherFunction": NESTED,
+    "ListAgentChatSessionsFunction": NESTED,
+    "TestSetResolverFunction": NESTED,
     "FinetuningJobsResolverFunction": MAIN,
+    # Attribute lookups (#1851) seal their page tokens too.
+    "DocumentVersionsResolverFunction": NESTED,
 }
 
 
@@ -102,7 +109,15 @@ def test_every_function_that_seals_page_tokens_has_the_key_and_the_grants(
         assert action in granted, f"{name} lacks {action} on the stack's key"
 
 
-def _code_dir(template_path: Path, properties: dict) -> Path | None:
+def _code_dir(
+    template_path: Path, properties: dict, body: dict | None = None
+) -> Path | None:
+    if body is not None and properties.get("PackageType") == "Image":
+        # A container image names its code in Metadata.IdpImage.source.
+        path = idp_common_carriers.function_code_dir(
+            template_path.relative_to(REPO_ROOT).as_posix(), body
+        )
+        return path if path is not None and path.is_dir() else None
     code_uri = properties.get("CodeUri")
     if not isinstance(code_uri, str):
         return None
@@ -158,8 +173,9 @@ def test_no_other_function_imports_the_codec(templates):
     importers = set()
     scanned = 0
     for path, template in templates.items():
+        resources = template.get("Resources") or {}
         for name, properties in _functions(template).items():
-            code_dir = _code_dir(path, properties)
+            code_dir = _code_dir(path, properties, resources[name])
             if code_dir is None:
                 continue
             scanned += 1
@@ -172,6 +188,9 @@ def test_no_other_function_imports_the_codec(templates):
     assert {
         "ListDocumentsGSIResolverFunction",
         "ReviewQueuesResolverFunction",
+        "HttpApiDispatcherFunction",
+        "ListAgentChatSessionsFunction",
+        "TestSetResolverFunction",
     } <= importers
     assert importers <= set(PAGE_TOKEN_FUNCTIONS), (
         "these functions import page_tokens but are not wired with the key and "
@@ -200,6 +219,20 @@ _READABLE_CURSOR_MARKERS = {
     "nested/api-resolvers/src/lambda/finetuning_jobs_resolver/index.py": (
         "json.loads(next_token",
         'ExclusiveStartKey"] = json.loads',
+    ),
+    # The encoded tokens (idp_common.api_arguments) these three issued before
+    # their tokens were sealed.
+    "nested/api-resolvers/src/lambda/http_api_dispatcher/ddb_direct.py": (
+        "decode_page_token(",
+    ),
+    "nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver/index.py": (
+        "def _encode_page_token",
+        "def _decode_page_token",
+        "urlsafe_b64",
+    ),
+    "nested/api-resolvers/src/lambda/test_set_resolver/index.py": (
+        "encode_opaque_token",
+        "decode_opaque_token",
     ),
 }
 

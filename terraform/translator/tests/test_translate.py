@@ -50,19 +50,36 @@ def schema(tmp_path: Path) -> AwsccSchema:
     return AwsccSchema(p)
 
 
-def render(template: dict, schema: AwsccSchema) -> dict[str, str]:
-    return Translator(template, schema).render()
+def render(template: dict, schema: AwsccSchema, mode: str = "aws") -> dict[str, str]:
+    return Translator(template, schema, mode=mode).render()
 
 
 def queue(**props) -> dict:
     return {"Resources": {"Q": {"Type": "AWS::SQS::Queue", "Properties": props}}}
 
 
+def _resource(main_tf: str, header: str) -> str:
+    """The body of the block opening with ``header``, up to its closing brace."""
+    start = main_tf.index(header + " {\n")
+    return main_tf[start : main_tf.index("\n}\n", start) + 3]
+
+
 def test_awscc_attributes_are_matched_exactly(schema):
-    out = render(queue(QueueName="q", VisibilityTimeout=30), schema)["main.tf"]
+    # Covers the comparison mode: attribute names are read from the awscc schema.
+    out = render(queue(QueueName="q", VisibilityTimeout=30), schema, "awscc")["main.tf"]
     assert 'resource "awscc_sqs_queue" "q"' in out
     assert 'queue_name = "q"' in out
     assert "visibility_timeout = 30" in out
+
+
+def test_aws_attributes_are_the_names_the_mapper_gives(schema):
+    """In the default mode the attribute names are the hand mapping's, not a
+    snake_case of the CloudFormation property (QueueName -> name, not queue_name)."""
+    out = render(queue(QueueName="q", VisibilityTimeout=30), schema)["main.tf"]
+    assert "awscc_" not in out
+    q = _resource(out, 'resource "aws_sqs_queue" "q"')
+    assert '\n  name = "q"\n' in q, q
+    assert "\n  visibility_timeout_seconds = 30\n" in q, q
 
 
 def test_unknown_property_fails_instead_of_being_dropped(schema):
@@ -84,8 +101,8 @@ def test_json_valued_string_attribute_is_jsonencoded(schema):
 
 def test_sub_escapes_literal_interpolation_and_resolves_names(schema):
     t = queue(QueueName={"Fn::Sub": "${AWS::StackName}-${!Literal}-%{x}"})
-    out = render(t, schema)["main.tf"]
-    assert 'queue_name = "${var.stack_name}-$${Literal}-%%{x}"' in out
+    q = _resource(render(t, schema)["main.tf"], 'resource "aws_sqs_queue" "q"')
+    assert '\n  name = "${var.stack_name}-$${Literal}-%%{x}"\n' in q, q
 
 
 def test_condition_becomes_count_and_references_use_one(schema):
@@ -98,36 +115,41 @@ def test_condition_becomes_count_and_references_use_one(schema):
         "Outputs": {"Arn": {"Value": {"Fn::GetAtt": ["Q", "Arn"]}}},
     }
     files = render(t, schema)
-    assert "count = local.c_on ? 1 : 0" in files["main.tf"]
-    assert "one(awscc_sqs_queue.q[*].arn)" in files["outputs.tf"]
+    q = _resource(files["main.tf"], 'resource "aws_sqs_queue" "q"')
+    assert "\n  count = local.c_on ? 1 : 0\n" in q, q
+    assert (
+        'output "Arn" {\n  value = one(aws_sqs_queue.q[*].arn)\n}'
+        in files["outputs.tf"]
+    )
     assert "c_on = !(" in files["locals.tf"]
 
 
 def test_novalue_list_items_are_removed_with_concat(schema):
+    # A list-valued property of an aws mapping (a function's Layers); the aws
+    # queue's Tags become a map, so they cannot carry the list shape.
     t = {
         "Parameters": {"Flag": {"Type": "String", "Default": ""}},
         "Conditions": {"On": {"Fn::Equals": [{"Ref": "Flag"}, "x"]}},
         "Resources": {
-            "Q": {
-                "Type": "AWS::SQS::Queue",
+            "Fn": {
+                "Type": "AWS::Lambda::Function",
                 "Properties": {
-                    "Tags": [
-                        {"Key": "a", "Value": "1"},
-                        {
-                            "Fn::If": [
-                                "On",
-                                {"Key": "b", "Value": "2"},
-                                {"Ref": "AWS::NoValue"},
-                            ]
-                        },
-                    ]
+                    "Role": "arn:x",
+                    "Code": {"S3Bucket": "b", "S3Key": "k"},
+                    "Handler": "index.handler",
+                    "Runtime": "python3.12",
+                    "Layers": [
+                        "arn:l1",
+                        {"Fn::If": ["On", "arn:l2", {"Ref": "AWS::NoValue"}]},
+                    ],
                 },
             }
         },
     }
     out = render(t, schema)["main.tf"]
-    assert "concat(" in out
-    assert "(local.c_on ? [" in out and ": [])" in out
+    assert '\n  layers = concat(["arn:l1"], (local.c_on ? ["arn:l2"] : []))\n' in out, (
+        out
+    )
 
 
 def test_novalue_map_entries_use_merge(schema):
@@ -155,7 +177,8 @@ def test_parameter_named_stack_name_does_not_collide(schema):
     files = render(t, schema)
     assert 'variable "param_stack_name"' in files["variables.tf"]
     assert 'variable "stack_name"' in files["variables.tf"]
-    assert "queue_name = var.param_stack_name" in files["main.tf"]
+    q = _resource(files["main.tf"], 'resource "aws_sqs_queue" "q"')
+    assert "\n  name = var.param_stack_name\n" in q, q
 
 
 def test_custom_resource_goes_through_the_bridge(schema):
@@ -226,11 +249,15 @@ def test_iam_role_splits_policies_and_dependents_wait_for_them(schema):
     fn = out[out.index('resource "aws_lambda_function"') :]
     # Dependants wait on the role's propagation wait, which itself waits on
     # every policy and attachment of the role.
-    assert "time_sleep.r_iam" in fn
-    sleep = out[out.index('resource "time_sleep" "r_iam"') :]
+    assert "time_sleep.r_iam_wait" in fn
+    sleep = out[out.index('resource "time_sleep" "r_iam_wait"') :]
     sleep = sleep[: sleep.index("\n}")]
     assert "aws_iam_role_policy.r_p" in sleep
     assert "aws_iam_role_policy_attachment.r" in sleep
+    # The label releases up to 0.6.17 used, which an upgrade must not replace
+    # in place (aws_mappers.ROLE_SLEEP_SUFFIX).
+    assert 'resource "time_sleep" "r_iam" ' not in out
+    assert "create_before_destroy = true" in sleep
     # A function name is required by the provider and absent here.
     assert "function_name = " in fn
 
@@ -297,9 +324,22 @@ def test_inline_code_importing_cfnresponse_gets_the_stand_in(schema):
 
 
 def test_json_text_literal_is_minified_in_source_order(schema):
+    # Covers the comparison mode: awscc compares JSON text byte for byte.
     t = queue(RedrivePolicy='{\n  "z": 1,\n  "a": 2\n}')
-    out = render(t, schema)["main.tf"]
+    out = render(t, schema, "awscc")["main.tf"]
     assert 'redrive_policy = "{\\"z\\":1,\\"a\\":2}"' in out
+
+
+def test_a_json_text_literal_on_an_aws_mapping_is_sent_as_written(schema):
+    """A ``("json", ...)`` property the template gives as text is written as
+    that text: aws_sqs_queue normalises the document, so neither the whitespace
+    nor the key order is a diff, and re-encoding it would only change what the
+    service is sent. A document given as an object is jsonencode()d."""
+    text = render(queue(RedrivePolicy='{\n  "z": 1,\n  "a": 2\n}'), schema)["main.tf"]
+    q = _resource(text, 'resource "aws_sqs_queue" "q"')
+    assert '\n  redrive_policy = "{\\n  \\"z\\": 1,\\n  \\"a\\": 2\\n}"\n' in q, q
+    obj = render(queue(RedrivePolicy={"z": 1}), schema)["main.tf"]
+    assert "\n  redrive_policy = jsonencode({" in obj, obj
 
 
 def test_queue_policy_becomes_one_resource_per_queue(schema):
@@ -505,7 +545,7 @@ def test_the_bridge_mirrors_the_key_and_logging_bucket_of_the_template(vendored)
 
     tr = Translator(_bridge_template(), vendored)
     files = tr.render()
-    assert tr.bridge_kms_key() == "awscc_kms_key.key.arn"
+    assert tr.bridge_kms_key() == "aws_kms_key.key.arn"
     assert tr.bridge_access_log_bucket() == "aws_s3_bucket.logs.id"
     bridge = bridge_tf(
         None,
@@ -513,14 +553,14 @@ def test_the_bridge_mirrors_the_key_and_logging_bucket_of_the_template(vendored)
         access_log_bucket=tr.bridge_access_log_bucket(),
     )
     group = _block(bridge, 'resource "aws_cloudwatch_log_group" "cfn_bridge"')
-    assert "kms_key_id        = awscc_kms_key.key.arn" in group
+    assert "kms_key_id        = aws_kms_key.key.arn" in group
     logging = _block(bridge, 'resource "aws_s3_bucket_logging" "cfn_bridge"')
     assert "target_bucket = aws_s3_bucket.logs.id" in logging
     assert 'target_prefix = "cfn-bridge-logs/${var.stack_name}/"' in logging
     # The key waited on the stack-name check, which the bridge runs: that edge
     # is left out (stack_name's validation enforces the check at plan), and
     # nothing else loses its DependsOn.
-    key = _block(files["main.tf"], 'resource "awscc_kms_key" "key"')
+    key = _block(files["main.tf"], 'resource "aws_kms_key" "key"')
     assert "aws_lambda_invocation.check" not in key
     logs = _block(files["main.tf"], 'resource "aws_s3_bucket" "logs"')
     assert "aws_lambda_invocation.check" in logs
@@ -539,7 +579,7 @@ def test_a_key_that_waits_on_another_custom_resource_is_not_used(vendored):
     files = tr.render()
     assert tr.bridge_kms_key() is None
     assert tr.bridge_dropped_deps == set()
-    key = _block(files["main.tf"], 'resource "awscc_kms_key" "key"')
+    key = _block(files["main.tf"], 'resource "aws_kms_key" "key"')
     assert "aws_lambda_invocation.other" in key
 
 
@@ -565,6 +605,168 @@ def test_a_template_with_neither_gives_a_bridge_without_either(vendored):
     assert "aws_s3_bucket_logging" not in bridge
 
 
+@pytest.mark.parametrize("vpc", [None, ("vpc_config {}", "true")])
+def test_the_bridge_function_waits_for_its_role_to_be_passable(vpc):
+    """A principal whose iam:PassRole reads the role's tags is refused CreateFunction
+    for some seconds after the role is created, and the provider does not retry it."""
+    from idp_tf.static_files import bridge_tf
+
+    bridge = bridge_tf(None, vpc=vpc)
+    function = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert "time_sleep.cfn_bridge_iam" in function.split("depends_on", 1)[1]
+    sleep = _block(bridge, 'resource "time_sleep" "cfn_bridge_iam"')
+    assert 'create_duration = "30s"' in sleep
+    assert "aws_lambda_function" not in sleep
+
+
+_VPC = {
+    "Fn::If": [
+        "DeployInVPC",
+        {
+            "SecurityGroupIds": [{"Ref": "LambdaSecurityGroupId"}],
+            "SubnetIds": {"Ref": "PrivateSubnetIds"},
+        },
+        {"Ref": "AWS::NoValue"},
+    ]
+}
+
+
+def _vpc_bridge_template() -> dict:
+    """``_bridge_template`` with the template's DeployInVPC shape: its function
+    is attached to the VPC under ``!If [DeployInVPC, ..., NoValue]``."""
+    t = _bridge_template()
+    t["Parameters"] = {
+        "DeployInVPC": {"Type": "String", "Default": "false"},
+        "LambdaSecurityGroupId": {"Type": "String", "Default": ""},
+        "PrivateSubnetIds": {"Type": "CommaDelimitedList", "Default": ""},
+    }
+    t["Conditions"] = {"DeployInVPC": {"Fn::Equals": [{"Ref": "DeployInVPC"}, "true"]}}
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = _VPC
+    return t
+
+
+def test_the_bridge_is_in_the_vpc_under_the_templates_own_condition(vendored):
+    """#2737: the bridge's vpc_config is the template functions' own, block for
+    block, so it is attached exactly when DeployInVPC is true, and its role is
+    given the Lambda VPC access policy under the same guard, which the
+    function waits for."""
+    from idp_tf.static_files import bridge_tf
+
+    tr = Translator(_vpc_bridge_template(), vendored)
+    files = tr.render()
+    own = _block(files["main.tf"], 'resource "aws_lambda_function" "check_function"')
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None
+    body, guard = vpc
+    assert guard == "local.c_deploy_in_vpc"
+
+    def lines(text: str) -> str:
+        return "\n".join(line.strip() for line in text.strip().splitlines())
+
+    assert lines(body) in lines(own)
+    bridge = bridge_tf(None, vpc=vpc)
+    fn = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert 'dynamic "vpc_config"' in fn
+    assert "for_each = (local.c_deploy_in_vpc) ? [1] : []" in fn
+    assert re.search(r"subnet_ids\s+= var\.private_subnet_ids\n", fn)
+    assert re.search(r"security_group_ids\s+= \[var\.lambda_security_group_id\]", fn)
+    assert re.search(
+        r"depends_on = \[[^\]]*aws_iam_role_policy_attachment\.cfn_bridge_vpc\]", fn
+    )
+    grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
+    # Keyed by the policy's name, like the translated roles' attachments.
+    assert re.search(
+        r"for_each\s+= \(local\.c_deploy_in_vpc\) \? tomap\(\{ "
+        r'"AWSLambdaVPCAccessExecutionRole" = "[^"]+" \}\) : tomap\(\{\}\)\n',
+        grant,
+    )
+    assert re.search(r"policy_arn\s+= each\.value", grant)
+    assert re.search(r"role\s+= aws_iam_role\.cfn_bridge\.name", grant)
+    assert "policy/service-role/AWSLambdaVPCAccessExecutionRole" in grant
+    assert "${local.pseudo.partition}" in grant
+
+
+def test_the_bridge_takes_the_most_common_unconditional_vpc_config(vendored):
+    """A function with a Condition of its own is not counted, and the majority
+    shape wins over a function attached some other way."""
+    t = _vpc_bridge_template()
+    t["Conditions"]["Other"] = {"Fn::Equals": ["1", "2"]}
+    other = {"SubnetIds": ["s9"], "SecurityGroupIds": ["g9"]}
+    fn = t["Resources"]["CheckFunction"]
+    t["Resources"]["Second"] = json.loads(json.dumps(fn))
+    t["Resources"]["Odd"] = json.loads(json.dumps(fn))
+    t["Resources"]["Odd"]["Properties"]["VpcConfig"] = other
+    for i in range(3):
+        cond = json.loads(json.dumps(fn))
+        cond["Condition"] = "Other"
+        cond["Properties"]["VpcConfig"] = other
+        t["Resources"][f"Conditional{i}"] = cond
+    tr = Translator(t, vendored)
+    tr.render()
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None and vpc[1] == "local.c_deploy_in_vpc"
+    assert "s9" not in vpc[0]
+
+
+def test_an_unconditional_vpc_config_gives_an_unconditional_bridge(vendored):
+    """A function always in the VPC: the bridge's block is a plain one and its
+    grant has no condition."""
+    from idp_tf.static_files import bridge_tf
+
+    t = _vpc_bridge_template()
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = _VPC["Fn::If"][1]
+    tr = Translator(t, vendored)
+    tr.render()
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None and vpc[1] == "true"
+    assert vpc[0].startswith("vpc_config {") and "dynamic" not in vpc[0]
+    bridge = bridge_tf(None, vpc=vpc)
+    grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
+    assert "count" not in grant and "?" not in grant
+    assert re.search(r'for_each\s+= tomap\(\{ "AWSLambdaVPCAccessExecutionRole"', grant)
+    fn = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert re.search(r"^  vpc_config \{$", fn, re.M)
+
+
+def test_a_vpc_config_the_bridge_cannot_use_is_reported(vendored):
+    """A VpcConfig naming something that waits for a custom resource would be a
+    cycle: the bridge stays out of the VPC, and the report says so."""
+    t = _vpc_bridge_template()
+    t["Resources"]["Sg"] = {
+        "Type": "AWS::EC2::SecurityGroup",
+        "DependsOn": "Other",
+        "Properties": {"GroupDescription": "g", "VpcId": "vpc-1"},
+    }
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = {
+        "SubnetIds": {"Ref": "PrivateSubnetIds"},
+        "SecurityGroupIds": [{"Fn::GetAtt": ["Sg", "GroupId"]}],
+    }
+    tr = Translator(t, vendored)
+    tr.render()
+    assert tr.bridge_vpc_config() is None
+    assert tr.bridge_vpc_config() is None
+    notes = [w for w in tr.report.warnings if "bridge is not in the VPC" in w]
+    assert notes == [
+        "1 function(s) set a VpcConfig the custom-resource bridge cannot use "
+        "without waiting for a custom resource, so the bridge is not in the VPC"
+    ]
+
+
+def test_a_template_with_no_function_in_a_vpc_gives_a_bridge_outside_it(vendored):
+    from idp_tf.static_files import bridge_tf
+
+    tr = Translator(_bridge_template(), vendored)
+    tr.render()
+    assert tr.bridge_vpc_config() is None
+    bridge = bridge_tf(None, vpc=None)
+    assert "vpc_config" not in bridge
+    assert "cfn_bridge_vpc" not in bridge
+    assert (
+        "depends_on = [aws_iam_role_policy.cfn_bridge, time_sleep.cfn_bridge_iam]\n"
+        in bridge
+    )
+
+
 def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):
     child = {
         "Parameters": {"KeyArn": {"Type": "String"}},
@@ -586,7 +788,7 @@ def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):
     tr = Translator(t, vendored, nested_loader=lambda url: child)
     files = tr.render()
     module = _block(files["main.tf"], 'module "pattern"')
-    assert "cfn_bridge_kms_key_arn = awscc_kms_key.key.arn" in module
+    assert "cfn_bridge_kms_key_arn = aws_kms_key.key.arn" in module
     assert "cfn_bridge_access_log_bucket = aws_s3_bucket.logs.id" in module
     sub = tr.children["pattern"]
     sub_files = sub.render()
@@ -609,6 +811,57 @@ def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):
     assert "cfn_bridge_access_log_bucket = null" in module2
     assert tr2.children["pattern"].bridge_kms_key() is None
     assert tr2.children["pattern"].bridge_access_log_bucket() is None
+
+
+def test_a_nested_parameter_left_out_with_novalue_takes_its_default(vendored):
+    """CloudFormation applies the nested Default when the value is AWS::NoValue."""
+    child = {
+        "Parameters": {
+            "Subnets": {"Type": "CommaDelimitedList", "Default": ""},
+            "Name": {"Type": "String", "Default": "fallback"},
+        },
+        "Resources": {
+            "Thing": {"Type": "Custom::Thing", "Properties": {"ServiceToken": "arn:fn"}}
+        },
+    }
+    t = _bridge_template()
+    t["Parameters"] = {
+        **(t.get("Parameters") or {}),
+        "Use": {"Type": "String", "Default": "false"},
+        "Picked": {"Type": "CommaDelimitedList", "Default": ""},
+    }
+    t["Conditions"] = {
+        **(t.get("Conditions") or {}),
+        "UseIt": {"Fn::Equals": [{"Ref": "Use"}, "true"]},
+    }
+    no_value = {"Ref": "AWS::NoValue"}
+    t["Resources"]["Pattern"] = {
+        "Type": "AWS::CloudFormation::Stack",
+        "Properties": {
+            "TemplateURL": "./p/.aws-sam/packaged.yaml",
+            "Parameters": {
+                "Subnets": {
+                    "Fn::If": [
+                        "UseIt",
+                        {"Fn::Join": [",", {"Ref": "Picked"}]},
+                        no_value,
+                    ]
+                },
+                "Name": {"Fn::If": ["UseIt", "given", no_value]},
+            },
+        },
+    }
+    tr = Translator(t, vendored, nested_loader=lambda url: child)
+    module = _block(tr.render()["main.tf"], 'module "pattern"')
+    assert "null" not in module.split("subnets", 1)[1].splitlines()[0], module
+    assert re.search(r'subnets\s*=\s*compact\(split\(",", \(.* : ""\)\)\)', module), (
+        module
+    )
+    assert re.search(r'name\s*=\s*\(.*"given" : "fallback"\)', module), module
+
+    child["Parameters"]["Name"].pop("Default")
+    with pytest.raises(TranslationError, match="no Default"):
+        Translator(t, vendored, nested_loader=lambda url: child).render()
 
 
 def test_the_bridge_bucket_aborts_incomplete_uploads_bucket_wide():
@@ -641,7 +894,8 @@ def test_a_parameter_named_like_a_bridge_variable_does_not_collide(schema):
     t = queue(QueueName={"Ref": "CfnBridgeKmsKeyArn"})
     t["Parameters"] = {"CfnBridgeKmsKeyArn": {"Type": "String"}}
     files = render(t, schema)
-    assert "queue_name = var.param_cfn_bridge_kms_key_arn" in files["main.tf"]
+    q = _resource(files["main.tf"], 'resource "aws_sqs_queue" "q"')
+    assert "\n  name = var.param_cfn_bridge_kms_key_arn\n" in q, q
 
 
 def _sse(bridge: str) -> str:
@@ -1125,7 +1379,23 @@ def test_a_list_parameter_is_never_given_the_emptiness_stand_in():
 
 
 # ---------------------------------- a supplied deployment key (#2016)
-def _supplied_key_template() -> dict:
+#: The two shapes of the CustomerManagedKmsKeyArn check: the image bootstrap's
+#: kms-key-check mode, and the function of its own that published releases have.
+KEY_CHECK_SHAPES = {
+    "bootstrap-mode": {
+        "Type": "Custom::IdpImageBootstrap",
+        "Properties": {"Mode": "kms-key-check"},
+    },
+    "own-function": {"Type": "Custom::CustomerManagedKmsKeyCheck", "Properties": {}},
+}
+
+
+@pytest.fixture(params=sorted(KEY_CHECK_SHAPES))
+def key_check_shape(request) -> str:
+    return request.param
+
+
+def _supplied_key_template(shape: str = "bootstrap-mode") -> dict:
     """The main template's shape: a key created only when no ARN is supplied,
     a check that echoes the ARN and that the key waits on, and a log group and a
     bucket that use the supplied ARN (through the check) or the created key."""
@@ -1137,8 +1407,9 @@ def _supplied_key_template() -> dict:
     }
     r = t["Resources"]
     r["KeyCheck"] = {
-        "Type": "Custom::CustomerManagedKmsKeyCheck",
+        "Type": KEY_CHECK_SHAPES[shape]["Type"],
         "Properties": {
+            **KEY_CHECK_SHAPES[shape]["Properties"],
             "ServiceToken": {"Fn::GetAtt": ["CheckFunction", "Arn"]},
             "KeyArn": {"Ref": "KeyArnParam"},
         },
@@ -1176,43 +1447,61 @@ def _supplied_key_template() -> dict:
     return t
 
 
-def test_a_supplied_key_reads_the_parameter_not_the_checks_result(vendored):
+def test_a_supplied_key_reads_the_parameter_not_the_checks_result(
+    vendored, key_check_shape
+):
     """The check echoes its KeyArn, so Terraform reads the variable: nothing
     waits for the invocation, and the value is known at plan."""
-    tr = Translator(_supplied_key_template(), vendored)
+    tr = Translator(_supplied_key_template(key_check_shape), vendored)
     main = tr.render()["main.tf"]
     group = _block(main, 'resource "aws_cloudwatch_log_group" "group"')
     assert (
         "kms_key_id = (local.c_use_supplied ? var.key_arn_param : "
-        "one(awscc_kms_key.key[*].arn))"
+        "one(aws_kms_key.key[*].arn))"
     ) in group
     assert "aws_lambda_invocation.key_check" not in group
 
 
-def test_a_key_reference_through_fn_if_is_still_an_arn_for_s3(vendored):
+def test_a_key_reference_through_fn_if_is_still_an_arn_for_s3(
+    vendored, key_check_shape
+):
     """``Ref`` on a key is its id; the provider's S3 encryption takes an ARN,
     on each branch of a conditional reference alike."""
-    tr = Translator(_supplied_key_template(), vendored)
+    tr = Translator(_supplied_key_template(key_check_shape), vendored)
     main = tr.render()["main.tf"]
     assert (
         "kms_master_key_id = (local.c_use_supplied ? var.key_arn_param : "
-        "one(awscc_kms_key.key[*].arn))"
+        "one(aws_kms_key.key[*].arn))"
     ) in main
 
 
-def test_the_bridge_uses_a_conditional_key_and_drops_the_checks_edge(vendored):
-    tr = Translator(_supplied_key_template(), vendored)
+def test_the_bridge_uses_a_conditional_key_and_drops_the_checks_edge(
+    vendored, key_check_shape
+):
+    tr = Translator(_supplied_key_template(key_check_shape), vendored)
     files = tr.render()
     assert tr.bridge_kms_key() == (
-        "(local.c_use_supplied ? var.key_arn_param : one(awscc_kms_key.key[*].arn))"
+        "(local.c_use_supplied ? var.key_arn_param : one(aws_kms_key.key[*].arn))"
     )
     assert tr.bridge_dropped_deps == {("Key", "Check"), ("Key", "KeyCheck")}
-    key = _block(files["main.tf"], 'resource "awscc_kms_key" "key"')
+    key = _block(files["main.tf"], 'resource "aws_kms_key" "key"')
     assert "aws_lambda_invocation.key_check" not in key
     assert any(
         "DependsOn KeyCheck left out" in w and "creation-fixed" in w
         for w in tr.report.warnings
     )
+
+
+def test_another_bootstrap_mode_is_not_an_echoed_key_check(vendored):
+    """Only the kms-key-check mode echoes KeyArn: a bootstrap resource in another
+    mode is read through the invocation, like any custom resource."""
+    t = _supplied_key_template("bootstrap-mode")
+    t["Resources"]["KeyCheck"]["Properties"]["Mode"] = "copy"
+    tr = Translator(t, vendored)
+    group = _block(
+        tr.render()["main.tf"], 'resource "aws_cloudwatch_log_group" "group"'
+    )
+    assert "var.key_arn_param" not in group
 
 
 def test_a_conditional_value_with_a_novalue_branch_is_not_the_bridges_key(vendored):
@@ -1266,10 +1555,10 @@ def test_a_stage_access_log_destination_is_the_bare_log_group_arn(
     main_tf = Translator(
         _stage_logging_template(getatt, conditional), vendored
     ).render()["main.tf"]
-    stage = _block(main_tf, 'resource "awscc_apigateway_stage" "stage"')
+    stage = _block(main_tf, 'resource "aws_api_gateway_stage" "stage"')
     (line,) = [ln.strip() for ln in stage.splitlines() if "destination_arn" in ln]
     assert line == "destination_arn = aws_cloudwatch_log_group.logs.arn", line
-    param = _block(main_tf, 'resource "awscc_ssm_parameter" "param"')
+    param = _block(main_tf, 'resource "aws_ssm_parameter" "param"')
     assert 'value = "${aws_cloudwatch_log_group.logs.arn}:*"' in param, param
 
 
@@ -1280,7 +1569,7 @@ def test_a_stage_destination_that_is_not_a_log_group_arn_is_left_alone(vendored)
     main_tf = Translator(_stage_logging_template(firehose), vendored).render()[
         "main.tf"
     ]
-    stage = _block(main_tf, 'resource "awscc_apigateway_stage" "stage"')
+    stage = _block(main_tf, 'resource "aws_api_gateway_stage" "stage"')
     assert f'destination_arn = "{firehose}"' in stage, stage
 
 
@@ -1302,11 +1591,11 @@ def test_a_stage_destination_naming_another_type_keeps_its_arn(vendored):
     template = _stage_logging_template({"Fn::GetAtt": ["Queue", "Arn"]})
     template["Resources"]["Queue"] = {"Type": "AWS::SQS::Queue", "Properties": {}}
     main_tf = Translator(template, vendored).render()["main.tf"]
-    stage = _block(main_tf, 'resource "awscc_apigateway_stage" "stage"')
-    assert "destination_arn = awscc_sqs_queue.queue.arn" in stage, stage
+    stage = _block(main_tf, 'resource "aws_api_gateway_stage" "stage"')
+    assert "destination_arn = aws_sqs_queue.queue.arn" in stage, stage
 
 
-@pytest.mark.parametrize("mode", ["hybrid", "awscc"])
+@pytest.mark.parametrize("mode", ["aws", "hybrid", "awscc"])
 def test_the_internal_bare_arn_attribute_is_refused_on_other_types(vendored, mode):
     from idp_tf.translate import BARE_ARN_ATTR
 

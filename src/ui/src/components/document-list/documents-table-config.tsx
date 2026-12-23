@@ -614,7 +614,8 @@ const DateTimeCell = ({ value }: { value: string }): React.JSX.Element => {
 
 /**
  * `canWorkReviewQueues` links a queued document's In Review status to its queue item,
- * the same destination as the document page's Review button. Without `intl` the
+ * the same destination as the document page's Review button. `linkConfiguration` links
+ * a document's profile to its Configuration page, for a caller who opens that page. Without `intl` the
  * headers and cell labels are the English source text.
  */
 export const COLUMN_DEFINITIONS_MAIN = (
@@ -622,6 +623,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
   documentView: DocumentView = 'PRODUCTION',
   canWorkReviewQueues = false,
   intl?: IntlShape,
+  linkConfiguration = true,
 ): TableProps.ColumnDefinition<MappedDocument>[] => [
   {
     id: KEY_COLUMN_ID,
@@ -653,6 +655,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
         versions as unknown as ConfigVersion[],
         undefined,
         item.configRevision as number | null | undefined,
+        linkConfiguration,
       ),
     sortingField: 'configVersion',
     width: 150,

@@ -1,0 +1,192 @@
+{
+  "emptyAllowed": [
+    "extraction.confidence.escalation_model",
+    "extraction.validation.escalation_model"
+  ],
+  "hookableSchemaKeys": [
+    "x-aws-idp-confidence-escalation-model",
+    "x-aws-idp-evaluation-method-config.model",
+    "x-aws-idp-evaluation-method-config.model_id",
+    "x-aws-idp-extraction-escalation-model",
+    "x-aws-idp-extraction-model"
+  ],
+  "hookableSettings": {
+    "chat.model": {
+      "hookField": "chat.model_lambda_hook_arn",
+      "step": "Chat with Document"
+    },
+    "classification.combined.llm.model": {
+      "hookField": "classification.combined.llm.model_lambda_hook_arn",
+      "step": "Classification (combined)"
+    },
+    "classification.split_then_classify.section_classification.embeddings.model": {
+      "hookField": "classification.split_then_classify.section_classification.embeddings.model_lambda_hook_arn",
+      "step": "Classification (section embeddings)"
+    },
+    "classification.split_then_classify.section_classification.llm.model": {
+      "hookField": "classification.split_then_classify.section_classification.llm.model_lambda_hook_arn",
+      "step": "Classification (section classification)"
+    },
+    "classification.split_then_classify.splitting.llm.model": {
+      "hookField": "classification.split_then_classify.splitting.llm.model_lambda_hook_arn",
+      "step": "Classification (splitting)"
+    },
+    "discovery.auto_split.model_id": {
+      "hookField": "discovery.auto_split.model_lambda_hook_arn",
+      "step": "Auto-split"
+    },
+    "discovery.multi_document.embedding_model_id": {
+      "hookField": "discovery.multi_document.model_lambda_hook_arn",
+      "step": "Multi-document discovery (embeddings)"
+    },
+    "discovery.rules.model": {
+      "hookField": "discovery.rules.model_lambda_hook_arn",
+      "step": "Policy discovery"
+    },
+    "discovery.with_ground_truth.model_id": {
+      "hookField": "discovery.with_ground_truth.model_lambda_hook_arn",
+      "step": "Class discovery (with ground truth)"
+    },
+    "discovery.without_ground_truth.model_id": {
+      "hookField": "discovery.without_ground_truth.model_lambda_hook_arn",
+      "step": "Class discovery"
+    },
+    "evaluation.llm_method.model": {
+      "hookField": "evaluation.llm_method.model_lambda_hook_arn",
+      "step": "Evaluation (LLM method)"
+    },
+    "evaluation.semantic_method.model_id": {
+      "hookField": "evaluation.semantic_method.model_lambda_hook_arn",
+      "step": "Evaluation (SEMANTIC method)"
+    },
+    "extraction.confidence.escalation_model": {
+      "hookField": "extraction.confidence.model_lambda_hook_arn",
+      "step": "Assessment (escalation)"
+    },
+    "extraction.confidence.model": {
+      "hookField": "extraction.confidence.model_lambda_hook_arn",
+      "step": "Assessment"
+    },
+    "extraction.model": {
+      "hookField": "extraction.model_lambda_hook_arn",
+      "step": "Extraction"
+    },
+    "extraction.validation.escalation_model": {
+      "hookField": "extraction.model_lambda_hook_arn",
+      "step": "Extraction (validation escalation)"
+    },
+    "ocr.model_id": {
+      "hookField": "ocr.model_lambda_hook_arn",
+      "step": "OCR"
+    },
+    "rule_validation.fact_extraction.model": {
+      "hookField": "rule_validation.fact_extraction.model_lambda_hook_arn",
+      "step": "Rule validation (fact extraction)"
+    },
+    "rule_validation.rule_validation_orchestrator.model": {
+      "hookField": "rule_validation.rule_validation_orchestrator.model_lambda_hook_arn",
+      "step": "Rule validation (summarization)"
+    },
+    "rule_validation.z3_rule_translator.model": {
+      "hookField": "rule_validation.z3_rule_translator.model_lambda_hook_arn",
+      "step": "Z3 rule generation"
+    },
+    "rule_validation.z3_value_extraction.model": {
+      "hookField": "rule_validation.z3_value_extraction.model_lambda_hook_arn",
+      "step": "Z3 value extraction (notebook or standalone)"
+    },
+    "summarization.model": {
+      "hookField": "summarization.model_lambda_hook_arn",
+      "step": "Summarization"
+    }
+  },
+  "lambdaHookModel": "LambdaHook",
+  "refusedFeatures": {
+    "agent_companion_chat": {
+      "name": "the agent companion chat",
+      "settings": []
+    },
+    "error_analyzer": {
+      "name": "the error analyzer (Troubleshoot)",
+      "settings": []
+    },
+    "knowledge_base_query": {
+      "name": "the Knowledge Base query",
+      "settings": []
+    },
+    "multi_document_discovery": {
+      "name": "multi-document discovery",
+      "settings": [
+        "discovery.multi_document.analysis_model_id",
+        "discovery.multi_document.embedding_model_id"
+      ]
+    },
+    "quick_start": {
+      "name": "Quick Start",
+      "settings": []
+    },
+    "workflow_agent_steps": {
+      "name": "workflow agent steps",
+      "settings": []
+    }
+  },
+  "rejectedOptions": {
+    "bda_ocr_backend": {
+      "reason": "the Bedrock Data Automation OCR backend runs its own models on the document, so they cannot go through a LambdaHook",
+      "setting": "ocr.backend",
+      "values": [
+        "bda"
+      ]
+    },
+    "blueprint_mode": {
+      "reason": "Blueprint mode runs OCR, classification and extraction on a managed service that calls its own models, so they cannot go through a LambdaHook",
+      "setting": "use_aws_blueprints",
+      "values": [
+        true
+      ]
+    }
+  },
+  "setting": "model_routing.require_lambda_hook",
+  "uncoveredSettings": {
+    "agents.chat_companion.model_id": {
+      "kind": "refused_feature",
+      "reason": "",
+      "ref": "agent_companion_chat"
+    },
+    "agents.error_analyzer.model_id": {
+      "kind": "refused_feature",
+      "reason": "",
+      "ref": "error_analyzer"
+    },
+    "classification.split_then_classify.section_classification.decision_model": {
+      "kind": "no_model_call",
+      "reason": "an external model behind its own Lambda endpoint, not a Bedrock call, so it is allowed in a hook-only profile",
+      "ref": ""
+    },
+    "classification.split_then_classify.splitting.boundary_model": {
+      "kind": "no_model_call",
+      "reason": "an external model behind its own Lambda endpoint, not a Bedrock call, so it is allowed in a hook-only profile",
+      "ref": ""
+    },
+    "discovery.multi_document.analysis_model_id": {
+      "kind": "refused_feature",
+      "reason": "",
+      "ref": "multi_document_discovery"
+    },
+    "discovery.rules.agentic.review_agent_model": {
+      "kind": "no_model_call",
+      "reason": "deprecated and ignored: no review agent is run, so the setting names no model call",
+      "ref": ""
+    },
+    "extraction.agentic.review_agent_model": {
+      "kind": "no_model_call",
+      "reason": "deprecated and ignored: no review agent is run, so the setting names no model call",
+      "ref": ""
+    },
+    "extraction.confidence.decision_model": {
+      "kind": "no_model_call",
+      "reason": "an external model behind its own Lambda endpoint, not a Bedrock call, so it is allowed in a hook-only profile",
+      "ref": ""
+    }
+  }
+}

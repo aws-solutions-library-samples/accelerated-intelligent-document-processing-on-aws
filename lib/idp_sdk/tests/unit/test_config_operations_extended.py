@@ -852,7 +852,7 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
 
     def _round_trip(self, client: IDPClient, tmp_path) -> dict:
         _create_stack(EU_STACK_REGION)
-        path = _write_config(tmp_path / "bda.yaml", use_bda=True, classes=[])
+        path = _write_config(tmp_path / "bda.yaml", use_aws_blueprints=True, classes=[])
         result = client.config.upload(
             config_file=path, config_profile="bda", pattern="pattern-1"
         )
@@ -916,7 +916,10 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         """
         monkeypatch.setenv("AWS_REGION", EU_STACK_REGION)
         monkeypatch.delenv("AWS_DEFAULT_REGION")
-        monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+        # `mock_aws` already holds `boto3.DEFAULT_SESSION` at None for the test.
+        # A monkeypatch of it here would record moto's None as the original and
+        # put it back after moto had restored the real session.
+        assert boto3.DEFAULT_SESSION is None
 
         client = IDPClient(stack_name=STACK)
 
@@ -954,7 +957,10 @@ class TestAbsentModelKeysResolveForTheStacksRegion:
         """
         monkeypatch.setenv("AWS_REGION", "us-east-1")
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-        monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+        # `mock_aws` already holds `boto3.DEFAULT_SESSION` at None for the test.
+        # A monkeypatch of it here would record moto's None as the original and
+        # put it back after moto had restored the real session.
+        assert boto3.DEFAULT_SESSION is None
         boto3.setup_default_session(region_name=EU_STACK_REGION)
 
         client = IDPClient(stack_name=STACK)
@@ -1557,11 +1563,11 @@ class TestDownload:
         """The auto-detected BDA branch of `download(format="minimal")`.
 
         With no `pattern=`, this is the one call site that reaches
-        `load_system_defaults("pattern-1")` — it sniffs `use_bda` and asks for
+        `load_system_defaults("pattern-1")` — it sniffs `use_aws_blueprints` and asks for
         the BDA pattern's defaults. (It sniffed
         `classification.classificationMethod == "bda"` until config format 0.8;
         that was a THIRD value the key never legitimately held, and it is
-        migrated away on read now, so `use_bda` — the flag the pipeline itself
+        migrated away on read now, so `use_aws_blueprints` — the flag the pipeline itself
         branches on — is what identifies a BDA config.) It raised
         `FileNotFoundError` for everyone while
         `pattern-1.yaml` inherited a module the v0.6 confidence/geometry split had
@@ -1582,7 +1588,7 @@ class TestDownload:
             config_file=_write_config(
                 tmp_path / "c.yaml",
                 classes=[],
-                use_bda=True,
+                use_aws_blueprints=True,
             ),
             config_profile="bda",
             validate=False,
@@ -1613,7 +1619,7 @@ class TestDownload:
             config_file=_write_config(
                 tmp_path / "c.yaml",
                 classes=[],
-                use_bda=True,
+                use_aws_blueprints=True,
             ),
             config_profile="bda",
             validate=False,
@@ -1794,7 +1800,7 @@ class TestActivate:
 def _bda_service(
     sync_result, arn="arn:aws:bedrock:us-east-1:1:data-automation-project/p"
 ):
-    """A stand-in for `BdaBlueprintService`.
+    """A stand-in for `BlueprintService`.
 
     Patched rather than faked because the real one calls Bedrock Data Automation,
     which `moto` does not implement. What the tests assert is the state the
@@ -1817,16 +1823,16 @@ def _real_sync_entries(*class_ids: str) -> list[dict]:
     the tree writes, which kept a read that could never succeed looking correct.
 
     So the entries are read off the producer instead, by driving the real
-    `BdaBlueprintService.create_blueprints_from_custom_configuration` over its two
+    `BlueprintService.create_blueprints_from_custom_configuration` over its two
     AWS-touching collaborators doubled — `moto` implements no Bedrock Data
     Automation, which is why this is doubled rather than faked. `idp_to_bda` with
     an empty project is the shortest path through it that produces a `success`
     entry per class, and `max_workers` is pinned to 1 so the entries come back in
     the order the classes were given rather than in thread-completion order.
     """
-    from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+    from idp_common.blueprints.service import BlueprintService
 
-    module = "idp_common.bda.bda_blueprint_service"
+    module = "idp_common.blueprints.service"
     with (
         patch(f"{module}.BDABlueprintCreator"),
         patch(f"{module}.ConfigurationManager"),
@@ -1835,7 +1841,7 @@ def _real_sync_entries(*class_ids: str) -> list[dict]:
             {"CONFIGURATION_TABLE_NAME": "config-table", "STACK_NAME": "idp"},
         ),
     ):
-        service = BdaBlueprintService(
+        service = BlueprintService(
             dataAutomationProjectArn="arn:aws:bedrock:us-east-1:1:data-automation-project/p",
             region="us-east-1",
         )
@@ -1893,14 +1899,16 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ) as constructor:
             result = operation.activate(config_profile="bda")
@@ -1931,7 +1939,9 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -1943,7 +1953,7 @@ class TestActivateSyncsBdaBlueprints:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.activate(config_profile="bda")
@@ -1969,14 +1979,16 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "error", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.activate(config_profile="bda")
@@ -1996,7 +2008,9 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2006,7 +2020,7 @@ class TestActivateSyncsBdaBlueprints:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.activate(config_profile="bda")
@@ -2029,7 +2043,9 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2040,7 +2056,7 @@ class TestActivateSyncsBdaBlueprints:
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ) as constructor:
             operation.activate(config_profile="bda")
@@ -2053,7 +2069,7 @@ class TestActivateSyncsBdaBlueprints:
     def test_a_non_bda_config_does_not_reach_the_blueprint_service(
         self, aws_credentials, config_env, tmp_path
     ):
-        """`use_bda: false` must not construct the service at all.
+        """`use_aws_blueprints: false` must not construct the service at all.
 
         Constructing it would make every activation on a pipeline-mode stack
         depend on Bedrock Data Automation being reachable and permitted.
@@ -2061,14 +2077,14 @@ class TestActivateSyncsBdaBlueprints:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=False),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=False
+            ),
             config_profile="plain",
             validate=False,
         )
 
-        with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService"
-        ) as constructor:
+        with patch("idp_common.blueprints.service.BlueprintService") as constructor:
             result = operation.activate(config_profile="plain")
 
         constructor.assert_not_called()
@@ -2227,14 +2243,16 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service(_real_sync_entries("Invoice", "W2"))
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2260,14 +2278,16 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "success", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(
@@ -2289,7 +2309,9 @@ class TestSyncBda:
         config = tmp_path / "c.yaml"
         for name in ("idle", "live"):
             operation.upload(
-                config_file=_write_config(config, classes=[], use_bda=True, notes=name),
+                config_file=_write_config(
+                    config, classes=[], use_aws_blueprints=True, notes=name
+                ),
                 config_profile=name,
                 validate=False,
             )
@@ -2300,7 +2322,7 @@ class TestSyncBda:
         # real service, abort, and leave no profile active at all — which is how
         # this test first failed, with sync_bda() then resolving `version=None`.
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             operation.activate(config_profile="live")
@@ -2320,7 +2342,9 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2332,7 +2356,7 @@ class TestSyncBda:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2353,14 +2377,16 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
         service = _bda_service([{"status": "error", "class": "Invoice"}])
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2386,7 +2412,9 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2395,7 +2423,7 @@ class TestSyncBda:
         service = _bda_service(renamed)
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(config_profile="bda")
@@ -2423,7 +2451,9 @@ class TestSyncBda:
         _create_stack(aws_credentials)
         operation = _client(aws_credentials).config
         operation.upload(
-            config_file=_write_config(tmp_path / "c.yaml", classes=[], use_bda=True),
+            config_file=_write_config(
+                tmp_path / "c.yaml", classes=[], use_aws_blueprints=True
+            ),
             config_profile="bda",
             validate=False,
         )
@@ -2433,7 +2463,7 @@ class TestSyncBda:
         )
 
         with patch(
-            "idp_common.bda.bda_blueprint_service.BdaBlueprintService",
+            "idp_common.blueprints.service.BlueprintService",
             return_value=service,
         ):
             result = operation.sync_bda(direction="idp_to_bda", config_profile="bda")

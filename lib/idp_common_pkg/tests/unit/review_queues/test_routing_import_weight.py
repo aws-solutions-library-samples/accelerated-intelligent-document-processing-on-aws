@@ -204,7 +204,15 @@ assert decide(
 # Applying a completed review runs in the same image.
 from idp_common.review_queues.apply_review import review_record
 
-assert review_record(SimpleNamespace(cycle_id="c", disposed_by="r", disposed_at="t"))[
+assert review_record(
+    SimpleNamespace(
+        cycle_id="c",
+        disposed_by="r",
+        disposed_at="t",
+        disposition=None,
+        recorded_results=[],
+    )
+)[
     "confirmed"
 ]
 # So does applying it to a section the run extracted again, which reads where

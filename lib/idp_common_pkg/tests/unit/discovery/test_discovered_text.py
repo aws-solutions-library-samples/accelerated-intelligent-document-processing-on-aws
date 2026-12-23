@@ -388,8 +388,14 @@ class TestWiring:
         from pathlib import Path
 
         root = next(
-            p for p in Path(__file__).resolve().parents if (p / "src" / "ui").is_dir()
+            (
+                p
+                for p in Path(__file__).resolve().parents
+                if (p / "src" / "ui").is_dir()
+            ),
+            None,
         )
+        assert root is not None, "repository root containing src/ui not found"
         source = (root / "src/ui/src/components/agent-chat/panelContext.ts").read_text()
         match = re.search(r"MAX_CONTEXT_CLASS_NAME_CHARS = (\d+);", source)
         assert match, "MAX_CONTEXT_CLASS_NAME_CHARS not found in panelContext.ts"

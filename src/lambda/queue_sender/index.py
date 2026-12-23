@@ -38,6 +38,8 @@ import boto3
 from aws_xray_sdk.core import patch_all, xray_recorder
 from botocore.exceptions import ClientError
 
+from idp_common.attribute_lookup import IndexedKeysStore
+from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.prefix_mappings import (
     SOURCE_REJECTED,
@@ -52,6 +54,11 @@ from idp_common.config.tenants import (
 )
 from idp_common.docs_service import create_document_service
 from idp_common.document_attributes import ISSUE_ATTRIBUTES_DROPPED, is_sidecar_key
+from idp_common.document_history import (
+    DocumentHistoryEntry,
+    carry_before_row_replaced,
+    history_store_from_env,
+)
 from idp_common.document_versions import delete_current_output_objects
 from idp_common.job_completion import finalize_job_file, parse_job_document_id
 from idp_common.job_service import create_job_service
@@ -73,7 +80,7 @@ patch_all()
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 # Get LOG_LEVEL from environment variable with INFO as default
 
@@ -117,6 +124,16 @@ ALLOW_UNSCANNABLE_CEILING = os.environ.get(
 
 ALERTS_TOPIC_ARN = os.environ.get("ALERTS_TOPIC_ARN", "")
 INPUT_BUCKET = os.environ.get("INPUT_BUCKET", "")
+#: The workflow intake root (``workflow-intake/`` when workflows are enabled, empty
+#: otherwise). An object under it is not a document of its own: a workflow trigger
+#: starts a case for it, and the case's ``run_profile`` step submits a copy under
+#: ``workflows/``, which is the one processed. Processing it here as well would run it
+#: twice (``idp_common.workflows.triggers``).
+WORKFLOW_INTAKE_PREFIX = os.environ.get("WORKFLOW_INTAKE_PREFIX", "")
+#: The workflow records root (``workflow-records/`` when workflows are enabled, empty
+#: otherwise). An object under it is a JSON record that a workflow lookup step reads,
+#: not a document, so it is not processed.
+WORKFLOW_RECORDS_PREFIX = os.environ.get("WORKFLOW_RECORDS_PREFIX", "")
 CONFIG_TABLE = os.environ.get("CONFIG_TABLE", "")
 
 S3_OBJECT_CREATED_DETAIL_TYPE = "Object Created"
@@ -322,6 +339,22 @@ def _is_validation_object(object_key: str) -> bool:
     )
 
 
+def _is_workflow_intake(object_key: str) -> bool:
+    """True for an object a workflow trigger takes: under the intake root, compared as
+    the literal key, which is what the trigger's EventBridge rule matches."""
+    return bool(WORKFLOW_INTAKE_PREFIX) and object_key.startswith(
+        WORKFLOW_INTAKE_PREFIX
+    )
+
+
+def _is_workflow_record(object_key: str) -> bool:
+    """True for a record a workflow lookup step reads: under the records root, compared
+    as the literal key."""
+    return bool(WORKFLOW_RECORDS_PREFIX) and object_key.startswith(
+        WORKFLOW_RECORDS_PREFIX
+    )
+
+
 def decide_admission(
     scan_status: str, result_status: str, allow_unscannable: bool
 ) -> "tuple[Status, str]":
@@ -437,6 +470,34 @@ def _config_manager(table_name):
     if key not in _CONFIG_CLIENTS:
         _CONFIG_CLIENTS[key] = ConfigurationManager(table_name=table_name)
     return _CONFIG_CLIENTS[key]
+
+
+def _indexed_attribute_keys():
+    """The stack's indexed attribute keys (#1851); empty when none are configured.
+
+    Fails open to "none": a read fault must not stop intake. The document then gets
+    no lookup items until a reprocess or a backfill re-syncs it, and a lookup never
+    returns a wrong answer from a stale item, because it re-checks every hit
+    against the document's stored attributes.
+    """
+    config_table_name = os.environ.get("CONFIG_TABLE")
+    if not config_table_name:
+        return []
+    try:
+        return IndexedKeysStore(_config_table(config_table_name)).get()
+    except Exception as e:  # noqa: BLE001 - see docstring
+        logger.error("Could not read the indexed attribute keys (%s)", type(e).__name__)
+        _emit("AttributeIndexSettingsLookupFailed")
+        return []
+
+
+def _lookup_sync_failed():
+    """Count a document whose attribute lookup items could not be written (#1851).
+
+    The document still processes; it is missing from attribute lookups until a
+    reprocess or a backfill re-syncs it, and this metric is what says so.
+    """
+    _emit("AttributeLookupSyncFailed")
 
 
 def _emit(metric_name, dimensions=None):
@@ -564,6 +625,24 @@ def resolve_configuration(document, object_key):
         _emit("PrefixMappingLookupFailed")
         _record_lookup_failure(document, _error_kind(e))
 
+    # Attribute mappings (#1851) are read only for a document that has attributes,
+    # so one without them costs exactly the reads it always did. Failing open, for
+    # the reason the prefix mappings do: the document is then routed as if no
+    # attribute mapping existed. It publishes its own metric,
+    # `AttributeMappingLookupFailed`, alarmed by AttributeMappingLookupFailedAlarm.
+    attribute_mappings = []
+    if document.attributes:
+        try:
+            attribute_mappings = AttributeMappingStore(table).list()
+        except Exception as e:  # noqa: BLE001 - see above
+            logger.error(
+                "Could not read the configuration attribute mappings for %s (%s); "
+                "routing it as if there were none",
+                object_key,
+                type(e).__name__,
+            )
+            _emit("AttributeMappingLookupFailed")
+
     manager = _config_manager(config_table_name)
 
     def profile_exists(profile):
@@ -602,6 +681,8 @@ def resolve_configuration(document, object_key):
         active_profile=manager.resolve_active_version,
         published_revision=manager.resolve_published_revision,
         profile_exists=profile_exists,
+        attributes=document.attributes,
+        attribute_mappings=attribute_mappings,
     )
 
     if document.submission_source and not is_internal_producer(
@@ -624,6 +705,8 @@ def resolve_configuration(document, object_key):
         # metric, so the alarm that names a stale mapping keeps firing for it and
         # `PrefixMappingRejected` keeps meaning a conflict refusal.
         _emit("PrefixMappingUnresolvable")
+        # The marker string stays the same for an attribute mapping, because the
+        # alarm sends an operator looking for it; the reason names which kind.
         logger.warning("Stale prefix mapping for %s: %s", object_key, assignment.reason)
     if assignment.rejected:
         if not assignment.unresolvable:
@@ -632,6 +715,14 @@ def resolve_configuration(document, object_key):
         return assignment
     if assignment.mapping_prefix:
         _emit("PrefixMappingApplied", {"Prefix": assignment.mapping_prefix})
+    if assignment.mapping_attribute:
+        # An attribute mapping's claim (#1851) decided the document's profile: no
+        # prefix mapping matched, or the one that did defers to the producer. A
+        # claim a prefix mapping overrode or agreed with is not counted, unlike
+        # `PrefixMappingApplied`, which counts every matched key. The reprocess
+        # path publishes it under the same condition. Dimensionless: the value is
+        # caller-supplied data.
+        _emit("AttributeMappingApplied")
     if assignment.conflict:
         _emit("PrefixMappingConflict", {"Winner": assignment.source})
         logger.warning(
@@ -762,7 +853,13 @@ def _send_to_queue(document, object_key, event_type=EVENT_DOCUMENT_QUEUED):
     return message_id
 
 
-def _purge_stale_outputs(output_bucket, object_key):
+#: The output subprefixes a re-upload under an existing key removes before the new
+#: document runs: what the previous document left that the new run would read or
+#: serve as its own. See ``_purge_stale_outputs``.
+REUPLOAD_PURGE_SUBPREFIXES = ("pages/", "summary/")
+
+
+def _purge_stale_outputs(output_bucket, object_key, input_bucket=None):
     """Remove output left behind by a previous upload of this same key.
 
     Without this, a re-upload that reuses an existing filename (e.g. replacing
@@ -771,12 +868,25 @@ def _purge_stale_outputs(output_bucket, object_key):
     document's OCR results, so classification/extraction would consume text
     from the OLD document and the UI would show stale extraction. Issue #719.
 
-    Scoped to `<key>/pages/` — that's the only subprefix
-    ``discover_existing_ocr_pages`` reads, so purging just pages/ fully
-    closes #719 while making it impossible for an upload of ``foo`` to
-    destroy a nested document at ``foo/bar.pdf/*`` (the reprocess resolver
-    keeps the broad ``<key>/*`` purge because its "start over" intent is
-    deliberate and the caller is an authenticated admin action).
+    Scoped to the subprefixes in ``REUPLOAD_PURGE_SUBPREFIXES`` rather than the
+    whole of ``<key>/`` (the reprocess resolver keeps the broad purge because its
+    "start over" intent is deliberate and the caller is an authenticated admin
+    action):
+
+    * ``pages/`` is the only subprefix ``discover_existing_ocr_pages`` reads, so
+      purging it closes #719.
+    * ``summary/`` holds ``summary.json``, ``summary.md`` and ``fulltext.txt``.
+      Summarization writes all three again when it runs, but a run that does not
+      summarize (summarization disabled in the new configuration, or failing)
+      would leave the previous document's files in place, and the chat
+      processor reads ``fulltext.txt`` as its cached copy of the document's text.
+      Nothing reads ``summary/`` other than through the tracking row's
+      ``SummaryReportUri``, which the new row does not carry, or through that
+      cache, which the chat processor rebuilds when it is missing.
+
+    The input bucket is passed so that a document stored beneath this one (an
+    upload at ``foo/summary/x.pdf`` or ``foo/pages/x.pdf`` beside one at
+    ``foo``) keeps its outputs, which also sit under ``foo/``.
 
     No-op on a fresh key. Preserves `<key>/runs/` (version-history manifests).
 
@@ -798,12 +908,17 @@ def _purge_stale_outputs(output_bucket, object_key):
     """
     try:
         deleted = delete_current_output_objects(
-            s3, output_bucket, object_key, subprefixes=("pages/",)
+            s3,
+            output_bucket,
+            object_key,
+            subprefixes=REUPLOAD_PURGE_SUBPREFIXES,
+            input_bucket=input_bucket or None,
         )
         if deleted:
             logger.info(
                 f"Purged {deleted} stale output objects for re-uploaded key "
-                f"s3://{output_bucket}/{object_key}/pages/"
+                f"s3://{output_bucket}/{object_key}/ "
+                f"({', '.join(REUPLOAD_PURGE_SUBPREFIXES)})"
             )
     except Exception as e:
         # Non-fatal: OCR will still run but may recover stale partial data,
@@ -819,6 +934,53 @@ def _purge_stale_outputs(output_bucket, object_key):
         # is Lambda's async-invoke semantics, not an SQS DLQ on the source.
         logger.error(f"Failed to purge previous output data for {object_key}: {e}")
         _put_metric(METRIC_STALE_OUTPUT_PURGE_FAILED)
+
+
+# The document history (the tracking table), built on first use: None when neither
+# DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, and nothing is recorded.
+_HISTORY_STORE_CACHE: dict = {}
+
+
+def _history_store():
+    if "store" not in _HISTORY_STORE_CACHE:
+        _HISTORY_STORE_CACHE["store"] = history_store_from_env()
+    return _HISTORY_STORE_CACHE["store"]
+
+
+def _event_ms(event):
+    """The upload event's time in epoch ms (stable across redeliveries), or None."""
+    try:
+        at = datetime.fromisoformat(str(event.get("time")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int(at.timestamp() * 1000)
+
+
+def _record_upload(event, object_key, reupload):
+    """Record ``uploaded`` (or ``reuploaded`` over an existing row), keyed on the
+    object's version (or the event's sequencer) and stamped with the event's
+    time, so a redelivered event records once. Best-effort."""
+    store = _history_store()
+    if store is None:
+        return
+    detail_object = (event.get("detail") or {}).get("object") or {}
+    source_id = object_version_of(detail_object) or detail_object.get("sequencer")
+    if not source_id:
+        logger.info("event=document_history_skipped reason=no_object_version")
+        return
+    details = {}
+    if detail_object.get("size") is not None:
+        details["size"] = detail_object.get("size")
+    store.record(
+        DocumentHistoryEntry.new(
+            object_key,
+            "reuploaded" if reupload else "uploaded",
+            source="doc",
+            source_id=str(source_id),
+            details=details,
+            now_ms=_event_ms(event),
+        )
+    )
 
 
 def _expiry_timestamp():
@@ -878,6 +1040,16 @@ def handle_object_created(event):
             "skipped": "document_attributes_sidecar",
         }
 
+    # Workflow intake: a trigger starts a case for it, and the case submits it.
+    if _is_workflow_intake(object_key):
+        logger.info("Skipping an object under the workflow intake root")
+        return {"statusCode": 200, "detail": detail, "skipped": "workflow_intake"}
+
+    # A workflow record: a lookup step reads it as JSON, so it is not a document.
+    if _is_workflow_record(object_key):
+        logger.info("Skipping an object under the workflow records root")
+        return {"statusCode": 200, "detail": detail, "skipped": "workflow_record"}
+
     # Get output bucket from environment for the document
     output_bucket = os.environ.get("OUTPUT_BUCKET", "")
     if output_bucket == "":
@@ -915,6 +1087,11 @@ def handle_object_created(event):
     resolved = assignment
     assignment = enforce_tenant_boundary(document, object_key, assignment)
 
+    # The row is about to be replaced (and, below, earlier outputs purged): the
+    # history the previous upload kept only on the row and in its section results
+    # is copied into the document history first.
+    reupload = carry_before_row_replaced(s3, _history_store(), object_key)
+
     if assignment is not None and assignment.rejected:
         # Record the refusal so it is visible in the UI, and stop. Deliberately NOT
         # a silent drop: an operator cannot act on a document that never appeared,
@@ -923,7 +1100,13 @@ def handle_object_created(event):
         document.config_assignment_error = assignment.reason
         document.config_source = assignment.source
         document.config_mapping_prefix = assignment.mapping_prefix
-        document_service.create_document(document, expires_after=_expiry_timestamp())
+        document_service.create_document(
+            document,
+            expires_after=_expiry_timestamp(),
+            indexed_attribute_keys=_indexed_attribute_keys(),
+            on_lookup_sync_failure=_lookup_sync_failed,
+        )
+        _record_upload(event, object_key, reupload)
         logger.warning("Refused %s at ingest: %s", object_key, assignment.reason)
         return {
             "statusCode": 200,
@@ -938,7 +1121,9 @@ def handle_object_created(event):
             ),
         }
 
-    _purge_stale_outputs(output_bucket, object_key)
+    _purge_stale_outputs(
+        output_bucket, object_key, (detail.get("bucket") or {}).get("name")
+    )
 
     # Held at the gate, or queued immediately when scanning is off. The two
     # branches differ only here and in whether SQS is called below, which is what
@@ -964,9 +1149,13 @@ def handle_object_created(event):
 
     # Create document in document service with TTL
     created_key = document_service.create_document(
-        document, expires_after=_expiry_timestamp()
+        document,
+        expires_after=_expiry_timestamp(),
+        indexed_attribute_keys=_indexed_attribute_keys(),
+        on_lookup_sync_failure=_lookup_sync_failed,
     )
     logger.info(f"Document created with key: {created_key}")
+    _record_upload(event, object_key, reupload)
 
     if MALWARE_SCANNING_ENABLED:
         # Deliberately NOT sent to SQS. The GuardDuty verdict event is what
@@ -1038,6 +1227,22 @@ def handle_scan_result(event, *, _rewrite_retries_left: int = 1):
         # parsed as JSON by the intake of the document that names it.
         logger.info("Scan result for a document-attributes sidecar; ignoring")
         return {"statusCode": 200, "skipped": "document_attributes_sidecar"}
+
+    if _is_workflow_intake(object_key):
+        # Not a document here (the upload path skipped it), so no row exists for the
+        # verdict; the case's copy under workflows/ gets its own scan and verdict.
+        logger.info(
+            "Scan result for an object under the workflow intake root; ignoring"
+        )
+        return {"statusCode": 200, "skipped": "workflow_intake"}
+
+    if _is_workflow_record(object_key):
+        # Not a document (the upload path skipped it), so no row exists for the
+        # verdict.
+        logger.info(
+            "Scan result for an object under the workflow records root; ignoring"
+        )
+        return {"statusCode": 200, "skipped": "workflow_record"}
 
     if not MALWARE_SCANNING_ENABLED:
         # Reachable if a stack was switched to DISABLED while a verdict was in

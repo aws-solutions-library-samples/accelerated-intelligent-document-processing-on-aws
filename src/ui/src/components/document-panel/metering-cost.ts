@@ -84,7 +84,10 @@ export const priceMetering = (
   nonChargeableUnits: NonChargeableUnits = {},
 ): PricedMetering => {
   const rows: PricedMeteringRow[] = [];
-  const contextTotals: Record<string, number> = {};
+  // A null-prototype record, because the context is the first part of a stored
+  // metering key: on a plain object a context named `constructor` or `toString`
+  // starts its subtotal from the inherited member, and `__proto__` loses it.
+  const contextTotals: Record<string, number> = Object.create(null) as Record<string, number>;
   let totalCost = 0;
 
   Object.entries(meteringData).forEach(([originalServiceApiKey, metrics]) => {
