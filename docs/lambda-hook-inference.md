@@ -239,10 +239,12 @@ As a last line of defence, building any Strands agent on Bedrock is refused whil
 the active profile is hook-only, whichever route asked for it. An agent built for a
 particular profile is also refused when that profile is hook-only, active or not:
 agentic extraction and agentic policy discovery with a model other than
-`LambdaHook`, and each step of a multi-document discovery job that calls a
-model (the embedding step, each cluster analysis and the save step's reflection
-report), so a profile made hook-only while a job runs stops that job at the next
-of those steps.
+`LambdaHook`, and each cluster analysis of a multi-document discovery job.
+Separately from those agent refusals, each step of a multi-document discovery
+job that calls a model checks the job's profile before its call: the embedding
+step, each cluster analysis and the save step's reflection report, of which only
+the cluster analysis builds an agent. A profile made hook-only while a job runs
+therefore stops that job at the next of those steps.
 `scripts/tests/test_strands_agents_hook_only.py` scans the source for every
 Strands agent and model it can find and fails on one whose model is not built in
 one of these refusing places or on the hook; its docstring lists the shapes the
