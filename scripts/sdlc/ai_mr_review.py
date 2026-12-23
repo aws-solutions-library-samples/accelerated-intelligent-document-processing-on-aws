@@ -1092,7 +1092,11 @@ def prepare_instructions(
 
     Returns ``(modified, unpinnable, removed)``. A head-only instruction file is
     removed by :func:`remove_unpinnable`, so ``unpinnable`` keeps only entries
-    whose file is still in the worktree.
+    whose path is still in the worktree. That is now only a path that is neither a
+    file nor a symlink, such as a directory named ``AGENTS.md``, so the prompt's
+    "could NOT be pinned" warning is a residual case. A head-only instruction file
+    the MR adds is listed in ``removed``, which reaches the review as
+    ``neutralised_in_worktree``, and its text is in the diff.
     """
     modified, unpinnable = pin_instructions_to_target_branch(worktree, target_branch)
     keep = frozenset(

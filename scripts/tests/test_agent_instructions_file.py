@@ -61,9 +61,10 @@ def test_a_nested_claude_md_is_found(tmp_path: Path, git_checkout: bool) -> None
     which is the path the real assertion takes, and the walk without one.
     """
     if git_checkout:
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S603, S607
     (tmp_path / "sub").mkdir()
+    (tmp_path / "CLAUDE.md").write_text("x\n")
     (tmp_path / "sub" / "CLAUDE.md").write_text("x\n")
     (tmp_path / "NOTCLAUDE.md").write_text("x\n")
 
-    assert claude_md_files(tmp_path) == ["sub/CLAUDE.md"]
+    assert claude_md_files(tmp_path) == ["CLAUDE.md", "sub/CLAUDE.md"]
