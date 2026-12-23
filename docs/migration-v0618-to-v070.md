@@ -632,14 +632,15 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   update can change, so the upgrade would be refused for it regardless. **Action:**
   upgrade with `CustomerManagedKmsKeyArn` as it was (empty). See
   [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
-- **An adopted resource deleted outside Terraform no longer stops the upgrade, unless
-  it held data.** An unconfirmed email subscription to the alerts topic is the usual
-  case: SNS deletes it after a few days, and Terraform refuses to import it. The
-  deploy leaves out the import of such a resource, names it, and the plan creates it
-  anew, so the alerts address gets a new confirmation message. A missing resource the
-  module lists as stateful or retained (a bucket, table, key, user pool or secret) is
-  refused instead. **Action:** if the deploy refuses one, find out what happened to
-  it before you remove its earlier address from state. See
+- **An email subscription SNS deleted no longer stops the upgrade.** SNS deletes an
+  email subscription to the alerts topic that is not confirmed within 48 hours, and
+  Terraform then refuses to import it. The deploy leaves out the import of such a
+  subscription, names it, and the plan creates it anew, so the alerts address gets a
+  new confirmation message. Any other adopted resource that no longer exists is
+  refused, naming it, because Terraform reports a wrong import id the same way and a
+  stateful resource created anew would hide lost data. **Action:** if the deploy
+  refuses one, find out what happened to it before you remove its earlier address
+  from state. See
   [Upgrading from a module that used awscc](./terraform.md#upgrading-from-a-module-that-used-awscc).
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
   stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not

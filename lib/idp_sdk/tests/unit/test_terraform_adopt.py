@@ -240,6 +240,16 @@ def test_only_a_stateful_or_retained_resource_counts_as_holding_data():
     )
 
 
+def test_only_a_type_aws_deletes_on_its_own_counts_as_vanished():
+    assert adopt.vanishes_on_its_own(
+        "module.idp.aws_sns_topic_subscription.alerts_topic_admin_email_subscription[0]"
+    )
+    assert not adopt.vanishes_on_its_own("module.idp.aws_sqs_queue.queue")
+    assert not adopt.vanishes_on_its_own(
+        "module.idp.module.documentkb[0].aws_scheduler_schedule.s[0]"
+    )
+
+
 def test_a_vanished_import_is_dropped_from_the_adoption_file(tmp_path):
     imports = [
         adopt.Import(to="module.idp.aws_sqs_queue.queue", id=QUEUE_URL),

@@ -251,6 +251,22 @@ def keeps_data(address: str, manifest: Dict[str, Any], module_address: str) -> b
     return rel in kept
 
 
+#: Resource types AWS deletes by itself, and why. An import of one of these whose
+#: object is gone is left out and the resource created anew; every other type's
+#: missing object is refused, since a wrong import id looks the same. Add a type
+#: only when it has been seen to vanish this way.
+VANISHING_TYPES: Dict[str, str] = {
+    "aws_sns_topic_subscription": (
+        "SNS deletes an email subscription that is not confirmed within 48 hours "
+        "(measured on an upgrade from 0.6.15)"
+    ),
+}
+
+
+def vanishes_on_its_own(address: str) -> bool:
+    return _split(_strip_keys(address))[1] in VANISHING_TYPES
+
+
 def drop_imports(directory: Path, addresses: Iterable[str]) -> None:
     """Remove the ``import`` blocks for ``addresses`` from :data:`ADOPTION_FILE`."""
     path = Path(directory) / ADOPTION_FILE

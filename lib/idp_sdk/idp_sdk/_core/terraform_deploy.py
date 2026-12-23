@@ -2445,13 +2445,15 @@ def plan_adopting(
 
     An import whose object is gone fails the whole plan
     (``terraform_adopt.MISSING_IMPORT_MARKER``). Such an import is left out of
-    the adoption file, so the plan creates the resource anew, as CloudFormation
-    recreates a resource deleted outside it, only when the module lists the
-    resource as neither stateful nor retained (``terraform_adopt.keeps_data``):
-    an alarm, a queue subscription, an API Gateway method. For a stateful or
-    retained one (a bucket, a table, a key, a user pool, a secret) the deploy is
-    refused, because creating it anew would hide that its data is gone. Each
-    left-out import is logged. An address no expected import names is refused.
+    the adoption file, so the plan creates the resource anew, only when both
+    hold: the module lists the resource as neither stateful nor retained
+    (``terraform_adopt.keeps_data``), and its type is one AWS deletes on its own
+    (``terraform_adopt.VANISHING_TYPES``). Terraform's error is the same for a
+    wrong import id, and dropping such an import would create a second resource
+    and leave the real one unmanaged, so any other type is refused. So is a
+    stateful or retained one (a bucket, a table, a key, a user pool, a secret),
+    because creating it anew would hide that its data is gone, and an address no
+    expected import names. Each left-out import is logged.
     """
     from idp_sdk._core import terraform_adopt as adopt
 
@@ -2464,7 +2466,14 @@ def plan_adopting(
             kept = [
                 a for a in e.addresses if adopt.keeps_data(a, manifest, module_address)
             ]
-            if foreign or kept:
+            unknown = [
+                a
+                for a in e.addresses
+                if a not in foreign
+                and a not in kept
+                and not adopt.vanishes_on_its_own(a)
+            ]
+            if foreign or kept or unknown:
                 raise IDPStackError(
                     "The plan was refused: an object the upgrade adopts no longer "
                     "exists in AWS (Terraform: "
@@ -2476,6 +2485,11 @@ def plan_adopting(
                     )
                     + "".join(
                         f"  - {a}: not an import this deploy wrote\n" for a in foreign
+                    )
+                    + "".join(
+                        f"  - {a}: not a type known to be deleted by AWS on its own, "
+                        "so a wrong import id cannot be ruled out\n"
+                        for a in unknown
                     )
                     + "Nothing was applied, and the deploy puts the state back as it "
                     "was. Find out what happened to the resource. If it is gone for "

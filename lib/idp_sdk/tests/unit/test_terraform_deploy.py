@@ -1514,9 +1514,27 @@ class TestDeployOperation:
 
         return Calls
 
+    def test_a_vanished_object_of_another_type_is_refused(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """A queue holds no data the module lists, but AWS does not delete one on
+        its own, so its missing object could be a wrong import id: refused."""
+        calls, deploy = self._adopting_deploy(
+            monkeypatch,
+            tmp_path,
+            [],
+            calls_factory=self._vanished_queue_calls(),
+        )
+        with pytest.raises(IDPStackError, match="wrong import id") as err:
+            deploy()
+        assert "module.idp.aws_sqs_queue.queue" in str(err.value)
+        assert not any(c[0] == "apply" for c in calls.cmds)
+
     def test_a_vanished_object_that_holds_no_data_is_created_anew(
         self, monkeypatch, tmp_path, no_cfn_stack, caplog
     ):
+        # As if queues vanished on their own, as SNS subscriptions do.
+        monkeypatch.setitem(adopt.VANISHING_TYPES, "aws_sqs_queue", "test")
         created = {
             "address": "module.idp.aws_sqs_queue.queue",
             "change": {"actions": ["create"]},

@@ -1590,28 +1590,32 @@ back-out note says.
 An adopted object may no longer exist in AWS: something deleted it outside
 Terraform after the earlier release created it. An email subscription to the alerts
 topic that was never confirmed is the common case, because SNS deletes an
-unconfirmed subscription after a few days. Terraform then refuses the whole plan
-with `Cannot import non-existent remote object`. `idp-cli deploy --terraform` reads
-which imports that names and decides per resource, using the two lists the module's
-`idp-terraform.json` already carries for its plan guard:
+unconfirmed email subscription after 48 hours. Terraform then refuses the whole plan
+with `Cannot import non-existent remote object`. The same error also follows an
+import id that names the wrong object, and the two cannot be told apart from it. So
+`idp-cli deploy --terraform` reads which imports the error names and decides per
+resource:
 
-- A resource in neither `statefulAddresses` nor `retainedAddresses` (an alarm, a
-  subscription, a queue, an API Gateway method, a policy) holds nothing the template
-  cannot recreate. Its import is left out of `idp-adopt-awscc.tf`, a warning names
-  it, and the plan creates it anew, as CloudFormation recreates a resource deleted
-  outside it. A recreated email subscription sends a new confirmation message.
-- A resource on either list (a bucket, a table, a key, a user pool, a secret, a
-  knowledge base) is refused, naming it, and the state is put back. Creating it anew
-  would give the deployment an empty resource while hiding that the data is gone.
-  Find out what happened to it; if it is gone for good and you accept the loss,
+- A resource of a type AWS deletes on its own (`VANISHING_TYPES` in
+  `idp_sdk/_core/terraform_adopt.py`: today `aws_sns_topic_subscription`), and that
+  the module's `idp-terraform.json` lists in neither `statefulAddresses` nor
+  `retainedAddresses`, has its import left out of `idp-adopt-awscc.tf`. A warning
+  names it, and the plan creates it anew. A recreated email subscription sends a new
+  confirmation message.
+- Any other missing resource is refused, naming it, and the state is put back. For a
+  stateful or retained one (a bucket, a table, a key, a user pool, a secret, a
+  knowledge base), creating it anew would give the deployment an empty resource
+  while hiding that the data is gone. For any other type, a wrong import id cannot
+  be ruled out, and creating a second resource would leave the real one unmanaged.
+  Find out what happened to it. If it is gone for good and you accept the loss,
   remove its earlier `awscc` address from state with `terraform state rm` and deploy
-  again, and the plan creates it empty.
+  again, and the plan creates it.
 
 The check is Terraform's own read of each object, so it needs no permission beyond
-what the plan already uses; in particular it makes no Cloud Control call, which an
+what the plan already uses. In particular it makes no Cloud Control call, which an
 account that denies `cloudformation:*` would refuse. With a root configuration of
-your own, apply the same rule by hand: delete the `import` block of a vanished
-resource that holds no data, and plan again.
+your own, apply the same rule by hand: delete the `import` block of an email
+subscription that no longer exists, and plan again.
 
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an
