@@ -68,7 +68,7 @@ These hookable calls are not selected by a configuration setting of their own:
 | Feature | How the hook is chosen |
 |---------|------------------------|
 | idp-cli bootstrap and SDK config.bootstrap (catalog matching and schema authoring) | `--model-lambda-hook-arn` on the CLI, `model_lambda_hook_arn` in the SDK |
-| Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook`. That value is refused today, because the cluster analysis agent has no hook path (see the next table), so a stack job never reaches this hook yet |
+| Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook`. That value is refused today, because the cluster analysis agent has no hook path (see the next table), so a job started through `startMultiDocDiscovery` does not reach this hook; the reflection's hook branch remains for a profile stored or written past those checks |
 
 A class schema can name a model for that class alone, in place of a setting (the
 evaluation keys sit on one property: `model` on an LLM-judged one, `model_id` on a
@@ -652,7 +652,9 @@ discovery:
 reflection report when `analysis_model_id` is `LambdaHook`, which receives a
 version 1 Converse request; a function serving both branches on `operation`.
 `analysis_model_id: LambdaHook` is refused until the cluster analysis agent takes
-a hook, so only the embeddings reach it today. The
+a hook, so a job started through `startMultiDocDiscovery` sends it only the
+embed requests; the reflection's hook branch remains for a profile stored or
+written past those checks. The
 multi-document embed function stages images in the discovery bucket under
 `temp/lambdahook/`, so the hook needs `s3:GetObject` there as well.
 

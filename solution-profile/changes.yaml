@@ -18,7 +18,7 @@
 # under which the note matters: a feature, setting, extension or integration.
 releases:
   - version: 0.7.0
-    date: 2026-12-22
+    date: 2026-12-23
     summary: >-
       Every Lambda function is an arm64 container image built when the release is
       published, and a deployed stack builds nothing: each stack copies the release's
@@ -60,6 +60,22 @@ releases:
         kind: action
         applies_if: "you publish extensions of your own"
         affects: [extension:feature-platform-extension]
+      - text: Remove any idp-feature-cli deploy-pack --parameters key the pack's wrapper does not declare, which is now refused instead of dropped; grant cloudformation:GetTemplateSummary on the wrapper stack to the identity that updates a pack with deploy-pack; and pass a parameter with --parameters to take a new default an extension release introduces, because an update now keeps each parameter's current value.
+        kind: action
+        applies_if: "extensions or packs are installed or updated with idp-feature-cli deploy or deploy-pack"
+        affects: [extension:feature-platform-extension]
+      - text: Install the test set generator extension (idp-data-generator) again at 0.1.16 if an install failed with AccessDenied on CreateAgentRuntimeEndpoint, uninstalling first a CloudFormation install left in ROLLBACK_COMPLETE; update an installed copy to 0.1.16 before uninstalling it.
+        kind: recovery
+        applies_if: "the idp-data-generator extension is installed or was installed and failed"
+        affects: [extension:feature-platform-extension]
+      - text: Set SSEEnabled to true on each branch of an extension's DynamoDB SSESpecification that names a KMS key, where it is false, unset or set from a parameter; the Terraform translator now refuses such a table instead of ignoring the key.
+        kind: action
+        applies_if: "an extension of your own is published or installed as a Terraform module and names a DynamoDB key on a branch without SSEEnabled true"
+        affects: [extension:feature-platform-extension, deployment:terraform]
+      - text: Set a Bedrock model in discovery.multi_document.analysis_model_id on a profile that sets it to LambdaHook; such a profile is now refused when multi-document discovery starts, when it is saved, copied or saved as default, and by idp-cli config-validate and config-upload.
+        kind: action
+        applies_if: "a configuration profile sets discovery.multi_document.analysis_model_id to LambdaHook"
+        affects: [capability:discovery, extension:lambda-hook-model]
       - text: Redeploy the example CloudFormation service role from this release before upgrading a stack with it; it no longer grants codebuild:* and keeps only the project lifecycle the upgrade needs.
         kind: action
         applies_if: "the stack is deployed with the example CloudFormation service role"
@@ -68,6 +84,18 @@ releases:
         kind: action
         applies_if: "headless or GovCloud deployments"
         affects: [deployment:headless, deployment:govcloud]
+      - text: Upgrade a Terraform deployment on 0.6.15 or 0.6.16 through 0.6.18, because a direct upgrade to 0.7.0 cannot be planned (Terraform reports a dependency cycle). First upgrade to 0.6.18 with the 0.6.18 idp-cli and module; then run terraform plan and run the same 0.6.18 deploy again until the plan is empty (from 0.6.15, one extra run restores an inline policy the first apply removes); then upgrade to 0.7.0 with the 0.7.0 idp-cli and module.
+        kind: action
+        applies_if: "a Terraform deployment on 0.6.15 or 0.6.16"
+        affects: [deployment:terraform]
+      - text: Give the credentials that deploy a Terraform deployment with an external OIDC identity provider secretsmanager:GetSecretValue on the client secret, and kms:Decrypt on its customer managed key if it has one; if providers are installed from a mirror, add hashicorp/random 3.9.1 or later to it.
+        kind: action
+        applies_if: "Terraform deployments with an external OIDC identity provider, or that install providers from a mirror"
+        affects: [deployment:terraform]
+      - text: Upgrade a Terraform deployment from 0.6.15 with CustomerManagedKmsKeyArn as it was (empty), a creation-time choice no update can change; if idp-cli deploy --terraform refuses an adopted resource that no longer exists, find out what happened to it before removing it from state.
+        kind: action
+        applies_if: "Terraform deployments upgrading from a module that used awscc"
+        affects: [deployment:terraform]
       - text: Upgrade OpenTofu to 1.10 or later before deploying or deleting the Terraform module with it; Terraform 1.7 or later is unchanged.
         kind: action
         applies_if: "the Terraform module is deployed with OpenTofu 1.7 to 1.9"

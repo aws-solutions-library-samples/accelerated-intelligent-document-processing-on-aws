@@ -830,7 +830,7 @@ documented_steps = 4
 as = { revealing-admin = "allowed" }
 needs = ["tokenized-document"]
 tier = "p1"
-since = "0.6.19"
+since = "0.7.0"
 origin = "changelog"
 
 [stories.match]
@@ -847,7 +847,7 @@ documented_steps = 4
 as = { platform-admin = "allowed" }
 needs = ["pii-extension"]
 tier = "p1"
-since = "0.6.19"
+since = "0.7.0"
 origin = "changelog"
 
 [stories.match]

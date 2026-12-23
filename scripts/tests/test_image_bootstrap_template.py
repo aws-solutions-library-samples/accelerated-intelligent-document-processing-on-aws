@@ -212,15 +212,22 @@ def test_every_changing_export_is_one_a_template_declares() -> None:
 
 
 def _latest_released_version() -> str:
-    """The newest ``## [x.y.z]`` section of CHANGELOG.md: the release an upgrade
-    starts from. Derived, so the export rule below follows each release instead of
-    holding a later release's list to this one's changes."""
+    """The newest ``## [x.y.z]`` section of CHANGELOG.md that is not the release
+    ``VERSION`` builds: the release an upgrade starts from. Derived, so the export
+    rule below follows each release instead of holding a later release's list to
+    this one's changes. A ``.dev`` or ``rc`` stamp counts as its release, so this
+    reads the same on develop, at a release cut before or after ``VERSION`` is
+    stamped, and at the release tag."""
     import re
 
+    stamp = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    own = re.match(r"\d+\.\d+\.\d+", stamp)
+    building = own.group(0) if own else stamp
     text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    match = re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE)
-    assert match, "CHANGELOG.md has no released section"
-    return match.group(1)
+    for found in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE):
+        if found != building:
+            return found
+    raise AssertionError("CHANGELOG.md has no released section before this one")
 
 
 #: The release an upgrade starts from, read from its git tag.

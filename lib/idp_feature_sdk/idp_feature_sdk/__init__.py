@@ -12,4 +12,4 @@ __all__ = [
     "PublishResult",
     "load_manifest",
 ]
-__version__ = "0.7.0.dev1"
+__version__ = "0.7.0"

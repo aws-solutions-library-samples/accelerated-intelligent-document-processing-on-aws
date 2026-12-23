@@ -1460,7 +1460,21 @@ provider keep working without being reconfigured:
 
 From this release every Lambda function of the module is a container image, and the
 upgrade from an earlier module is an ordinary `terraform apply` of the new module (or
-`idp-cli deploy --terraform` with the new module URL), with nothing to run before it.
+`idp-cli deploy --terraform` with the new module URL), with nothing to run before it,
+except from 0.6.15 or 0.6.16.
+
+⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
+release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
+cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+Upgrade it in this order:
+
+1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
+2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
+   empty. From 0.6.15, one extra run is needed to restore an inline policy the first
+   apply removes
+   ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
+
 What the plan does, and why it is safe:
 
 - **Every function is replaced.** Each function becomes an `arm64` image
@@ -2134,7 +2148,9 @@ CloudFormation deployment of the same version, but these things differ:
   provider and do not affect the deployment.
 - A DynamoDB table whose encryption follows a condition, such as an extension's
   optional key parameter, gets the same key as under CloudFormation when it is
-  created, and a later change to or from the AWS-owned key is applied. A later change
+  created. A later change to or from the AWS-owned key is planned, which was
+  verified against the provider's source and an offline plan, not a live
+  deployment. A later change
   from a customer-managed key to the AWS-managed key is not: the provider keeps a key
   ARN the configuration leaves unset, so it plans no change and the table keeps the
   customer key. [The translator's
