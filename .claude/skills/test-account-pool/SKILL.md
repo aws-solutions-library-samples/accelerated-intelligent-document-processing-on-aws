@@ -100,6 +100,11 @@ python3 scripts/test_pool/lease.py release --account-id <id> --lease-id <lease i
   points at. For any other command, put `AWS_PROFILE=idp-pool-<n>` in front of it,
   with no `AWS_ACCESS_KEY_ID` in the environment, and confirm the account once with
   `aws sts get-caller-identity --profile idp-pool-<n>`.
+- `codebuild_deployment.py` refuses to start outside CodeBuild, because its first
+  step deletes the resources it judges leaked by earlier CI runs in whatever account
+  the credentials reach. To run it in a leased pool account on purpose, put
+  `IDP_SDLC_ALLOW_LOCAL=1` in front of the command beside
+  `IDP_TEST_ACCOUNT_PROFILE`. `--help` prints its usage and touches nothing.
 - `release` runs the sweep for the recorded `--prefix`, in the regions recorded at
   `acquire` (`--region` on either command), through the profile. Record every
   region the run used: a region left out is not swept and the sweep still reads

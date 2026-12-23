@@ -16728,8 +16728,63 @@ def cleanup_stale_terraform_migrations(
     return [_sweep_finding(f)[0] for f in findings] if findings else []
 
 
+#: Set to an affirmative value to run this script outside CodeBuild on purpose.
+LOCAL_RUN_OVERRIDE_VARIABLE = "IDP_SDLC_ALLOW_LOCAL"
+#: The CodeBuild variable that marks a run as the CI build itself.
+CODEBUILD_BUILD_ID_VARIABLE = "CODEBUILD_BUILD_ID"
+_AFFIRMATIVE = ("1", "true", "yes", "y", "on")
+USAGE = f"""usage: python3 scripts/sdlc/codebuild_deployment.py
+
+The CI integration-test build, run by the pipeline's CodeBuild project. It takes no
+arguments; what it runs is chosen by environment variables and ci_run_options.json.
+
+Its first step sweeps the account for resources it judges leaked by earlier CI
+runs, and deletes them: stacks, buckets (emptied first), IAM roles and policies,
+KMS keys and log groups. Run anywhere but the CI build, that deletes resources
+in whatever account the current credentials reach.
+
+It therefore refuses to start unless {CODEBUILD_BUILD_ID_VARIABLE} is set (CodeBuild
+sets it) or {LOCAL_RUN_OVERRIDE_VARIABLE}=1 is given for a deliberate run in an
+account made for it, such as a leased test-pool account.
+To run one stack test against a live stack, use scripts/sdlc/run_stacktest.py.
+"""
+
+
+def local_run_refusal(argv=None, environ=None):
+    """``(exit code, text)`` when this run must stop before it touches AWS, or
+    None to go ahead. Any argument stops it, ``-h``/``--help`` with exit 0 and
+    anything else with exit 2, because the script takes none; with no argument,
+    a run outside CodeBuild without the override stops with exit 2."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    env = os.environ if environ is None else environ
+    if args:
+        if args[0] in ("-h", "--help"):
+            return 0, USAGE
+        return 2, f"unknown argument {args[0]!r}\n\n{USAGE}"
+    if str(env.get(CODEBUILD_BUILD_ID_VARIABLE, "")).strip():
+        return None
+    if str(env.get(LOCAL_RUN_OVERRIDE_VARIABLE, "")).strip().lower() in _AFFIRMATIVE:
+        print(
+            f"⚠️ {LOCAL_RUN_OVERRIDE_VARIABLE} is set: running outside CodeBuild, "
+            "and the startup sweeps will delete resources in this account",
+            file=sys.stderr,
+        )
+        return None
+    return 2, (
+        f"refusing to run outside CodeBuild ({CODEBUILD_BUILD_ID_VARIABLE} is not "
+        f"set)\n\n{USAGE}"
+    )
+
+
 def main():
     """Main execution function"""
+    # Before anything else, and before any AWS client exists: the startup sweeps
+    # delete resources in whatever account the credentials reach.
+    refusal = local_run_refusal()
+    if refusal is not None:
+        code, text = refusal
+        print(text, file=sys.stdout if code == 0 else sys.stderr)
+        sys.exit(code)
     # Before anything else prints: everything after this line is also written to
     # a local transcript, which is what the end-of-build failure analysis reads
     # instead of racing CloudWatch for its own output.
