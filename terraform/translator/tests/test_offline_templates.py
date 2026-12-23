@@ -17,6 +17,8 @@ from typing import NoReturn
 
 import pytest
 from idp_tf.cli import TEMPLATE_VARIANTS, main
+from idp_tf.expand import load_template
+from idp_tf.translate import NO_ECHO_CUSTOM_READS
 
 #: Set by ``make terraform-binary-tests`` (a step of ``make terraform-check``, so
 #: both CIs) once the gate has filled the cache. There a missing binary or provider
@@ -954,3 +956,147 @@ def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     assert (
         "aws_cognito_user_pool_client.user_pool_client" in manifest["statefulAddresses"]
     )
+
+
+# ------------------------------------------- generated values in plan output
+#: Types whose ``id`` is a generated secret value. Terraform prints a resource's
+#: or data source's ``id`` in plan and apply output (``Read complete [id=...]``,
+#: ``Creation complete [id=...]``) and never treats it as sensitive, so none of
+#: these may appear in a generated module.
+_TYPES_WHOSE_ID_IS_THE_VALUE = {
+    ("data", "aws_secretsmanager_random_password"): "id is the generated password",
+    ("resource", "random_string"): "id is result, and result is not sensitive",
+    ("resource", "random_id"): "id is the generated value, base64url encoded",
+}
+
+#: Every data source type a generated module may read, and what its ``id`` is.
+#: A data source is read on every plan and its id printed each time, so a new
+#: type fails here until its id has been checked to hold no secret.
+_DATA_SOURCE_IDS = {
+    "aws_caller_identity": "the account id",
+    "aws_partition": "the partition name",
+    "aws_region": "the Region name",
+    # NO_ECHO_CUSTOM_READS: the external OIDC client secret. Its value is
+    # secret_string, which the provider marks sensitive.
+    "aws_secretsmanager_secret_version": "<secret ARN>|<version stage>",
+}
+
+#: The only ``hashicorp/random`` resource a module may hold: its ``result`` is
+#: sensitive and its ``id`` is the constant ``none``.
+_RANDOM_RESOURCES = {"random_password"}
+
+_BLOCK_HEADER = re.compile(
+    r'^(resource|data|ephemeral) "([a-z0-9_]+)" "([a-z0-9_]+)"', re.M
+)
+
+
+def _block_headers(root: Path) -> list[tuple[str, str, str, str]]:
+    """``(module, kind, type, name)`` of every block in the tree."""
+    return [
+        (str(module.relative_to(root)), kind, tf_type, name)
+        for module in _modules(root)
+        for kind, tf_type, name in _BLOCK_HEADER.findall(_module_text(module))
+    ]
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_no_generated_secret_is_an_id_or_a_displayed_attribute(variant, variant_trees):
+    """A generated secret value must never reach plan or apply output.
+
+    Terraform prints every resource's and data source's ``id`` and masks only
+    attributes the provider marks sensitive. The MCP caller signing secret's
+    value came from ``aws_secretsmanager_random_password``, whose ``id`` is the
+    value, so it was printed by every plan. This holds the module to types whose
+    id is not a value, to data sources whose id has been checked, and to the one
+    random resource whose result is sensitive, and checks that the generated
+    secret reaches Secrets Manager only through that sensitive result."""
+    root = variant_trees(variant)
+    headers = _block_headers(root)
+    found = [h for h in headers if (h[1], h[2]) in _TYPES_WHOSE_ID_IS_THE_VALUE]
+    assert not found, found
+    unchecked = sorted(
+        {h[2] for h in headers if h[1] == "data"} - set(_DATA_SOURCE_IDS)
+    )
+    assert not unchecked, (
+        f"data sources whose id has not been checked for a secret: {unchecked}; "
+        "add each to _DATA_SOURCE_IDS with what its id is"
+    )
+    random = sorted({h[2] for h in headers if h[2].startswith("random_")})
+    assert set(random) <= _RANDOM_RESOURCES, random
+    # The generated value is used once: as the seeded version's secret_string,
+    # which the aws provider marks sensitive.
+    text = "\n".join(_module_text(m) for m in _modules(root))
+    uses = re.findall(
+        r"^\s*(\w+)\s*=\s*.*random_password\.\w+(?:\[0\])?\.result", text, re.M
+    )
+    assert uses == ["secret_string"] * len(uses), uses
+    assert "nonsensitive(random_password" not in text
+    if variant != "headless":
+        assert uses, "the MCP caller signing secret's value is no longer generated"
+        assert ("resource", "random_password") in {(h[1], h[2]) for h in headers}
+    # A NoEcho custom resource's attribute is read from its source, never from the
+    # invocation's result, which the bridge leaves without Data and which plan
+    # output shows unmasked.
+    no_echo = sorted({attr for (_, attr) in NO_ECHO_CUSTOM_READS})
+    assert no_echo, "NO_ECHO_CUSTOM_READS is empty; the check below would match ''"
+    from_result = re.findall(
+        r"\.result\)\.Data\.(" + "|".join(map(re.escape, no_echo)) + r")\b", text
+    )
+    assert not from_result, from_result
+    assert "nonsensitive(data.aws_secretsmanager_secret_version" not in text
+
+
+def _handler_sources() -> dict[str, set[str]]:
+    """``{custom type: {handler source directory}}`` over the main template,
+    every nested template and every extension template, from each custom
+    resource's ServiceToken function's
+    ``Metadata.IdpImage.source``."""
+    out: dict[str, set[str]] = {}
+    paths = [
+        REPO / "template.yaml",
+        *sorted(REPO.glob("nested/*/template.yaml")),
+        *sorted(REPO.glob("patterns/*/template.yaml")),
+        *sorted(REPO.glob("feature-platform/*/template.yaml")),
+    ]
+    for path in paths:
+        resources = load_template(path).get("Resources", {})
+        for res in resources.values():
+            kind = str(res.get("Type", ""))
+            if not kind.startswith("Custom::"):
+                continue
+            token = (res.get("Properties") or {}).get("ServiceToken")
+            if not (isinstance(token, dict) and "Fn::GetAtt" in token):
+                continue
+            target = token["Fn::GetAtt"]
+            name = target[0] if isinstance(target, list) else target.split(".")[0]
+            source = (
+                (resources.get(name, {}).get("Metadata") or {})
+                .get("IdpImage", {})
+                .get("source")
+            )
+            if isinstance(source, str):
+                out.setdefault(kind, set()).add(source)
+    return out
+
+
+_NO_ECHO_ANSWER = re.compile(r'no_echo\s*=\s*True|noEcho\s*=\s*True|"NoEcho":\s*True')
+
+
+def test_every_custom_resource_that_answers_no_echo_is_read_from_its_source():
+    """The bridge drops a NoEcho response's Data, so a custom resource type
+    whose handler answers NoEcho must have its attributes in
+    NO_ECHO_CUSTOM_READS, or a GetAtt of it reads nothing; and an entry there
+    must name a type whose handler does answer NoEcho."""
+    sources = _handler_sources()
+    assert sources, "no custom resource handler found; the scan is broken"
+    answering = set()
+    for kind, dirs in sources.items():
+        for d in dirs:
+            code = "\n".join(
+                p.read_text()
+                for p in sorted((REPO / d).rglob("*.py"))
+                if "test" not in p.name and "tests" not in p.parts
+            )
+            if _NO_ECHO_ANSWER.search(code):
+                answering.add(kind)
+    assert answering == {kind for (kind, _) in NO_ECHO_CUSTOM_READS}, answering

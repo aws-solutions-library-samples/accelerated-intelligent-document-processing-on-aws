@@ -403,8 +403,8 @@ It covers two corners of the parameter space rather than every combination, and 
 other enumerated parameters keep their defaults.
 
 A real `terraform plan` is not possible offline. The module reads
-`aws_caller_identity` and `aws_secretsmanager_random_password`, which the provider
-answers by calling AWS even with `-refresh=false`, fake credentials and every
+`aws_caller_identity`, which the provider answers by calling AWS even with
+`-refresh=false`, fake credentials and every
 `skip_*` provider setting. The mocks answer every data source without a call and
 leave a resource's computed attributes unknown, as a first plan against empty state
 does, but they skip the real provider's own plan logic. A data source's attributes

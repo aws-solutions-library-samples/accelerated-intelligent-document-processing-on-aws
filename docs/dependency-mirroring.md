@@ -62,7 +62,7 @@ the index changes, or until `idp-cli publish --clean-build`; every pin an image 
 built from is listed in its `images.json` record (`lock.pins`).
 
 The Terraform runner image (the `python-terraform` recipe) bundles a Terraform
-release and the `hashicorp/aws` and `hashicorp/time` provider archives, pinned in
+release and the `hashicorp/aws`, `hashicorp/random` and `hashicorp/time` provider archives, pinned in
 `scripts/terraform_binaries.lock.json` (`runner`, `providers` and
 `providerArchives`). The publish downloads them from `https://releases.hashicorp.com`,
 or from a mirror of that site with the same layout named by the
