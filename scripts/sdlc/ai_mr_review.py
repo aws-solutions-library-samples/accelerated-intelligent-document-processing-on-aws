@@ -1102,9 +1102,7 @@ def prepare_instructions(
     removed = sorted(removed + remove_unpinnable(worktree, unpinnable))
     # A head-only instruction file is gone now, not in force.
     unpinnable = [
-        entry
-        for entry in unpinnable
-        if (worktree / entry.split(" (", 1)[0]).exists()
+        entry for entry in unpinnable if (worktree / entry.split(" (", 1)[0]).exists()
     ]
     return modified, unpinnable, removed
 
