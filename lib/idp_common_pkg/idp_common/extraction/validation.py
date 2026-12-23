@@ -702,8 +702,7 @@ def find_unfinished_lists(
             continue
         if len(props) >= 2:
             fill = sum(
-                sum(1 for k in props if _populated_leaves(row.get(k)) > 0)
-                / len(props)
+                sum(1 for k in props if _populated_leaves(row.get(k)) > 0) / len(props)
                 for row in rows
             ) / len(rows)
             if fill <= UNFINISHED_ROW_FILL_RATIO:

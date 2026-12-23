@@ -282,7 +282,9 @@ def test_the_marker_survives_the_shard_merge_as_a_logical_or():
 
     merged: dict[str, Any] = {}
     _accumulate_metering(merged, {"m": {"outputTokens": 1}})
-    _accumulate_metering(merged, {"m": {"outputTokens": 2}, "_time_limit_reached": True})
+    _accumulate_metering(
+        merged, {"m": {"outputTokens": 2}, "_time_limit_reached": True}
+    )
     _accumulate_metering(merged, {"_time_limit_reached": False})
     assert merged["_time_limit_reached"] is True
     assert merged["m"]["outputTokens"] == 3

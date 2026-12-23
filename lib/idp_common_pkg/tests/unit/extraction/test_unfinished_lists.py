@@ -52,6 +52,7 @@ def find_unfinished_lists(data, schema):
 def build_unfinished_list_feedback(findings):
     return _validation.build_unfinished_list_feedback(findings)
 
+
 ROW = {
     "type": "object",
     "properties": {
@@ -93,9 +94,7 @@ class TestTheRules:
     def test_an_empty_list_beside_a_populated_one_is_reported(self):
         data = {"Payer": "X", "Claims": _claims(3), "Adjustments": None}
         findings = find_unfinished_lists(data, SCHEMA)
-        assert [(f["field"], f["kind"]) for f in findings] == [
-            ("Adjustments", "empty")
-        ]
+        assert [(f["field"], f["kind"]) for f in findings] == [("Adjustments", "empty")]
 
     def test_rows_holding_a_quarter_or_less_of_their_fields_are_reported(self):
         # Only ClaimNumber of five fields: 20%.
@@ -342,9 +341,7 @@ def test_the_section_reports_what_is_still_unfinished():
         metadata={"unfinished_lists": findings, "completeness_follow_up_turns": 1},
         section_id="1",
     )
-    issue = next(
-        i for i in issues if i.code == ExtractionService.UNFINISHED_LISTS_CODE
-    )
+    issue = next(i for i in issues if i.code == ExtractionService.UNFINISHED_LISTS_CODE)
     assert issue.severity == "warning"
     assert issue.details["fields"] == ["Adjustments"]
     assert "'Adjustments' has no rows." in issue.message

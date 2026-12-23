@@ -2237,8 +2237,7 @@ async def _finish_unfinished_lists(
             new_result = data_format(**(new_data or {}))
         except Exception as validation_error:  # noqa: BLE001
             logger.warning(
-                "Discarding a completeness turn whose extraction does not "
-                "validate: %s",
+                "Discarding a completeness turn whose extraction does not validate: %s",
                 validation_error,
             )
             _restore()
@@ -2263,9 +2262,10 @@ async def _finish_unfinished_lists(
             # better. Asking again would cost a turn for the same answer.
             _restore()
             break
-        if saved_assessment is not None and agent.state.get(
-            "field_assessment"
-        ) == saved_assessment:
+        if (
+            saved_assessment is not None
+            and agent.state.get("field_assessment") == saved_assessment
+        ):
             agent.state.set("field_assessment", None)
         best_result, best_data, best_valid = new_result, new_dump, new_valid
         response = new_response
