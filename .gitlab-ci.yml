@@ -1639,9 +1639,19 @@ govcloud_build_images:
     - sandbox:amd64
   needs: []
   interruptible: true
-  timeout: 60m
+  timeout: 2h
   rules: *govcloud_rules_manual
   variables:
+    # Python prepares dependencies in the build container, while BuildKit runs
+    # in the Docker service. The sandbox runner caps service CPU at 8.
+    KUBERNETES_CPU_REQUEST: "12"
+    KUBERNETES_CPU_LIMIT: "12"
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    KUBERNETES_SERVICE_CPU_REQUEST: "8"
+    KUBERNETES_SERVICE_CPU_LIMIT: "8"
+    KUBERNETES_SERVICE_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_SERVICE_MEMORY_LIMIT: "16Gi"
     DOCKER_HOST: tcp://127.0.0.1:2375
     IDP_SKIP_DOCKERFILE_IMAGES: "1"
   before_script:
@@ -1651,7 +1661,7 @@ govcloud_build_images:
     - *wait_for_docker_daemon
     - *node_setup
     - bash scripts/setup_build_tools.sh required
-    - python3 -m idp_sdk._core.prebuilt_images_cli build
+    - python3 -m idp_sdk._core.prebuilt_images_cli build --max-workers 12
     - du -sh .aws-sam/images/oci
   artifacts:
     paths:

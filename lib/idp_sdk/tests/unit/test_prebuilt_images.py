@@ -522,17 +522,36 @@ def test_the_command_line_verify_accepts_a_matching_layout(
     assert "2 images" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "worker_args, expected_workers", [([], None), (["--max-workers", "12"], 12)]
+)
 def test_the_command_line_build_reports_the_layout_it_wrote(
-    checkout, monkeypatch, capsys
+    checkout, monkeypatch, capsys, worker_args, expected_workers
 ):
     layout = _layout(checkout)
+
+    def build(self):
+        assert getattr(self, "max_workers", None) == expected_workers
+        return layout / "prebuilt-images.json"
+
     monkeypatch.setattr(
         IDPPublisher,
         "build_prebuilt_image_layout",
-        lambda self: layout / "prebuilt-images.json",
+        build,
     )
-    assert prebuilt_images_cli.main(["build", "--source-dir", str(checkout)]) == 0
+    assert (
+        prebuilt_images_cli.main(["build", "--source-dir", str(checkout), *worker_args])
+        == 0
+    )
     assert "prebuilt-images.json written" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("workers", ["0", "-1", "invalid"])
+def test_the_command_line_build_rejects_invalid_worker_counts(workers, capsys):
+    with pytest.raises(SystemExit) as error:
+        prebuilt_images_cli.main(["build", "--max-workers", workers])
+    assert error.value.code == 2
+    assert "argument --max-workers:" in capsys.readouterr().err
 
 
 def test_a_failed_command_line_build_exits_one_and_says_why(

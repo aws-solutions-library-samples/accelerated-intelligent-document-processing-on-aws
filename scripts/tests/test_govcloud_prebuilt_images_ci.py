@@ -83,6 +83,23 @@ def test_the_build_writes_the_layout_it_hands_on(ci):
     assert build["artifacts"]["paths"] == [f"{LAYOUT}/"]
 
 
+def test_the_full_image_build_has_its_own_resource_and_time_budget(ci):
+    build = ci["govcloud_build_images"]
+    variables = build["variables"]
+    assert variables["KUBERNETES_CPU_REQUEST"] == "12"
+    assert variables["KUBERNETES_CPU_LIMIT"] == "12"
+    assert variables["KUBERNETES_MEMORY_REQUEST"] == "16Gi"
+    assert variables["KUBERNETES_MEMORY_LIMIT"] == "16Gi"
+    assert variables["KUBERNETES_SERVICE_CPU_REQUEST"] == "8"
+    assert variables["KUBERNETES_SERVICE_CPU_LIMIT"] == "8"
+    assert variables["KUBERNETES_SERVICE_MEMORY_REQUEST"] == "16Gi"
+    assert variables["KUBERNETES_SERVICE_MEMORY_LIMIT"] == "16Gi"
+    assert build["timeout"] == "2h"
+    assert "python3 -m idp_sdk._core.prebuilt_images_cli build --max-workers 12" in (
+        _script(build)
+    )
+
+
 def test_both_jobs_leave_out_the_same_images(ci):
     """The publish refuses a layout built with the other setting; keep them equal."""
     assert ci["govcloud_build_images"]["variables"]["IDP_SKIP_DOCKERFILE_IMAGES"] == "1"

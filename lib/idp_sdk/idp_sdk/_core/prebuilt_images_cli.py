@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """``python -m idp_sdk._core.prebuilt_images_cli``: build or check a prebuilt layout.
 
-    build  [--source-dir .] [--verbose]
+    build  [--source-dir .] [--max-workers N] [--verbose]
     verify --layout <dir> [--source-dir .]
 
 ``build`` builds the images a publish of the checkout needs into
@@ -34,6 +34,9 @@ def main(argv: list[str] | None = None) -> int:
         "no AWS)",
     )
     build.add_argument("--source-dir", default=".")
+    build.add_argument(
+        "--max-workers", type=int, help="maximum concurrent image build workers"
+    )
     build.add_argument("--verbose", action="store_true")
     verify = sub.add_parser(
         "verify",
@@ -42,12 +45,19 @@ def main(argv: list[str] | None = None) -> int:
     verify.add_argument("--source-dir", default=".")
     verify.add_argument("--layout", required=True)
     args = parser.parse_args(argv)
+    if (
+        args.command == "build"
+        and args.max_workers is not None
+        and args.max_workers < 1
+    ):
+        build.error("argument --max-workers: must be at least 1")
 
     layout = Path(args.layout).resolve() if args.command == "verify" else None
     os.chdir(args.source_dir)
     publisher = IDPPublisher(verbose=getattr(args, "verbose", False))
     try:
         if layout is None:
+            publisher.max_workers = args.max_workers
             try:
                 path = publisher.build_prebuilt_image_layout()
             except PrebuiltImagesError:
