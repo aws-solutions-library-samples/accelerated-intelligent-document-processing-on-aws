@@ -64,6 +64,10 @@ releases:
         kind: action
         applies_if: "extensions or packs are installed or updated with idp-feature-cli deploy or deploy-pack"
         affects: [extension:feature-platform-extension]
+      - text: Install the test set generator extension (idp-data-generator) again at 0.1.16 if an install failed with AccessDenied on CreateAgentRuntimeEndpoint, uninstalling first a CloudFormation install left in ROLLBACK_COMPLETE; update an installed copy to 0.1.16 before uninstalling it.
+        kind: recovery
+        applies_if: "the idp-data-generator extension is installed or was installed and failed"
+        affects: [extension:feature-platform-extension]
       - text: Set a Bedrock model in discovery.multi_document.analysis_model_id on a profile that sets it to LambdaHook; such a profile is now refused when multi-document discovery starts, when it is saved, copied or saved as default, and by idp-cli config-validate and config-upload.
         kind: action
         applies_if: "a configuration profile sets discovery.multi_document.analysis_model_id to LambdaHook"

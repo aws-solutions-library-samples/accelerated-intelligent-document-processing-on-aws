@@ -687,7 +687,7 @@
     "isCustomResource": false,
     "firstDetectedAt": "2026-07-21T19:49:25.735Z",
     "assessmentCount": 1,
-    "suppressionReason": "Partially accepted: the bedrock-agentcore:* action wildcard was removed — the role now grants only the five runtime APIs the handler calls. Two of them, CreateAgentRuntime and ListAgentRuntimes, declare no resource type in the IAM service authorization reference, so they remain on Resource '*'; Get/Update/DeleteAgentRuntime are scoped to this account/region's runtime/* ARNs (the runtime id is service-generated, so the id segment stays a wildcard). iam:PassRole/CreateServiceLinkedRole and logs are scoped."
+    "suppressionReason": "Partially accepted: the bedrock-agentcore:* action wildcard was removed — the role now grants only the runtime APIs the handler calls and the endpoint and workload-identity actions those calls are authorized against. Two of them, CreateAgentRuntime and ListAgentRuntimes, declare no resource type in the IAM service authorization reference, so they remain on Resource '*'; Get/Update/DeleteAgentRuntime, the endpoint delete and the workload-identity actions are scoped to this host's runtime name (the runtime id adds a service-generated suffix, so the ARN ends in a wildcard), and CreateAgentRuntimeEndpoint, which the service checks against runtime/* with a literal asterisk while creating the runtime, is granted on every runtime in this account and Region. iam:PassRole/CreateServiceLinkedRole and logs are scoped."
   },
   {
     "source": "security-matrix",
