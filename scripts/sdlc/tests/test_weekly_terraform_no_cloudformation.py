@@ -461,19 +461,17 @@ def test_the_runner_grant_passes_roles_to_ecs_tasks_only_and_starts_nothing():
     assert not {"ecs:RunTask", "ecs:StartTask", "ecs:*"} & actions
 
 
-#: The ECS calls that take no resource ARN, and so the only ones granted on "*".
-ECS_CALLS_WITHOUT_A_RESOURCE = {
-    "ecs:CreateCluster",
-    "ecs:RegisterTaskDefinition",
-    "ecs:DeregisterTaskDefinition",
-    "ecs:DescribeTaskDefinition",
-}
-
-
 def test_ecs_calls_that_take_a_resource_are_limited_to_the_runs_own_names():
     """A cluster call on "*" would let the run delete or retag any cluster in the
     shared CI account; the runner's cluster and task family both start with the
     managed stack-name prefix."""
+    # The ECS calls that take no resource ARN, and so the only ones granted on "*".
+    calls_on_any_resource = {
+        "ecs:CreateCluster",
+        "ecs:RegisterTaskDefinition",
+        "ecs:DeregisterTaskDefinition",
+        "ecs:DescribeTaskDefinition",
+    }
     ecs = [
         s
         for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS
@@ -481,7 +479,7 @@ def test_ecs_calls_that_take_a_resource_are_limited_to_the_runs_own_names():
     ]
     for statement in ecs:
         if statement["Resource"] == "*":
-            assert set(statement["Action"]) <= ECS_CALLS_WITHOUT_A_RESOURCE, statement
+            assert set(statement["Action"]) <= calls_on_any_resource, statement
         else:
             assert [r["Fn::Sub"] for r in statement["Resource"]] == [
                 "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:"
