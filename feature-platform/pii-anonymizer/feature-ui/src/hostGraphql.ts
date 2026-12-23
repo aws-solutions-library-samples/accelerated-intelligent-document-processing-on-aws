@@ -61,6 +61,10 @@ const GET_CONFIG_VERSIONS = /* GraphQL */ `
   }
 `;
 
+// The same query without `requireLambdaHook`, for a host whose schema predates the
+// field: there the query above is rejected whole, and the wizard would list no base.
+const GET_CONFIG_VERSIONS_LEGACY = GET_CONFIG_VERSIONS.replace(' requireLambdaHook', '');
+
 const GET_CONFIG_VERSION = /* GraphQL */ `
   query GetConfigVersion($versionName: String!) {
     getConfigVersion(versionName: $versionName) {
@@ -139,7 +143,22 @@ export interface ConfigVersion {
 }
 
 export async function listConfigVersions(): Promise<ConfigVersion[]> {
-  const result = await getClient().graphql({ query: GET_CONFIG_VERSIONS });
+  try {
+    return await queryConfigVersions(GET_CONFIG_VERSIONS);
+  } catch (err) {
+    // An older host rejects the unknown field; ask again without it, so the base
+    // list still loads (with no hook-only warning). Any other failure fails the
+    // retry too, and the first error is the one reported.
+    try {
+      return await queryConfigVersions(GET_CONFIG_VERSIONS_LEGACY);
+    } catch {
+      throw err;
+    }
+  }
+}
+
+async function queryConfigVersions(query: string): Promise<ConfigVersion[]> {
+  const result = await getClient().graphql({ query });
   const data = unwrap<{
     getConfigVersions?: {
       success: boolean;

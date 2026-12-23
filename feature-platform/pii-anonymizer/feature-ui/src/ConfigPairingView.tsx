@@ -159,7 +159,7 @@ const ConfigPairingView: React.FC<{
   const patternWarnings = tokenize && regexSelected ? customPatternWarnings(customPatterns) : [];
   const hookOnlyWarning = hookOnlyBaseWarning(
     base ? versions.find((v) => v.versionName === base.value) : null,
-    { tokenize, methods: methods.map((m) => m.value) },
+    { tokenize },
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

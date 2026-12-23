@@ -252,7 +252,8 @@ policy, including why a group check is not a per-document check.
 - **Tokenized documents keep no earlier page versions.** In the PII anonymizer's
   tokenize-and-restore mode, the tokenizer deletes every earlier version of each
   OCR artifact and page image it rewrites, so that no untokenized original survives
-  as a noncurrent version. When such a document is reprocessed, that also deletes
+  as a noncurrent version. When such a document is reprocessed in a run that repeats
+OCR, that also deletes
   the versions earlier runs' manifests pin, so the version view of an earlier run can
   no longer show its page images or OCR text. The current version is unaffected. See
   [Page images](extensions/pii-anonymizer.md#page-images) in the anonymizer's guide

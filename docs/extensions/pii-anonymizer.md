@@ -241,7 +241,8 @@ stay as noncurrent versions for the bucket's whole retention period.
 version history.** [Document Versions](../document-versions.md) pins the S3 version
 of every output object in a per-run manifest, and the web UI shows a past run by
 those pinned versions. The deletion above also removes the versions that earlier
-runs pin, so after a reprocess the version view of an earlier run can no longer show
+runs pin, so after a reprocess that runs OCR again the version view of an earlier
+run can no longer show
 its page images or OCR text. The current results are unaffected. Keeping those
 versions would conflict with keeping no untokenized original, for example when a
 later run finds a value an earlier run missed; the trade-off is tracked in
@@ -485,14 +486,16 @@ The preprocessing step is **generic** — a Lambda ARN plus key/value args — s
 job, not just PII. This feature's settings (mode, model, redaction, companion,
 store_mapping) live in that hook's `args`.
 
-⚠️ **A hook-only base profile does not cover this feature's model calls.** The
-detection pass calls Amazon Bedrock directly with the PII-detection model, and so
-does the tokenizer's LLM detection method, without going through the profile's
-`LambdaHook`, while a profile derived from a hook-only base still reports itself as
-hook-only. When the chosen base is hook-only, the wizard shows a warning before you
-save and lists it again with the saved profiles. Where IAM denies Bedrock to the
-extension, detection fails, and with `onError: fail` (Redact copy and stop, and
-tokenize mode) every document processed under the profile fails. See
+⚠️ **A hook-only base profile does not cover this feature's model calls.** In both
+redaction modes the detection pass calls Amazon Bedrock directly with the
+PII-detection model, without going through the profile's `LambdaHook`, while a
+profile derived from a hook-only base still reports itself as hook-only. When the
+chosen base is hook-only, the wizard shows a warning before you save and lists it
+again with the saved profiles. Where IAM denies Bedrock to the extension, detection
+fails: under **Redact copy and stop** (`onError: fail`) every document processed
+under the profile fails, and under **Redact copy and continue** the original is
+processed with no redacted copy written. A tokenize profile the wizard builds
+selects no model, so it gets no warning. See
 [the hook-only profile rules](../lambda-hook-inference.md#features-turned-off-while-the-active-profile-is-hook-only).
 
 ### Which documents are redacted

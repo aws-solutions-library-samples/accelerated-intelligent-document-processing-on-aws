@@ -7,7 +7,8 @@ A hook-only profile neither checks this extension's hook arguments nor refuses t
 hook, and the anonymizer's detection pass (and the tokenizer's ``llm`` method) call
 Bedrock directly. `hookOnly.ts` has no imports, so it runs here under plain `node`,
 as `test_tokenize_config.py` runs `tokenizeConfig.ts`. The wizard reads the flag
-from the host's `getConfigVersions`, so the query must select it.
+from the host's `getConfigVersions`, so the query must select it, and falls back
+to a query without it for a host whose schema predates the field.
 """
 
 from __future__ import annotations
@@ -36,9 +37,8 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
 
 HOOK_ONLY = {"versionName": "locked", "requireLambdaHook": True}
 OPEN = {"versionName": "open", "requireLambdaHook": False}
-REDACT = {"tokenize": False, "methods": ["comprehend", "regex"]}
-TOKENIZE = {"tokenize": True, "methods": ["comprehend", "regex"]}
-TOKENIZE_LLM = {"tokenize": True, "methods": ["comprehend", "llm"]}
+REDACT = {"tokenize": False}
+TOKENIZE = {"tokenize": True}
 
 
 def _run(calls: list[tuple[str, list]]) -> dict:
@@ -70,20 +70,24 @@ def test_a_hook_only_base_is_warned_about_in_the_redaction_modes() -> None:
     assert warning and "hook-only" in warning
     assert "calls Amazon Bedrock directly" in warning
     assert "LambdaHook" in warning
+    assert "Redact copy and stop" in warning
+    assert "Redact copy and continue" in warning
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("base", [OPEN, {"versionName": "unset"}, None])
 def test_no_warning_unless_the_base_is_hook_only(base: dict | None) -> None:
     assert _warning(base, REDACT) is None
-    assert _warning(base, TOKENIZE_LLM) is None
+    assert _warning(base, TOKENIZE) is None
 
 
 @pytest.mark.unit
-def test_tokenize_mode_warns_only_when_the_llm_method_calls_a_model() -> None:
+def test_tokenize_mode_is_not_warned_about() -> None:
+    # The wizard's tokenize profile selects no model: Comprehend and regex call
+    # none, and it writes no llm_model_id for the llm method.
     assert _warning(HOOK_ONLY, TOKENIZE) is None
-    warning = _warning(HOOK_ONLY, TOKENIZE_LLM)
-    assert warning and "LLM detection method" in warning
+    profile = (SRC / "tokenizeConfig.ts").read_text(encoding="utf-8")
+    assert "llm_model_id" not in profile
 
 
 @pytest.mark.unit
@@ -100,8 +104,12 @@ def test_the_link_names_the_hook_only_section_of_the_published_page() -> None:
 @pytest.mark.unit
 def test_the_wizard_requests_the_flag_and_shows_the_warning() -> None:
     query = (SRC / "hostGraphql.ts").read_text(encoding="utf-8")
-    selection = re.search(r"getConfigVersions\s*\{.*?versions\s*\{([^}]*)\}", query, re.S)
+    pattern = r"getConfigVersions\s*\{.*?versions\s*\{([^}]*)\}"
+    selection = re.search(pattern, query, re.S)
     assert selection and "requireLambdaHook" in selection.group(1).split()
+    # The fallback strips exactly the field, and is what the retry sends.
+    assert "GET_CONFIG_VERSIONS.replace(' requireLambdaHook', '')" in query
+    assert "queryConfigVersions(GET_CONFIG_VERSIONS_LEGACY)" in query
     view = (SRC / "ConfigPairingView.tsx").read_text(encoding="utf-8")
     assert "hookOnlyBaseWarning(" in view
     # Shown before saving and kept in the saved-with-warnings list on both paths.
