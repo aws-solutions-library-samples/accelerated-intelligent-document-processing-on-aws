@@ -1633,7 +1633,7 @@ either case, as it is for the table form. `--format json` is still ignored with
 When using `--include-metering` with `--get-time`, you'll see GB-seconds usage by stage:
 - Assessment, OCR, Classification, Extraction, Summarization
 - Statistics: Average, Median, Min, Max, Std Dev, Total
-- Cost estimates based on AWS Lambda pricing ($0.0000166667 per GB-second)
+- Cost estimates based on the arm64 AWS Lambda price in `us-east-1` ($0.0000133334 per GB-second), since every function in the solution is arm64
 
 **Example Output with Timing:**
 
