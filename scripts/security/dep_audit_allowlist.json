@@ -49,7 +49,7 @@
     "id": "GHSA-67qx-9g9r-35qr",
     "package": "domutils",
     "severity": "HIGH",
-    "reason": "Not reachable. Nested feed items multiply media objects in getFeed(), the same function as GHSA-fxr6-p9fv-8hh3. domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile, and no tracked docs-site source names getFeed or domutils), and svgo replaces css-select's default domutils adapter with its own (lib/xast.js). No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
+    "reason": "Not reachable. Nested feed items multiply media objects in getFeed(), the same function as GHSA-fxr6-p9fv-8hh3. Unlike that entry this one carries no unmapped marker, because OSV maps it to npm domutils (affected <= 4.0.2, fixed in 4.1.0) and the audit matches it on the OSV pass. domutils 3.2.2 is in docs-site only, through css-select 6.0.0 under svgo 4.1.0 under astro, and runs at docs build time over the repository's own files; it is not part of the deployed solution. Nothing in docs-site parses feeds (no htmlparser2 or cheerio in its lockfile, and no tracked docs-site source names getFeed or domutils), and svgo replaces css-select's default domutils adapter with its own (lib/xast.js). No compatible fix: domutils 4.1.0 is outside the ^3.2.2 range css-select 6 requires, and svgo 4.1.0 is the latest release.",
     "triagedOn": "2026-12-23"
   },
   {
