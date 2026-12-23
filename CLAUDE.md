@@ -941,8 +941,9 @@ target) on the **remote gate runner** instead: `make premerge-remote`, or
 streams the log here, puts the result files under `test-reports/remote/<run id>/`,
 and exits with the gate's exit code (`make` itself reports any failure as 2; call
 `python3 scripts/remote_gate.py run` directly for the exact code). The gates run in
-the image both CIs use, with no AWS credentials in their environment, so a
-host-specific result such as a foreign editable install does not reach them. Runs
+the image both CIs use, in a virtualenv built from the uploaded tree for that run,
+so a host-specific result such as a foreign editable install does not reach them,
+and with no AWS credentials in their environment. Runs
 share nothing, so several sessions can use it at once. A full `make premerge` takes
 about an hour on the default `BUILD_GENERAL1_XLARGE` and costs about $5; a single
 target costs cents. It is a developer tool, not a CI gate, and is in neither CI. Configure it once per host with

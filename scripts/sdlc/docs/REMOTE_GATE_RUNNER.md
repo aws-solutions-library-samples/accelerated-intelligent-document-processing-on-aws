@@ -36,6 +36,11 @@ shared between them. The project allows 20 concurrent builds; a build past that
 queues, the client prints a line saying so, and a build still queued after 30
 minutes fails with no verdict (exit 125).
 
+Every run is billed. A full `make premerge` on the default compute type costs about
+$5 (see [Measurements](#measurements)), so twenty sessions running it at once
+spend about $100 an hour, and the concurrency limit is the only ceiling the stack
+sets. Run one target when one target is what you need; it costs cents.
+
 The log streams to stdout as the build writes it. When the build ends, the result
 files (every `test-reports/` directory, every coverage and JUnit XML, the SRT
 summaries, and `phases.tsv` with the time each setup phase took) are downloaded into
@@ -48,7 +53,7 @@ verdict" and exits with one of these instead:
 
 | Exit | Meaning |
 |---|---|
-| 2 | A configuration or account problem: no configuration file, or credentials for another account. Nothing was uploaded |
+| 2 | Any failure before the upload: no configuration file, credentials for another account, an upstream ref this checkout does not have, a tree that packs past the size limit, or a malformed `--env` value. Nothing was uploaded |
 | 123 | The client itself failed: an AWS call failed after botocore's standard retries (uploading, starting, polling or downloading), or an unexpected error, whose traceback it prints. A build already started is stopped |
 | 124 | The build timed out (CodeBuild's timeout, or the client's own deadline 15 minutes later, when it stops the build) |
 | 125 | The build ended without running the command to completion: the environment could not be built (`failed_in` and the log name the phase), the build failed some other way, or it never left the queue |
@@ -81,7 +86,9 @@ The client uploads one zip under `sources/<run id>/`:
 - `history.bundle` is a git bundle of the commits reachable from HEAD and not from
   `github/develop` (the `upstream_ref`), and is present only when there are any.
 - `meta.json` records the HEAD commit, the branch name, whether the tree is dirty, the
-  command, any `--env` variables, and every path HEAD or the index holds that is not
+  command, any `--env` variables (written to the staging bucket and the build's
+  environment as given, so never pass a credential this way), and every path HEAD
+  or the index holds that is not
   uploaded: files deleted from the working tree, files removed with `git rm`, and the
   old names of `git mv`.
 - `remote_gate_build.sh` is the client's copy of `scripts/sdlc/remote_gate_build.sh`,
@@ -191,7 +198,7 @@ measure of the host at rest.
 | | Local (4 CPUs, loaded host) | Remote (`XLARGE`) |
 |---|---|---|
 | Wall-clock | 247.7 min | 60.6 min build, 61.7 min from the client's start |
-| Gates failed | 4 | 1 |
+| Gates failed | 4 | 1 (the dependency audit; see its row) |
 
 Gate by gate:
 
