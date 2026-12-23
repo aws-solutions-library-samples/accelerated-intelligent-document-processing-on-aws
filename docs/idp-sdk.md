@@ -251,6 +251,15 @@ back to a hard-coded Region; one that needs a Region and finds none says so.
 `idp_sdk.resolve_region(region)` returns that answer (explicit Region, then
 boto3's, then `AWS_REGION`, else `None`).
 
+`idp_sdk.api_resolver_function(cfn, stack_name, logical_id)` returns the physical
+name of a function in the stack's API-resolver nested stack (`APIRESOLVERSTACK`),
+such as `TestRunnerFunction`, or `None` when the stack has no such resource. It reads
+the stack's own resources with two `DescribeStackResource` calls, so it costs the same
+in an account of any size, and `batch.process(test_set=...)` and `idp-cli process
+--test-set` find the test runner this way rather than by listing every function in
+the account. `idp_sdk.ADAPTIVE_RETRIES` is the botocore `Config` (adaptive mode, ten
+attempts) those commands give their CloudFormation and Lambda clients.
+
 ### Terraform deployments
 
 `stack_name` also accepts the name of a [Terraform deployment](./terraform.md)

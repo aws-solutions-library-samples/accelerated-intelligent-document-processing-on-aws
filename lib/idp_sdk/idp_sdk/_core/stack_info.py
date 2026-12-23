@@ -8,13 +8,56 @@ Discovers and retrieves CloudFormation stack resources needed for CLI operations
 """
 
 import logging
-from typing import Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from idp_sdk.exceptions import IDPResourceNotFoundError
 
 logger = logging.getLogger(__name__)
+
+#: Client configuration for the lookups and invocations a command makes against an
+#: account that other automation is also calling. botocore's default (legacy mode,
+#: two retries) gives up on the first burst of throttling; adaptive mode waits it
+#: out.
+ADAPTIVE_RETRIES = Config(retries={"max_attempts": 10, "mode": "adaptive"})
+
+#: Logical id, in the root template, of the nested stack that holds the web UI's API
+#: resolvers, among them ``TestRunnerFunction`` and ``TestSetResolverFunction``.
+API_RESOLVER_STACK = "APIRESOLVERSTACK"
+
+
+def api_resolver_function(cfn: Any, stack_name: str, logical_id: str) -> Optional[str]:
+    """Physical name of a function in the stack's API-resolver nested stack.
+
+    Reads the stack's own resources with two ``DescribeStackResource`` calls (the
+    nested stack in the root, then the function in the nested stack), so the answer
+    belongs to this deployment and costs the same in an account of any size. It
+    replaces a ``ListFunctions`` scan of the whole account filtered by name, which
+    throttled in busy accounts (issue #2894).
+
+    Returns ``None`` when the stack has no such nested stack or function, which
+    CloudFormation reports as a ``ValidationError``; this is also the answer for a
+    Terraform deployment, whose label stack lists none of the module's resources.
+    Any other error (throttling past the retries, access denied) is raised.
+    """
+    try:
+        nested = cfn.describe_stack_resource(
+            StackName=stack_name, LogicalResourceId=API_RESOLVER_STACK
+        )["StackResourceDetail"].get("PhysicalResourceId")
+        if not nested:
+            return None
+        function = cfn.describe_stack_resource(
+            StackName=nested, LogicalResourceId=logical_id
+        )["StackResourceDetail"].get("PhysicalResourceId")
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ValidationError":
+            logger.debug("%s not found in stack %s: %s", logical_id, stack_name, error)
+            return None
+        raise
+    return function or None
 
 
 class StackInfo:
