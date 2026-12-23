@@ -20036,27 +20036,14 @@ Resources:
             # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
             # One resolver also backs a custom resource and so is a target: the MCP
             # credential manager. No release's zip copy of it carries the resolver
-            # tag, but a stack deployed from a development build made after the tag
-            # was added and before the functions became images has one that does,
-            # and the probe this role sends it (which the shim answers) would be
-            # refused. So that logical id is left out of the tag deny, and the
-            # current image, which has the same logical id, is denied by its name
-            # below: what stays invocable is only the old copy, under its old name.
-            # The carve-out can go once no stack from those builds remains (#2783).
+            # tag, so the probe still reaches the previous release's copy, and the
+            # current image, which carries it, is denied with every other resolver.
             - Effect: Deny
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
               Condition:
                 StringEquals:
                   "aws:ResourceTag/idp:api-resolver": "true"
-                StringNotEquals:
-                  "aws:ResourceTag/aws:cloudformation:logical-id":
-                    - McpCredentialManagerFunction
-            - Effect: Deny
-              Action: lambda:InvokeFunction
-              Resource:
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img:*"
             - Effect: Allow
               Action: lambda:GetCodeSigningConfig
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*"

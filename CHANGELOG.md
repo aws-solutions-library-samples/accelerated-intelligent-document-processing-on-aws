@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT-0
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
+- **The upgrade neutraliser's role is denied every API resolver, with no exception.** Its resolver deny used to leave out the MCP credential manager so that an upgrade could probe an old copy carrying the resolver tag, which only stacks deployed from some December 2026 development builds had; no release needs it ([AWS services and IAM roles](docs/aws-services-and-roles.md), #2783).
 
 ### Fixed
 
