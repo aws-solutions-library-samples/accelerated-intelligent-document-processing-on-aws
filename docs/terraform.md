@@ -1993,6 +1993,14 @@ CloudFormation deployment of the same version, but these things differ:
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.
+- A DynamoDB table whose encryption follows a condition, such as an extension's
+  optional key parameter, gets the same key as under CloudFormation when it is
+  created, and a later change to or from the AWS-owned key is applied. A later change
+  from a customer-managed key to the AWS-managed key is not: the provider keeps a key
+  ARN the configuration leaves unset, so it plans no change and the table keeps the
+  customer key. [The translator's
+  documentation](../terraform/README.md#dynamodb-table-encryption) describes the
+  mapping.
 
 ## Related documentation
 
