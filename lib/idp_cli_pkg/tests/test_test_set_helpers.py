@@ -458,7 +458,6 @@ def test_resolver_builds_its_client_in_the_requested_region():
     "not found" — a silently skipped registration rather than an error.
     """
     from idp_cli.cli import _invoke_test_set_resolver
-
     from idp_sdk import ADAPTIVE_RETRIES
 
     fake = FakeLambdaClient([[RESOLVER_FUNCTION]], [lambda_response({})])
