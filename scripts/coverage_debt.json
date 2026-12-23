@@ -561,6 +561,7 @@
         "scripts/standing_failures.py": 90.36,
         "scripts/terraform_check.py": 78.89,
         "scripts/terraform_scan_diff.py": 51.9,
+        "scripts/test_pool/bootstrap.py": 69.84,
         "scripts/test_pool/create_accounts.py": 66.94,
         "scripts/test_pool/lease.py": 56.83,
         "scripts/test_pool/pool_common.py": 98.88,
