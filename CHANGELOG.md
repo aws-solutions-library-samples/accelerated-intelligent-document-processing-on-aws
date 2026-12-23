@@ -5,11 +5,25 @@ SPDX-License-Identifier: MIT-0
 
 ## [Unreleased]
 
+### Added
+
+- **`idp-cli deploy --terraform --terraform-plan-only` plans an upgrade, runs every check the deploy makes, writes the plan as text and applies nothing,** and `idp-cli upgrade check --terraform-dir <dir>` runs it for a Terraform deployment. The state changes the plan needed (the `awscc` adoption, a dependency rewrite) are put back, so the deployment is left as it was. See [Checking an upgrade before it runs](docs/terraform.md#checking-an-upgrade-before-it-runs) ([#2853](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2853)).
+
+- **`idp-cli deploy --terraform --terraform-state s3` moves an existing local state into S3.** It copies the state into the deployment's state bucket with `terraform init -migrate-state`, checks `terraform state list` against what the local state held, and moves the local files out of the directory into a private backup; it refuses when the bucket already holds a state for the name. See [Keeping the state in S3](docs/terraform.md#keeping-the-state-in-s3) ([#1988](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1988)).
+
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
 
+- ⚠️ **A new `idp-cli deploy --terraform` deployment keeps its Terraform state in S3 by default,** in the encrypted, versioned, locked bucket `--terraform-state s3` creates. A directory an earlier deploy used keeps the backend it has, so an existing local-state deployment stays local, and a first deploy that finds no state for a name whose label stack exists is refused instead of planning the deployment a second time. **Action:** pass `--terraform-state local` for a throwaway deployment that should keep its state in the directory; the identity running `idp-cli` needs the [state bucket permissions](docs/terraform.md#keeping-the-state-in-s3); move an existing local state with one deploy using `--terraform-state s3` when you want it in S3 ([#1988](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1988)).
+
 ### Fixed
+
+- **A Terraform deployment on 0.6.15 or 0.6.16 upgrades directly with `idp-cli deploy --terraform`.** Its plan was refused with `Error: Cycle` even after the existing dependency rewrite, so the upgrade had to go through 0.6.18. When the plan still cycles, the deploy now removes every dependency the state recorded for the resources the module declares and plans again; `idp-cli terraform rewrite-dependencies --clear-declared` does the same for a root configuration of your own. LIVE_2860 See [Upgrading to the release whose functions are container images](docs/terraform.md#upgrading-to-the-release-whose-functions-are-container-images) ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+
+- **An upgrade across 0.6.16 no longer leaves a role without the inline policy its apply removed.** The plan `idp-cli deploy --terraform` makes after such an upgrade is now applied when all it does is create inline IAM policies; one that changes anything else is still only reported. LIVE_2861 ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+
+- **`idp-cli upgrade check` no longer reports "Nothing refuses this update" for a Terraform deployment it did not check.** Pointed at a Terraform deployment's label stack, it exits 1 and names `--terraform-dir`, which plans the update instead ([#2853](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2853)).
 
 - **`idp-cli deploy --terraform` recognises an upgrade whose state is in a backend of your own.** A directory with a `backend.tf` its owner wrote, declaring a remote backend or a `backend "local"` with a `path` other than `terraform.tfstate`, was treated as a first deploy on every run, so an upgrade skipped everything that runs only on an update: the rewrite of recorded dependencies when a plan is refused with `Error: Cycle`, which an upgrade from 0.6.18 needs; the host-value pre-flight, which refuses a plan that would leave installed extensions on stale host values and decides whether they are applied again afterwards; and the role-policy check. Such an upgrade from 0.6.18 failed with `Error: Cycle on a first deploy`, an upgrade that got past the plan left its extensions on the previous host values without a warning, and every deploy reported `CREATE`. A directory whose backend already holds resources is now treated as an update. See [Upgrading](docs/terraform.md#upgrading).
 

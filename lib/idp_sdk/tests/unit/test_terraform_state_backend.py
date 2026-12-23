@@ -949,6 +949,8 @@ class TestMigrateLocalState:
         _deploy(monkeypatch, directory, terraform_state="local")
         (directory / "terraform.tfstate").write_text(json.dumps(LOCAL_STATE))
         (directory / "terraform.tfstate.backup").write_text(json.dumps(LOCAL_STATE))
+        # What `state rm` and `state push` leave beside a local state.
+        (directory / "terraform.tfstate.1798063620.backup").write_text("{}")
 
     def _migrate(self, monkeypatch, directory, listed=LISTED, **kw):
         monkeypatch.setenv("HOME", str(directory.parent / "home"))
@@ -999,12 +1001,12 @@ class TestMigrateLocalState:
         assert staged == [True]
         assert ROOT_MARKER_LINE in (directory / "backend.tf").read_text()
         assert not (directory / "terraform.tfstate").exists()
-        assert not (directory / "terraform.tfstate.backup").exists()
+        assert not list(directory.glob("terraform.tfstate*"))
         backups = list(
             (tmp_path / "home" / ".idp-cli" / "terraform-backups").rglob("*")
         )
         files = [b for b in backups if b.is_file()]
-        assert len(files) == 3
+        assert len(files) == 4
         for f in files:
             assert f.stat().st_mode & 0o077 == 0, f
         assert any(

@@ -3652,9 +3652,11 @@ def migrate_local_state(
     readable by its owner only, outside the directory
     (``~/.idp-cli/terraform-backups/``), writes ``backend.tf``, runs ``terraform
     init -migrate-state -force-copy``, and compares ``terraform state list`` with
-    the addresses the local state held. Only when they match is the local
-    ``terraform.tfstate`` (and ``terraform.tfstate.backup``) moved into the backup
-    directory, so the directory keeps no copy of the state's values. On any
+    the addresses the local state held. Only when they match are the local
+    ``terraform.tfstate`` and every backup Terraform left beside it
+    (``terraform.tfstate.backup``, ``terraform.tfstate.<timestamp>.backup``)
+    moved into the backup directory, so the directory keeps no copy of the
+    state's values. On any
     failure the directory is put back as it was (``backend.tf`` removed, the
     backend ``init`` recorded restored) and the local state is left in place.
 
@@ -3720,10 +3722,14 @@ def migrate_local_state(
             backend["key"],
         )
         raise
-    for name in (LOCAL_STATE_FILE, f"{LOCAL_STATE_FILE}.backup"):
-        path = directory / name
-        if path.exists():
-            target = folder / f"{name}-{stamp}"
+    # terraform.tfstate, terraform.tfstate.backup, and the
+    # terraform.tfstate.<timestamp>.backup copies `state rm` and `state push`
+    # leave beside a local state: each holds the state's values.
+    for path in sorted(directory.glob(f"{LOCAL_STATE_FILE}*")):
+        if path.is_file() and (
+            path.name == LOCAL_STATE_FILE or path.name.endswith(".backup")
+        ):
+            target = folder / f"{path.name}-{stamp}"
             shutil.move(str(path), str(target))
             os.chmod(target, 0o600)
     backend["state_exists"] = True
