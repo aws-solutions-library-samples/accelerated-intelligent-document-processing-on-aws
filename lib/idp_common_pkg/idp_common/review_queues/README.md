@@ -783,9 +783,13 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   `reassignReviewItem` (and unassigns it with `forceReleaseReviewItem`). Either way
   the Annotator must be in the `Annotator` group and on the queue's list, and their
   `allowedConfigVersions` must admit the item's profile. For an assignment the
-  service reads the assignee's scope with the same fail-closed lookup their own
-  calls use (`caller_scope.user_scope_lookup`), and refuses with
-  `ASSIGNEE_NOT_ELIGIBLE` when the scope does not admit the item or cannot be read.
+  service reads the assignee's scope through `caller_scope.user_scope_lookup`, which
+  ends in the same fail-closed `config_scope.resolve_allowed_config_versions` their
+  own calls do, and refuses with `ASSIGNEE_NOT_ELIGIBLE` when the scope does not
+  admit the item or cannot be read. The check runs when the item is assigned: an
+  item assigned before the assignee's scope was narrowed stays assigned to them,
+  their own calls refuse it, and an Admin unassigns it with
+  `forceReleaseReviewItem`.
 - An Admin works an item by holding it too. They claim an `OPEN` item with
   `claimReviewItem` (the web UI does this on an Admin's first draft save or Complete
   of an unassigned item), and take an item another reviewer holds with
