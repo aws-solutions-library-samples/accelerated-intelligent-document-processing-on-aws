@@ -12,6 +12,7 @@ SPDX-License-Identifier: MIT-0
 ### Fixed
 
 - **Advanced extraction's `view_image` tool can open any page of a long section.** It was given only the first `max_images_per_agent` pages (20 by default), so a drawing or chart past page 20 was out of reach. The tool now gets every page, and `max_images_per_agent` limits how many different pages it may open (`0` means no limit). See [the extraction README](lib/idp_common_pkg/idp_common/extraction/README.md). ([#2872](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2872))
+- **Advanced extraction keeps a valid extraction when the Lambda time limit stops the agent.** The extraction the agent had already committed was thrown away and the step retried from nothing, which could repeat the same work and run out of time again. It is now kept and the section is marked with an `extraction_time_limit_reached` warning; escalation is skipped and confidence is left to the Assessment step for that section, and a correction turn is not started without enough time left to finish it. See [Extraction and confidence](docs/extraction-and-confidence.md). ([#2875](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2875))
 
 ## [0.7.0]
 

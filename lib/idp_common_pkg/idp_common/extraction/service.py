@@ -2680,6 +2680,12 @@ class ExtractionService:
     #: already opted into ``fail``.
     OUTPUT_TRUNCATED_CODE = "extraction_output_truncated"
 
+    #: The ``ProcessingIssue.code`` for an Advanced extraction the Lambda time
+    #: limit cut short, whose already-validated extraction was kept rather than
+    #: discarded for a retry (#2875). ``warning``: the section completes, but the
+    #: agent may not have finished, so a reviewer should look.
+    TIME_LIMIT_CODE = "extraction_time_limit_reached"
+
     #: The ``ProcessingIssue.code`` for the band ``_OCR_ROW_SHORTFALL_RATIO``
     #: leaves silent: fewer rows than the OCR's matched tables actually hold, by
     #: more than their reprinted headings can explain, but not under half. It is
@@ -4748,6 +4754,34 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 )
             )
 
+        # 1c) The Lambda time limit cut an Advanced extraction agent short and
+        # the extraction it had already committed was kept (#2875). Like the
+        # output-ceiling salvage, keeping it is only right if it is visible.
+        if metadata.get("time_limit_reached"):
+            issues.append(
+                ProcessingIssue(
+                    stage="extraction",
+                    severity="warning",
+                    code=self.TIME_LIMIT_CODE,
+                    message=(
+                        "The extraction agent was stopped by the Lambda time limit "
+                        "before it finished. The extraction it had already "
+                        "committed was kept, so later rows or corrections may be "
+                        "missing, and its confidence was left to the Assessment "
+                        "step. Lower extraction.agentic.single_agent_token_limit "
+                        "or max_pages_per_shard so each agent has less to read, "
+                        "or split the document."
+                    ),
+                    root_cause=(
+                        "agentic extraction with model "
+                        f"{self._pending_extraction_model or self.config.extraction.model}; "
+                        "the Lambda deadline was reached during the agent's run"
+                    ),
+                    section_id=section_id,
+                    details={"agentic": True},
+                )
+            )
+
         # 2) Off-schema fields dropped by the simple-mode schema-compliance filter.
         # The model returned attributes the class schema does not define; they were
         # dropped (mirroring agentic Pydantic validation) so they can't corrupt
@@ -6495,6 +6529,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         custom_instruction: str | None,
         section_info: SectionInfo,
         parsing_succeeded: bool,
+        skip_escalation_reason: str | None = None,
     ) -> tuple[dict[str, Any], Any, dict[str, Any] | None, dict[str, Any], bool]:
         """Validate the final extraction and optionally escalate to a stronger model.
 
@@ -6502,6 +6537,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         escalation_metering, parsing_succeeded)``. A no-op (returns inputs
         unchanged with ``validation_metadata=None``) unless
         ``extraction.validation.enabled``.
+
+        ``skip_escalation_reason`` turns ``fail_action: escalate`` into ``warn``
+        for this section and is recorded as ``escalation_skipped``. It is set when
+        the Lambda time limit cut the agent short (#2875): an escalation model
+        call started then would itself be stopped, and the extraction kept from
+        the agent would be lost with it.
         """
         vcfg = self.config.extraction.validation
         escalation_metering: dict[str, Any] = {}
@@ -6541,7 +6582,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # model, then merge the corrected fields back into the full result. This
         # is cheaper/faster than re-running the whole section and preserves the
         # fields that already validated.
-        if not report.valid and vcfg.fail_action == "escalate":
+        if (
+            not report.valid
+            and vcfg.fail_action == "escalate"
+            and skip_escalation_reason is None
+        ):
             escalation_model = self._resolve_escalation_model() or model_id
             escalated = True
             escalation_fields = initial_failed_fields
@@ -6580,6 +6625,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             "initial_error_count": initial_error_count,
             "initial_failed_fields": initial_failed_fields,
         }
+        if (
+            skip_escalation_reason is not None
+            and not report.valid
+            and vcfg.fail_action == "escalate"
+        ):
+            validation_metadata["escalation_skipped"] = skip_escalation_reason
         if escalated:
             validation_metadata["escalation_model"] = escalation_model
             validation_metadata["escalation_scope"] = escalation_scope
@@ -7288,6 +7339,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             extracted_fields = structured_data.model_dump(mode="json")
             metering = response_with_metering["metering"]
             parsing_succeeded = True
+            # #2875: the Lambda time limit cut an agent short and its validated
+            # extraction was kept. This invocation is then within seconds of its
+            # end, so nothing below may start a model call: escalation is skipped
+            # and confidence is left to the Assessment step.
+            time_limited = bool(metering.get("_time_limit_reached"))
             # Multi-instance detection probe (#772): read and REMOVE it now, before
             # validation/escalation rebuild the model and before the integrated
             # assessment is lifted, so only declared fields flow on. Popped
@@ -7331,6 +7387,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 custom_instruction=custom_instruction,
                 section_info=section_info,
                 parsing_succeeded=parsing_succeeded,
+                skip_escalation_reason=(
+                    "the Lambda time limit cut the extraction short"
+                    if time_limited
+                    else None
+                ),
             )
             if validation_metadata is not None:
                 self._pending_validation_metadata = validation_metadata
@@ -7363,7 +7424,12 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
             # shard: assess the final (post-escalation) values over all pages,
             # then let _save_results ground + emit explainability_info. Mirrors
             # the sharded path's _merged_assessment metering marker.
-            if not shard_payloads and self._inshard_assessment_enabled():
+            if time_limited:
+                logger.warning(
+                    "The Lambda time limit cut this section's extraction short; "
+                    "its confidence is left to the Assessment step."
+                )
+            elif not shard_payloads and self._inshard_assessment_enabled():
                 self._assess_single_agent(
                     extracted_fields=extracted_fields,
                     section_info=section_info,
@@ -8470,6 +8536,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         agent_output_truncated = bool(
             (result.metering or {}).pop("_output_truncated", False)
         )
+        # #2875: the Lambda time limit cut an agent run short and its validated
+        # extraction was kept. Same carrier as ``_output_truncated``.
+        time_limit_reached = bool(
+            (result.metering or {}).pop("_time_limit_reached", False)
+        )
         if extraction_method == "agentic" and result.metering:
             table_stats = result.metering.pop("_table_parsing_stats", None)
             tool_used = table_stats is not None
@@ -8692,6 +8763,8 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
         # Add truncation/repair metadata when relevant
         if result.output_truncated or agent_output_truncated:
             metadata["output_truncated"] = True
+        if time_limit_reached:
+            metadata["time_limit_reached"] = True
         if result.output_repaired:
             metadata["output_repaired"] = True
             metadata["repair_method"] = result.repair_method

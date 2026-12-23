@@ -1340,6 +1340,26 @@ Tests: `tests/unit/extraction/test_agent_deadline.py` (the guard alone, and the 
 agent with only `converse_stream` scripted) and
 `tests/unit/extraction/test_shard_failed_attempt_usage.py` (the ledger).
 
+**A validated extraction survives the stop** (#2875). When the stop reaches
+`_invoke_agent_for_extraction` and `agent.state["current_extraction"]` validates
+against the class model, that extraction is returned with an
+`agentic_idp.TimeLimitedAgentRun` standing in for the response, exactly as the
+output-ceiling salvage below does with `TruncatedAgentRun`. With nothing valid in
+state the stop is raised as before. The same function also refuses to start a
+correction turn (a schema-validator feedback round) with less than
+`agent_deadline.FOLLOW_UP_TURN_MIN_SECONDS` (150 s, a judgement) left, and keeps
+the extraction it already has instead. The run is marked `_time_limit_reached` in
+its metering (ORed across shards by the merge), and the rest of that invocation
+starts no model call: the run's inline confidence is dropped, a shard skips its
+in-shard confidence pass, the single-agent path skips its confidence pass and
+`_validate_and_maybe_escalate` skips escalation (`escalation_skipped` in
+`metadata.validation`), so the section's confidence comes from the standalone
+Assessment step. `_save_results` turns the marker into
+`metadata["time_limit_reached"]` and an `extraction_time_limit_reached` warning.
+A shard kept this way is persisted as complete, so on the in-process runtime a
+retry of the section reuses it and reruns only the shards that had nothing to keep.
+Tests: `tests/unit/extraction/test_deadline_salvage.py`.
+
 ### Every agent model call is held to the request size — `idp_common.utils.agent_request_size`
 
 Extraction sizes the agent's page images once, in `_fit_page_image_payload`, for

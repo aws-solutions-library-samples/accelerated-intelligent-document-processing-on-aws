@@ -66,6 +66,7 @@ from idp_common.config.models import IDPConfig
 from idp_common.extraction.agent_deadline import (
     deadline_stop_in,
     install_agent_deadline_guard,
+    no_time_for_follow_up_turn,
 )
 from idp_common.extraction.topk_resolver import resolve_candidates
 from idp_common.timeout_budget import (
@@ -1982,6 +1983,79 @@ class TruncatedAgentRun:
         return self.reason
 
 
+class TimeLimitedAgentRun(TruncatedAgentRun):
+    """Stand-in response for an agent run the Lambda time limit cut short (#2875).
+
+    Either the deadline guard (#2544) stopped the agent inside a model call, or
+    there was not enough time left to start a follow-up turn. In both cases the
+    extraction already in ``agent.state`` validated, so it is kept rather than
+    thrown away for a Step Functions retry that starts from nothing.
+    ``structured_output_async`` marks the run ``_time_limit_reached`` (not
+    ``_output_truncated``: the model was not cut off at its output ceiling), and
+    the service reports it as an ``extraction_time_limit_reached`` issue.
+    """
+
+
+def _validated_state_extraction(
+    agent: Agent, data_format: type[TargetModel]
+) -> tuple[TargetModel | None, Exception | None]:
+    """The extraction in ``agent.state`` if the class model accepts it.
+
+    Returns ``(result, None)``, or ``(None, error)`` when the state holds an
+    extraction that does not validate, or ``(None, None)`` when it holds none.
+    """
+    try:
+        current = agent.state.get("current_extraction")
+    except Exception:  # noqa: BLE001 - a state object that cannot be read
+        current = None
+    if not current:
+        return None, None
+    try:
+        return data_format(**current), None
+    except Exception as validation_error:  # noqa: BLE001
+        return None, validation_error
+
+
+def _salvage_time_limited_extraction(
+    agent: Agent,
+    data_format: type[TargetModel],
+    model_id: str | None,
+    why: str,
+    result: TargetModel | None = None,
+) -> tuple[TimeLimitedAgentRun, TargetModel] | None:
+    """Keep a validated extraction when the Lambda time limit ends the run (#2875).
+
+    ``result`` is the extraction the caller already validated, when it has one;
+    otherwise ``agent.state`` is read. Returns ``None`` when there is nothing the
+    class model accepts, and the caller then raises the deadline stop as before,
+    so Step Functions retries the step. Like the output-ceiling salvage it never
+    synthesises an empty result.
+    """
+    if result is None:
+        result, error = _validated_state_extraction(agent, data_format)
+        if result is None:
+            if error is not None:
+                logger.error(
+                    "The Lambda time limit stopped the agent and the extraction in "
+                    "its state does not validate, so there is nothing to keep: %s",
+                    error,
+                    extra={"model_id": model_id, "data_format": data_format.__name__},
+                )
+            return None
+    reason = (
+        "The Lambda time limit cut the agent's run short; the extraction it had "
+        f"already committed was kept ({why})."
+    )
+    logger.warning(
+        "%s The section continues and is reported as an "
+        "extraction_time_limit_reached issue; confidence for it is left to the "
+        "Assessment step.",
+        reason,
+        extra={"model_id": model_id, "data_format": data_format.__name__},
+    )
+    return TimeLimitedAgentRun(agent, reason), result
+
+
 def _salvage_truncated_extraction(
     agent: Agent,
     data_format: type[TargetModel],
@@ -1996,21 +2070,15 @@ def _salvage_truncated_extraction(
     result: an empty object validates for a class whose every leaf is nullable, and
     "the document completed with no fields" is worse than a failed section.
     """
-    try:
-        current = agent.state.get("current_extraction")
-    except Exception:  # noqa: BLE001 - a state object that cannot be read
-        current = None
-    if not current:
-        return None
-    try:
-        result = data_format(**current)
-    except Exception as validation_error:  # noqa: BLE001
-        logger.error(
-            "Agent run hit the model's max output tokens and the extraction in its "
-            "state does not validate, so there is nothing to keep: %s",
-            validation_error,
-            extra={"model_id": model_id, "data_format": data_format.__name__},
-        )
+    result, validation_error = _validated_state_extraction(agent, data_format)
+    if result is None:
+        if validation_error is not None:
+            logger.error(
+                "Agent run hit the model's max output tokens and the extraction in "
+                "its state does not validate, so there is nothing to keep: %s",
+                validation_error,
+                extra={"model_id": model_id, "data_format": data_format.__name__},
+            )
         return None
     reason = (
         "The agent's output was cut off at the model's max output tokens; the "
@@ -2077,8 +2145,20 @@ async def _invoke_agent_for_extraction(
             # wrapped, it is raised under its own name so the Step Functions cause
             # says what happened.
             deadline_stop = deadline_stop_in(e)
-            if deadline_stop is not None and deadline_stop is not e:
-                raise deadline_stop from None
+            if deadline_stop is not None:
+                # #2875: keep a validated extraction rather than discard it for
+                # a retry that starts from nothing and can run out again.
+                salvaged = _salvage_time_limited_extraction(
+                    agent,
+                    data_format,
+                    model_id,
+                    "the deadline guard stopped a model call",
+                )
+                if salvaged is not None:
+                    return salvaged
+                if deadline_stop is not e:
+                    raise deadline_stop from None
+                raise
             # #2601: the request-size guard refused a request mid-conversation.
             # After a tool call Strands wraps a model-call failure in
             # EventLoopException; raise the refusal under its own name, so the
@@ -2142,6 +2222,20 @@ async def _invoke_agent_for_extraction(
                 # back for one more self-correction round.
                 if schema_validator is not None:
                     is_valid, feedback = schema_validator(current_extraction)
+                    if (
+                        not is_valid
+                        and attempt < max_extraction_retries - 1
+                        and no_time_for_follow_up_turn()
+                    ):
+                        # #2875: a correction turn started now would be stopped
+                        # part-way by the deadline guard; keep this extraction.
+                        return _salvage_time_limited_extraction(  # type: ignore[return-value]
+                            agent,
+                            data_format,
+                            model_id,
+                            "too little time was left for a correction turn",
+                            result=result,
+                        )
                     if not is_valid and attempt < max_extraction_retries - 1:
                         logger.info(
                             "Schema-constraint validation failed, asking agent to fix",
@@ -2928,7 +3022,13 @@ async def structured_output_async(
         # ``extraction_output_truncated`` processing issue. Without that the salvage
         # would turn a loud failure into a quiet partial, which is the worse
         # direction.
-        if isinstance(response, TruncatedAgentRun):
+        if isinstance(response, TimeLimitedAgentRun):
+            # #2875: the Lambda time limit, not the output ceiling, cut the run
+            # short. Same carrier and the same reasons as ``_output_truncated``;
+            # ``_save_results`` turns it into ``metadata["time_limit_reached"]``
+            # and an ``extraction_time_limit_reached`` processing issue.
+            metering_dict["_time_limit_reached"] = True
+        elif isinstance(response, TruncatedAgentRun):
             metering_dict["_output_truncated"] = True
 
         # Include table parsing stats if tool was used
@@ -2945,7 +3045,15 @@ async def structured_output_async(
         # assessment (recorded via provide_field_assessment) so the caller can
         # route it through the same collation/grounding/emit path separate-mode
         # uses. Rides in metering to survive the typed response envelope.
-        if emit_field_assessment:
+        # A run the time limit cut short may have stopped before or during its
+        # provide_field_assessment call, so its inline confidence is dropped and
+        # the Assessment step scores the section instead (#2875).
+        if emit_field_assessment and isinstance(response, TimeLimitedAgentRun):
+            logger.warning(
+                "The time limit cut the agent's run short; its inline confidence "
+                "is not used and the Assessment step scores this extraction."
+            )
+        elif emit_field_assessment:
             field_assessment = agent.state.get("field_assessment")
             if field_assessment:
                 metering_dict["_integrated_field_assessment"] = field_assessment

@@ -87,7 +87,9 @@ def _list_valued_fields(data_format: type[BaseModel]) -> set[str]:
 # averages) merged with their own semantics in ``_merge_table_parsing_stats``.
 # ``_output_truncated`` is a bool (one shard's agent run was cut off at the
 # model's output ceiling, #1363) and is merged as a logical OR: a section is
-# truncated if ANY of its shards was. Both are listed here because the additive
+# truncated if ANY of its shards was. ``_time_limit_reached`` is the same kind of
+# bool for a run the Lambda time limit cut short (#2875). They are listed here
+# because the additive
 # branch below does ``dict(mv)`` and then sums the inner items — which raises on
 # a bool and produces nonsense on a rate.
 #
@@ -100,7 +102,8 @@ _SHARD_MERGE_MARKER_KEYS = frozenset(
     {"_shard_scalar_conflicts", "_shard_dropped_rows", "_shard_process_trace"}
 )
 _NON_ADDITIVE_METERING_KEYS = (
-    frozenset({"_table_parsing_stats", "_output_truncated"}) | _SHARD_MERGE_MARKER_KEYS
+    frozenset({"_table_parsing_stats", "_output_truncated", "_time_limit_reached"})
+    | _SHARD_MERGE_MARKER_KEYS
 )
 
 
@@ -171,7 +174,7 @@ def _accumulate_metering(
                 merged_metering[mk] = _merge_table_parsing_stats(
                     merged_metering.get(mk) or {}, mv
                 )
-            elif mk == "_output_truncated":
+            elif mk in ("_output_truncated", "_time_limit_reached"):
                 merged_metering[mk] = bool(merged_metering.get(mk)) or bool(mv)
             elif mk in _SHARD_MERGE_MARKER_KEYS:
                 held = merged_metering.get(mk)
@@ -1099,7 +1102,20 @@ async def extract_one_shard(
     # pages/values only, so it scales the same way extraction does. Best-effort:
     # an assessment failure must never fail the shard's extraction.
     shard_assessment: dict[str, Any] | None = None
-    if assess_runner is not None:
+    time_limited = bool((response.get("metering") or {}).get("_time_limit_reached"))
+    if assess_runner is not None and time_limited:
+        # #2875: the Lambda time limit cut this shard's agent short, so there is
+        # no time left in this invocation for a confidence pass. The shard keeps
+        # no assessment and the section's confidence is left to the Assessment
+        # step (``collate_shard_assessments`` refuses a section with an unscored
+        # shard).
+        logger.warning(
+            "Skipping in-shard assessment for pages %d-%d: the time limit cut its "
+            "extraction short",
+            page_start,
+            page_end,
+        )
+    elif assess_runner is not None:
         try:
             assess_out = await assess_runner(
                 extracted_fields=extracted_fields,
