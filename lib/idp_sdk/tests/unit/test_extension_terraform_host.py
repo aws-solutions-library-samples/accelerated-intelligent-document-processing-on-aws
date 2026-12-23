@@ -189,7 +189,8 @@ def test_an_entry_whose_release_reads_exports_is_not_available(sources):
         host.module_location(
             entry, region=REGION, artifact_bucket=BUCKET, artifact_prefix=PREFIX
         )
-    assert "hostValueSources" in host.terraform_unavailable_reason(entry)
+    reason = host.terraform_unavailable_reason(entry)
+    assert reason is not None and "hostValueSources" in reason
     assert host.terraform_unavailable_reason(_entry()) is None
 
 
