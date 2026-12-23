@@ -14,6 +14,7 @@ Existing Stack).
 
 from __future__ import annotations
 
+import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
@@ -26,6 +27,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 #: Lambda throttles ListTags well below that rate (measured on a stack of 129
 #: functions with botocore's default retries); adaptive retries wait it out.
 _RETRIES = Config(retries={"max_attempts": 10, "mode": "adaptive"})
+
+logger = logging.getLogger(__name__)
 
 
 class UpgradeOperation:
@@ -352,6 +355,7 @@ class UpgradeOperation:
         extension_ids: Optional[List[str]] = None,
         host_value_source: Optional[str] = None,
         stale: bool = False,
+        switch_to_ssm: bool = True,
     ) -> List[Any]:
         """Apply installed extensions again with the template each runs now, so that
         CloudFormation resolves their host values again.
@@ -361,6 +365,15 @@ class UpgradeOperation:
         ``plan.before`` and now; with ``extension_ids``, those; with ``stale``, every
         one :meth:`stale_extensions` reports. Each is waited for. Returns one
         :class:`~idp_sdk._core.host_value_drift.ReapplyResult` per extension.
+
+        With ``plan`` or ``stale``, and ``switch_to_ssm`` (the default), every
+        extension still on ``HostValueSource=exports`` is also applied again with
+        ``ssm`` when the host publishes the Parameter Store contract
+        (``/idp/<host>/ContractVersion``), so that it stops importing the host's
+        exports (issue #2883). With equal values that replaces nothing. A switch that
+        cannot be done is reported as ``skipped``, not failed: the extension keeps
+        reading the exports. ``extension_ids`` never switches one unless
+        ``host_value_source`` says so.
         """
         from idp_sdk._core import host_value_drift as drift
 
@@ -392,6 +405,26 @@ class UpgradeOperation:
                 (e, sorted(set(s) | set(u)))
                 for e, s, u in drift.stale_extensions(ssm, name, extensions)
             ]
+        switching: List[Any] = []
+        after_update = plan is not None and plan.before is not None
+        if switch_to_ssm and not extension_ids and (stale or after_update):
+            candidates = drift.exports_extensions(extensions)
+            try:
+                publishes = bool(candidates) and drift.publishes_contract(ssm, name)
+            except (ClientError, BotoCoreError) as error:
+                # Not knowing leaves them on exports, which still works.
+                logger.warning(
+                    "whether %s publishes the Parameter Store contract cannot be "
+                    "read (%s); extensions on HostValueSource=exports are left as "
+                    "they are",
+                    name,
+                    drift._error_text(error),
+                )
+                publishes = False
+            if publishes:
+                switching = [(e, sorted(e.host_values or [])) for e in candidates]
+        switch_ids = {e.feature_id for e, _ in switching}
+        chosen = [c for c in chosen if c[0].feature_id not in switch_ids] + switching
         # The extensions the pre-flight found it cannot apply again: the update went
         # ahead only because --allow-stale-extensions left them stale, so they are
         # reported as left stale rather than attempted and failed.
@@ -421,18 +454,18 @@ class UpgradeOperation:
                     )
                 )
                 continue
-            results.append(
-                drift.reapply(
-                    self._cfn_for(extension.region),
-                    s3,
-                    bucket,
-                    staging_region,
-                    extension,
-                    names,
-                    source=host_value_source,
-                    pins=pins,
-                )
+            switch = extension.feature_id in switch_ids
+            result = drift.reapply(
+                self._cfn_for(extension.region),
+                s3,
+                bucket,
+                staging_region,
+                extension,
+                names,
+                source=drift.SOURCE_SSM if switch else host_value_source,
+                pins=pins,
             )
+            results.append(drift.as_switch_result(result, name) if switch else result)
         return results
 
     def stale_extensions(self, stack_name: Optional[str] = None) -> List[Any]:

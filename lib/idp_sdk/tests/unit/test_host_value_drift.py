@@ -1442,3 +1442,35 @@ def test_each_parameters_history_is_read_once_per_stale_check():
     found = drift.stale_extensions(ssm, HOST, [unpinned, pinned, other_pin])
     assert [e.feature_id for e, _, _ in found] == ["a", "b", "c"]
     assert len(reads) == 1
+
+
+# ---------------------------------------------------------------------------
+# publishes_contract (#2883)
+# ---------------------------------------------------------------------------
+
+
+class _ContractSsm:
+    def __init__(self, error_code=None):
+        self.error_code = error_code
+        self.names = []
+
+    def get_parameter(self, Name):  # noqa: N803 - boto3 parameter name
+        self.names.append(Name)
+        if self.error_code:
+            raise _client_error(self.error_code)
+        return {"Parameter": {"Name": Name, "Value": "1"}}
+
+
+def test_publishes_contract_reads_the_contract_version_parameter():
+    ssm = _ContractSsm()
+    assert drift.publishes_contract(ssm, "H") is True
+    assert ssm.names == ["/idp/H/ContractVersion"]
+
+
+def test_publishes_contract_is_false_when_the_parameter_is_absent():
+    assert drift.publishes_contract(_ContractSsm("ParameterNotFound"), "H") is False
+
+
+def test_publishes_contract_raises_any_other_error():
+    with pytest.raises(ClientError):
+        drift.publishes_contract(_ContractSsm("AccessDeniedException"), "H")

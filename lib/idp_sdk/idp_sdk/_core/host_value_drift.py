@@ -1513,6 +1513,48 @@ def versions(ssm: Any, host: str) -> Dict[str, int]:
     return out
 
 
+def publishes_contract(ssm: Any, host: str) -> bool:
+    """Whether the host publishes the Parameter Store contract
+    (``/idp/<host>/ContractVersion``), so an extension can read its host values
+    from Parameter Store. Any error other than the parameter's absence is raised."""
+    try:
+        ssm.get_parameter(Name=parameter_name(host, CONTRACT_VERSION_NAME))
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ParameterNotFound":
+            return False
+        raise
+    return True
+
+
+def exports_extensions(extensions: List[Extension]) -> List[Extension]:
+    """The CloudFormation-installed extensions that declare ``HostValueSource`` and
+    run with ``exports``, which a host publishing the contract switches to ``ssm``
+    (issue #2883). An extension whose template has no such parameter (``source`` is
+    None, a release before 0.7.0) cannot be switched and is not one of them."""
+    return [e for e in extensions if e.source == SOURCE_EXPORTS and not e.terraform]
+
+
+def as_switch_result(result: "ReapplyResult", host: str) -> "ReapplyResult":
+    """The result of a switch to ``ssm``, labelled as one. A switch that did not
+    happen is a warning (``skipped``) rather than a failure: the extension keeps
+    reading the host's exports, which still works, so a host update is not reported
+    as failed because of it."""
+    if result.ok:
+        result.detail = f"switched to {SOURCE_PARAMETER}={SOURCE_SSM}" + (
+            f"; {result.detail}" if result.detail else ""
+        )
+        return result
+    result.detail = (
+        f"not switched to {SOURCE_PARAMETER}={SOURCE_SSM} ({result.outcome}: "
+        f"{result.detail}); it keeps reading the host's exports, which works until "
+        "a host release changes one it imports. Switch it with `idp-cli upgrade "
+        f"reapply-extensions --stack-name {host} --extension {result.feature_id} "
+        f"--host-value-source {SOURCE_SSM}` once the cause is fixed"
+    )
+    result.outcome = "skipped"
+    return result
+
+
 _PINNABLE = re.compile(
     r"(\{\{resolve:ssm:/idp/\$\{MainStackName\}/)(?P<name>[A-Za-z0-9]+)(?::(?P<version>\d+))?(\}\})"
 )

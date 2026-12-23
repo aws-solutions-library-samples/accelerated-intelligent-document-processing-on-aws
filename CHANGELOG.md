@@ -8,6 +8,7 @@ SPDX-License-Identifier: MIT-0
 ### Changed
 
 - **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both entries now declare `hostValueSources: [exports, ssm]`, so a host installs them reading its values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
+- **`idp-cli deploy --wait` and `idp-cli upgrade reapply-extensions` switch extensions still on `HostValueSource=exports` to Parameter Store.** Once the main stack publishes `/idp/<StackName>/ContractVersion`, the re-apply after a host update, and `reapply-extensions` without `--extension`, apply each CloudFormation-installed extension that runs with `exports` again with `ssm`, so it stops importing the main stack's exports and a later release that changes one of them does not refuse the host update. With equal values this replaces nothing; a switch that fails is reported as skipped and leaves the extension on `exports`. `reapply-extensions --keep-exports` leaves them as they are. `idp-feature-cli deploy` and the web UI's **Update** link already passed `ssm` to such a host. See [When a host update changes a host value](docs/feature-platform-developer-guide.md#when-a-host-update-changes-a-host-value) (#2883).
 
 ### Fixed
 
