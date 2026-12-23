@@ -536,10 +536,13 @@ key spaces on the same table**:
   case-sensitive while mail systems are not. Each of those reads as "no row", which
   means unrestricted — so keying on the `sub` is what keeps the restriction applied.
   See [External IdP integration](./external-idp.md).
-- **Every consumer passes the claims as issued.** The email and `sub` reach the lookup
-  exactly as `caller_email_from_claims` and `caller_sub_from_claims` return them
-  (stripped, never case-changed), including when they are recorded for a later
-  re-check, as a bulk review job records `RequesterIssuedEmail`. User management stores
+- **Every consumer passes the identifiers as issued.** For a caller, the email and
+  `sub` reach the lookup exactly as `caller_email_from_claims` and
+  `caller_sub_from_claims` return them (stripped, never case-changed), including when
+  they are recorded for a later re-check, as a bulk review job records
+  `RequesterIssuedEmail`. For the Annotator an Admin assigns an item to, who presents
+  no token, they are the `email` and `sub` attributes of their Cognito account, read
+  as stored. User management stores
   the address as typed and `EmailIndex` matches it exactly, so a lowercased address
   would miss a row whose address has capitals and read as unrestricted. Where an
   address is compared case-insensitively (queue membership, owners, history) or shown,
@@ -749,6 +752,7 @@ document-list resolvers.
 | **Discovery** (server-side) | `uploadDiscoveryDocument` (class and policy discovery), `startMultiDocDiscovery`, `uploadMultiDocDiscoveryZip` and `autoDetectSections` refuse a configuration profile outside the caller's scope before any upload URL is issued or any job is started. `startMultiDocDiscovery` and `autoDetectSections` also refuse, for every caller, a source bucket this deployment does not own: `autoDetectSections` the deployment's buckets, and `startMultiDocDiscovery` the Discovery, Input and Test Set buckets the multi-document panel offers. `autoDetectSections` with no profile named checks the active profile, which is the one it reads. A discovery job must name the profile it saves into, and **Replace** is refused on the active profile. `listDiscoveryJobs` returns only the jobs whose profile is in the caller's scope (a job that records no profile is hidden), and `deleteDiscoveryJob` refuses a job outside it. A multi-document zip upload gets a key of its own under the uploader's Cognito `sub`, and `startMultiDocDiscovery` starts a zip job only on a key `uploadMultiDocDiscoveryZip` returned to the same caller for that file name, for every caller, Admins included. `autoDetectSections` returns page ranges and short labels only. Admins are never looked up |
 | **Test Studio profile arguments** (server-side) | `generateDraftLabels`, `reextractTestSetDocument` and `estimateReviewEffort` accept an optional `configVersion`; a profile named there must be in the caller's scope unless it is the test set's own profile. With none named, `estimateReviewEffort` reads the set's own profile, and `reextractTestSetDocument` runs the set's own profile when the set has one. Otherwise a run with no profile named, and every `generateDraftLabels` run with none named, uses the active profile, which is held to the caller's scope unless it is the set's own, as on `startTestRun`. The set itself is governed by `allowedTestSets`, and Admins are never looked up |
 | **Test Runs** (server-side) | `startTestRun` and `sendTestRunToReview` hold the run's profile to the caller's scope; `getTestRun`, `getTestRunStatus`, `compareTestRuns`, `abortTestRuns` and `deleteTests` refuse a run whose recorded profile is out of scope, and `getTestRuns` filters by it |
+| **Review Assignment** (server-side) | `reassignReviewItem` (**Assign to…**) assigns an item only to an Annotator whose `allowedConfigVersions` admits the item's profile; a scope that cannot be read refuses the assignment, and an assignee who is an Admin is unscoped. This is the one check applied to someone other than the caller |
 | **Config Profile List** (server-side) | `getConfigVersions` Lambda resolver filters returned profiles |
 | **Config Profile Access** (server-side) | `getConfigVersion` Lambda resolver rejects requests for out-of-scope profiles |
 | **Revision Operations** (server-side) | All five `*ConfigProfileRevision*` operations reject out-of-scope profiles before doing any work |

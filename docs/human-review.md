@@ -293,7 +293,8 @@ and work in both flows.
 **For Admins:**
 
 - **Assign work.** In **Review Studio › Review Management**, open a queue, select items
-  and choose **Assign to…** to give them to one of the queue's Annotators. **Unassign**
+  and choose **Assign to…** to give them to one of the queue's Annotators whose
+  configuration-profile scope includes the item's profile. **Unassign**
   returns an item to its queue, keeping its draft. Reviewers aren't assigned work.
 - **Work an item.** Open an item from its queue's page. Editing an unassigned item, or
   choosing **Process Changes** on it, assigns it to you. An item assigned to someone
