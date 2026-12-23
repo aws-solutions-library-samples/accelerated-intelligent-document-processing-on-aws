@@ -25,6 +25,9 @@ Evaluation is three-valued: a test is ``True``, ``False`` or ``None`` (unknown).
   unknown, else ``False``. ``not(...)`` of ``None`` is ``None``.
 - A number is compared exactly (``idp_common.field_paths.exact_numeric_reading``):
   an int, a float, a ``Decimal`` or a numeric string is a number, a boolean never.
+  A float is read as its shortest decimal form
+  (``Decimal(float.__repr__(value))``), so
+  ``0.1`` equals the literal ``0.1``.
 - A date endpoint compares with a ``date``, with an ISO ``YYYY-MM-DD`` string and
   with the date part of an ISO date-time string or a ``datetime``.
 - Strings are case-sensitive.
@@ -313,6 +316,14 @@ def _reading(endpoint: Endpoint, value: Any) -> Any:
     if value is None:
         return None
     if endpoint.kind == NUMBER:
+        if isinstance(value, float):
+            # A float is read as its shortest decimal form, the digits it prints
+            # as, so 0.8 is the decimal 0.8 and not the double just above it.
+            # `float.__repr__` rather than `repr`: a float subclass such as
+            # numpy's float64 can print as `np.float64(0.8)`. Only this path
+            # reads floats this way; the rule validator shares
+            # `exact_numeric_reading` and keeps the binary value.
+            value = Decimal(float.__repr__(value))
         try:
             return exact_numeric_reading(value, "Real")
         except ValueError:

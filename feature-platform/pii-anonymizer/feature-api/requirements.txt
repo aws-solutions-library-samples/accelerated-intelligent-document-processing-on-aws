@@ -1,0 +1,4 @@
+# The host's configuration-profile scope lookup (idp_common.config_scope), installed
+# by path from this checkout, so the Redaction Report finds a caller's scope row
+# exactly as the host does.
+../../../lib/idp_common_pkg[core]

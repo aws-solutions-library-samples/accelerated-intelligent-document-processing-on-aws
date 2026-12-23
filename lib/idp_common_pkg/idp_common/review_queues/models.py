@@ -105,9 +105,19 @@ class ReviewReason(BaseModel):
 
 
 class UserInfo(BaseModel):
+    """One user as the user directory reports them.
+
+    ``email`` is the address the lookup was asked for (lowercased by callers that
+    use it as a key). ``issued_email`` is the address as the directory stores it,
+    letter case included, and ``sub`` the immutable Cognito identifier: the two
+    values a configuration-scope lookup must receive (``caller_scope``).
+    """
+
     email: str
     exists: bool
     groups: frozenset[str] = frozenset()
+    issued_email: str = ""
+    sub: str = ""
 
 
 class _Record(BaseModel):

@@ -170,14 +170,14 @@ These are the same files used in the video demonstration and can be deployed wit
 
 ## Web User Interface
 
-### Human-in-the-Loop (HITL) Review
-Built-in review portal for validating and correcting extracted information with role-based access control.
+### Review queues, routing rules and HITL review
+A lending workflow set up end to end. An Admin creates two Production review queues: **Fraud check**, with a three-question questionnaire and the extracted data hidden from the reviewer, and **Underwriting**, with reject and release reasons and an eligible Annotator. Routing rules on the configuration profile then decide where each document goes: a packet that contains a bank check goes to Fraud check, and a pay slip with gross pay under the minimum goes to Underwriting, each with a reason for the reviewer. The Annotator picks up both from the Inbox and Tasks, releases the underwriting item back to its queue with one of its reasons, and claims the fraud-check item to answer its questionnaire beside the document's pages.
 
-**Duration**: ~3 minutes
+**Duration**: ~6 minutes
 
-https://github.com/user-attachments/assets/0bf14b62-99dc-4538-a015-d8b89fa2f1f0
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
-**Related Documentation**: [Human Review Documentation](./human-review.md)
+**Related Documentation**: [Review Queues](./review-queues.md), [Review Routing](./review-routing.md), [Human Review](./human-review.md)
 
 ---
 
@@ -282,6 +282,15 @@ https://github.com/user-attachments/assets/27e12b5d-0595-4c24-a4f3-ab5eaff6d6f7
 
 **Related Documentation**: [Multi-Tenant Isolation](./multi-tenancy.md)
 
+### Tokenize PII, restore real values
+Tokenize and restore is a PII Anonymization mode for deployments where original document content must not reach a generative model. This demo builds a tokenize profile with the Config Pairing wizard: detection with Amazon Comprehend and regular expressions, text-only page images, and custom patterns checked as you type. It then opens a document processed that way. The models received only a blank placeholder page, while reviewers see the page with each value replaced by its token and the rest of the statement readable. A reviewer in the PiiRevealer group turns on Show real values to see the real values and the original page, and each opening is audited. A correction made in that view is saved back as a token.
+
+**Duration**: ~2 minutes
+
+https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
+
+**Related Documentation**: [PII Anonymization — Tokenize and restore mode](./extensions/pii-anonymizer.md#tokenize-and-restore-mode)
+
 ---
 
 ## Configuration & Management
@@ -303,6 +312,17 @@ https://github.com/user-attachments/assets/b0bc5df0-cd8f-472c-98c6-299ac3a9bd43
 
 ---
 
+### Amazon Textract Insights in the IDP Accelerator
+Choosing Amazon Textract Insights as the Blueprint service of a configuration profile and syncing its blueprints, then a lending package it split, classified and extracted, with per-field confidence, locations on the page and per-page cost. Test Studio then runs the RealKIE-FCC-Verified test set three ways (Pipeline mode with Amazon Textract and a language model, and Blueprint mode on Amazon Bedrock Data Automation and on Textract Insights) and compares them on cost per page and accuracy, with the configuration comparison showing the settings that separate them. It closes on Textract Insights as the OCR backend of Pipeline mode.
+
+**Duration**: ~4 minutes
+
+https://github.com/user-attachments/assets/2e118262-aea6-40e3-81a3-3be6988700a1
+
+**Related Documentation**: [Amazon Textract Insights](./textract-insights.md#turning-it-on), [Test Studio](./test-studio.md)
+
+---
+
 ### BDA IDP Sync Feature
 Bidirectional synchronization between BDA blueprints and IDP document classes with parallel processing.
 
@@ -310,7 +330,7 @@ Bidirectional synchronization between BDA blueprints and IDP document classes wi
 
 https://github.com/user-attachments/assets/6016614d-e582-4956-8c39-c189a52f63c6
 
-**Related Documentation**: [Discovery - BdaIDP Sync](./discovery.md#bdaidp-sync-feature)
+**Related Documentation**: [Blueprint Mode - BdaIDP Sync](./pattern-1.md#bdaidp-sync-feature)
 
 ---
 

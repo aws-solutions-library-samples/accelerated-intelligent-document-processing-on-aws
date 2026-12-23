@@ -16,10 +16,13 @@ Modes
 -----
 ``--story ID [--as PERSONA]``
     One story's flows. ``make ai-ux-test-stories-local`` runs this in Docker.
-``--all [--tier p0|p1|all] [--shard i/n]``
+``--all [--tier p0|p1|all] [--full-set-weekday DAY] [--shard i/n]``
     The nightly set, or one shard of it. Under GitLab CI it is the nightly
     shard, which re-runs a flow that gave up or ran out of steps at twice its
-    budget; anywhere else it is a local run of the same flows.
+    budget; anywhere else it is a local run of the same flows. On the UTC
+    weekday ``--full-set-weekday`` names, read from ``CI_PIPELINE_CREATED_AT``,
+    every tier runs whatever ``--tier`` says, inside the catalogue's
+    ``full_set_deadline_minutes``.
 ``--mr IID``
     The flows the merge request's added CHANGELOG entries select
     (``ux_runner.changelog_select``), against the MR's UI build when it changes
@@ -76,9 +79,11 @@ Properties it is built around
    ``claude``'s own ``total_cost_usd`` and its token usage priced at
    :data:`MODEL_RATES`, so a model the pinned CLI misprices cannot carry a job
    past its cap unseen, and a model with no rates there is refused at the
-   precheck. A flow starts only while the job's remaining budget
-   covers that flow's cap and the time left covers its wall clock and the
-   reserve. A bad verdict (``stuck``, ``not_refused``, ``offered``) runs once
+   precheck. A CI job's budget is derived from what it planned, each flow's
+   ``flow_usd`` and one ``extended_flow_usd`` re-run, under the catalogue's
+   ``job_usd`` ceiling (``stories.job_budget_usd``). A flow starts only while the
+   job's remaining budget covers that flow's cap and the time left covers its
+   wall clock and the reserve. A bad verdict (``stuck``, ``not_refused``, ``offered``) runs once
    more with a fresh browser and session where both allow; a single bad result is
    labelled unconfirmed rather than left to look confirmed.
 5. **A video is made of the review stack alone, decided per flow.** The frames
@@ -192,7 +197,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import urlsplit
@@ -275,10 +280,10 @@ DEFAULT_EFFORT = "high"
 #: that), so the harness prices usage without reading a file outside itself.
 MODEL_RATES: dict[str, dict[str, float]] = {
     "us.anthropic.claude-opus-5-5": {
-        "input": 4.0e-6,
-        "output": 2.0e-5,
-        "cache_read": 2.0e-7,
-        "cache_write": 5.0e-6,
+        "input": 4.4e-6,
+        "output": 2.2e-5,
+        "cache_read": 2.2e-7,
+        "cache_write": 5.5e-6,
     },
     "global.anthropic.claude-opus-5-5": {
         "input": 4.0e-6,
@@ -1304,12 +1309,54 @@ def deploy_state(path: Path | None) -> str | None:
     return story_digest.classify_stack_state(text.decode("utf-8", errors="replace"))
 
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def weekday(value: str) -> str:
+    """A weekday as its three-letter lowercase name, or ``""`` for none."""
+    day = value.strip().lower()[:3]
+    if day and day not in WEEKDAYS:
+        raise ValueError(f"not a weekday: {value!r}")
+    return day
+
+
+def _run_date(environ: Mapping[str, str]) -> date:
+    """The UTC date the run belongs to: its pipeline's creation, else today.
+
+    Every shard of a night, its precheck and its run, reads the same
+    ``CI_PIPELINE_CREATED_AT``, so they agree on the day even when the night's
+    jobs straddle midnight.
+    """
+    created = environ.get("CI_PIPELINE_CREATED_AT", "").strip()
+    if created:
+        try:
+            when = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+        else:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return when.astimezone(timezone.utc).date()
+    return datetime.now(timezone.utc).date()
+
+
+def run_tier(args: argparse.Namespace, environ: Mapping[str, str]) -> str:
+    """The tier an ``--all`` run takes: ``all`` on ``--full-set-weekday``, else ``--tier``."""
+    day = weekday(getattr(args, "full_set_weekday", "") or "")
+    if args.all and day and WEEKDAYS.index(day) == _run_date(environ).weekday():
+        return "all"
+    return args.tier
+
+
 def _flow_keys(
-    args: argparse.Namespace, catalogue: stories.Catalogue
+    args: argparse.Namespace,
+    catalogue: stories.Catalogue,
+    environ: Mapping[str, str],
 ) -> list[stories.FlowKey]:
     """The flows ``--story``/``--as`` or ``--all``/``--tier`` name, before sharding."""
     if args.all:
-        tiers = stories.TIERS if args.tier == "all" else (args.tier,)
+        tier = run_tier(args, environ)
+        tiers = stories.TIERS if tier == "all" else (tier,)
         return stories.flow_keys(catalogue, tiers=tiers)
     try:
         story = catalogue.story(args.story)
@@ -1383,7 +1430,7 @@ def precheck_flows(
     """
     environ = runtime.environ
     mode = _mode(args, environ)
-    keys = _shard(_flow_keys(args, catalogue), args.shard)
+    keys = _shard(_flow_keys(args, catalogue, environ), args.shard)
     if not keys:
         where = f" in shard {args.shard}" if args.shard else ""
         return Decision(False, "skipped", f"no flow to run{where}")
@@ -3076,29 +3123,35 @@ class StoryRun:
         self.scrub.keep(*(value for value in kept if value))
 
     def _job_usd(self, catalogue: stories.Catalogue) -> float:
-        """The job's dollar cap: ``--run-usd``; a CI job's ``job_usd``; else per flow.
+        """The job's dollar cap: ``--run-usd``; a CI job's derived cap; else per flow.
 
-        A local container's cap is its flow count times ``flow_usd``, so a local
-        run is not cut short by CI's per-job cap.
+        A CI job's cap is :func:`stories.job_budget_usd` of the flows it planned:
+        each flow's ``flow_usd`` and one ``extended_flow_usd`` re-run, held to the
+        catalogue's ``job_usd`` ceiling. A local container's cap is its flow count
+        times ``flow_usd``, so a local run is not cut short by CI's ceiling.
         """
         if self.args.run_usd is not None:
             return float(self.args.run_usd)
         if self.planned.mode in ("mr", "nightly"):
-            return float(catalogue.runs.job_usd)
+            return stories.job_budget_usd(catalogue, len(self.planned.keys))
         return float(len(self.planned.keys)) * float(catalogue.limits.flow_usd)
 
     def _deadline(self, catalogue: stories.Catalogue) -> float | None:
         """When the run must be done, on :attr:`Runtime.clock`; None for no deadline.
 
         A CI job counts from ``CI_JOB_STARTED_AT`` with the catalogue's
-        ``deadline_minutes`` unless ``--deadline-minutes`` says otherwise; a local
-        run has a deadline only when given one. The clock and the job's elapsed
-        time are read together, so the time this run took to get here is counted
-        once.
+        ``deadline_minutes`` unless ``--deadline-minutes`` says otherwise, or with
+        ``full_set_deadline_minutes`` on a nightly run that takes every tier, whose
+        shards each hold more flows; a local run has a deadline only when given
+        one. The clock and the job's elapsed time are read together, so the time
+        this run took to get here is counted once.
         """
         minutes = self.args.deadline_minutes
         if minutes is None and self.planned.mode in ("mr", "nightly"):
             minutes = catalogue.runs.deadline_minutes
+            full = run_tier(self.args, self.runtime.environ) == "all"
+            if self.planned.mode == "nightly" and full:
+                minutes = catalogue.runs.full_set_deadline_minutes
         if minutes is None:
             return None
         return self.runtime.clock() + minutes * 60 - _job_elapsed(self.runtime.environ)
@@ -3797,7 +3850,8 @@ class StoryRun:
         if plan.replayed is not None:
             return {"kind": "replay"}
         if args.all:
-            return {"kind": "all", "tier": args.tier, "shard": args.shard}
+            tier = run_tier(args, self.runtime.environ)
+            return {"kind": "all", "tier": tier, "shard": args.shard}
         return {"kind": "story", "flows": [str(key) for key in plan.keys]}
 
     def _review_stack(self) -> bool | None:
@@ -3873,6 +3927,7 @@ class StoryRun:
             "video_withheld": withheld[0]["reason"] if withheld else None,
             "video_withheld_flows": withheld,
             "spend_usd": round(self.spent, 6),
+            "cap_usd": round(ready.job_usd, 6),
             "reruns_not_run": list(self.reruns_not_run),
             "reply": self._reply(),
         }
@@ -4864,6 +4919,7 @@ def digest_main(args: argparse.Namespace, runtime: Runtime) -> int:
                 for item in judged.record.get("reruns_not_run") or []
                 if isinstance(item, Mapping)
             },
+            unproven=story_digest.unproven_offers(results),
         )
         fixed = story_digest.fixed(tonight, known)
         spend = judged.record.get("spend_usd")
@@ -4879,7 +4935,12 @@ def digest_main(args: argparse.Namespace, runtime: Runtime) -> int:
         )
         catalogue = load_catalogue()
         nudges = _unreleased_nudges(Path(args.repo_dir), catalogue)
-        cap = len(dirs) * float(catalogue.runs.job_usd)
+        recorded_cap = judged.record.get("cap_usd")
+        cap = (
+            float(recorded_cap)
+            if isinstance(recorded_cap, (int, float))
+            else len(dirs) * float(catalogue.runs.job_usd)
+        )
         facts = story_digest.SlackFacts(
             results=results,
             run=judged.record,
@@ -5001,6 +5062,13 @@ def run(args: argparse.Namespace, runtime: Runtime) -> int:
     return StoryRun(args, runtime).execute()
 
 
+def _weekday_arg(value: str) -> str:
+    try:
+        return weekday(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def _positive_float(text: str) -> float:
     value = float(text)
     if not (math.isfinite(value) and value > 0):
@@ -5037,6 +5105,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=(*stories.TIERS, "all"),
         default="p0",
         help="with --all, the tier to run (default: p0)",
+    )
+    parser.add_argument(
+        "--full-set-weekday",
+        type=_weekday_arg,
+        default="",
+        metavar="DAY",
+        help="with --all, on this UTC weekday (mon..sun) of the pipeline's "
+        "creation every tier runs, whatever --tier says",
     )
     parser.add_argument(
         "--shard", metavar="I/N", help="run only shard I of N, by balanced round robin"
@@ -5157,8 +5233,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--run-usd",
         type=_positive_float,
-        help="the run's dollar cap (default: the catalogue's job_usd in CI, else "
-        "flows times flow_usd); not read by --interactive",
+        help="the run's dollar cap (default: in CI, flows times flow_usd plus one "
+        "extended_flow_usd, under the catalogue's job_usd; else flows times "
+        "flow_usd); not read by --interactive",
     )
     parser.add_argument(
         "--reruns",

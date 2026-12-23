@@ -786,7 +786,7 @@ def handler(event, context):
                         "message": "ruleDescription cannot exceed 2000 characters",
                     },
                 }
-            return handle_generate_rule_json(rule_description.strip())
+            return handle_generate_rule_json(manager, rule_description.strip())
         else:
             raise Exception(f"Unsupported operation: {operation}")
     except ConfigurationValidationError as e:
@@ -1129,6 +1129,15 @@ def handle_get_configuration(manager, version: str):
                 "Custom config is empty or not found - returning empty dict (expected behavior)"
             )
             version_dict = {}
+        elif version != "default":
+            # `model_routing.require_lambda_hook` is not inherited from Default
+            # (#2611): the runtime merge reads a profile without it as not
+            # hook-only, so the page must show it that way too, or it would
+            # restrict a profile the server treats as unrestricted and a save
+            # would leave the setting off without saying so.
+            from idp_common.config.hook_only import with_own_model_routing
+
+            with_own_model_routing(version_dict)
 
         # Return all configurations as dicts (GraphQL requires JSON-serializable)
         result = {
@@ -1147,6 +1156,21 @@ def handle_get_configuration(manager, version: str):
     except Exception as e:
         logger.error(f"Error in getConfiguration: {str(e)}")
         raise e
+
+
+#: Presets every stack already deploys as stack-managed profiles, so the library
+#: does not offer them for import as well. The preset stays in the library's
+#: bucket: it is the stack's default ConfigurationPreset and the source the
+#: managed copies are generated from (scripts/generate_lending_managed_configs.py).
+PRESETS_DEPLOYED_AS_MANAGED_PROFILES = {
+    "unified": {
+        "lending-package-sample": (
+            "lending-package-pipeline",
+            "lending-package-bda",
+            "lending-package-textract-insights",
+        ),
+    },
+}
 
 
 def handle_list_config_library(args):
@@ -1181,6 +1205,8 @@ def handle_list_config_library(args):
         for common_prefix in response.get("CommonPrefixes", []):
             config_dir = common_prefix["Prefix"]
             config_name = config_dir.rstrip("/").split("/")[-1]
+            if config_name in PRESETS_DEPLOYED_AS_MANAGED_PROFILES.get(pattern, {}):
+                continue
 
             # Check if README.md exists in this config directory
             readme_key = f"{config_dir}README.md"
@@ -2751,9 +2777,9 @@ def handle_set_active_version(manager, version):
     Handle the setActiveVersion GraphQL mutation
     Sets a specific version as active and deactivates others.
 
-    BDA Auto-Sync: If the version has use_bda=True and a linked BDA project,
+    BDA Auto-Sync: If the version has use_aws_blueprints=True and a linked BDA project,
     auto-syncs the config to BDA on activation to ensure it's current.
-    If use_bda=True but no BDA project exists, auto-creates one.
+    If use_aws_blueprints=True but no BDA project exists, auto-creates one.
     """
     try:
         if not version:
@@ -2787,7 +2813,7 @@ def handle_set_active_version(manager, version):
                 if hasattr(config, "model_dump")
                 else {}
             )
-            use_bda = config_dict.get("use_bda", False)
+            use_bda = bool(config_dict.get("use_aws_blueprints", False))
 
             if use_bda:
                 bda_arn = manager.get_bda_project_arn(version)
@@ -2800,7 +2826,7 @@ def handle_set_active_version(manager, version):
                 else:
                     # No BDA project — note this for the user
                     logger.info(
-                        f"Version {version} activated with use_bda=True but no BDA project linked"
+                        f"Version {version} activated with use_aws_blueprints=True but no BDA project linked"
                     )
                     bda_message = " Note: BDA is enabled but no project is linked. Use 'Sync to BDA' to create one."
         except Exception as bda_e:
@@ -2863,9 +2889,9 @@ def _cleanup_linked_bda_project(manager, version):
         )
     logger.info(f"Attempting to delete linked BDA project: {bda_arn}")
     try:
-        from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+        from idp_common.blueprints.service import BlueprintService
 
-        bda_service = BdaBlueprintService(dataAutomationProjectArn=bda_arn)
+        bda_service = BlueprintService(dataAutomationProjectArn=bda_arn)
         deleted = bda_service.delete_project(bda_arn)
     except Exception as e:  # noqa: BLE001 - reported as a warning below
         logger.warning(f"Failed to delete BDA project {bda_arn}: {e}")
@@ -3002,12 +3028,72 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
         }
 
 
-def handle_generate_rule_json(rule_description: str):
+class RuleProfileUnavailableError(Exception):
+    """The active profile, which chooses generateRuleJson's model, is unreadable."""
+
+
+def _rule_translator_for_active_profile(manager):
+    """A RuleTranslator using the active profile's rule-translation model and hook.
+
+    The prompts and the value-extraction settings are the packaged
+    ``translator_config.yaml``, as before. ``model_id`` and
+    ``model_lambda_hook_arn`` come from the active profile's
+    ``rule_validation.z3_rule_translator`` block when it has one; a profile
+    without that block keeps the packaged model, which is what the request
+    generated with before the profile was read.
+
+    Raises:
+        RuleProfileUnavailableError: When the active profile cannot be resolved
+            or read. The caller turns that into an error result and calls no
+            model: guessing a model here would send the rule to Bedrock in a
+            deployment whose profile routes every model call through a hook.
+    """
+    import dataclasses
+
+    from idp_common.rule_validation.z3.rule_translator import RuleTranslator
+
+    try:
+        version = manager.resolve_active_version(raise_errors=True)
+        profile = manager.get_merged_configuration(version)
+    except Exception as e:  # noqa: BLE001
+        raise RuleProfileUnavailableError(
+            f"the active configuration profile could not be read: "
+            f"{caller_error_text(e, operation='handle_generate_rule_json')}"
+        ) from e
+    if profile is None:
+        raise RuleProfileUnavailableError(
+            f"the active configuration profile '{version}' was not found"
+        )
+
+    # Reuse the packaged configuration across requests in this container.
+    global _rule_translator  # noqa: PLW0603
+    if _rule_translator is None:
+        _rule_translator = RuleTranslator()
+    base = _rule_translator
+
+    translator_config = base.translator_config
+    section = profile.rule_validation.z3_rule_translator
+    if section is not None:
+        translator_config = dataclasses.replace(
+            translator_config,
+            model_id=section.model or translator_config.model_id,
+            model_lambda_hook_arn=section.model_lambda_hook_arn or None,
+        )
+    return RuleTranslator(
+        translator_config=translator_config,
+        extraction_config=base.extraction_config,
+    )
+
+
+def handle_generate_rule_json(manager, rule_description: str):
     """
     Handle the generateRuleJson GraphQL mutation.
 
     Calls the Z3 RuleTranslator to convert a natural language rule description
     into a structured RuleJSON object (SMT-LIB constraints, typed parameters).
+    The model, and the LambdaHook when the model is ``LambdaHook``, come from the
+    active profile's ``rule_validation.z3_rule_translator`` (see
+    ``_rule_translator_for_active_profile``); the request carries only the rule.
 
     The generated RuleJSON is returned to the UI for review and is then stored
     inline in the config under x-aws-idp-rule-json by the frontend when the
@@ -3019,23 +3105,39 @@ def handle_generate_rule_json(rule_description: str):
     extraction) go through idp_common.bedrock and ARE metered.
 
     Args:
+        manager: ConfigurationManager used to read the active profile
         rule_description: Natural language rule text (e.g., "coverage_amount
             divided by annual_income must be less than or equal to 20")
 
     Returns:
         {success: True, ruleJson: "{...}"} on success
-        {success: False, error: {...}} on failure
+        {success: False, error: {...}} on failure, including an unreadable active
+        profile, in which case no model is called
     """
     try:
+        translator = _rule_translator_for_active_profile(manager)
+    except RuleProfileUnavailableError as e:
+        logger.error(f"generateRuleJson refused: {e}")
+        return {
+            "success": False,
+            "error": {
+                "type": "ConfigurationError",
+                "message": f"Cannot generate RuleJSON: {e}",
+            },
+        }
+    except Exception as e:
+        logger.error(f"Error preparing the rule translator: {str(e)}", exc_info=True)
+        error_text = caller_error_text(e, operation="handle_generate_rule_json")
+        return {
+            "success": False,
+            "error": {
+                "type": "TranslationError",
+                "message": f"Failed to generate RuleJSON: {error_text}",
+            },
+        }
+
+    try:
         logger.info(f"Generating RuleJSON for rule: '{rule_description[:80]}...'")
-
-        from idp_common.rule_validation.z3.rule_translator import RuleTranslator
-
-        # Reuse a module-level translator instance across requests
-        global _rule_translator  # noqa: PLW0603
-        if _rule_translator is None:
-            _rule_translator = RuleTranslator()
-        translator = _rule_translator
 
         # Translate the natural language rule to RuleJSON.
         # Pass empty data_example since we don't have sample data at config time.

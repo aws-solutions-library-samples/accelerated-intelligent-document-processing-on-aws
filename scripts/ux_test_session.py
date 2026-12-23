@@ -88,6 +88,7 @@ from rbac_common import (  # noqa: E402
     create_cognito_user,
     delete_cognito_user,
     resolve_stack,
+    template_capability_group_names,
     template_group_names,
 )
 
@@ -98,6 +99,9 @@ from rbac_common import (  # noqa: E402
 # Read from template.yaml so a new role is available
 # without editing a list here.
 VALID_GROUPS = tuple(template_group_names())
+#: Capability groups a persona may hold on top of its role (PiiRevealer), read from
+#: template.yaml the same way.
+CAPABILITY_GROUPS = tuple(template_capability_group_names())
 
 
 def _password() -> str:
@@ -359,6 +363,22 @@ def _name_persona(ctx: dict, email: str, group: str) -> None:
     )
 
 
+def _grant_capabilities(ctx: dict, email: str, capabilities: list[str]) -> None:
+    """Add the persona to each capability group; adding one it holds is a no-op."""
+    for capability in capabilities:
+        aws(
+            "cognito-idp",
+            "admin-add-user-to-group",
+            "--user-pool-id",
+            ctx["user_pool"],
+            "--username",
+            email,
+            "--group-name",
+            capability,
+            region=ctx["region"],
+        )
+
+
 def _user_exists(ctx: dict, email: str) -> bool:
     """Whether the stack's user pool already holds `email`.
 
@@ -454,9 +474,24 @@ def _setup_long_lived(args: argparse.Namespace, ctx: dict, url: str) -> int:
             "it, whatever --profiles names. Nothing was changed. Drop --profiles "
             f"to set a new password alone. {_limit_remedy(email)}."
         )
+    given_capability = getattr(args, "capability", None)
+    capabilities = list(given_capability) if isinstance(given_capability, list) else []
     if exists and not rotate:
         _name_persona(ctx, email, key)
+        # A capability changes no password, so it is granted to an existing
+        # persona without --rotate.
+        _grant_capabilities(ctx, email, capabilities)
         shown = " ".join(persona_display_name(key))
+        if capabilities and profiles is None:
+            # What was asked for, a capability on an existing persona, has landed;
+            # its password, and so UX_TEST_PERSONAS, is unchanged.
+            print(
+                f"{email} already exists in {args.stack} and now holds "
+                f"{', '.join(capabilities)}; its display name is {shown!r} and its "
+                "password, and so its UX_TEST_PERSONAS entry, is unchanged.",
+                file=sys.stderr,
+            )
+            return 0
         message = (
             f"{email} already exists in {args.stack}; its display name is now "
             f"{shown!r} and its password is unchanged. That password lives in the CI "
@@ -482,6 +517,7 @@ def _setup_long_lived(args: argparse.Namespace, ctx: dict, url: str) -> int:
             )
     create_cognito_user(ctx, email, args.group, password)
     _name_persona(ctx, email, key)
+    _grant_capabilities(ctx, email, capabilities)
 
     next_step = (
         "merge this entry into the JSON object of every persona, base64 it, and "
@@ -518,6 +554,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
         for name in ("key", "profiles")
         if isinstance(getattr(args, name, None), str)
     ]
+    # A list, as argparse's append gives it; anything else is no --capability.
+    if isinstance(getattr(args, "capability", None), list) and args.capability:
+        given.append("--capability")
     if given and not long_lived:
         raise SystemExit(
             f"{' and '.join(given)} name a long-lived persona; add --long-lived, "
@@ -682,6 +721,16 @@ def main() -> int:
         help=(
             "With --long-lived, a second persona of the group: its address is "
             "ux-persona-<key>@example.invalid and its UX_TEST_PERSONAS entry <key>"
+        ),
+    )
+    setup.add_argument(
+        "--capability",
+        action="append",
+        choices=CAPABILITY_GROUPS,
+        help=(
+            "With --long-lived, a capability group the persona also holds, on top "
+            "of its --group (repeatable). Granted to an existing persona too, "
+            "without --rotate, since it changes no password"
         ),
     )
     setup.add_argument(

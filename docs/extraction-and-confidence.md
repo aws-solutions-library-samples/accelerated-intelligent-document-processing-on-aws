@@ -27,6 +27,58 @@ its confidence, and its location together.
 
 ---
 
+## What to expect
+
+Each point below is stated in full, with its measurement, in the section it links to.
+
+- **Simple mode is the default and the cheaper mode on real-world forms; Advanced
+  mode is for long lists.** On the v0.6.16 benchmark, Simple mode returned every row
+  through about 400 list rows per section, and above that it returned only part of
+  the list on some runs while still reporting `COMPLETED`. Advanced mode returned
+  every row at every size measured, up to 66 pages and 3,200 rows
+  ([Extraction mode: Simple vs Advanced](#extraction-mode-simple-vs-advanced),
+  [Large-Document Guidance](#8-large-document-guidance)).
+- **A processing issue does not change a document's status.** Completeness signals
+  such as `extraction_rows_below_ocr_estimate`, and schema-validation failures, are
+  recorded on the section and shown in the Web UI, and the document still reports
+  `COMPLETED`. Up to 29 rows of a list can go missing unreported.
+  `extraction.row_shortfall_action: fail` is what makes a materially short list fail
+  its section, and it does not cover a list that came back with no rows
+  ([Detecting a truncated list](#detecting-a-truncated-list),
+  [`fail` does not cover a list that lost every row](#fail-does-not-cover-a-list-that-lost-every-row)).
+- **Schema validation reports; it rejects nothing.** It is on by default and free at
+  its default `fail_action: warn`, and under none of its three actions is a section
+  rejected: the extracted values are still stored
+  ([Schema validation](#schema-validation-extractionvalidation)).
+- **`integrated` confidence is not the cheap option; only `off` is.** On the Advanced
+  path `integrated` was the most expensive configuration measured
+  ([Confidence mode: separate vs integrated vs off](#confidence-mode-separate-vs-integrated-vs-off)).
+- **The default confidence model rarely flags a field.** With Amazon Nova Lite, a
+  threshold in the usual 0.75–0.9 range rarely triggers: on the v0.6.16 benchmark
+  grid it scored about 6 of 119,951 confidence leaves below 0.9. Choose the
+  confidence model and the threshold together
+  ([UI visual feedback](#ui-visual-feedback)).
+- **Not every model completes Advanced extraction.** Amazon Nova Lite fails
+  mid-stream with an invalid tool-use sequence, no successful Advanced run has been
+  measured for Nova Pro, and OpenAI GPT-5.x models are refused there. All three run
+  Simple extraction, though both Nova models return about half of a list or less
+  above 100 rows
+  ([Supported models for agentic extraction](#supported-models-for-agentic-extraction)).
+- **A field with no extracted value raises no confidence alert and gets no bounding
+  box.** A field the class schema marks required that comes back empty is listed as
+  a missing required field instead
+  ([Absent values and missing required fields](#absent-values-and-missing-required-fields),
+  [The four geometry modes](#the-four-geometry-modes)).
+- **A deterministic confidence failure does not fail the document.** The extracted
+  data is kept and the section records `assessment_failed_confidence_unavailable`
+  ([Large-list batching](#large-list-batching-list_batch_size)).
+
+The next section says which extraction mode and confidence mode to choose. The
+reference for each setting follows it, and [Best Practices](#10-best-practices) and
+[Troubleshooting](#11-troubleshooting) close the page.
+
+---
+
 ## 0. Choosing a configuration (start here)
 
 Two independent choices drive everything below:
@@ -69,7 +121,7 @@ They combine freely. The tables below give pros/cons and a recommendation; the r
 > - **Advanced mode:** `integrated` cost more. At the shipped default (Claude Sonnet 5) it was **about 11% dearer** on a 100-row statement ($0.1391 against $0.1250, means of three with overlapping ranges) and $0.386 against $0.252 on a 400-row one, where its confidence work did not land as a separate pass (`assessment_incomplete` on 5 of 5 runs, no Assessment-phase spend). At the control model (Claude Sonnet 4.6) it was **8.6× `separate`** over the seven statements ($2.5889 against $0.3020) and 10.3× on the 400-row one, because the agent overran its output budget emitting inline assessment and retried.
 > - **`off`:** $0.3998 against `separate`'s $0.5592 per document over the same seven statements in Simple mode at the control model.
 
-> **Simple + `integrated` uses 1S-TopK.** On the Simple path, `integrated` mode asks the model for its **top-K guesses with probabilities** per field (`G1/P1` … `GK/PK`) in one call; the top guess becomes the value and its probability the confidence. Enumerating alternatives yields better-calibrated, less-overconfident scores than a single value + a single confidence number (Tian et al., *"Just Ask for Calibration"*, EMNLP 2023). The output `result.json` is identical in shape to `separate` mode (same `inference_result` + `explainability_info`), so HITL, evaluation, reporting, and the UI are unchanged, and the standalone Assessment step auto-skips — for scalar-only classes; a list-bearing class is scored separately regardless (see the warning below). A field whose top guess comes back with no usable probability is scored 0.0, so it still raises a confidence alert, and its `confidence_reason` in `result.json` says the 0.0 is a stand-in rather than the model's confidence. The prompt is editable in the UI ("Task prompt (1-Stage TopK extraction + confidence — simple)") / `extraction.task_prompt_extraction_with_confidence_topk`. See the [reference config](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/config_library/unified/realkie-fcc-verified/config-1s-topk-with-ocr-image.yaml) and the [extraction library README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/extraction/README.md#1s-topk-single-stage-extraction--confidence-simple-mode).
+> **Simple + `integrated` uses 1S-TopK.** On the Simple path, `integrated` mode asks the model for its **top-K guesses with probabilities** per field (`G1/P1` … `GK/PK`) in one call; the top guess becomes the value and its probability the confidence. Enumerating alternatives yields better-calibrated, less-overconfident scores than a single value + a single confidence number (Tian et al., *"Just Ask for Calibration"*, EMNLP 2023). The output `result.json` is identical in shape to `separate` mode (same `inference_result` + `explainability_info`), so HITL, evaluation, reporting, and the UI are unchanged, and the standalone Assessment step auto-skips — for scalar-only classes; a list-bearing class is scored separately regardless (see the warning below). A field whose top guess comes back with no usable probability is scored 0.0, so it still raises a confidence alert, and its `confidence_reason` in `result.json` says the 0.0 is a stand-in rather than the model's confidence. The prompt is editable in the UI ("Task prompt (1-Stage TopK extraction + confidence - simple)") / `extraction.task_prompt_extraction_with_confidence_topk`. See the [reference config](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/config_library/unified/realkie-fcc-verified/config-1s-topk-with-ocr-image.yaml) and the [extraction library README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/extraction/README.md#1s-topk-single-stage-extraction--confidence-simple-mode).
 
 > ⚠️ **Simple + `integrated` is automatically scored in a separate pass for list-bearing classes.** On a class that declares any list field (including every multi-instance class, whose `instances` array is a list), a Simple-mode section ignores `integrated` and runs the standalone Assessment step instead. Because it is the same pass, it costs what `separate` costs: on the v0.6.16 benchmark's 100-row statement the two Simple cells cost **$0.2267 and $0.2359**, one run each, at the shipped default (Claude Sonnet 5; `benchmarks/results/v0.6.16/coresynth__extraction-model-sonnet5/`) and $0.2048 against $0.2049 over three repeats at the control model, Claude Sonnet 4.6 ([config-guidance §2.1](./benchmarking/config-guidance.md#21-integrated-confidence-with-simple-mode-list-truncation-fixed-in-v068)), with every row returned in every run. The single 1S-TopK inference it replaces looked cheaper only because it did less work, and its result was not complete: at v0.6.5, before list-bearing classes were routed to the separate pass, Simple + `integrated` returned **10 of 100 rows** while Simple + `separate` returned 100 of 100 in every repeat. The mechanism is output volume: the TopK envelope costs several guesses *per cell*, so a list that fits comfortably in a plain extraction can exceed what the model will emit in one response, and it stops emitting rows rather than erroring. Two changes reduce it — list cells are asked for a **single** guess (`G1/P1` only) instead of four, and the prompt no longer tells the model to make each guess *"as short as possible"* (which also shortened *values*) — but the single-response limit remains. Scalar-only classes keep the single-inference saving, and Advanced extraction is unchanged (sharding keeps each call small). Two per-class opt-outs keep a list-bearing class on 1S-TopK: its own `x-aws-idp-extraction-task-prompt` (the downgrade works by swapping the prompt, so a user-controlled prompt is never half-applied), or the explicit `x-aws-idp-allow-integrated-lists: true` flag for a class whose lists you have **verified come back complete on your own documents** — the [1S-TopK reference config](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/config_library/unified/realkie-fcc-verified/config-1s-topk-with-ocr-image.yaml) sets it on its `Invoice` class for that reason. Where you see the decision: `idp-cli config-validate` (and the SDK validate operation) warns and names the affected classes — the web UI does **not** validate on save, but its **Preview prompts** dialog shows, per class, that the plain prompt is sent; per section, `metadata.confidence_mode_effective: separate` and the **Processing Flow** in the Processing Report record it. It is deliberately *not* a Processing Issue, because that flag is severity-blind and would badge every document. See [config-guidance](./benchmarking/config-guidance.md) for the measured comparison.
 
@@ -116,7 +168,8 @@ extraction:
 > `max_tokens` knob.)
 >
 > **Reasoning effort:** for reasoning-capable models — Claude Sonnet 5 / Sonnet
-> 5.5 / Sonnet 4.6 / Opus 4.5–4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5
+> 5.5 / Sonnet 5.6 / Sonnet 4.6 / Opus 4.5–4.8 / Opus 5 / Opus 5.5 / Opus 5.6 /
+> Fable 5 / Haiku 5.5
 > (`low`|`medium`|`high`|`xhigh`|`max`), OpenAI
 > GPT-5.x (`minimal`|`low`|`medium`|`high`), xAI Grok
 > (`none`|`low`|`medium`|`high`|`xhigh`, **not** `max`), and OpenAI GPT-6 Astra
@@ -129,7 +182,9 @@ extraction:
 > Ignored by Nova, Sonnet 4.5, and Haiku **4.5** — note the two Haikus differ here:
 > Haiku 5.5 is the first Haiku that accepts effort, and its own default is
 > `medium` rather than `high`. Sonnet 5.5's own default is `high`, the ordinary
-> one — so "it is a 5.5 model" does not predict the default either.
+> one — so "it is a 5.5 model" does not predict the default either. Sonnet 5.6
+> and Opus 5.6 default to `medium`, and on both effort is the only thinking
+> control, because thinking cannot be turned off.
 
 ### Advanced (agentic) extraction
 
@@ -171,6 +226,11 @@ extraction:
 > and the SDK's `validate` warn about a true flag that the mode overrides. Set
 > `mode: advanced` to choose Advanced extraction.
 
+Schema validation, and escalating the failing fields to a stronger model, are
+configured under `extraction.validation`, which applies to Simple and Advanced
+extraction alike. Both are described once, under
+[Schema validation and model escalation](#schema-validation-and-model-escalation).
+
 #### Supported models for agentic extraction
 
 Agentic extraction requires models with tool-use support:
@@ -199,60 +259,13 @@ Agentic extraction requires models with tool-use support:
 > classified as **deterministic**: the shard fails in seconds with a message naming
 > the model and the remedies instead of being retried by the state machine.
 >
-> **Greedy decoding does not help — that is measured.** AWS's
+> **Greedy decoding does not help — that is measured.** The setting AWS's
 > [Nova tool-use troubleshooting guide](https://docs.aws.amazon.com/nova/latest/userguide/tools-troubleshooting.html)
-> — the guide Bedrock's own error message points at — attributes this error primarily
-> to inference parameters rather than to raw model capability, and recommends greedy
-> decoding: `temperature: 0` **and** `topP: 1` **and** `topK: 1`. All three were sent
-> and the failure rate did not move
-> ([#956](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/956)).
-> In 160 direct Bedrock calls per arm, interleaved so capacity drift hit both arms
-> equally, Nova Lite emitted an invalid tool-use sequence in **0.787** of calls with
-> no `topK`, **0.812** with `topK: 1`, and **0.838** with the full greedy triple
-> (Fisher exact *p* = 0.68 for `topK: 1` against the pooled no-topK arm, and *p* = 1.00
-> for the greedy triple against the no-topK arm measured in the same batch). Every
-> point estimate moved in the unhelpful direction, none of them significantly.
->
-> ⚠️ **Read that as "no large effect", not as "proven identical".** At the observed
-> base rate and n = 160 per arm, 80% power detects an improvement only down to a
-> failure rate of 0.65 — 18% relative. Ruling out a 10-point absolute improvement
-> would need ~303 calls per arm and a 5-point one ~1,140. A small benefit is not
-> excluded; a large one is.
->
-> **`topK` is also not a setting you can simply turn on**, which is why the
-> accelerator exposes no option for it. `inferenceConfig.topK` is not a Converse
-> field at all — botocore rejects it client-side for every model — so it can only
-> travel in `additionalModelRequestFields`, in a shape that differs per provider:
->
-> | Family | Carrier that works | Valid range |
-> |---|---|---|
-> | Nova Lite / Pro / 2 Lite | `additionalModelRequestFields.inferenceConfig.topK` | 1–128 |
-> | Claude ≤ 4.6 (Haiku 4.5, Sonnet 4.5, Sonnet 4.6, Opus 4.5) | `additionalModelRequestFields.top_k` | −1 – 100,000,000 |
-> | Claude 4.7+ (Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5, Haiku 5.5) | none — `` `top_k` is deprecated for this model `` | — |
-> | OpenAI GPT-6 Astra | none — `Unknown parameter: 'top_k'` | — |
-> | xAI Grok 4.6 | unverifiable — returns 200 for any unknown key, including a deliberately bogus control | — |
->
-> Each family rejects the other's spelling, so there is no single request shape that
-> would set it across the models offered here.
->
-> **What does trigger it is the request *shape*, not its size.** Walking the request
-> from trivial to real on Nova Lite: a two-property scalar schema succeeds; a schema
-> holding **only** a transactions array succeeds and returns all 30 rows, at both 284
-> and 1,696 characters; the same array **plus three sibling scalar properties** — 401
-> characters, smaller than the one that succeeded — fails. Removing `format`,
-> `pattern` and `anyOf`, inlining `$defs`, and removing the system-prompt schema
-> restatement each changed nothing; removing the document text made it pass. So the
-> trigger is **a list-of-objects property that must be closed before further
-> top-level keys are emitted, with real content to fill it** — which is the shape of
-> almost every useful extraction class. Whether that is the *only* triggering shape is
-> open: one variant with no array in the schema at all also failed, under a prompt
-> that demanded rows the schema could not hold, so it is confounded. Full tables,
-> sample sizes and the power analysis:
+> recommends for this error, `temperature: 0` with `topP: 1` and `topK: 1`, left Nova
+> Lite's failure rate statistically unchanged, and what triggers the failure is the
+> request's shape rather than its size. The measurements, the per-model `topK`
+> routing table and why the accelerator has no `topK` option are in
 > [Greedy decoding and invalid tool-use sequences](benchmarking/studies/greedy-decoding-tool-use.md).
->
-> Failing fast remains the right behaviour: the failure recurs on every attempt with
-> the same request, and no inference-parameter setting available on this model changes
-> that.
 >
 > **Remedies**, in the order worth trying: reduce
 > `extraction.agentic.shard_token_budget` / `extraction.agentic.max_pages_per_shard`
@@ -326,7 +339,7 @@ accuracy substantially: Claude Sonnet 3.5 gained over 20% on the
 
 - **100% schema compliance** vs frequent validation failures
 - **Reduced manual review** and correction efforts
-- **Automatic caching**: For supported models, prompt caching is enabled automatically, and tool caching on Claude models. On Claude a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than uncached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
+- **Automatic caching**: For supported models, prompt caching is enabled automatically, and tool caching on Claude models. On Claude a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than uncached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
 
 ##### Dropping the duplicated schema (`restate_schema_in_system_prompt`)
 
@@ -412,6 +425,7 @@ Agentic extraction automatically handles throttling and transient errors:
 - **Bounded by time, not attempts**: each sleep is capped (`AGENT_MAX_BACKOFF_SECONDS`), the sleeps together are capped (`AGENT_MAX_TOTAL_BACKOFF_SECONDS`; once spent the ladder stops and re-raises), and no sleep runs past the Lambda deadline. Both caps live in `idp_common.timeout_budget`
 - **One layer of retries**: the botocore client's own attempts are pinned to the shard time budget (`BOTOCORE_TOTAL_MAX_ATTEMPTS`), so a stalled request is not retried inside the client where the ladder and the deadline check cannot see it
 - **Resumes rather than re-sends**: a retry continues the conversation the failed attempt started, so the prompt is not appended twice and rows already mapped by the table tools are not emitted again
+- **Bounded by the Lambda deadline inside the agent loop**: a streamed model call that is still generating when fewer than 30 seconds of the Lambda invocation remain is stopped, and no call is started inside that window, so the agent ends with a retryable error instead of being killed at the function timeout, and Step Functions retries the step. The usage of the model calls completed before the stop is kept, and for sharded extraction it is added to the shard's metering once a later attempt completes the shard. The one call stopped mid-stream has reported no usage yet, so its tokens are not metered
 - **Step Functions integration**: If retries are exhausted, the error is propagated to Step Functions for workflow-level retry handling
 - **No configuration needed**: Retry logic is transparent
 
@@ -498,40 +512,6 @@ counted as extra items. Four bounds:
 > backend that produces Markdown tables. With plain-text OCR the agent falls back
 > to LLM extraction (use sharding, below, for large tables in that case).
 
-#### Schema validation and model escalation
-
-Agentic extraction can validate its output against the **full class JSON
-Schema** — including `format` keywords (`date`, `email`, `uuid`, …) that
-type-checking alone misses — and, on failure, **escalate the failing fields to a
-stronger model**:
-
-```yaml
-extraction:
-  mode: advanced   # selects the agentic path; agentic.enabled is derived from it
-  validation:                  # sits under `extraction`, not under `extraction.agentic`
-    enabled: true
-    check_formats: true        # enforce JSON-Schema 'format' (ISO-8601 dates, etc.)
-    fail_action: escalate      # warn | escalate | reject
-    escalation_model: "us.anthropic.claude-opus-4-8"  # stronger tier; blank = retry same model
-    min_population_ratio: 0.5  # advisory: warn if <50% of fields populated (silent-loss guard)
-```
-
-> `validation` is a sibling of `agentic`, not a child of it. A config that nests
-> it under `extraction.agentic` is relocated on load by the migration chain and
-> still works, so an older config needs no edit — but write new configs with the
-> nesting above, and move the block when you next touch an older one.
-
-- **`fail_action: escalate`** re-extracts only the failing top-level fields with `escalation_model` and merges them back — far cheaper than human review. The re-extraction replaces the original only if it lost no populated data (a list that had rows must not come back null or shorter; a filled value must not come back null) *and* got better field by field; a result that merely has fewer errors in total is not enough, because nulling a whole 100-row list produces one error where 100 unreadable cells produce 100. The decision and its reason appear in the **Processing Report** as `escalation_kept` / `escalation_decision`. `warn` records the outcome and proceeds; `reject` records the result as not parsed, which makes the section's Processing Report read `FAILED` and raises the issue at error severity — it does not change the section's or the document's outcome, and it does not route the section to human review (HITL routing is driven by `hitl.confidence_threshold`, not by this).
-- A per-class override `x-aws-idp-extraction-escalation-model` takes precedence over the global `escalation_model`.
-- Under Advanced extraction the escalation model must support the agent loop, so an OpenAI GPT-5.x escalation model is refused by `idp-cli config-validate` there (see [Advanced (agentic) extraction](#advanced-agentic-extraction)). If escalation fails at runtime — the model call raises, or its response cannot be read — the original result is kept and the section's `extraction_validation_failed` issue says the escalation failed and why, rather than that the escalation model failed to resolve the violation.
-- **`min_population_ratio`** is an advisory completeness heuristic: it flags suspiciously sparse results (e.g. a table that returned zero rows) without failing extraction.
-- Outcomes are recorded per section under `metadata.validation` and `metadata.population_check`, and surfaced in the Web UI **Processing Report** tab.
-
-> **`format: date` caveat.** JSON-Schema `format: date` means ISO-8601
-> (`YYYY-MM-DD`). The default extraction prompt asks the model for `MM/DD/YYYY`,
-> which will fail format validation — set `check_formats: false` or use a
-> `pattern` for non-ISO dates.
-
 #### Scalable extraction for large documents (sharding)
 
 For long or dense documents, agentic extraction **shards** a section's pages into
@@ -539,6 +519,39 @@ token- and page-budgeted ranges and extracts them concurrently, then merges the
 results (list rows concatenated in page order; scalars resolved first-non-null).
 This bounds each agent's context — preventing read-timeout / context-overflow
 failures a single huge request would hit — and runs shards in parallel.
+
+How the merge treats each kind of value:
+
+- **List rows** from every shard are kept, in page order, including a row that
+  holds a single value, such as a daily row whose date was read and whose
+  measurements were not. The rows the merge drops are made-up continuations: rows
+  at the end of a shard's list, after a row with at least two values, that hold
+  nothing at all or nothing but the next number of a row counter. A real last row
+  whose only legible value happens to be that next number is dropped too, so each
+  drop is recorded in the section's `metadata.shard_dropped_rows` with the field,
+  the shard, its pages, the count and the rows themselves. A row with no values
+  anywhere else in a list is kept.
+- **Nested objects** merge field by field, with the same rule as a top-level
+  scalar, so a shard that returned an object's keys with null values does not
+  hide the values a later shard found. Lists inside an object are concatenated in
+  page order, so a list that several shards each return in full, such as one
+  repeated in a page header, appears once per shard. The phantom-row rule
+  above applies to top-level list fields only.
+- **Known limitation: a row several shards each extract appears more than once.**
+  The merge has no notion of row identity, so when shards each extract the same
+  record, for example detail pages plus a summary page of the same records, the
+  merged list holds that row once per shard, and nothing reports it
+  ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
+  Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`,
+  avoids it, at the cost of sharding's benefits.
+- **Conflicts.** When two shards return different non-null values for the same
+  field, the value from the earlier pages is kept, because a section normally
+  states its value of record where it starts. The other value is recorded in
+  `metadata.shard_scalar_conflicts`, named by its dotted path (for example
+  `assemblies.bha_1.vibration_feet`).
+- **The processing report** shows how many shards ran. Their count and page
+  ranges are in `metadata.shard_trace`, and the report's extraction stage reads
+  "N shards (concurrent)" for a sharded section and "single agent" otherwise.
 
 > **"Shard," not "chunk."** A *shard* is a non-overlapping page range handed to
 > one concurrent extraction agent — the term carries the distributed-systems
@@ -573,7 +586,6 @@ extraction:
 - **`max_pages_per_shard` is the timeout lever.** It stays a small fixed default (5) rather than model-derived: the 900s Lambda limit is about *sequential agent turns per shard* (wall-clock), not context tokens, so a roomy token budget must not collapse a large doc back into one giant shard. Fewer pages/shard ⇒ fewer turns ⇒ each shard Lambda finishes well under 900s.
 - **Advanced defaults to the resumable runtime.** `runtime: step_functions` is now the agentic default: each shard is its own Lambda iteration in a nested Step Functions **Distributed Map**, so a very large section is not bound by the single-Lambda 15-minute limit and Step Functions **retries only the incomplete shards** (completed shards are reused from S3). `in_process` (asyncio within one Lambda) remains available but is still bound by that one Lambda's 900s.
 - **Confidence *and* bounding-box grounding are sharded too.** Each shard runs its confidence assessment **and grounds its own rows' bounding boxes against only its own pages** — so both scale per-shard and run concurrently. The final merge only concatenates already-scored, already-grounded rows (plus a fast top-up for any rows the assessment LLM omitted); it does **not** re-assess or re-ground the whole section. This keeps the merge step fast even on very large tables (previously a single full-section grounding sweep over thousands of rows could approach the merge Lambda's 900s limit).
-- **Large-document guidance.** The defaults above are tuned to work out-of-the-box on large documents. The largest document the benchmark suite has measured is 66 pages and 3,200 rows, on which advanced mode at the default model returned every row on all three repeats ([config-guidance](./benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)); larger documents have not been measured.
 
 See [Large-Document Guidance](#8-large-document-guidance) for choosing between
 Simple + separate confidence and Advanced sharding.
@@ -999,10 +1011,15 @@ extraction is kept unchanged.
 `reject` records `parsing_succeeded: false`, which is read by the section's
 Processing Report and the UI's **Processing Report** tab and by nothing in the
 status path, so the extracted values are still stored and the document still
-reports `COMPLETED`. The one setting in extraction that turns a detection into an
-outcome is
+reports `COMPLETED`. The one extraction setting that turns a detected shortfall into
+an outcome is
 [`extraction.row_shortfall_action`](#making-a-materially-incomplete-list-fail-the-section--extractionrow_shortfall_action),
-which fails the Step Functions execution.
+which fails the Step Functions execution in either mode. The other thing that can fail
+a section over a short list is a schema constraint rather than a setting: in Advanced
+mode a `minItems` floor is enforced at the agent's tool boundary, so a section that
+cannot reach it fails with no rows kept, while in Simple mode the same floor only adds
+a warning (see
+[`minItems` in Simple vs Advanced mode](#minitems-on-a-list-field--a-warning-in-simple-mode-a-hard-floor-in-advanced)).
 
 The document editor's **Processing report** dialog shows the validation outcome for a
 section beside the rest of its report. The report names the extraction modes
@@ -1012,6 +1029,40 @@ section beside the rest of its report. The report names the extraction modes
 
 > **Moved in config format 0.7.** This block was `extraction.agentic.validation`. Stored
 > configurations are migrated automatically on read — no action required.
+
+#### Schema validation and model escalation
+
+Both extraction modes validate their output against the **full class JSON
+Schema** — including `format` keywords (`date`, `email`, `uuid`, …) that
+type-checking alone misses — and, on failure, can **escalate the failing fields to a
+stronger model**:
+
+```yaml
+extraction:
+  mode: advanced   # or simple; validation runs in both modes
+  validation:                  # sits under `extraction`, not under `extraction.agentic`
+    enabled: true
+    check_formats: true        # enforce JSON-Schema 'format' (ISO-8601 dates, etc.)
+    fail_action: escalate      # warn | escalate | reject
+    escalation_model: "us.anthropic.claude-opus-4-8"  # stronger tier; blank = retry same model
+    min_population_ratio: 0.5  # advisory: warn if <50% of fields populated (silent-loss guard)
+```
+
+> `validation` is a sibling of `agentic`, not a child of it. A config that nests
+> it under `extraction.agentic` is relocated on load by the migration chain and
+> still works, so an older config needs no edit — but write new configs with the
+> nesting above, and move the block when you next touch an older one.
+
+- **`fail_action: escalate`** re-extracts only the failing top-level fields with `escalation_model` and merges them back — far cheaper than human review. The re-extraction replaces the original only if it lost no populated data (a list that had rows must not come back null or shorter; a filled value must not come back null) *and* got better field by field; a result that merely has fewer errors in total is not enough, because nulling a whole 100-row list produces one error where 100 unreadable cells produce 100. The decision and its reason appear in the **Processing Report** as `escalation_kept` / `escalation_decision`. `warn` records the outcome and proceeds; `reject` records the result as not parsed, which makes the section's Processing Report read `FAILED` and raises the issue at error severity — it does not change the section's or the document's outcome, and it does not route the section to human review (HITL routing is driven by `hitl.confidence_threshold`, not by this).
+- A per-class override `x-aws-idp-extraction-escalation-model` takes precedence over the global `escalation_model`.
+- Under Advanced extraction the escalation model must support the agent loop, so an OpenAI GPT-5.x escalation model is refused by `idp-cli config-validate` there (see [Advanced (agentic) extraction](#advanced-agentic-extraction)). If escalation fails at runtime — the model call raises, or its response cannot be read — the original result is kept and the section's `extraction_validation_failed` issue says the escalation failed and why, rather than that the escalation model failed to resolve the violation.
+- **`min_population_ratio`** is an advisory completeness heuristic: it flags suspiciously sparse results (e.g. a table that returned zero rows) without failing extraction.
+- Outcomes are recorded per section under `metadata.validation` and `metadata.population_check`, and surfaced in the Web UI **Processing Report** tab.
+
+> **`format: date` caveat.** JSON-Schema `format: date` means ISO-8601
+> (`YYYY-MM-DD`). The default extraction prompt asks the model for `MM/DD/YYYY`,
+> which will fail format validation — set `check_formats: false` or use a
+> `pattern` for non-ISO dates.
 
 ### Forced tool use (`extraction.forced_tool`) — experimental, off by default
 
@@ -1040,8 +1091,8 @@ field accuracy on your own documents before enabling it.
 
 **Bedrock structured outputs** is a separate opt-in, `extraction.structured_output`,
 which guarantees the reply's shape on Claude models. It needs no forced tool
-choice, so it also works on the two models the forced tool cannot reach, Claude
-Sonnet 5.5 and Opus 5.5. See [Schema Enforcement](schema-enforcement.md).
+choice, so it also works on the four models the forced tool cannot reach, Claude
+Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6. See [Schema Enforcement](schema-enforcement.md).
 
 **When it is skipped automatically.** Two different things can make forcing
 unavailable, and both fall back to the prompt with the reason recorded — so a
@@ -1051,13 +1102,14 @@ ran", which are very different results.
 - **The route carries no tool configuration at all**: models reached through a
   custom Lambda hook, and the GPT-5.x (Responses API) route.
 - **The model carries a tool configuration but rejects a *forced* choice**:
-  **Claude Opus 5.5** and **Claude Sonnet 5.5**. Both answer `toolChoice: auto`
-  with a `toolUse` block and both return a 400 for `{"any": {}}` and
-  `{"tool": {...}}` (`tool_choice: type "tool" and "any" are not supported for this
-  model`), so the forced tool is not available on them and the prose schema is
-  used instead. Bedrock structured outputs does not need a forced choice, so it is
-  the schema enforcement that works on these two models (see
-  [Schema Enforcement](schema-enforcement.md)).
+  **Claude Opus 5.5**, **Claude Sonnet 5.5**, **Claude Opus 5.6** and **Claude
+  Sonnet 5.6**. All four answer `toolChoice: auto` with a `toolUse` block and
+  return a 400 for `{"any": {}}` and `{"tool": {...}}` (the 5.5 models say
+  `tool_choice: type "tool" and "any" are not supported for this model`, the 5.6
+  models only `The provided request is not valid`), so the forced tool is not
+  available on them and the prose schema is used instead. Bedrock structured
+  outputs does not need a forced choice, so it is the schema enforcement that works
+  on these four models (see [Schema Enforcement](schema-enforcement.md)).
 
 ⚠️ **This is per model id, not per family.** Claude **Sonnet 5** and **Opus 5**
 both accept a forced choice, as does **Haiku 5.5** — so switching from Sonnet 5 to
@@ -1358,7 +1410,7 @@ lists every document it touched so that work is visible.
 | Analytics agent | told about `record_index` for flagged classes |
 | Z3 rules | address a record explicitly: `…inference_result.instances[0].NetPay`. A rule whose path no longer resolves logs what to write instead — a miss otherwise reads as "optional parameter absent" and the rule quietly stops firing |
 | Public SDK | `fields` is unchanged (the raw shape), plus a new `instances` list; `confidence` now walks lists and groups |
-| BDA mode | not applicable — this is a pipeline-mode (`use_bda: false`) feature |
+| Blueprint mode | not applicable — this is a pipeline-mode (`use_aws_blueprints: false`) feature |
 | Advanced (agentic) extraction | the wrapper applies; the #753 detection probe runs on the **single-agent** path (a section short enough not to be sharded) and not yet on sharded sections, where per-shard counts have no sound reconciliation (#772) |
 
 #### What DEGRADES with the flag on — read this before turning it on
@@ -1578,6 +1630,15 @@ confidence model's output cap, the row's width in confidence leaves, the geometr
 only ever smaller. **Lower** it to force smaller batches than the derivation;
 raising it above the derived size has no effect.
 
+Every batch repeats the section's other fields: its scalars, groups and every
+other list. When those fields alone would leave no room for even one row under
+the confidence model's output cap, no batch size can fit, because each batch would
+carry them and truncate. The section is then scored in separate scopes instead:
+the other fields in groups that each fit the cap, then the list on its own, in
+batches. Every field and every row is still scored once. The processing report
+shows the number of scopes when it shows the batch-splitting block, and the
+section's `split_stats` records it as `separate_scopes`.
+
 ```yaml
 extraction:
   confidence:
@@ -1738,6 +1799,20 @@ extraction:
 > confidence input so the pass *succeeds* rather than degrading is still open as
 > part of #901.
 >
+> **Running out of time degrades the same way.** On a section with a very large
+> extraction the confidence pass can need longer than the Assessment function's
+> 900 s. The pass stops starting new confidence calls when the next one would not
+> fit, pricing each one at the slowest call this section has made so far, and keeps
+> the rows it scored (the unscored rows are reported as `assessment_incomplete`). If
+> a call already in flight would still run the function into its timeout, the
+> function stops waiting 45 s before the timeout (the pass's own deadline is set to
+> that moment, so a pass that stops itself finishes first), discards the partial
+> scores, and
+> records `assessment_failed_confidence_unavailable` with a remedy naming the time
+> limit; if the function is killed anyway, the state machine records the same issue
+> and does not retry. In each case the document succeeds with its extraction
+> ([#2568](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2568)).
+>
 > **Operators: this is also a CloudWatch signal.** Because a degraded section no
 > longer fails its document, a *systemic* confidence failure — a confidence model
 > whose input limit every section exceeds, a revoked `bedrock:InvokeModel` grant, a
@@ -1785,11 +1860,8 @@ extraction:
 > Any legacy `granular.*` keys still validate but are ignored — no config edit is
 > required. See [Granular Assessment Retirement](migration-granular-retirement.md).
 
-> **For sections that can hold more than about 400 list rows, and for very large
-> documents**, prefer **Advanced (agentic) extraction** — it shards both extraction
-> and assessment, and it was the mode that returned every row with every row
-> confidence-scored at every size measured at the benchmark's control model ([config-guidance §3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size)).
-> Simple + separate scores long lists via the batching above. See
+> For choosing between Simple + `separate` with large-list batching and Advanced
+> sharding on large documents, see
 > [Large-Document Guidance](#8-large-document-guidance).
 
 ---
@@ -1799,7 +1871,7 @@ extraction:
 Geometry gives each extracted field a **bounding box** locating it in the
 document, which the Web UI renders as an overlay linking form fields to their
 place on the page. Geometry is an output of extraction, configured under
-`extraction.geometry`. The UI-compatible geometry format matches BDA mode:
+`extraction.geometry`. The UI-compatible geometry format matches Blueprint mode:
 `geometry` is an array of `{ boundingBox: {top, left, width, height}, page }`
 with normalized 0–1 coordinates and 1-based page numbers, supporting nested
 group attributes and list items recursively.
@@ -2128,7 +2200,31 @@ For each assessed leaf field, the service:
 ```
 
 - **`geometry_source`** — `"ocr"` (grounded in a real OCR line), `"ocr-paragraph"` (grounded in a paragraph-level box shared by sibling lines, as the Mistral hook produces), `"ocr-normalized"` / `"ocr-fuzzy"` (format-bridged / Levenshtein matches), `"ocr-weak"` (the matched line covers less than half the value — the weakest evidence of location, used only when nothing better matched, so treat the highlight as approximate), or `"llm"` (kept the LLM-estimated box).
-- **`ocr_confidence`** — the matched OCR line's confidence (0–1), when available. **Informational only**; the LLM `confidence`/`confidence_reason` are never overwritten, so HITL triggering and threshold alerts are unaffected.
+- **`ocr_confidence`** — the matched OCR line's confidence (0–1), when available. It is informational, with the one exception described next: the LLM `confidence`/`confidence_reason` are otherwise left as the model returned them.
+
+**Repeated text in a list row.** The OCR confidence table the confidence model
+reads (`{OCR_TEXT_CONFIDENCE}`) lists each line's text and confidence but not
+where the line is. When a short value is printed more than once with different
+OCR confidences, the model cannot tell which line is the value and can copy the
+wrong line's figure. On a W-2, box 12's vertical "Code" label is read as
+single-letter lines beside the codes, and the code `C` (OCR 98.9) was scored
+0.786, the label letter `C`'s figure, which put it under the review threshold.
+Grounding does know which line a list row's value is on, so after grounding the
+service replaces a list-row field's `confidence` with the grounded line's OCR
+confidence when all three of these hold:
+
+- the grounded line's text is the value exactly (not a case-insensitive or fuzzy match);
+- another line on the section's pages has the same text with a different OCR confidence;
+- the model's score is that other line's confidence as the table prints it (78.6 as 0.786) or that figure at two decimals (0.79 or 0.78), is none of those for the grounded line, and is below 1.0.
+
+The model's score is kept as `model_confidence`, the field is tagged
+`confidence_source: "ocr_grounded_line"`, a `confidence_reason` the model gave is
+replaced with one saying what happened, and the field's threshold alert is
+rebuilt from the new score, so the review queue and the stored alerts agree. A
+score can move down as well as up. Single (non-list) fields are left alone:
+without a row there is no positional evidence for choosing between two
+occurrences of a scalar. Over 2,558 scored fields in 15 saved runs of the lending
+package, the only field this changed was the W-2 `codes[1].code` above.
 
 **Safe fallback (backward compatibility).** Grounding degrades to exactly the
 prior LLM-only behavior — the worst case is no change:
@@ -2252,7 +2348,7 @@ field whose value is absent keeps its `confidence` and `confidence_reason` in
 section's confidence alerts. So it does not count in the document's
 `ConfidenceAlertCount`, it does not trigger legacy HITL, and it does not become a
 review reason in review-queue mode. The rule is the same in every confidence mode
-(`separate`, `integrated`) and in BDA mode, with one exception: when Advanced
+(`separate`, `integrated`) and in Blueprint mode, with one exception: when Advanced
 (agentic) extraction is sharded and `separate` confidence runs inside the shards,
 the stored alerts on list rows are numbered from the start of each shard, so they
 cannot be matched to the row they describe. Those row alerts are kept as they are,
@@ -2353,7 +2449,7 @@ Resolution order for any field is:
 2. The `x-aws-idp-confidence-threshold` on the array attribute itself, if set.
 3. `hitl.confidence_threshold`.
 
-This applies to both processing modes. In BDA mode, per-field thresholds are
+This applies to both processing modes. In Blueprint mode, per-field thresholds are
 resolved for the blueprint-driven `custom_output` (the section results that match
 your class schema). Page-level `standard_output` confidence is generic document
 analysis rather than named schema fields, so it uses `hitl.confidence_threshold`.
@@ -2535,6 +2631,7 @@ extraction:
 - `us.anthropic.claude-haiku-5-5`
 - `us.anthropic.claude-sonnet-5` (and the other Claude 4.x/5 Sonnet/Opus IDs)
 - `us.anthropic.claude-sonnet-5-5`
+- `us.anthropic.claude-sonnet-5-6` and `us.anthropic.claude-opus-5-6` (512-token minimum)
 - `us.amazon.nova-lite-v1:0`
 - `us.amazon.nova-pro-v1:0`
 
@@ -2672,6 +2769,37 @@ For large documents and big tables:
 - **Advanced (agentic) extraction is the better fit above about 400 list rows.** It shards both extraction **and** confidence assessment into token-/page-budgeted ranges, bounding each inference's context and preventing read-timeout / context-overflow failures, and it returned every row with every row confidence-scored at every size measured, up to 3,200 rows, at the benchmark's control model ([config-guidance §3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size)). For 100+ page documents prefer `runtime: step_functions` and raise `max_concurrent_batches` (e.g. 10). For large tables specifically, enable **table parsing** (§1) when OCR emits Markdown tables.
 - **Simple + `separate` confidence still handles large lists** via [large-list batching](#large-list-batching-list_batch_size) (`list_batch_size`) — full per-cell confidence and geometry with no extra configuration. This is the direct replacement for the retired granular assessment.
 - **Rule of thumb:** a document that is large only because it contains a long *list* (e.g. a 300-row bank statement) is well served by Simple + separate + batching. A document with a **very large single section** (dense multi-page narrative or multiple large tables) is better served by **Advanced sharding**, which also splits the extraction work, not just the confidence pass.
+- **Large-document guidance.** The [sharding defaults](#scalable-extraction-for-large-documents-sharding) are tuned to work out-of-the-box on large documents. The largest document the benchmark suite has measured is 66 pages and 3,200 rows, on which advanced mode at the default model returned every row on all three repeats ([config-guidance](./benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)); larger documents have not been measured.
+
+For corpora where large tables are expected — in practice anything beyond ~400 rows
+or ~9 pages per section — use **Advanced** mode, which holds recall 1.000 through
+3,200 rows by sharding. Simple mode deliberately does not shard: that is the capability
+that distinguishes the two modes. When a Simple-mode section is too large to fit the
+model's input window at all, the run **fails** (Bedrock's *Input is too long for
+requested model*); the
+failure is raised as `ExtractionInputTooLarge` with an explanation and the remedy (the
+estimated request size, the window, and "use Advanced extraction or split the document")
+in the Step Functions cause and the extraction log, and it is deliberately not retried.
+The pre-flight estimate is logged before the call.
+
+Bedrock also refuses a request whose total **size** is too large, with the same
+*Input is too long* wording and whatever its token count. The accelerator therefore
+holds one request's page images under 25,000,000 base64 bytes, re-encoding them in a
+fixed number of steps (lower JPEG quality at full size first, then smaller) and
+recording each re-encoded page in the section's `metadata.image_downscale`. A section
+that still does not fit fails as `ExtractionInputTooLarge` naming that byte limit, and
+when Bedrock refuses a request whose token estimate is within the window and whose
+images come near that limit, the message also names the request's image bytes and
+says a larger window does not help. In Advanced (agentic) extraction the agent
+re-sends the pages already in its conversation on every turn and adds a copy each
+time it views a page, so every request the agent sends is held to the same budget
+just before it is sent, re-encoded the same way, and refused with the same error
+when it cannot fit. A page re-encoded there is logged but not recorded in
+`metadata.image_downscale`, and because every image in the conversation is
+re-encoded, the call where that starts can miss the prompt cache. The
+figure comes from one measurement on one model in one Region (accepted at 31.1 MB of
+base64 image data, refused at 32.0 MB); see the image library's README for the
+detail.
 
 ### Detecting a truncated list
 
@@ -3110,17 +3238,6 @@ what the schema declares. That is the only certain completeness signal here; a m
 that abbreviates on its own reports a clean stop, which is why the estimates above
 still carry the rest of the work.
 
-For corpora where large tables are expected — in practice anything beyond ~400 rows
-or ~9 pages per section — use **Advanced** mode, which holds recall 1.000 through
-3,200 rows by sharding. Simple mode deliberately does not shard: that is the capability
-that distinguishes the two modes. When a Simple-mode section is too large to fit the
-model's input window at all, the run **fails** (Bedrock's *Input is too long for
-requested model*); the
-failure is raised as `ExtractionInputTooLarge` with an explanation and the remedy (the
-estimated request size, the window, and "use Advanced extraction or split the document")
-in the Step Functions cause and the extraction log, and it is deliberately not retried.
-The pre-flight estimate is logged before the call.
-
 #### Advanced mode: an empty list is retried when the OCR proves there were rows
 
 In Advanced (agentic) mode, one case does **not** need `minItems` to be caught.
@@ -3284,16 +3401,10 @@ the system automatically adds `confidence_threshold` from configuration.
   [Supported models for agentic extraction](#supported-models-for-agentic-extraction).
 - **Inference parameters are not the lever here, despite what AWS's
   [Nova tool-use troubleshooting guide](https://docs.aws.amazon.com/nova/latest/userguide/tools-troubleshooting.html)
-  suggests.** Greedy decoding — `temperature: 0` plus `topP: 1` plus `topK: 1`, the
-  setting that guide recommends — leaves Nova Lite's failure rate statistically
-  unchanged — 0.787 with no `topK`, 0.812 with `topK: 1`, 0.838 with the full triple,
-  across 160 direct calls per arm (Fisher *p* = 0.68 and *p* = 1.00; a large improvement
-  is excluded, an improvement smaller than 18% relative is not). What
-  determines the outcome is the **shape** of the request: a schema holding only a list
-  fails far less often than the same list with sibling scalar properties beside it,
-  independently of schema size. Measurements, the per-model `topK` routing table and
-  the power limits:
-  [Greedy decoding and invalid tool-use sequences](benchmarking/studies/greedy-decoding-tool-use.md).
+  suggests.** Greedy decoding leaves Nova Lite's failure rate statistically
+  unchanged, and the shape of the request is what determines the outcome. See the
+  note under [Supported models for agentic extraction](#supported-models-for-agentic-extraction)
+  and [Greedy decoding and invalid tool-use sequences](benchmarking/studies/greedy-decoding-tool-use.md).
 
 **Template errors**
 

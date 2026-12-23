@@ -55,7 +55,16 @@ Embed v4 profiles), so checking them would refuse a supported configuration, and
 `tests/unit/config/test_model_id_catalog_coverage.py` fails on a model field in
 `IDPConfig` that is not checked by one of those routes and not one of the two. IDs are compared as written, because the
 Bedrock client routes and sends them unchanged. Like the rest of the check, it does
-nothing when `pricing.yaml` is not on disk, as in a Lambda. Two guards, with
+nothing when `pricing.yaml` is not on disk, as in a Lambda.
+Given `region=`, `validate_config`
+also errors on an ID the submitted file names whose cross-Region inference-profile
+prefix that Region cannot call (`_validate_model_regions`, over
+`model_region_findings`, which reads the same fields through `_model_id_targets`
+plus the two embedding fields, and judges a field only when the submission sets it);
+the prefix rule is `idp_common.regional_models.CALLABLE_GEOGRAPHIES`, which the
+deploy-time picklist filter applies too. The save path
+(`ConfigurationManager.handle_update_custom_configuration`) reports the same finding
+as a warning for IDs the save names, using `regional_models.stack_region()`. Neither the Region check nor that warning needs `pricing.yaml`. Two guards, with
 deliberately different
 scopes — both hard errors at config time rather than an obscure mid-processing
 failure:
@@ -260,7 +269,7 @@ agents, rule validation's fact extraction, orchestrator and Z3 blocks, evaluatio
 LLM judge, and discovery) inherits `RegionalModelDefaults`, a `mode="before"`
 validator that fills each such absent key with `regional_field_default(<declared
 id>)`. That reaches a stack whenever the stored configuration does not carry the
-key: BDA mode's system defaults ship no chat, classification or extraction model,
+key: Blueprint mode's system defaults ship no chat, classification or extraction model,
 and the Z3 blocks ship none at all. Three properties to rely on:
 
 - A key the input carries is never translated, an explicit `us.` id included, so
@@ -293,7 +302,7 @@ default `IDPConfig()` holds at the same path, which is where a parent
 falls back to the field default (`_default_if_none`), so this is the property that
 keeps clearing a field from changing what it does. Two shapes are excused by
 computation, and each is pinned: a top-level setting the two patterns ship
-differently (`PATTERN_DEPENDENT_PATHS`, today `notes` and `use_bda`), and a prompt
+differently (`PATTERN_DEPENDENT_PATHS`, today `notes` and `use_aws_blueprints`), and a prompt
 whose code default is empty or `None` — the prompts that carry a code copy are
 listed in `PROMPTS_WITH_A_CODE_COPY` and never take it. Lists of models, such as
 `ocr.features`, are compared whole. Anything else that differs is listed one path
@@ -308,7 +317,7 @@ to compare, so this gate says nothing about it.
 |------|---------|
 | `models.py` | Typed `IDPConfig` Pydantic models (per-service config: OCR, classification, extraction, assessment, summarization, evaluation, chat, discovery, …). The source of truth for config field defaults and validation. |
 | `merge_utils.py` | Merge user config with system defaults, diff/strip helpers, and `validate_config()` with its enhanced validators. |
-| `configuration_manager.py` | `ConfigurationManager` — CRUD against the DynamoDB Configuration Table (Default + Custom records), compression, versioning. Takes an optional `region`; see [Region for the underlying clients](#region-for-the-underlying-clients). Also `bda_routing(manager, version, raise_errors, config_revision)`: whether a document under a profile goes down the BDA branch — `use_bda` is set **and** a BDA project is linked to the profile, an unpinned document taking the active profile. `use_bda` is read from the revision the document is pinned to, or from the profile head when it has none; an unreadable pinned revision falls back to the head, as the queue processor's routing does, unless `raise_errors` is set, when it raises. The queue processor's routing rule, stated once for the `processChanges` resolver, which refuses a section or page change to a BDA-mode document. `bda_project_owned_by(version, arn)`: whether this deployment created the BDA project `arn` for `version` (its `BdaProject#<version>` row names it) and no other profile's head links it. A profile's `BdaProjectArn` alone can name any project in the account, so deleting a profile deletes its linked project only when this is True; a failed read raises. |
+| `configuration_manager.py` | `ConfigurationManager` — CRUD against the DynamoDB Configuration Table (Default + Custom records), compression, versioning. Takes an optional `region`; see [Region for the underlying clients](#region-for-the-underlying-clients). Also `bda_routing(manager, version, raise_errors, config_revision)`: whether a document under a profile goes down the BDA branch — `use_aws_blueprints` is set **and** a BDA project is linked to the profile, an unpinned document taking the active profile. `use_aws_blueprints` is read from the revision the document is pinned to, or from the profile head when it has none; an unreadable pinned revision falls back to the head, as the queue processor's routing does, unless `raise_errors` is set, when it raises. The queue processor's routing rule, stated once for the `processChanges` resolver, which refuses a section or page change to a Blueprint-mode document. `bda_project_owned_by(version, arn)`: whether this deployment created the BDA project `arn` for `version` (its `BdaProject#<version>` row names it) and no other profile's head links it. A profile's `BdaProjectArn` alone can name any project in the account, so deleting a profile deletes its linked project only when this is True; a failed read raises. |
 | `migration.py` | Migration of legacy configuration formats to the current JSON-Schema-based format. |
 | `migrations/` | The `config_format_version` hop chain, applied by `migrate_config()` on every read. See [Config format migrations](#config-format-migrations). |
 | `prefix_mappings.py` | Config prefix mappings — which profile a document processes under, decided by its Input-bucket prefix. See [Config prefix mappings](#config-prefix-mappings--prefix_mappingspy). |
@@ -319,6 +328,8 @@ to compare, so this gate says nothing about it.
 | `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
 | `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
+| `lambda_hook_coverage.py` | The LambdaHook coverage inventory: `HOOKABLE_SETTINGS` (each model setting that reaches a hook when set to `LambdaHook`, with the `model_lambda_hook_arn` field its call reads and the configuration that takes it off the hook route), `UNCOVERED_MODEL_SETTINGS` and `UNCOVERED_MODEL_FEATURES` (each model call that cannot reach a hook, with its reason and the issue that will change it), and `MODEL_CLIENT_SITES` (every place that builds a model client, and what it serves). `profile_uses_lambda_hook()` says whether a profile sends any call to a hook. `multi_doc_analysis_hook_refusal()` returns `MULTI_DOC_ANALYSIS_HOOK_MESSAGE` when a configuration, or the delta a save submits, sets `discovery.multi_document.analysis_model_id` to `LambdaHook`, which the cluster analysis agent cannot use; `validate_config` reports it, a `ConfigurationManager` write that submits it raises `ConfigurationValidationError` (including a Save as or Save as default that sends a stored value), and `startMultiDocDiscovery` refuses a job whose profile has it. `coverage_as_dict()` returns the whole inventory as JSON-serialisable data. Plain data with no imports, so hook-only profiles can drive the UI and save-time validation from it. `scripts/tests/test_lambda_hook_coverage.py` fails when the inventory, `IDPConfig`, the code that builds model clients or the [hook guide](../../../../docs/lambda-hook-inference.md#supported-steps) disagree. A setting that becomes hookable moves from the uncovered list to `HOOKABLE_SETTINGS` in the change that makes it so. |
+| `hook_only.py` | Hook-only profiles (`model_routing.require_lambda_hook`), with every rule derived from `lambda_hook_coverage.py`. `hook_only_violations(config)` lists what a hook-only profile may not select (a hookable setting the profile can call that is not `LambdaHook`, `LambdaHook` with no hook ARN, a class-schema model override that is not `LambdaHook`, an option in `REJECTED_OPTIONS`), each naming its setting; `ConfigurationManager` refuses such a save with `ConfigurationValidationError` (reset to default and restoring a revision excepted) and `validate_config` reports each as an error. `USED_ONLY_WHEN` and `NOT_CHECKED` say when a hookable setting's call cannot be made. `REFUSED_FEATURES` are the features with no hook path; `refuse_if_active_profile_is_hook_only(key)` raises `HookOnlyFeatureRefused` (a `ValueError`) while the active profile is hook-only, read with `GetItem` only (the active-profile pointer, then that profile; `ConfigurationManager.active_version_from_pointer`) and cached for 15 s, refusing too while the pointer is absent, which `ensure_active_pointer` at every deployment makes unreachable, and `refuse_direct_agent_if_active_profile_is_hook_only()` is the backstop in `create_strands_bedrock_model`. `refuse_if_job_profile_is_hook_only(key, version)` is the check a pipeline step makes for the profile its job runs under (`job_profile_hook_only_state`), then for the active profile; the embed, cluster analysis and save steps of multi-document discovery call it before their model calls, so a profile made hook-only while a job runs stops at the next of them. A read that fails (a throttle, a network error) answers with the last state read for that profile in the process, however old (`profile_hook_only_state` keeps one per table and profile, and the 15 s cache entry is kept past its window for this), and with `POLICY_UNCONFIRMED` when none was, which is never cached and raises `HookOnlyPolicyUnconfirmed`: a `HookOnlyFeatureRefused` subclass whose message says to retry, whose `retry_later` is True (so `is_transient_error` reports it as transient), and whose class name the REST dispatcher maps to HTTP 503. `HOOK_ONLY_TREATMENT` gives every uncovered inventory entry exactly one treatment, and a test fails when one has none. Each profile head carries `RequireLambdaHook`, reported by `list_config_versions` as `requireLambdaHook` for the web UI. `scripts/generate_hook_only_policy.py` writes `hook_only_policy_as_dict()` to `src/ui/src/constants/hook-only-policy.json`, which the Configuration page reads; `tests/unit/config/test_hook_only.py` fails when that file is stale or the [hook guide](../../../../docs/lambda-hook-inference.md#hook-only-profiles) disagrees. |
 | `retired_models.py` | `RETIRED_MODELS` / `is_retired()` — the single registry of Bedrock models past their end-of-life date. See [Retired models](#retired-models). |
 | `constants.py` | Configuration constants, including the reserved profile names and the active-profile pointer key. |
 | `class_names.py` | Canonical rules for document class ids — `is_valid_class_name()` / `sanitize_class_name()`, and `MAX_DISCOVERED_CLASS_NAME_CHARS`, the length of the type name multi-document discovery reports for a cluster. See [Class ids](#class-ids). |
@@ -400,7 +411,7 @@ sanitize_class_name("???")              # ""  -> caller decides
 Two properties matter when calling it:
 
 - **Valid ids are returned byte-identically**, underscores included. Do not
-  substitute `BdaBlueprintService._sanitize_project_name`, which maps `_` to `-`
+  substitute `BlueprintService._sanitize_project_name`, which maps `_` to `-`
   — renaming a working class would orphan the BDA blueprint created under the
   old name (lookup misses it, and orphan cleanup then deletes it as unexpected).
 - **The empty string means "nothing usable"**, not "use a default". Callers
@@ -927,6 +938,27 @@ from the value the same configuration hashes to now. The curve keys are unaffect
 (they are recomputed from the captured body, never read from the index), but
 anything that compares *stored* index fingerprints must treat a mismatch on a
 pre-normalization revision as "unknown" rather than "changed".
+
+## Value protection — the `value_protection` section
+
+`ValueProtectionConfig` (`models.py`) names the provider that restores protected values
+for review. A profile whose documents hold tokens in place of values (the PII
+Anonymization extension's tokenize-and-restore mode) sets it:
+
+```yaml
+value_protection:
+  enabled: true
+  arn: <provider Lambda ARN, tagged idp:feature-id>
+  featureId: pii-anonymizer
+```
+
+`enabled: true` without an `arn` is refused. The section is declared on `IDPConfig` for
+the same reason as the flat hook sections: `IDPConfig` ignores undeclared keys, so an
+undeclared block would be dropped on every save. Nothing in the pipeline reads it; the
+value-protection resolver (`nested/api-resolvers/src/lambda/value_protection_resolver/`)
+reads it from the document's profile before invoking the provider for the review
+screen's real-values view, after checking the caller's role, the `PiiRevealer` group and
+the document's scope.
 
 ## Review routing — the `routing` section
 
@@ -1523,9 +1555,9 @@ reads and writes *the same name* in whatever region the ambient credentials
 resolve to. On a multi-region account that is a successful write to a different
 stack's configuration table, and the caller is told it succeeded. Every
 `idp-cli config-*` command, `idp-cli bootstrap`, `idp-cli discover`,
-`idp-cli config-sync-bda` and `scripts/migrate_multi_instance_baselines.py` are
+`idp-cli config-sync-blueprints` and `scripts/migrate_multi_instance_baselines.py` are
 out-of-region callers in this sense. Two service classes build their own clients
-and take a `region` for the same reason — `BdaBlueprintService`, which writes
+and take a `region` for the same reason — `BlueprintService`, which writes
 BDA-derived document classes, and both discovery classes, which write the
 discovered schema and rules.
 

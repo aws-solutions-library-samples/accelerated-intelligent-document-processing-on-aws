@@ -104,7 +104,7 @@ def no_bda_calls(monkeypatch):
     """Stub the BDA/config work so only the authorization decision is exercised."""
     service = MagicMock()
     service.sync_bda_to_idp.return_value = {"success": True, "processedClasses": []}
-    monkeypatch.setattr(index, "BdaBlueprintService", lambda *a, **k: service)
+    monkeypatch.setattr(index, "BlueprintService", lambda *a, **k: service)
     manager = MagicMock()
     # A profile an Author may write; which profiles are Admin-only is
     # test_profile_write_rules.py's subject.

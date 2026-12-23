@@ -6,13 +6,18 @@
 # =============================================================================
 
 ocr:
-  # OCR backend. Four values are accepted:
+  # OCR backend. One of:
   #   "textract" - AWS Textract (the default; `features` below applies only here)
   #   "bedrock"  - LLM-based OCR via Bedrock, using model_id/system_prompt/
   #                task_prompt below
   #   "bda"      - Amazon Bedrock Data Automation. Preferred for table-heavy
   #                documents; see `bda_project_arn` on OCRConfig, which the stack
   #                normally supplies through the BDA_OCR_PROJECT_ARN env var
+  #   "textract-insights" - Amazon Textract Insights standard output (lines,
+  #                words and Markdown). See `textract_insights_project_arn` on
+  #                OCRConfig, which the stack normally supplies through the
+  #                TEXTRACT_INSIGHTS_OCR_PROJECT_ARN env var; available only in
+  #                the Regions and accounts Textract Insights serves
   #   "none"     - no text layer; page images only
   #
   # This field is a plain string with no validator, so an unrecognised value is
@@ -27,6 +32,29 @@ ocr:
   # so this is capped below Nova 2 Lite's 64,000-token limit. Empty => use the
   # selected model's maximum output limit (model_config_limits.yaml).
   max_tokens: "10000"
+
+  # For bedrock backend only - checks on each page the model returns. An LLM
+  # transcribing a page can loop on one token until max_tokens stops it
+  # (measured with Nova 2 Lite: a table header, then 959,424 spaces in 10,000
+  # output tokens). A degenerate page is called once more (`retry`), at
+  # retry_temperature / retry_top_p rather than the page call's 0.0 / 0.1: the
+  # same request repeated the runaway in 10 of 13 measured retries, the warmer
+  # one was clean in 10 of 15. If it is still degenerate, whitespace runs
+  # longer than `max_whitespace_run` are collapsed to one separator (no other character changes) and the document
+  # gets an `ocr_page_degenerate` warning. Measured on real pages from every
+  # backend: widest whitespace run under 300, non-whitespace share 0.28 or more,
+  # compression ratio under 10. Bedrock rejects a whitespace-only stop sequence,
+  # so the runaway cannot be stopped earlier than max_tokens.
+  # See idp_common/ocr/README.md ("Degenerate LLM OCR pages").
+  degenerate_page:
+    enabled: true
+    retry: true
+    retry_temperature: 0.5
+    retry_top_p: 0.9
+    max_whitespace_run: 1000
+    min_chars: 10000
+    min_non_whitespace_ratio: 0.05
+    max_compression_ratio: 50
   system_prompt: "You are an expert OCR system. Extract all text from the provided image accurately, preserving layout where possible."
   task_prompt: "Extract all text from this document image. Preserve the layout, including paragraphs, tables, and formatting."
   

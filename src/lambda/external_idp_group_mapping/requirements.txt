@@ -1,0 +1,2 @@
+# idp_common is imported only under TenantGrantSource=IdpClaim.
+../../../lib/idp_common_pkg[dmn,docs_service,image]

@@ -18,6 +18,7 @@ The Utils module provides common utility functions used across the IDP pipeline.
 | `extract_structured_data_from_text(text)` | Extract JSON or YAML structured data from LLM response text |
 | `sanitize_event_for_logging(event)` | Deep-copy an event with denylisted keys redacted and long content-field strings truncated, for safe `logger` output. ⚠️ **Has vendored copies — see below** |
 | `scrub_jwts_in_string(text)` | Replace anything JWT-shaped in free-form text with `***REDACTED***` (not applied by `sanitize_event_for_logging`) |
+| `agent_request_size.install_agent_request_size_guard(agent)` | Hold every request a Strands agent's Bedrock model sends under `image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES`, re-encoding an over-budget request's outgoing copy and refusing one it cannot fit with `RequestImagePayloadTooLarge`. Installed by agentic extraction and multi-document discovery; see the [extraction README](../extraction/README.md#every-agent-model-call-is-held-to-the-request-size--idp_commonutilsagent_request_size) |
 
 ## Usage
 
@@ -287,6 +288,14 @@ own text is judged. Before this, the image and overflow matchers compared
 `ModelThrottledException` (no code of its own) whose text mentioned an image limit
 was taken for a deterministic rejection.
 
+The one exception the matchers recognise by **type** rather than by code and text is
+`RequestImagePayloadTooLarge`, which the image module raises before a request is sent
+when its images cannot be brought under the total request size (#2567).
+`find_request_image_payload_too_large` finds it on the `__cause__` chain;
+`is_image_request_rejection` and `is_image_count_rejection` return `True` for it (it is
+deterministic, and fewer images per request fixes it), and `is_input_token_overflow`
+returns `False`, because a larger window does not help.
+
 In the async decorator's generic branch, `"ValidationException"` is no longer
 matched as a message substring: every wrapper Strands 1.48 raises around a Bedrock
 error is raised `from` it, so the code is on the chain, and the substring only
@@ -358,7 +367,7 @@ other**, so they are defined together rather than at the call sites that use the
 |---|---|---|
 | `LAMBDA_MAX_TIMEOUT_SECONDS` | 900 | The shard function's `Timeout`, which is also Lambda's maximum |
 | `AGENT_READ_TIMEOUT_SECONDS` | 600 | One socket read on the **streamed** agentic call — time to first event, then each inter-event gap |
-| `CONFIDENCE_READ_TIMEOUT_SECONDS` | 300 | One **non-streamed** `converse` in `bedrock/client.py`, which bounds the whole response |
+| `CONFIDENCE_READ_TIMEOUT_SECONDS` | 300 | One socket read on the `bedrock/client.py` call: the whole response for a **non-streamed** `converse`, and the time to first event, then each gap between events, for the **streamed** call simple-mode extraction makes |
 | `BOTOCORE_TOTAL_MAX_ATTEMPTS` | 1 | How many times botocore may attempt a call, and therefore the multiplier on both timeouts above |
 | `AGENT_MAX_TOTAL_BACKOFF_SECONDS` | 90 | Total sleep the retry ladder may spend across all attempts |
 | `AGENT_MAX_BACKOFF_SECONDS` | 60 | A single sleep |
@@ -457,7 +466,7 @@ simulated clock — that a shard meeting an injected `ReadTimeoutError` returns 
 transient error with a full read-timeout window still left to retry in.
 
 ⚠️ **These constants do not bound the ladders in `bedrock/client.py`; the gate does.**
-That module's four application-level ladders — non-streamed `converse`, embedding,
+That module's four application-level ladders — `converse` (non-streamed and streamed), embedding,
 LambdaHook and the OpenAI Responses endpoint — each make `max_retries` attempts backing
 off `initial_backoff` doubling to `max_backoff`, with no cumulative allowance, so their
 nominal worst case is outside one invocation however the arithmetic above comes out:
@@ -551,14 +560,15 @@ argument and field *names* operators need to read a log at all.
 
 ⚠️ **`log_sanitizer.py` is the one file in this package with committed copies
 elsewhere in the repo, and editing it is not a one-file change.** Lambda functions
-under both `nested/api-resolvers/src/lambda/` and `src/lambda/` carry no
-`idp-common` layer. SAM packages each function from its own `CodeUri` directory, so
-they can reach neither this library nor a sibling function's directory at runtime —
-and attaching the base layer (Pillow, pypdfium2, requests: tens of MB) to a handful
-of tiny resolvers and custom resources to reach a stdlib-only module is the wrong
-trade. So each of them holds a **byte-identical** copy as `log_sanitizer.py` and
+under both `nested/api-resolvers/src/lambda/` and `src/lambda/` do not install
+`idp_common`: a function's image holds its own source directory (its
+`Metadata.IdpImage.source`) and the packages its `requirements.txt` names, so
+these can reach neither this library nor a sibling function's directory at
+runtime — and adding `idp_common` and its dependencies (Pillow, pypdfium2,
+requests: tens of MB) to a handful of tiny resolvers and custom resources to reach
+a stdlib-only module is the wrong trade. So each of them holds a **byte-identical** copy as `log_sanitizer.py` and
 imports it as a top-level sibling module. The count is deliberately not quoted
-here: it changes whenever a layer-free function starts logging its event, and the
+here: it changes whenever a function without `idp_common` starts logging its event, and the
 authoritative answer is whatever `scripts/sync_resolver_log_sanitizer.sh` reports
 on its last line.
 
@@ -572,12 +582,12 @@ The contract:
 3. `scripts/tests/test_resolver_log_sanitizer.py` is a **blocking** test. It fails
    if any copy differs by one byte, if a function imports the sibling module
    without holding a copy (or holds an unused one), if a function imports the
-   canonical module while its CloudFormation function declares no `IDPCommon*Layer`
+   canonical module while its `requirements.txt` does not name `lib/idp_common_pkg`
    (an ImportError at cold start), if the sync script stops scanning the same
    Lambda trees the test does, if any handler hand-rolls a local key list again, or
    if any handler under either tree logs its whole invocation event without passing
    it through `sanitize_event_for_logging`.
 
 Keep this file `ruff format`-clean and stdlib-only. Adding a third-party import
-would break every layer-free copy at cold start, and a formatting difference
+would break every copy in a function without `idp_common` at cold start, and a formatting difference
 between this file and a copy breaks byte-identity.

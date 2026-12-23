@@ -21,7 +21,7 @@ A routine migration does not create such a day — the window's low end is trunc
 
 ## What runs when
 
-**A regular stack update with an unchanged `MigrationVersion`** does nothing on the migration side — CFN sees no property change on `DataMartRollupMigrationCustomResource` and doesn't fire the dispatcher. The state machine is dormant. The scheduled hourly rollups and reconciler keep writing new partitions at the widened grain (raw `metering` has carried `document_class` since 0.6.10, so those writes come with the column populated).
+**A regular stack update with an unchanged `MigrationVersion`** does nothing on the migration side — CFN sees no property change on `DataMartRollupMigrationCustomResourceG2` and doesn't fire the dispatcher. The state machine is dormant. The scheduled hourly rollups and reconciler keep writing new partitions at the widened grain (raw `metering` has carried `document_class` since 0.6.10, so those writes come with the column populated).
 
 **A stack update with a bumped `MigrationVersion`** fires the dispatcher, which starts a state-machine execution. On the state-machine side:
 

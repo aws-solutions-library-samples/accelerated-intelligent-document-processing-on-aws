@@ -4,7 +4,7 @@
 """Stack operations for IDP SDK."""
 
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
 from idp_sdk.models import (
@@ -30,6 +30,18 @@ class StackOperation:
     def __init__(self, client):
         self._client = client
 
+    def validate_ecr_repository(self, uri: str) -> str:
+        """Check ``uri`` as a stack's ``ExternalImageRepositoryUri`` and return it.
+
+        It must be an ECR repository URI with no tag or digest, in this client's
+        Region, on the standard ECR host (every function's ``ImageUri`` is built from
+        it). An empty string is returned as is. Raises ``ValueError`` naming the
+        problem; :meth:`deploy` applies the same check to ``ecr_repository``.
+        """
+        from idp_sdk._core.stack import external_image_repository_parameter
+
+        return external_image_repository_parameter(uri, self._client._region)
+
     def deploy(
         self,
         stack_name: Optional[str] = None,
@@ -46,6 +58,7 @@ class StackOperation:
         no_rollback: bool = False,
         role_arn: Optional[str] = None,
         tags: Optional[Dict[str, str]] = None,
+        ecr_repository: Optional[str] = None,
         **kwargs,
     ) -> StackDeploymentResult:
         """
@@ -71,6 +84,11 @@ class StackOperation:
             tags: Stack-level tags (dict) propagated to all taggable resources
                 and nested stacks. On update, omitting tags preserves existing
                 tags; providing them replaces the stack's tag set.
+            ecr_repository: An existing ECR repository in the stack's Region that
+                holds the release's images (fill it with ``publish.build(
+                ecr_repository=...)``). Sets ``ExternalImageRepositoryUri``, so the
+                stack creates no repository of its own and checks the images are
+                there. An empty string switches back to a stack-owned repository.
             **kwargs: Additional parameters
 
         Returns:
@@ -107,6 +125,7 @@ class StackOperation:
             additional_params=additional_params,
             region=self._client._region,
             stack_name=name,
+            ecr_repository=ecr_repository,
         )
 
         deployer = StackDeployer(region=self._client._region)
@@ -276,9 +295,19 @@ class StackOperation:
         allow_replace_retained: bool = False,
         tags: Optional[Dict[str, str]] = None,
         terraform_state: str = "local",
+        cfn_stack_label: Optional[bool] = None,
         module_version: Optional[str] = None,
+        allow_stale_extensions: bool = False,
     ) -> StackDeploymentResult:
         """Deploy or update the accelerator with Terraform (or OpenTofu).
+
+        On an update, the saved plan is also read for the host values extensions
+        read (``aws_ssm_parameter`` resources at ``/idp/<name>/<Name>``,
+        :func:`idp_sdk._core.host_value_drift.changes_from_terraform_plan`). The
+        plan is refused when an installed extension that reads a changing value
+        cannot be applied again afterwards, unless ``allow_stale_extensions``; after
+        the apply each extension a changed value affects is applied again with the
+        template it runs now, and the result's ``extension_reapply`` reports each.
 
         Writes a root configuration into ``terraform_dir`` (default
         ``./idp-terraform/<stack_name>``) — ``main.tf`` calling the published
@@ -344,6 +373,21 @@ class StackOperation:
                 removes them from the ``aws`` resources but may leave them on
                 ``awscc`` resources (see ``write_root_config``). At most 10, and
                 refused for a module published before the module accepted tags.
+            cfn_stack_label: ``False`` creates no CloudFormation label stack
+                (the module's ``enable_cfn_stack_label = false``), for an account
+                that denies ``cloudformation:`` actions: the deployment then makes
+                no CloudFormation call, and ``idp-cli`` and the SDK can no longer
+                address it by ``--stack-name``. ``True`` creates it. ``None`` (the
+                default) keeps the choice this directory's ``main.tf`` records, and
+                creates the label for a new directory. When the label is already
+                off (this directory's ``main.tf`` records it off and
+                ``cfn_stack_label`` is not ``True``) or this is a new directory
+                deployed with ``False``, this method makes no CloudFormation call
+                either: it does not check for a CloudFormation stack of the same
+                name, keeps parameters from the directory's
+                ``idp-cli-parameters.json`` rather than from a label, and returns
+                no outputs. Turning an existing label off reads it once more
+                before the apply, for the parameters it records, and not after.
             terraform_state: ``"local"`` (the default) keeps the state in
                 ``terraform.tfstate`` in ``terraform_dir``, as before this option
                 existed. ``"s3"`` keeps it in an S3 bucket named
@@ -382,8 +426,31 @@ class StackOperation:
         runner = tf.TerraformRunner(terraform_bin, directory)
         tf.check_backend_switch(directory, state_choice)
 
+        # A deploy whose label is already off reads no label and makes no
+        # CloudFormation call at all, so it runs where every cloudformation:
+        # action is denied without a single refused request. The same-name stack
+        # check and the label's recorded parameters come from the label stack, so
+        # both are skipped together. "Already off" means this directory's main.tf
+        # records it off (and this deploy does not turn it back on), or there is
+        # no main.tf yet and this deploy turns it off: a brand-new deployment,
+        # which has no label to read. A deploy that turns an existing label off
+        # still reads it first, because the label is where the parameters in
+        # effect and the creation-fixed values it is held to are recorded.
+        main_tf = directory / "main.tf"
+        skip_label_read = (
+            tf.label_disabled_in(main_tf) and cfn_stack_label is not True
+        ) or (not main_tf.exists() and cfn_stack_label is False)
         deployer = StackDeployer(region=region)
-        stack = self._describe_stack(deployer, name)
+        if skip_label_read:
+            logger.info(
+                "The CloudFormation label stack is off for %s, so no label is read: "
+                "parameters are kept from %s and no outputs are reported",
+                name,
+                directory / tf.PARAMETERS_FILE,
+            )
+            stack = None
+        else:
+            stack = self._describe_stack(deployer, name)
         if stack is not None and not is_terraform_label(stack):
             raise IDPConfigurationError(
                 f"{name} is a CloudFormation stack. A Terraform deployment creates "
@@ -436,6 +503,7 @@ class StackOperation:
                 tags=tags,
                 module_source=tf.LOCAL_MODULE_SOURCE,
                 module_sha256=module_sha256,
+                cfn_stack_label=cfn_stack_label,
             )
         except BaseException:
             # A refused directory (a main.tf idp-cli did not write, a value it
@@ -447,6 +515,10 @@ class StackOperation:
             except OSError as cleanup:
                 logger.warning("Could not clean up %s: %s", directory, cleanup)
             raise
+        # The module before an upgrade whose apply has not succeeded yet, recorded
+        # before the new module is installed (tf.PREVIOUS_MANIFEST_FILE).
+        tf.keep_previous_manifest(directory, previous_manifest, manifest)
+        before_upgrade = tf.read_previous_manifest(directory)
         tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
@@ -462,33 +534,127 @@ class StackOperation:
             values, manifest, defaults, previous_defaults
         ):
             logger.log(level, "%s", line)
-        protected = tf.protected_addresses(manifest, previous_manifest)
+        protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
+        # The state as it was before this deploy changes it, put back if the deploy
+        # stops before its apply starts (tf.StateBeforePlan).
+        before_plan = tf.StateBeforePlan.capture(runner, directory)
+        before_plan.track(runner)
         plan_path = directory / tf.PLAN_FILE
+        applying = False
+        host_value_plan = None
         try:
-            runner.plan(tf.PLAN_FILE)
-            blocked = tf.protected_deletions(runner.show_plan(tf.PLAN_FILE), protected)
+            # An upgrade from a module that created resources through awscc adopts
+            # them as hashicorp/aws ones: removed from state, imported at their new
+            # addresses by the plan below (terraform_adopt).
+            imports = tf.prepare_adoption(
+                runner,
+                directory,
+                manifest,
+                region=region,
+                assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
+            )
+            # A plan refused for a cycle that the state's recorded dependencies make
+            # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
+            # An adopted object deleted outside Terraform is left out of the
+            # imports, or the deploy refused, by tf.plan_adopting.
+            cycled, imports = tf.plan_adopting(
+                runner, directory, manifest, imports, tf.PLAN_FILE
+            )
+            if cycled:
+                if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
+                    runner, directory
+                ):
+                    raise IDPStackError(
+                        "`terraform plan` was refused with Error: Cycle"
+                        + (
+                            ", and no recorded dependency was found to rewrite"
+                            if operation == "UPDATE"
+                            else " on a first deploy, which has no recorded "
+                            "dependency to rewrite"
+                        )
+                        + "; see docs/terraform.md"
+                    )
+                logger.warning(
+                    "The plan was refused with Error: Cycle; planning again with the "
+                    "rewritten dependencies"
+                )
+                # Terraform reports a cycle before it reads any import, so a
+                # vanished adopted object first shows up on this plan.
+                cycled, imports = tf.plan_adopting(
+                    runner, directory, manifest, imports, tf.PLAN_FILE
+                )
+                if cycled:
+                    raise IDPStackError(
+                        "`terraform plan` was refused with Error: Cycle again after "
+                        "the recorded dependencies were rewritten; see "
+                        "docs/terraform.md"
+                    )
+            plan_json = runner.show_plan(tf.PLAN_FILE)
+            tf.refuse_incomplete_adoption(plan_json, imports, directory)
+            blocked = tf.protected_deletions(plan_json, protected)
             if blocked and not allow:
                 tf.refuse_protected_deletions(blocked, directory, protected)
             for address in blocked:
                 logger.warning(
                     "Deleting protected resource %s (allow_replace_stateful)", address
                 )
+            if operation == "UPDATE":
+                host_value_plan = self._terraform_host_value_check(
+                    plan_json, name, allow_stale_extensions
+                )
+            applying = True
             runner.apply_plan(tf.PLAN_FILE)
+        except BaseException:
+            if not applying:
+                try:
+                    before_plan.restore(
+                        runner,
+                        directory,
+                        awscc_provider=tf.awscc_provider_block(
+                            manifest, region, tf.check_assume_role_arn(assume_role_arn)
+                        ),
+                    )
+                except Exception as restore_error:  # noqa: BLE001 - the cause first
+                    from idp_sdk._core import terraform_adopt as adopt
+
+                    logger.error(
+                        "Could not put the state back as it was before this deploy "
+                        "(%s). Run the deploy again before any delete: until a "
+                        "deploy succeeds, resources the adoption took out of state "
+                        "(listed in %s) are not in it, and a delete leaves them "
+                        "standing.",
+                        restore_error,
+                        directory / adopt.ADOPTION_FILE,
+                    )
+            raise
         finally:
             plan_path.unlink(missing_ok=True)
+        tf.clear_previous_manifest(directory)
+        tf.finish_adoption(directory, imports)
         tf.record_effective_parameters(directory, manifest, values, defaults)
-        if tf.crosses_role_policy_rename(previous_manifest, manifest):
+        # The module before the upgrade, not the one a refused attempt installed.
+        upgraded_from = before_upgrade or previous_manifest
+        if tf.crosses_role_policy_rename(upgraded_from, manifest):
             tf.check_role_policies_converged(runner, directory)
         elif operation == "UPDATE" and tf.role_policy_check_undecided(
-            previous_manifest, manifest
+            upgraded_from, manifest
         ):
             tf.warn_role_policy_check_undecided(directory)
 
         outputs: Dict[str, str] = {}
-        stack = self._describe_stack(deployer, name)
+        # With the label off after this apply there is no label to report: it was
+        # never created, or this apply deleted it.
+        stack = (
+            None
+            if tf.label_disabled_in(main_tf)
+            else self._describe_stack(deployer, name)
+        )
         if stack is not None:
             outputs = deployer._get_stack_outputs(stack)
+        lines, reapplied, reapply_error = self._terraform_reapply(
+            host_value_plan, name, allow_stale_extensions
+        )
         return StackDeploymentResult(
             success=True,
             operation=operation,
@@ -496,7 +662,67 @@ class StackOperation:
             stack_name=name,
             stack_id=(stack or {}).get("StackId"),
             outputs=outputs,
+            host_value_lines=lines,
+            extension_reapply=reapplied,
+            extension_reapply_error=reapply_error,
         )
+
+    def _terraform_reapply(self, plan: Any, name: str, allow_stale: bool):
+        """After a Terraform apply, re-apply the extensions a changed host value
+        affects. Returns ``(report lines, results or None, error or None)``; the
+        error is set when the re-apply could not run at all."""
+        if plan is None:
+            return [], None, None
+        lines: List[str] = plan.lines(allow_stale=allow_stale)
+        reapplied = None
+        error_text: Optional[str] = None
+        if plan.before is not None:
+            try:
+                reapplied = self._client.upgrade.reapply_extensions(
+                    stack_name=name, plan=plan
+                )
+            except Exception as error:  # noqa: BLE001 - the apply succeeded
+                error_text = (
+                    f"the re-apply of the extensions could not run ({error}); run "
+                    f"`idp-cli upgrade reapply-extensions --stack-name {name}`"
+                )
+        lines.extend(f"Still stale: {s}" for s in plan.stale_lines())
+        return lines, reapplied, error_text
+
+    def _terraform_host_value_check(
+        self, plan_json: Dict[str, Any], name: str, allow_stale: bool
+    ):
+        """The host-value pre-flight of a Terraform update; raises IDPStackError
+        when it refuses. A pre-flight that cannot run is logged and lets the apply
+        go on: the re-apply after it compares the values themselves."""
+        try:
+            plan = self._client.upgrade.host_values_from_terraform_plan(
+                plan_json, stack_name=name
+            )
+        except Exception as error:  # noqa: BLE001 - a prediction, not the apply
+            logger.warning(
+                "The host-value pre-flight could not run (%s); after the apply, run "
+                "`idp-cli upgrade reapply-extensions --stack-name %s`",
+                error,
+                name,
+            )
+            return None
+        for line in plan.lines(allow_stale=allow_stale):
+            logger.info("%s", line)
+        if plan.hard_refusals or (plan.blocked and not allow_stale):
+            raise IDPStackError(
+                "The plan was not applied: "
+                + " ".join(plan.refusals)
+                + (
+                    ""
+                    if plan.hard_refusals
+                    else " Pass allow_stale_extensions (--allow-stale-extensions) to "
+                    "apply anyway and leave them with the old value."
+                )
+            )
+        for line in plan.stale_lines():
+            logger.warning("allow_stale_extensions: %s stays stale", line)
+        return plan
 
     def delete_terraform(
         self,
@@ -571,11 +797,27 @@ class StackOperation:
         runner.init()
         manifest = tf.read_manifest_from_dir(directory)
         state = runner.show_state()
-        remove, absent = tf.retained_state_addresses(
-            manifest.get("retainedAddresses") or [], runner.state_list()
-        )
+        listed = runner.state_list()
+        retained = manifest.get("retainedAddresses") or []
+        # When an upgrade has not applied yet (its plan failed, or it was refused),
+        # the state is the earlier module's: what that module retained is retained
+        # too (its record, tf.PREVIOUS_MANIFEST_FILE, stays until an apply
+        # succeeds), and a retained resource the new module adopts may still be in
+        # state under its earlier awscc address.
+        earlier = tf.read_previous_manifest(directory).get("retainedAddresses") or []
+        wanted = tf.retained_with_adopted_sources([*retained, *earlier], manifest)
+        remove, _ = tf.retained_state_addresses(wanted, listed)
+        kept = {tf.strip_instance_keys(a) for a in remove}
+        _, absent = tf.retained_state_addresses(retained, listed)
         for addr in absent:
-            logger.info("Retained address not in state, skipped: %s", addr)
+            forms = tf.retained_with_adopted_sources(
+                [addr.removeprefix(tf.MODULE_PREFIX)], manifest
+            )
+            if not any(tf.MODULE_PREFIX + form in kept for form in forms):
+                # Usually a resource the deployment's conditions did not create; a
+                # mistyped address in a plug-in's ModuleCall.retained reads the
+                # same, and then the bucket it meant is emptied and destroyed below.
+                logger.warning("Retained address not in state, skipped: %s", addr)
 
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:
@@ -592,10 +834,32 @@ class StackOperation:
 
     @staticmethod
     def _describe_stack(deployer, name: str) -> Optional[dict]:
+        """The stack of that name, or None when there is none or it cannot be
+        read.
+
+        A Terraform deployment may run where a service control policy denies
+        every ``cloudformation:`` action (with ``enable_cfn_stack_label = false``,
+        the module makes no CloudFormation call at all). ``deploy_terraform``
+        does not call this when the label is off, so such a deploy makes no
+        refused request. A deployment whose label is on but whose caller may not
+        read it is the case left: there a refused read is treated as no stack,
+        the deploy keeps its parameters from the directory's parameters file
+        instead of the label, and reports no outputs.
+        """
         try:
             stacks = deployer.cfn.describe_stacks(StackName=name).get("Stacks") or []
         except deployer.cfn.exceptions.ClientError as e:
             if "does not exist" in str(e):
+                return None
+            code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+            if code in ("AccessDenied", "AccessDeniedException"):
+                logger.warning(
+                    "Cannot read CloudFormation stack %s (%s): treating it as "
+                    "absent. Parameters are kept from this directory, not from "
+                    "the label stack, and no outputs are reported.",
+                    name,
+                    code,
+                )
                 return None
             raise
         return stacks[0] if stacks else None

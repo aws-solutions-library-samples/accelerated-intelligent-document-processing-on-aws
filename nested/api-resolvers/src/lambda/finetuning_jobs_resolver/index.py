@@ -25,7 +25,7 @@ from idp_common import page_tokens
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Environment variables
 TRACKING_TABLE_NAME = os.environ.get("TRACKING_TABLE", "")  # Match CloudFormation env var name

@@ -105,6 +105,7 @@ def _section(env, section_id, *, result=MACHINE, excluded=False, alerts=1):
         * alerts,
         confidence_alert_total=40 if alerts else None,
         missing_required_fields=[{"attribute_name": "Date"}],
+        missing_required_total=None,
         confidence=None,
         blueprint_unscored=False,
         excluded=excluded,
@@ -473,6 +474,8 @@ def _extracted_section(env, section_id="1", *, alerts=("Vendor", "Total"), draft
         {"attribute_name": "Date"},
         {"attribute_name": "Currency"},
     ]
+    # The row stored two of the section's 30 missing required fields.
+    section.missing_required_total = 30
     if draft:
         _put(env, _base_key(section_id), SEEN)
         _draft(env, section_id, DRAFTED, ["Vendor"])
@@ -561,6 +564,7 @@ class TestASectionExtractedAgain:
         assert section.missing_required_fields == [{"attribute_name": "Currency"}]
         # The list is what is left to count.
         assert section.confidence_alert_total is None
+        assert section.missing_required_total is None
 
     @pytest.mark.parametrize(
         ("alert", "kept"),

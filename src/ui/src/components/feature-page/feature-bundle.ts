@@ -74,12 +74,13 @@ function ensureGlobal(): void {
   };
 }
 
-function buildBundleUrl(uiBundlePath: string): string {
-  // Normalise to `<origin>/<path>/ui-bundle.js`. The CloudFront origin serves
-  // both the main UI and the feature bundles, so a leading slash is enough —
-  // no CORS issues.
+/** The URL of a feature bundle, relative to `index.html` (exported for tests). */
+export function buildBundleUrl(uiBundlePath: string): string {
+  // Normalise to `./<path>/ui-bundle.js`, relative to index.html, so it
+  // resolves under `/` (CloudFront) and `/api/` (API Gateway hosting). The
+  // web UI origin serves the feature bundles too, so there is no CORS issue.
   const clean = uiBundlePath.replace(/^\//, '').replace(/\/$/, '');
-  return `/${clean}/ui-bundle.js`;
+  return `./${clean}/ui-bundle.js`;
 }
 
 /** Loads `featureId`'s bundle once, resolving with its registration. */

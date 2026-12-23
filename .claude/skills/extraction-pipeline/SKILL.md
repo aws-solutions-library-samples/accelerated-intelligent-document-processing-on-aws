@@ -14,9 +14,11 @@ Documents → S3 Input Bucket → EventBridge → Queue Sender Lambda
 ```
 
 ## Two Processing Modes
-Controlled by `use_bda` flag in configuration:
+Controlled by the `use_aws_blueprints` flag in configuration (`use_bda` is still
+accepted and read as it). `blueprint_service` chooses which managed service
+Blueprint mode runs on.
 
-### Pipeline Mode (`use_bda: false`) — Default
+### Pipeline Mode (`use_aws_blueprints: false`) — Default
 1. **OCR**: Amazon Textract (or Bedrock OCR backend)
 2. **Classification**: Bedrock LLM — `classification.strategy` is `combined` (one
    call returns boundaries and classes) or `split_then_classify` (boundaries first, then one
@@ -29,8 +31,13 @@ Controlled by `use_bda` flag in configuration:
 5. **Rule Validation**: Custom business rules (criteria validation)
 6. **Summarization**: Document summarization
 
-### BDA Mode (`use_bda: true`)
-- End-to-end processing with Bedrock Data Automation (BDA)
+### Blueprint Mode (`use_aws_blueprints: true`)
+- End-to-end processing on an AWS managed blueprint service, chosen by
+  `blueprint_service`: Amazon Bedrock Data Automation (`bedrock-data-automation`,
+  the default) or Amazon Textract Insights (`textract-insights`)
+- Code: `idp_common.blueprints` (`BlueprintService`, `BlueprintRuntime`,
+  `BlueprintJobResults`); `idp_common.bda` is a compatibility alias. The `bda` OCR
+  backend in Pipeline mode is not Blueprint mode (`idp_common/ocr/bda_ocr.py`)
 - Handles packet or media documents
 - Integrated OCR, classification, and extraction
 - Then → Rule Validation → Summarization
@@ -67,7 +74,7 @@ extraction:
 
 ### Config Structure (YAML)
 ```yaml
-use_bda: false
+use_aws_blueprints: false
 notes: "Description of this configuration"
 
 classes:
@@ -116,8 +123,8 @@ being the **Configuration Preset** stack parameter value. `lending-package-sampl
 the default. Enumerate the rest with `ls config_library/unified/` — they are added and
 renamed often enough that a list here goes stale.
 
-Presets are **not** keyed by processing mode: `use_bda` resolves to `false` for every
-one of them, and each preset's `notes` says to set `use_bda: true` for BDA mode.
+Presets are **not** keyed by processing mode: `use_aws_blueprints` resolves to `false` for every
+one of them, and each preset's `notes` says to set `use_aws_blueprints: true` for Blueprint mode.
 
 ## Key Models and Types (`idp_common.models`)
 ```python

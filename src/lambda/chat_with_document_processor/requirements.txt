@@ -1,6 +1,5 @@
+../../../lib/idp_common_pkg[dmn,docs_service,image]
 # idp_common provides: bedrock client, appsync client, config loader.
-# Provided by Lambda Layer 1 (base) — see nested/appsync/template.yaml for the layer
-# reference pattern used by other AppSync-publishing Lambdas.
 requests
 
 # Pin a newer boto3 than the Lambda runtime default (currently ~1.35) so that

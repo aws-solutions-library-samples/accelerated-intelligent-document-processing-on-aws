@@ -31,8 +31,14 @@ TRANSLATOR = REPO_ROOT / "terraform" / "translator"
 _RESOURCE = re.compile(r'^resource "(\w+)" "(\w+)" \{\n(.*?)^\}', re.M | re.S)
 _LOG_GROUP_REF = re.compile(r"aws_cloudwatch_log_group\.(\w+)")
 _CRAWLER_CONFIG_REF = re.compile(
-    r"^\s*crawler_security_configuration = awscc_glue_security_configuration\.(\w+)",
+    r"^\s*(?:crawler_)?security_configuration = "
+    r"(?:awscc|aws)_glue_security_configuration\.(\w+)",
     re.M,
+)
+#: A CloudWatch encryption block that sets a mode (the aws mapping writes an empty
+#: block for the template's unset, DISABLED, one).
+_CLOUDWATCH_ENCRYPTED = re.compile(
+    r"cloudwatch_encryption \{[^}]*cloudwatch_encryption_mode"
 )
 
 
@@ -62,10 +68,10 @@ def _modules(root: Path) -> list[Path]:
     return [root, *sorted(p for p in (root / "modules").glob("*") if p.is_dir())]
 
 
-def _cfn_functions_without_a_log_group() -> set[str]:
+def _cfn_functions_without_a_log_group() -> tuple[set[str], int]:
     """Terraform labels of the Lambda functions whose CloudFormation definition
     declares no ``LoggingConfig.LogGroup``, across the templates the module
-    is translated from."""
+    is translated from, and how many functions were read."""
     if str(TRANSLATOR) not in sys.path:
         sys.path.insert(0, str(TRANSLATOR))
     from idp_tf.expand import expand, load_template, offline_placeholders
@@ -78,15 +84,17 @@ def _cfn_functions_without_a_log_group() -> set[str]:
         *sorted((REPO_ROOT / "nested").glob("*/template.yaml")),
     ]
     labels = set()
+    read = 0
     for path in templates:
         resources = expand(offline_placeholders(load_template(path)))["Resources"]
         for lid, res in resources.items():
             if res.get("Type") != "AWS::Lambda::Function":
                 continue
+            read += 1
             logging = (res.get("Properties") or {}).get("LoggingConfig") or {}
             if not logging.get("LogGroup"):
                 labels.add(snake(lid))
-    return labels
+    return labels, read
 
 
 def _values(module: str, kind: str, label: str, body: str) -> dict | None:
@@ -127,6 +135,23 @@ def _values(module: str, kind: str, label: str, body: str) -> dict | None:
                 )
             },
         }
+    if kind == "aws_glue_security_configuration":
+        mode = "SSE-KMS" if _CLOUDWATCH_ENCRYPTED.search(body) else "DISABLED"
+        return {
+            "name": f"{module}-{label}",
+            "encryption_configuration": [
+                {"cloudwatch_encryption": [{"cloudwatch_encryption_mode": mode}]}
+            ],
+        }
+    if kind == "aws_glue_crawler":
+        config = _CRAWLER_CONFIG_REF.search(body)
+        return {
+            "name": f"{module}-{label}",
+            "role": f"{module}-role",
+            "security_configuration": (
+                f"{module}-{config.group(1)}" if config else None
+            ),
+        }
     if kind == "awscc_glue_crawler":
         config = _CRAWLER_CONFIG_REF.search(body)
         return {
@@ -161,6 +186,21 @@ def test_every_lambda_default_log_group_is_reported(module_dir):
     from idp_sdk._core import terraform_deploy as tf
 
     state = _synthetic_state(module_dir)
+    # Every function of the main deployment declares its log group (#2626), so
+    # the module alone gives the report nothing to find. One function with no
+    # logging_config, as a module from an earlier release has, keeps the
+    # comparison below about something.
+    state["values"]["root_module"]["resources"].append(
+        {
+            "address": "module.probe.aws_lambda_function.unlogged_function",
+            "mode": "managed",
+            "type": "aws_lambda_function",
+            "values": {
+                "function_name": "probe-unlogged_function",
+                "logging_config": [],
+            },
+        }
+    )
     reported = tf.service_log_groups(state)
     created_for: dict[str, set[str]] = {}
     for entry in reported:
@@ -173,19 +213,23 @@ def test_every_lambda_default_log_group_is_reported(module_dir):
         for r in state["values"]["root_module"]["resources"]
         if r["type"] == "aws_lambda_function"
     }
-    expected = _cfn_functions_without_a_log_group()
-    # An empty expectation would make the comparison below vacuous, and a
-    # function the translation lost would silently leave it.
-    assert expected, "no function without a log group found; the derivation broke"
-    assert expected <= lambdas, sorted(expected - lambdas)
+    without, read = _cfn_functions_without_a_log_group()
+    # A derivation that read no function would make the comparison below
+    # vacuous; an empty `without` is the expected answer, and rule 1 of
+    # test_lambda_log_groups.py is what keeps it empty.
+    assert read, "no Lambda function read from the templates; the derivation broke"
+    assert without <= lambdas, sorted(without - lambdas)
+    expected = without | {"unlogged_function"}
     assert created_for.get("aws_lambda_function") == expected
     for entry in reported:
         _, module, kind, label = entry["created_for"][0].split(".")
         if kind == "aws_lambda_function":
             assert entry["physical_id"] == f"/aws/lambda/{module}-{label}"
 
-    # Every CodeBuild project names a declared group, which destroy deletes.
-    assert any(
+    # Nothing builds in the account any more (the images and the web UI are built
+    # at publish time), so the module has no CodeBuild project whose log group a
+    # destroy would leave behind.
+    assert not any(
         r["type"] == "aws_codebuild_project"
         for r in state["values"]["root_module"]["resources"]
     )

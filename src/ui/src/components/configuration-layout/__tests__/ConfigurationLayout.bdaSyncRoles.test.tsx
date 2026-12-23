@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * On a BDA profile's page, Sync from BDA and Sync to BDA are offered only to the roles the
- * API admits for syncBdaIdp, and a sync the API refuses is shown with words the user can
- * act on. The page and the real `useUserRole` are rendered for a user in each app group;
+ * On a Blueprint-mode profile's page, Sync blueprints from project and Sync blueprints to
+ * project are offered only to the roles the API admits for syncBlueprints, and a sync the
+ * API refuses is shown with words the user can act on. The banner names the linked
+ * project and the Blueprint service the profile selects. The page and the real `useUserRole` are rendered for a user in each app group;
  * the expected answer is read from scripts/api_rbac_expectations.yaml.
  */
 import React from 'react';
@@ -20,7 +21,8 @@ import { CONFIGURATION_ACTIONS } from './configuration-actions';
 const state = vi.hoisted(() => ({
   fetchSharedAuthSession: vi.fn(),
   graphql: vi.fn(),
-  syncBdaIdp: vi.fn(),
+  syncBlueprints: vi.fn(),
+  config: {} as Record<string, unknown>,
 }));
 
 vi.mock('../../../api/auth-session', () => ({ fetchSharedAuthSession: (...args: unknown[]) => state.fetchSharedAuthSession(...args) }));
@@ -94,17 +96,20 @@ const menuItemIds = (): string[] => {
 beforeEach(() => {
   resetSharedProfileScope();
   state.fetchSharedAuthSession.mockReset();
-  state.syncBdaIdp.mockReset();
+  state.syncBlueprints.mockReset();
+  state.config = { use_aws_blueprints: true, classes: [] };
   state.graphql.mockReset().mockImplementation(({ query }: { query: unknown }) => {
     const q = String(query);
     if (q.includes('getMyProfile')) return Promise.resolve({ data: { getMyProfile: { allowedConfigVersions: [], allowedTestSets: [] } } });
-    if (q.includes('syncBdaIdp')) return state.syncBdaIdp();
+    // The UI sends the operation by its current name only.
+    if (q.includes('syncBdaIdp')) throw new Error('the UI sent syncBdaIdp');
+    if (q.includes('syncBlueprints')) return state.syncBlueprints();
     return Promise.resolve({
       data: {
         getConfigVersion: {
           success: true,
           Schema: JSON.stringify({ type: 'object', properties: {} }),
-          Default: JSON.stringify({ use_bda: true, classes: [] }),
+          Default: JSON.stringify(state.config),
           Custom: JSON.stringify({}),
         },
       },
@@ -112,9 +117,9 @@ beforeEach(() => {
   });
 });
 
-describe('Sync from BDA and Sync to BDA on a BDA profile', () => {
+describe('Sync blueprints from project and Sync blueprints to project on a Blueprint-mode profile', () => {
   describe.each(ALL_APP_GROUPS)('a user in the %s group', (group) => {
-    it('is offered both exactly when the server admits the group for syncBdaIdp', async () => {
+    it('is offered both exactly when the server admits the group for syncBlueprints', async () => {
       await renderAs([group]);
       const ids = menuItemIds();
       // The menu renders for every group: Export is always there, so a missing sync item is the gate.
@@ -125,8 +130,54 @@ describe('Sync from BDA and Sync to BDA on a BDA profile', () => {
     });
   });
 
+  // An older stack's API can still return the earlier key during an upgrade.
+  it.each([
+    ['use_aws_blueprints', { use_aws_blueprints: true }],
+    ['use_bda', { use_bda: true }],
+  ])('offers both on a profile that turns Blueprint mode on with %s', async (_key, flag) => {
+    state.config = { ...flag, classes: [] };
+    await renderAs(['Admin']);
+    const ids = menuItemIds();
+    expect(ids).toContain('sync-from-bda');
+    expect(ids).toContain('sync-to-bda');
+  });
+
+  it('offers neither when use_aws_blueprints is off, whatever an earlier use_bda says', async () => {
+    state.config = { use_aws_blueprints: false, use_bda: true, classes: [] };
+    await renderAs(['Admin']);
+    const ids = menuItemIds();
+    expect(ids).toContain('export');
+    expect(ids).not.toContain('sync-from-bda');
+    expect(ids).not.toContain('sync-to-bda');
+  });
+
+  it.each([
+    [{}, 'Amazon Bedrock Data Automation'],
+    [{ blueprint_service: 'bedrock-data-automation' }, 'Amazon Bedrock Data Automation'],
+    [{ blueprint_service: 'textract-insights' }, 'Amazon Textract Insights'],
+  ])('names the service the profile selects beside the linked project (%j)', async (service, name) => {
+    state.config = { use_aws_blueprints: true, ...service, classes: [] };
+    await renderAs(['Admin']);
+
+    const banner = createWrapper(document.body)
+      .findAllAlerts()
+      .find((alert) => alert.findHeader()?.getElement().textContent === 'Blueprint project linked');
+    expect(banner).toBeDefined();
+    expect(banner!.findContent().getElement().textContent).toContain(
+      `Blueprint project (${name}): arn:aws:bedrock:us-east-1:000000000000:data-automation-project/x`,
+    );
+  });
+
+  it('shows no blueprint project banner on a Pipeline-mode profile', async () => {
+    state.config = { use_aws_blueprints: false, classes: [] };
+    await renderAs(['Admin']);
+
+    expect(screen.queryByText('Blueprint project linked')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Blueprint project \(/)).not.toBeInTheDocument();
+  });
+
   it('shows a refused sync with the permission text, not "Sync failed: undefined"', async () => {
-    state.syncBdaIdp.mockRejectedValue(REFUSED);
+    state.syncBlueprints.mockRejectedValue(REFUSED);
     await renderAs(['Author']);
     const menu = actionsMenu();
     menu.openDropdown();
@@ -140,11 +191,11 @@ describe('Sync from BDA and Sync to BDA on a BDA profile', () => {
     await settle();
     await settle();
 
-    expect(state.syncBdaIdp).toHaveBeenCalled();
-    expect(screen.getByText('BDA/IDP sync error')).toBeInTheDocument();
+    expect(state.syncBlueprints).toHaveBeenCalled();
+    expect(screen.getByText('Blueprint sync error')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'You do not have permission to sync this profile with BDA. If your account is new, ask an administrator to assign it a role.',
+        "You do not have permission to sync this profile's blueprints. If your account is new, ask an administrator to assign it a role.",
       ),
     ).toBeInTheDocument();
   });

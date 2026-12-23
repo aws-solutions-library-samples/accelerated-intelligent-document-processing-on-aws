@@ -11,7 +11,7 @@ The OCR service is designed to process PDF documents and extract text using mult
 
 ## OCR Backend Options
 
-The service supports four OCR backends, each with different capabilities and use cases:
+The service supports these OCR backends, each with different capabilities and use cases:
 
 ### 1. Textract Backend (Default - Recommended for Assessment)
 - **Technology**: AWS Textract OCR service
@@ -23,7 +23,7 @@ The service supports four OCR backends, each with different capabilities and use
 
 ### 2. BDA Backend (Bedrock Data Automation standard-output OCR)
 - **Technology**: Amazon Bedrock Data Automation "standard output" used as a pure OCR engine (no blueprints/extraction).
-- **Confidence Data**: ✅ Word-level confidence + bounding boxes. (BDA's *line* confidence is unreliable, so the service reconstructs each line's confidence as the mean of its words — see `idp_common/bda/bda_ocr.py`.)
+- **Confidence Data**: ✅ Word-level confidence + bounding boxes. (BDA's *line* confidence is unreliable, so the service reconstructs each line's confidence as the mean of its words — see `idp_common/ocr/bda_ocr.py`.)
 - **Features**: Reading-order **markdown with tables and layout** in a single call — no feature flags to compose. Auto-enables the agentic extraction table tool.
 - **Assessment Quality**: ⭐⭐⭐ Real word-level confidence/geometry preserved.
 - **Cost**: flat **$10/1K pages** regardless of tables/forms/layout.
@@ -49,7 +49,7 @@ video/audio/document modality in Standard Output Configuration` — so the
 also treats that ValidationException as "unsupported here" and returns an empty
 ARN rather than failing the stack, so a commercial region that refuses the
 project shape degrades the same way. ca-central-1 is one such region: it refuses
-the SYNC document project while asynchronous BDA (BDA mode) works there, so
+the SYNC document project while asynchronous BDA (Blueprint mode) works there, so
 `ocr.backend: bda` is unavailable in Canada (Central) and the custom resource logs
 one expected ERROR line per deployment. The project sets `modalityRouting: {jpeg: DOCUMENT,
 png: DOCUMENT}` and the page is passed by **`s3Uri`** (extension-bearing) so BDA
@@ -82,7 +82,17 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 > identity/absent, or when `original_image_size` is unavailable (falls back to
 > treating corners as already page-normalized).
 
-### 3. Bedrock Backend (LLM-based OCR, incl. LambdaHook)
+### 3. Textract Insights Backend (`backend: "textract-insights"`)
+- **Technology**: Amazon Textract Insights standard ("extraction") output, through a stack-scoped project that holds no blueprints (`textract_insights_ocr.py`).
+- **Confidence Data**: ✅ Line- and word-level confidence and bounding boxes.
+- **Text**: page Markdown with tables and layout.
+- **How a page is processed**: Textract Insights has no synchronous operation, so each page image is a short job (`StartDocumentInsights`, polled with `GetDocumentInsights`; about 10 seconds a page when measured). The job's output goes to the working bucket under `<document>/ocr/textract-insights/<page>/`. Its standard output has the same shape as Bedrock Data Automation's, so `bda_ocr.bda_standard_output_to_textract_blocks` converts it to Textract-format blocks unchanged, and `textConfidence.json`, `rawText.json` and the page data are built as for the `bda` backend.
+- **Project**: the stack creates it with the `TextractInsightsOCRProjectG2` custom resource and passes its ARN as `TEXTRACT_INSIGHTS_OCR_PROJECT_ARN`; `ocr.textract_insights_project_arn` overrides it. Where Textract Insights does not answer (a Region it does not serve, or an account without access) the resource deploys with an empty ARN, and a profile that selects this backend fails each page with a message saying so. Granting access later does not create the project on the next stack update, because CloudFormation runs the resource again only when its properties change; set `ocr.textract_insights_project_arn` instead.
+- **Concurrent-job limit**: `StartDocumentInsights` answers `LimitExceededException` when the account's open-job limit is full. `run_page` waits that out with jittered exponential backoff (2 s doubling to 30 s, `DEFAULT_JOB_LIMIT_WAIT_SECONDS` = 240 s of waiting, not counting botocore's own retries inside each attempt), sleeping only when the whole backoff fits in what is left of the Lambda invocation (`idp_common.lambda_deadline`, which the OCR handler publishes). When the wait is spent or does not fit, the page fails with `TextractInsightsRetryLater`, whose `retry_later = True` makes `utils.transient_errors.is_transient_error` read it as transient, so the handler raises `TransientError` and `OCRStep` retries the document. Polling a running job ends the same way when the invocation is about to run out; that job is not reused, so the retried page starts and pays for a new one. The shared `LimitExceededException` classification is unchanged, because on other services that code reports a quota a retry cannot clear. botocore's own retries do not cover the limit under load: the client retries the code, but the retry quota it shares across page threads can run out, and the error then arrives unretried (the bare `LimitExceededException` page errors seen in #2662, without botocore's `reached max retries` text).
+- **Metering**: `OCR/textract-insights/documents-extraction`, one page per page.
+- **Requires**: botocore 1.44.8 or later (the OCR function's container image installs a current SDK).
+
+### 4. Bedrock Backend (LLM-based OCR, incl. LambdaHook)
 - **Technology**: Amazon Bedrock LLMs (Claude, Nova) for text extraction, or a custom `LambdaHook` (`model_id: "LambdaHook"`) that proxies to any inference provider.
 - **Confidence Data**:
   - Plain Bedrock LLM OCR: ❌ No confidence data (displays "No confidence data available from LLM OCR").
@@ -91,7 +101,7 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 - **Assessment Quality**: ❌ for plain LLM OCR; ⭐⭐⭐ when a LambdaHook supplies `textractBlocks` confidence.
 - **Use Cases**: Challenging documents where traditional OCR fails; integrating external OCR providers via the LambdaHook feature.
 
-### 4. None Backend (Image-only)
+### 5. None Backend (Image-only)
 - **Technology**: No OCR processing
 - **Confidence Data**: ❌ No confidence data (displays "No OCR performed")
 - **Features**: Image extraction and storage only
@@ -226,6 +236,82 @@ and does not fail the page. A skipped page with no record, such as one written
 before the record existed, adds nothing and is logged (a missing record and an
 unreadable one are logged differently); it is not processed again.
 
+### Degenerate LLM OCR pages
+
+An LLM transcribing a page can fall into a loop and repeat one token until its
+output cap stops it. With Nova 2 Lite on a synthetic bank-statement page this
+returned a table header followed by 959,424 spaces: 17 non-whitespace characters
+in 959,450, from a call that stopped on its 10,000-token cap. Left alone, such a page is the input of
+classification and extraction: on the four-page document it came from, extraction
+read about 69,800 input tokens instead of about 11,400, the document cost about
+2.5 times as much, and in two of three runs it was split into two sections.
+
+`OcrService` therefore checks every Bedrock answer (pages, image files, and images
+embedded in Word documents) with `idp_common.ocr.degenerate_page`, against the
+limits in `ocr.degenerate_page` (`DegeneratePageConfig`):
+
+| Signal | Fires when | Measured on real pages |
+|---|---|---|
+| `whitespace_run` | one whitespace run is longer than `max_whitespace_run` (1000) | widest run under 300 |
+| `low_text_density` | a page of at least `min_chars` (10,000) is less than `min_non_whitespace_ratio` (0.05) non-whitespace | 0.28 or more |
+| `repetition` | a page of at least `min_chars` compresses by more than `max_compression_ratio` (50) **and** its call stopped on the output cap | ratio under 10 |
+
+The real-page figures come from every saved page result available when the
+limits were set (Textract, BDA and Bedrock OCR, 114 pages), so each limit has
+several times that headroom. The `repetition` signal also needs the output-cap
+stop reason, so a page that is repetitive by nature, such as a blank ledger,
+ends on its own and is not flagged. A response with no stop reason (a LambdaHook
+that omits it) is never judged on that signal. Every check is a single linear
+pass, because the input it exists for is a megabyte of spaces.
+
+A degenerate answer is handled in three steps:
+
+1. **Retry once** (`retry: true`), at `retry_temperature` 0.5 and `retry_top_p`
+   0.9 instead of the page call's 0.0 and 0.1. The runaway is nondeterministic but
+   strongly correlated between consecutive identical calls: on the page above,
+   26 of 40 identical calls ran away, and an identical request sent straight after
+   a runaway repeated it in 10 of 13 trials, while the warmer retry was clean in
+   10 of 15. If the retry is clean, its text and raw response are used and nothing is
+   recorded on the document beyond a log line. Its text can differ slightly from a
+   temperature-0 transcription of the same page.
+2. **Repair.** If the retry is degenerate too, or fails, or `retry` is off, the
+   attempt with the most non-whitespace text is kept and every whitespace run
+   longer than `max_whitespace_run` is replaced by a single space, or a single
+   line break if the run contained one. No other character is changed, so real
+   text is never dropped. A `repetition` answer is reported and left as returned,
+   because which repeats are real cannot be decided from the text. The repaired
+   text is what `result.json` and `pageData.json` hold; `rawText.json` keeps the
+   model's response as returned.
+3. **Flag.** The document gets a document-level `ProcessingIssue` with
+   `stage: "ocr"`, `severity: "warning"` and `code: "ocr_page_degenerate"`, whose
+   `details` carry the page id, the signals, the measurements, the stop reason,
+   the number of calls and the repaired length. It is shown in the Web UI's
+   Document Details panel and stored with the document's processing issues. The
+   repaired page is still incomplete: the model stopped before transcribing the
+   rest of the page.
+
+Every call is metered, so a retried page reports the usage of both calls.
+
+**Why the runaway is not stopped earlier.** The call runs to `ocr.max_tokens`
+(10,000 by default), which at Nova 2 Lite's price is about $0.025 and 25 to 30
+seconds per runaway call. A whitespace stop sequence would end it within a few
+tokens, but Bedrock rejects one (`The stop sequence value at
+inferenceConfig.stopSequences.0 is blank`). Lowering `max_tokens` would shorten
+the runaway but truncate dense pages, which legitimately need several thousand
+output tokens, so it is left alone; the downstream cost, which is the larger
+one, is what the repair removes.
+
+**Limitations.** A page recovered by a retried OCR step (see "Pages recovered by
+a retry are still metered") is not checked again, so a warning recorded by the
+failed attempt is not carried to the retry. `enabled: false` turns the checks
+off and keeps every answer as returned.
+
+**Rolling back.** A stack update writes the `ocr.degenerate_page` block into the
+stored default configuration. The previous release has no such field and ignores
+the block, logging it as an unknown nested key (checked against the published
+0.6.18 code: configuration reads, the default-configuration update and validation
+all accept it), so a rollback or downgrade runs as before, without the checks.
+
 ### Legacy Pattern (Deprecated)
 
 ```python
@@ -274,6 +360,16 @@ ocr:
   max_tokens: "10000"
   system_prompt: "You are an OCR system..."
   task_prompt: "Extract all text from this image..."
+  # Runaway-page checks on each Bedrock OCR answer. See "Degenerate LLM OCR pages".
+  degenerate_page:
+    enabled: true
+    retry: true
+    retry_temperature: 0.5
+    retry_top_p: 0.9
+    max_whitespace_run: 1000
+    min_chars: 10000
+    min_non_whitespace_ratio: 0.05
+    max_compression_ratio: 50
 ```
 
 ### Memory-Optimized Image Extraction

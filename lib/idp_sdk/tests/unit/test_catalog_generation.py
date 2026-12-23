@@ -562,3 +562,67 @@ def test_oss_workflow_service_roles_come_from_the_manifest():
         )
         == {}
     )
+
+
+# ---------------------------------------------------------------------------
+# hostValueSources: whether the template accepts HostValueSource=ssm, which the
+# host's getFeatureLaunchUrl reads from the catalog entry.
+# ---------------------------------------------------------------------------
+
+
+def test_marketplace_host_value_sources_are_carried(publisher_in_tmp):
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path,
+        """
+schemaVersion: "1.1"
+features:
+  - featureId: migrated-ext
+    displayName: "Migrated"
+    hostValueSources: [ssm, exports]
+  - featureId: plain-ext
+    displayName: "Plain"
+""",
+    )
+    catalog = pub.write_catalog_file([])
+    by_id = {f["featureId"]: f for f in catalog["features"]}
+    assert by_id["migrated-ext"]["hostValueSources"] == ["exports", "ssm"]
+    assert "hostValueSources" not in by_id["plain-ext"]
+
+
+@pytest.mark.parametrize(
+    "sources", ["[ssm]", "[exports]", "ssm", "[ssm, ssm]", "[1, 2]"]
+)
+def test_an_invalid_marketplace_host_value_source_list_is_fatal(
+    publisher_in_tmp, sources
+):
+    pub, tmp_path = publisher_in_tmp
+    _write_marketplace(
+        tmp_path,
+        f"""
+schemaVersion: "1.1"
+features:
+  - featureId: migrated-ext
+    displayName: "Migrated"
+    hostValueSources: {sources}
+""",
+    )
+    with pytest.raises(SystemExit):
+        pub.write_catalog_file([])
+
+
+def test_oss_host_value_sources_come_from_the_template(tmp_path):
+    from types import SimpleNamespace
+
+    manifest = SimpleNamespace(template=SimpleNamespace(path="template.yaml"))
+    (tmp_path / "template.yaml").write_text(
+        "Parameters:\n  HostValueSource: {Type: String, Default: exports,"
+        " AllowedValues: [exports, ssm]}\nResources: {}\n",
+        encoding="utf-8",
+    )
+    assert IDPPublisher._oss_host_value_sources(tmp_path, manifest) == {
+        "hostValueSources": ["exports", "ssm"]
+    }
+    (tmp_path / "template.yaml").write_text("Resources: {}\n", encoding="utf-8")
+    assert IDPPublisher._oss_host_value_sources(tmp_path, manifest) == {}
+    assert IDPPublisher._oss_host_value_sources(tmp_path / "none", manifest) == {}

@@ -11,14 +11,19 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from . import completeness, moved, safety, suppressions
+from . import completeness, extension, mapper_registry, moved, safety, suppressions
+from . import plugin as plugins
 from .assets import deterministic_zip
-from .awscc_schema import AwsccSchema
+from .aws_mappers import HYBRID_TYPES
+from .aws_mappers_messaging import generates_secret_value
+from .awscc_schema import AwsccSchema, awscc_type_name
 from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
-from .static_files import VERSIONS_TF, bridge_tf, label_tf
+from .static_files import bridge_tf, label_tf, versions_tf
 from .translate import (
+    EXTENSION_STACK_NAME_MAX_LENGTH,
     LIFECYCLE_OVERRIDES,
+    MODES,
     STABLE_CUSTOM_OUTPUTS,
     TAGS_VAR,
     TranslationError,
@@ -36,6 +41,23 @@ TEMPLATE_VARIANTS = (
     ("template.yaml", "headless"),
     ("template.yaml", "govcloud"),
 )
+
+
+#: Where the in-tree feature-platform extensions live, relative to the repository
+#: root. An extension is a directory there holding ``feature.yaml``.
+EXTENSIONS_DIR = "feature-platform"
+
+
+def extension_templates(repo: Path) -> list[str]:
+    """Every in-tree extension's template, relative to the repository root, the
+    set ``--extension`` must translate (``tests/test_extension.py``).
+    Derived from ``feature.yaml``, so a new extension is covered unlisted."""
+    root = repo / EXTENSIONS_DIR
+    return sorted(
+        f"{EXTENSIONS_DIR}/{manifest.parent.name}/template.yaml"
+        for manifest in root.glob("*/feature.yaml")
+        if (manifest.parent / "template.yaml").is_file()
+    )
 
 
 def apply_variant(template: Path, variant: str | None, workdir: Path) -> Path:
@@ -68,7 +90,9 @@ def apply_variant(template: Path, variant: str | None, workdir: Path) -> Path:
     return out
 
 
-def cfn_types_in_tree(template: Path, variant: str | None = None) -> set[str]:
+def cfn_types_in_tree(
+    template: Path, variant: str | None = None, is_extension: bool = False
+) -> set[str]:
     """Every resource type in a template and its nested templates (offline)."""
     import tempfile
 
@@ -77,7 +101,10 @@ def cfn_types_in_tree(template: Path, variant: str | None = None) -> set[str]:
     types: set[str] = set()
     with tempfile.TemporaryDirectory() as tmp:
         source = apply_variant(template, variant, Path(tmp))
-        pending = [expand(offline_placeholders(load_template(source)))]
+        loaded = load_template(source)
+        if is_extension:
+            loaded = extension.prepare(loaded)
+        pending = [expand(offline_placeholders(loaded))]
     while pending:
         t = pending.pop()
         for res in t.get("Resources", {}).values():
@@ -142,14 +169,16 @@ def local_loader(root: Path) -> Callable[[str], dict[str, Any]]:
 def write_module(
     tr: Translator, out: Path, files: dict[str, str], rendered: bool = False
 ) -> None:
-    files["versions.tf"] = VERSIONS_TF.replace(
-        "AWSCC_VERSION", tr.schema.version or "1.0.0"
+    files["versions.tf"] = versions_tf(
+        (tr.schema.version or "1.0.0") if tree_uses_awscc(tr) else None,
+        uses_random=tree_generates_secret_value(tr),
     )
     if tr.custom_tokens:
         files["bridge.tf"] = bridge_tf(
             tr.permissions_boundary_variable(),
             kms_key=tr.bridge_kms_key(),
             access_log_bucket=tr.bridge_access_log_bucket(),
+            vpc=tr.bridge_vpc_config(),
         )
     out.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
@@ -172,6 +201,100 @@ def write_module(
         write_module(child, out / "modules" / name, child_files, rendered)
 
 
+def tree_uses_awscc(tr: Translator) -> bool:
+    """Whether this module or any module under it has an awscc resource."""
+    return any(p.kind == "awscc" for p in tr.plans.values()) or any(
+        tree_uses_awscc(child) for child in tr.children.values()
+    )
+
+
+def tree_generates_secret_value(tr: Translator) -> bool:
+    """Whether this module or any module under it generates a secret's value,
+    and so needs the ``hashicorp/random`` provider."""
+    return any(generates_secret_value(p) for p in tr.plans.values()) or any(
+        tree_generates_secret_value(child) for child in tr.children.values()
+    )
+
+
+def tree_adoptions(
+    tr: Translator, prefix: str = "", kinds: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    """The ``adoptions`` of ``idp-terraform.json``: for every resource an earlier
+    release wrote as awscc and this one writes as hashicorp/aws, the old address
+    and each new address with the import id it needs (``mapper_registry``).
+    Addresses are from the root module, without instance keys, as in
+    ``resources``. idp-cli carries a counted module's key over from the state it
+    reads; a resource's own key comes from ``instanceKind``, how this module keys
+    the new resource (:func:`moved.instance_kinds`: ``count``, ``for_each`` or
+    ``single``), because the old resource's key is that of an earlier release,
+    which may have had no ``count`` where this one has (or the reverse).
+
+    Must be called on a rendered tree; a target this tree did not write as a
+    resource block fails the translation, since its key could not be known."""
+    if kinds is None:
+        kinds = tree_instance_kinds(tr)
+
+    def target(address: str, template: str) -> dict[str, Any]:
+        full = prefix + address
+        kind = kinds.get(full)
+        if kind is None:
+            raise TranslationError(
+                f"adoption target {full} is not a resource block this module "
+                "writes, so the instance key an upgrade imports it at is unknown"
+            )
+        return {"address": full, "importId": template, "instanceKind": kind}
+
+    out: list[dict[str, Any]] = []
+    for plan in tr.plans.values():
+        if plan.kind == "module":
+            out.extend(
+                tree_adoptions(
+                    tr.children[plan.name], f"{prefix}module.{plan.name}.", kinds
+                )
+            )
+            continue
+        if not mapper_registry.needs_adoption(tr, plan):
+            continue
+        targets = mapper_registry.adoption_targets(tr, plan)
+        exact = f"{prefix}{awscc_type_name(plan.cfn_type)}.{plan.name}"
+        out.append(
+            {
+                "logicalId": plan.logical_id,
+                "cfnType": plan.cfn_type,
+                "from": exact,
+                "to": [target(address, template) for address, template in targets],
+            }
+        )
+        for pattern, fallback in mapper_registry.fallback_adoption_targets(tr, plan):
+            out.append(
+                {
+                    "logicalId": plan.logical_id,
+                    "cfnType": plan.cfn_type,
+                    "fallbackFor": exact,
+                    "fromPattern": re.escape(prefix) + pattern,
+                    "to": [target(address, template) for address, template in fallback],
+                }
+            )
+    return out
+
+
+def tree_claimed(tr: Translator, prefix: str = "") -> list[str]:
+    """Addresses of every resource a plug-in wrote as a module block."""
+    out = [prefix + p.address for p in tr.plans.values() if p.kind == "plugin"]
+    for name, child in tr.children.items():
+        out.extend(tree_claimed(child, f"{prefix}module.{name}."))
+    return out
+
+
+def tree_children(tr: Translator) -> list[Translator]:
+    """Every nested module's translator, depth first."""
+    out = []
+    for child in tr.children.values():
+        out.append(child)
+        out.extend(tree_children(child))
+    return out
+
+
 def resource_keys(tr: Translator) -> set[tuple[str, str]]:
     keys = {(p.cfn_type, p.logical_id) for p in tr.plans.values()}
     for child in tr.children.values():
@@ -192,7 +315,13 @@ HEADER = re.compile(
 #: Version 2 adds statefulAddresses, resources, moves and customOutputEdges;
 #: every version-1 key is unchanged. Version 3 adds ``inlinePolicies`` to each
 #: IAM role's resource entry, and labels inline policies by name.
-MANIFEST_FORMAT_VERSION = 3
+#: Version 4 adds ``adoptions``, the awscc resources an upgrade adopts as
+#: hashicorp/aws ones (:func:`tree_adoptions`).
+#: Version 5 adds ``forgottenAddresses``, the renamed custom resources the
+#: module forgets rather than moves (:func:`moved.plan_forgets`). Within version
+#: 5, each adoption target gained ``instanceKind`` (:func:`tree_adoptions`), an
+#: optional key no reader requires a version for.
+MANIFEST_FORMAT_VERSION = 5
 
 
 def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[dict]:
@@ -245,14 +374,28 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
 
 
 def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
-    """The module paths the tree calls with ``count`` (a conditional stack)."""
+    """The module paths the tree calls with ``count``: a conditional stack, or a
+    conditional resource a plug-in made a module call."""
     out: set[tuple] = set()
     for plan in tr.plans.values():
+        if plan.kind == "plugin" and plan.condition:
+            out.add((*path, plan.name))
         if plan.kind == "module":
             child = (*path, plan.name)
             if plan.condition:
                 out.add(child)
             out |= counted_modules(tr.children[plan.name], child)
+    return out
+
+
+def tree_attachment_blocks(tr: Translator, prefix: str = "") -> dict[str, str]:
+    """Every managed-policy attachment block of the tree
+    (:func:`moved.attachment_blocks`), by its address from the root module."""
+    out: dict[str, str] = {}
+    for text in tr.emitted.values():
+        out.update(moved.attachment_blocks(text, prefix))
+    for name, child in tr.children.items():
+        out.update(tree_attachment_blocks(child, f"{prefix}module.{name}."))
     return out
 
 
@@ -268,9 +411,12 @@ def tree_instance_kinds(tr: Translator, prefix: str = "") -> dict[str, str]:
 
 
 def called_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
-    """Every module path the tree calls, with ``count`` or without."""
+    """Every module path the tree calls, with ``count`` or without: nested
+    stacks, and resources a plug-in made module calls."""
     out: set[tuple] = set()
     for plan in tr.plans.values():
+        if plan.kind == "plugin":
+            out.add((*path, plan.name))
         if plan.kind == "module":
             child = (*path, plan.name)
             out.add(child)
@@ -375,12 +521,17 @@ def load_manifest(source: str) -> dict:
 
 def read_previous_module(
     source: Path,
-) -> tuple[dict[str, str], dict[tuple[str, ...], bool]]:
-    """The previous module's inline policy names and module calls
-    (:func:`moved.module_policy_names`, :func:`moved.module_calls`). One that
-    cannot be read as a module tree is a :class:`TranslationError`."""
+) -> tuple[dict[str, str], dict[tuple[str, ...], bool], dict[str, str]]:
+    """The previous module's inline policy names, module calls and
+    managed-policy attachment blocks (:func:`moved.module_policy_names`,
+    :func:`moved.module_calls`, :func:`moved.module_attachment_blocks`). One
+    that cannot be read as a module tree is a :class:`TranslationError`."""
     try:
-        return moved.module_policy_names(source), moved.module_calls(source)
+        return (
+            moved.module_policy_names(source),
+            moved.module_calls(source),
+            moved.module_attachment_blocks(source),
+        )
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         # ValueError covers a .tf member that is not UTF-8 (UnicodeDecodeError).
         raise TranslationError(
@@ -399,7 +550,14 @@ def main(argv: list[str] | None = None) -> int:
         default=VENDORED_SCHEMA,
         help="awscc provider schema (default: the vendored subset)",
     )
-    ap.add_argument("--mode", choices=["hybrid", "awscc"], default="hybrid")
+    ap.add_argument("--mode", choices=list(MODES), default="aws")
+    ap.add_argument(
+        "--aws-types",
+        default="",
+        help="with --mode hybrid, also send these comma-separated CloudFormation "
+        "types to their hashicorp/aws mappings (for checking one family of "
+        "mappings while the rest stay awscc)",
+    )
     ap.add_argument(
         "--label-template",
         type=Path,
@@ -453,7 +611,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="collect every failure and print them instead of stopping",
     )
+    ap.add_argument(
+        "--plugin",
+        metavar="FILE_OR_MODULE",
+        help="a Python plug-in (a .py file or an importable module name) that "
+        "emits a module block for each CloudFormation type it claims; this RUNS "
+        "the plug-in's code (see terraform/README.md)",
+    )
+    ap.add_argument(
+        "--extension",
+        action="store_true",
+        help="translate a feature-platform extension template: HostValueSource is "
+        "fixed to ssm, its Parameter Store references become data sources, its "
+        "upgrade neutraliser is left out, and no label stack is written (see "
+        "idp_tf/extension.py)",
+    )
     args = ap.parse_args(argv)
+    if args.extension and (args.label_template or args.variant):
+        ap.error("--extension takes neither --label-template nor --variant")
 
     import tempfile
 
@@ -466,6 +641,12 @@ def main(argv: list[str] | None = None) -> int:
             args.template, args.variant, Path(variant_dir.name)
         )
     source = load_template(template_path)
+    if args.extension:
+        try:
+            source = extension.prepare(source)
+        except extension.ExtensionError as exc:
+            print(f"translation failed: {exc}", file=sys.stderr)
+            return 1
     if args.offline:
         source = offline_placeholders(source)
         loader = local_loader(args.template.resolve().parent)
@@ -474,15 +655,35 @@ def main(argv: list[str] | None = None) -> int:
     else:
         loader = None
     expanded = expand(source)
+    plugin: plugins.Plugin | None = None
     try:
+        try:
+            # The rename table records the main template's history; an extension
+            # module has no earlier Terraform release to move resources from.
+            renames = {} if args.extension else moved.load_renames(args.renames)
+        except ValueError as exc:
+            raise TranslationError(str(exc)) from exc
+        try:
+            plugin = plugins.load(args.plugin) if args.plugin else None
+        except plugins.PluginError as exc:
+            raise TranslationError(str(exc)) from exc
         tr = Translator(
             expanded,
             AwsccSchema(args.awscc_schema),
             mode=args.mode,
+            aws_mapped=(
+                HYBRID_TYPES | {t for t in args.aws_types.split(",") if t}
+                if args.aws_types
+                else None
+            ),
             survey=args.survey,
             nested_loader=loader,
+            renames=renames,
+            plugin=plugin,
         )
         tr.directory_readers = args.label_template is not None
+        if args.extension:
+            tr.stack_name_max_length = EXTENSION_STACK_NAME_MAX_LENGTH
         suppression_source = args.suppressions_source or (
             args.template if args.offline else None
         )
@@ -493,23 +694,36 @@ def main(argv: list[str] | None = None) -> int:
         errors, stale_declarations, edges = tree_checks(tr)
         resources = tree_resources(tr)
         live = {a for e in resources for a in e["addresses"]}
-        try:
-            renames = moved.load_renames(args.renames)
-        except ValueError as exc:
-            raise TranslationError(str(exc)) from exc
         previous = (
             load_manifest(args.previous_manifest) if args.previous_manifest else {}
         )
         previous_policy_names = None
         previous_calls = None
+        previous_attachments: dict[str, str] = {}
         if args.previous_module:
-            previous_policy_names, previous_calls = read_previous_module(
-                args.previous_module
+            previous_policy_names, previous_calls, previous_attachments = (
+                read_previous_module(args.previous_module)
             )
         move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
-        moves, dropped = moved.carry_history(previous, move.moves, live)
-        warnings = move.warnings + dropped
+        # Managed-policy attachments the previous module keyed by position move
+        # to their policy keys. Kept in the manifest's moves, so a deployment
+        # that skips this release still follows them.
+        rekeyed_attachments = moved.attachment_key_moves(
+            previous_attachments,
+            tree_attachment_blocks(tr),
+            move.moves + [(m["from"], m["to"]) for m in previous.get("moves") or []],
+        )
+        errors.extend(rekeyed_attachments.errors)
+        moves, dropped = moved.carry_history(
+            previous, move.moves + rekeyed_attachments.moves, live
+        )
+        forget = moved.plan_forgets(previous, resources, renames, moves)
+        errors.extend(forget.errors)
+        errors.extend(moved.forget_conflicts(forget.addresses, moves))
+        warnings = (
+            move.warnings + rekeyed_attachments.warnings + dropped + forget.warnings
+        )
         if args.survey:
             errors = collect_errors(tr) + errors
             for e in errors:
@@ -527,16 +741,41 @@ def main(argv: list[str] | None = None) -> int:
         )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])
+        forgets = moved.place_forgets(forget.addresses, called_modules(tr))
+        if forgets.get(()):
+            files["removed.tf"] = moved.removed_tf(forgets[()])
         if args.label_template:
             if not args.version:
                 ap.error("--label-template needs --version")
             desc = load_template(args.label_template)["Description"]
             files["label.tf"] = label_tf(desc, args.version, tr.label_parameters())
+        if plugin is not None:
+            try:
+                plugin_files = plugin.files()
+            except plugins.PluginError as exc:
+                raise TranslationError(str(exc)) from exc
+            clash = sorted(set(plugin_files) & set(tr.assets))
+            if clash:
+                raise TranslationError(
+                    f"plug-in {plugin.name}: module_files() would overwrite {clash}"
+                )
+            tr.assets.update(plugin_files)
         write_module(tr, args.out, files, rendered=True)
         for path, block in placed.items():
             if path:
                 where = args.out.joinpath(*[p for n in path for p in ("modules", n)])
                 (where / "moved.tf").write_text(format_hcl(moved.moved_tf(block)))
+        for path, addresses in forgets.items():
+            if path:
+                where = args.out.joinpath(*[p for n in path for p in ("modules", n)])
+                (where / "removed.tf").write_text(
+                    format_hcl(moved.removed_tf(addresses))
+                )
+        # A bare `removed` block destroys on Terraform; none may leave here,
+        # whoever wrote it.
+        bare = moved.tree_removed_errors(args.out)
+        if bare:
+            raise TranslationError("\n".join(bare))
         # Read by idp-cli: how CloudFormation parameter names map to variables,
         # which resources a delete keeps (CloudFormation DeletionPolicy), which a
         # plan may not delete or replace, and, for the next release's
@@ -564,6 +803,22 @@ def main(argv: list[str] | None = None) -> int:
                         for e in edges
                     ],
                     "moves": [{"from": a, "to": b} for a, b in moves],
+                    # Renamed custom resources the module forgets (a `removed`
+                    # block with destroy = false); written again by every later
+                    # release, and a plan deleting one is refused by idp-cli.
+                    "forgottenAddresses": forget.addresses,
+                    "adoptions": tree_adoptions(tr),
+                    # Whether the module creates anything through awscc (and so
+                    # needs that provider and the Cloud Control API); idp-cli
+                    # writes the awscc provider block only when it does.
+                    "usesAwscc": tree_uses_awscc(tr),
+                    # A feature-platform extension module (--extension), which
+                    # idp-feature-cli deploys beside a host; the main module has
+                    # false.
+                    "extension": bool(args.extension),
+                    # The root module's outputs, by their CloudFormation names;
+                    # idp-feature-cli passes them through its root configuration.
+                    "outputs": sorted(tr.t.get("Outputs") or {}),
                     "resources": resources,
                 },
                 indent=2,
@@ -574,10 +829,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"translation failed: {exc}", file=sys.stderr)
         return 1
     print(f"wrote {args.out} ({len(tr.children)} nested modules)")
-    for w in tr.report.warnings + warnings + stale_declarations:
+    if plugin is not None:
+        claimed = tree_claimed(tr)
+        print(
+            f"plug-in {plugin.name}: {len(claimed)} resource(s) written as module "
+            f"blocks ({', '.join(sorted(plugin.claims))})"
+        )
+        if tr.custom_tokens or any(c.custom_tokens for c in tree_children(tr)):
+            print(
+                "warning: the custom-resource bridge (bridge.tf) is written by the "
+                "translator, not translated from the template, and is not offered "
+                "to the plug-in; its own resources are unchanged"
+            )
+    # The declaration registries describe the main template, whose own run reports
+    # their staleness; against an extension every entry would read as stale.
+    shown_stale = [] if args.extension else stale_declarations
+    for w in tr.report.warnings + warnings + shown_stale:
         print(f"warning: {w}")
     if moves:
         print(f"{len(moves)} moved block(s)")
+    if forget.addresses:
+        print(f"{len(forget.addresses)} removed block(s)")
     for e in edges:
         print(f"custom-output edge: {e.describe()}")
     return 0

@@ -11,6 +11,7 @@ import { useFormatters } from '../../i18n/format';
 import { rotateBoundingBox, rotateOffset, rotationFitScale } from './page-rotation-utils';
 import type { NormalisedBox } from './page-rotation-utils';
 import { useDocumentVersion } from '../../contexts/document-version';
+import { displayImageUri } from './page-image-uri';
 
 const logger = new ConsoleLogger('PageImageViewer');
 
@@ -345,6 +346,7 @@ BoundingBox.displayName = 'BoundingBox';
 interface DocumentPage {
   Id: string;
   ImageUri?: string;
+  ReviewImageUri?: string | null;
 }
 
 interface BoundingBoxOverlay {
@@ -462,7 +464,7 @@ const PageImageViewer = ({
         // `api/presign-batch` for why the browser no longer signs these itself.
         const toSign: Array<{ pageId: string; s3Uri: string }> = [];
         for (const pageId of pageIds) {
-          const uri = documentPages.find((p) => p.Id === pageId)?.ImageUri;
+          const uri = displayImageUri(documentPages.find((p) => p.Id === pageId));
           if (!uri) continue;
           // Only s3:// URIs need presigning; blob:/data:/https: URIs
           // (e.g. pages rendered client-side from a PDF) are usable as-is.

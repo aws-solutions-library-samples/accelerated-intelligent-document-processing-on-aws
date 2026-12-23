@@ -39,7 +39,7 @@ describe('combineReprocessOptions', () => {
     expect(combined.options.every((o) => o.blocked === undefined && o.reason === undefined)).toBe(true);
   });
 
-  it('lists BDA mode only when every document is in it', () => {
+  it('lists Blueprint mode only when every document is in it', () => {
     expect(combineReprocessOptions(['a', 'b'], [answer('a', 'bda'), answer('b', 'bda')])).toMatchObject({ mode: 'bda' });
     expect(available(combineReprocessOptions(['a'], [answer('a', 'bda')]).options)).toEqual(BDA);
     expect(combineReprocessOptions(['a', 'b'], [answer('a', 'bda'), answer('b', 'pipeline')]).mode).toBe('pipeline');
@@ -83,7 +83,7 @@ describe('combineReprocessOptions', () => {
       reason: null,
       blocked: { count: 1, total: 2 },
     });
-    // An unanswered document is not known to be in BDA mode.
+    // An unanswered document is not known to be in Blueprint mode.
     expect(combineReprocessOptions(['missing'], []).mode).toBe('pipeline');
   });
 

@@ -42,7 +42,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from idp_common.utils import parse_confidence
+from idp_common.utils import (
+    logged_reply_value,
+    logged_reply_values,
+    parse_confidence,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -217,11 +221,14 @@ def parse_candidates(
             continue
         name = name.strip()
         if valid_classes is not None and name not in valid_classes:
-            logger.debug("Dropping candidate class %r: not in the vocabulary", name)
+            logger.debug(
+                "Dropping candidate class %s: not in the vocabulary",
+                logged_reply_value(name),
+            )
             continue
         probability = parse_confidence(
             entry.get("probability", entry.get("confidence")),
-            context=f"candidate {name}",
+            context=f"candidate {logged_reply_value(name)}",
         )
         if probability is None:
             continue
@@ -275,10 +282,10 @@ def confidence_from_candidates(
             if candidate["class"] == reported_class:
                 return candidate["probability"]
         logger.warning(
-            "Reported class %r is absent from its own candidate list (%s); "
+            "Reported class %s is absent from its own candidate list (%s); "
             "leaving the page unscored",
-            reported_class,
-            [c["class"] for c in candidates],
+            logged_reply_value(reported_class),
+            logged_reply_values(c["class"] for c in candidates),
         )
         return None
     return candidates[0]["probability"]

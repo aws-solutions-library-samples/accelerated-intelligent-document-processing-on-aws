@@ -841,6 +841,11 @@ class TestExpiredPublishedBody:
             "LatestRevision",
             "Managed",
             "PublishedRevision",
+            # Added with hook-only profiles (#2611). Not a configuration field
+            # moved into the set: a new head attribute copied from
+            # model_routing.require_lambda_hook, which no head written before it
+            # carries, so no recorded hash changes.
+            "RequireLambdaHook",
             "UpdatedAt",
         ]
         assert _stored_content_hash(head) == "b26a02095c8935891409b2bc7429c1fa"

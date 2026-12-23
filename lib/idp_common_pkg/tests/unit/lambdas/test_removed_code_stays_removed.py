@@ -77,9 +77,21 @@ class TestTheSource:
         assert "skipped" not in _strings(_function(INVOKE, "handler"))
 
     def test_the_invoke_handler_starts_a_job_on_every_path(self):
-        """No return comes before the call that starts the BDA job."""
+        """No return comes before the call that starts the BDA job.
+
+        The handler's ``try`` holds the call that starts the job. Anything before
+        the ``try`` (the timed-out branch, which raises) is checked for returns
+        too, so a return placed ahead of the ``try`` is caught as well.
+        """
         handler = _function(INVOKE, "handler")
-        statements = handler.body[0].body  # the body of its try
+        first_try = next(
+            i for i, n in enumerate(handler.body) if isinstance(n, ast.Try)
+        )
+        ahead = handler.body[:first_try]
+        assert [
+            n for s in ahead for n in ast.walk(s) if isinstance(n, ast.Return)
+        ] == []
+        statements = handler.body[first_try].body  # the body of its try
         position = {
             "job": next(
                 i

@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 3.2 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Document Version** | 3.3 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Feature** | Web UI (React SPA) |
 | **Classification** | Internal |
 
@@ -24,7 +24,7 @@ The Web UI is a React single-page application (SPA) built with Cloudscape and Vi
 - **Document version history**: View/compare/delete prior processing runs
 - **Configuration Profiles**: a list page and a page per profile; Activate, Delete, BDA sync and RuleJSON generation are offered only to the roles that may perform them, and a refusal is shown when one happens
 - **Landing navigation**: with `DefaultFeatureId` set, `LandingFeatureGroups` gives listed non-Admin groups a reduced side navigation; it changes no route or API permission, and pages outside a role's navigation show an access notice. Both are affordances, and every check is repeated server-side
-- **Extensions**: Host surface for installed Feature Platform extensions
+- **Extensions**: Host surface for installed Feature Platform extensions. An extension's bundle URL is relative to the UI's own page, so it loads under either hosting mode. On a Terraform deployment the extension pages show the Terraform root configuration and commands instead of a CloudFormation console link, and with `EnableExtensionTerraformRunner=true` an Admin can start an in-account install, update or uninstall run and watch its log (the three Admin-only `*ExtensionTerraform*` operations; the runner is modelled in `feature-platform.md`). The main stack's **Update** link lists the installed extensions that read host values and opens the console only after an Admin acknowledges that those extensions may keep old values. These are affordances; the operations behind them are checked server-side
 - **Administration**: User management, model limits, service tier configuration, the **MCP Configuration** page (Admin-only MCP service credentials; the secret is shown once, see `mcp-integration.md`)
 
 ## 2. Architecture
@@ -57,6 +57,24 @@ flowchart TD
     Browser -->|"script src same-origin"| FeatBundle[Feature ui-bundle.js]
 ```
 
+**How the UI reaches the bucket (v0.7.0).** A deployed stack builds nothing. The
+publisher builds `src/ui` once per release, with no stack value in it, and uploads
+it to the artifacts bucket as `webui/webui-<hash>.zip` with a manifest listing every
+file's path, size, SHA-256, content type and cache class. The stack's
+`WebUIDeployment` custom resource (`WebUIDeployerFunction`,
+`src/lambda/webui_deployer/`) copies it into the Web UI bucket, writes
+`runtime-config.json` beside `index.html` from the stack's values (user pool and
+client, identity pool, API and streaming URLs, Region, settings parameter and
+sign-in options), and under CloudFront hosting invalidates `index.html` and
+`runtime-config.json`. The browser fetches that file before the UI starts and shows
+an error page if it is missing or invalid. Hashed assets under `assets/` are served
+`public, max-age=31536000, immutable`, everything else `no-cache`, and the API
+Gateway S3 proxy now forwards that `Cache-Control` header. With API Gateway hosting
+`GET /api` and `GET /api/` answer a 302 to `/api/index.html`. The Web UI bucket is
+SSE-KMS with the deployment's key (#2626). Through 0.6.18 each stack built the UI
+in its own CodeBuild project, with the stack's values compiled into the bundle;
+that project, its role and its custom resource are gone.
+
 ## 3. Threat Analysis
 
 ### UI.T01: Cross-Site Scripting (XSS)
@@ -71,7 +89,7 @@ flowchart TD
 | **Likelihood** | Medium |
 | **Severity** | High |
 | **Affected Components** | Web UI (React), results viewer, configuration editor, markdown/SafeMarkdown renderers, feature UI bundles |
-| **Mitigations** | Stored documents open in the browser only for passive types (PDF, raster images, plain text, CSV, Markdown, JSON); every other type is served as an attachment, and XML, SVG, HTML and script types are served as `application/octet-stream`, so an uploaded active document does not render on the bucket origin. React JSX auto-escaping is the primary control; document-derived markdown is routed through a `SafeMarkdown` renderer. **CSP is a partial control only** — see the residual risk below. Tokens are held in memory/session storage rather than cookies, so there is no cookie-theft path, but an XSS payload can still call the API as the user. The ZAP DAST probe checks response headers each build. |
+| **Mitigations** | Stored documents open in the browser only for passive types (PDF, raster images, plain text, CSV, Markdown, JSON); every other type is served as an attachment, and XML, SVG, HTML and script types are served as `application/octet-stream`, so an uploaded active document does not render on the bucket origin. React JSX auto-escaping is the primary control; document-derived markdown is routed through a `SafeMarkdown` renderer. **CSP is a partial control only** — see the residual risk below. Tokens are held in memory/session storage rather than cookies, so there is no cookie-theft path, but an XSS payload can still call the API as the user. The ZAP DAST probe (`make stacktest-zap`) checks response headers; in CI it runs on the weekly variant-probe schedule, not on every build or merge request, and it reports rather than gates. |
 | **Residual risk** | The shipped CSP is a partial anti-XSS control. `script-src` is `'self' https://cdn.jsdelivr.net/npm/`, with neither `'unsafe-inline'` nor `'unsafe-eval'`, in both hosting modes, so an inline `<script>` element, an inline event-handler attribute, a `javascript:` URL and string evaluation (`eval`, `new Function`) do not run. The policy still admits script from two sources: the page's own origin, which includes every installed feature's same-origin UI bundle (FEAT.T01), and the jsDelivr `/npm/` path, which `@monaco-editor/react` loads Monaco from at runtime and which covers every package jsDelivr serves from npm rather than Monaco alone; self-hosting Monaco out of the Web UI bucket would let that source go. `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors`, and a hostname-restricted `connect-src` (`'self'`, `https://*.amazonaws.com`, `https://*.amazoncognito.com`, `https://*.on.aws`, `https://*.s3-accelerate.amazonaws.com`, `wss://*.amazonaws.com`, and `ws://localhost:*` for the local development server) are further hardening (they block plugin execution, base-tag hijacking, and `fetch`/`XHR`/WebSocket exfiltration). The resource directives name specific sources: `default-src 'self'` is set, `style-src` allows `'self'`, inline styles (`'unsafe-inline'` remains there, because Monaco adds `<style>` elements at runtime and the markdown print view writes one, and neither takes a nonce) and the jsDelivr `/npm/` path Monaco's stylesheet comes from, `font-src` is `'self' data:`, `media-src` is `'self'`, `worker-src` is `'self' blob:` (Monaco starts its language workers from same-origin `blob:` URLs, and the pdf.js worker is a same-origin asset), and `img-src`/`frame-src` allow `'self'`, `data:` (plus `blob:` for images) and `https://*.amazonaws.com`, the S3 hosts presigned URLs use. That last source is the whole of `amazonaws.com` rather than this deployment's buckets, so CSP alone does not limit a page load to the deployment's own buckets; rendered markdown is held to them by `SafeMarkdown` (`src/ui/src/components/common/safe-markdown-policy.ts`), which loads an image only from a `data:image/` URL, a `blob:` URL of the page's own origin, the page's own origin, or an S3 URL for one of the deployment's own buckets, shows any other image as a link, removes `<style>` elements with their text, renders no `srcset`, `<picture>` or `<source>`, and keeps a `style` attribute only for layout and typography properties whose value cannot name a resource. Rendered markdown still admits external `http(s)` links, which navigate only when the user follows them; printing a report writes the document name as text. React escaping remains the control of record for UI.T01; the CSP is defence in depth behind it. **See also UI.T07: the same policy is now emitted in `WebUIHosting=APIGateway` mode too.** |
 | **Evidence** | `nested/api-resolvers/src/lambda/get_file_contents_resolver/test_index.py::test_script_bearing_types_are_forced_to_download`; `src/ui/src/components/common/__tests__/SafeMarkdown.test.tsx::SafeMarkdown loads nothing from another origin`; `src/ui/src/components/common/__tests__/markdown-surfaces.test.ts::markdown and raw HTML reach the page only through SafeMarkdown`; `scripts/tests/test_csp_policies_in_sync.py::test_every_fetch_directive_names_specific_sources`; `scripts/tests/test_csp_policies_in_sync.py::test_script_src_admits_no_inline_or_evaluated_script`; UNVERIFIED: the citations cover the markdown renderer and the content policy; JSX escaping and token storage are not covered by a dedicated test |
 
@@ -117,9 +135,10 @@ flowchart TD
 | **Impact** | Exposure of S3 bucket contents beyond the UI; cached content served to the wrong user |
 | **Likelihood** | Low |
 | **Severity** | Medium |
-| **Affected Components** | CloudFront distribution, API Gateway `GET /` + `GET /{proxy+}` methods, S3 UI bucket, `WebUIProxyRole` |
-| **Mitigations** | CloudFront Origin Access Control (OAC) with a restrictive S3 bucket policy; in APIGateway mode the proxy integration assumes a dedicated `WebUIProxyRole` scoped to the Web UI bucket, so traversal cannot reach other stack buckets, and a missing key maps to 404. The Web UI bucket holds only build artifacts and feature bundles — no customer documents. Feature bundles are served with `Cache-Control: max-age=300` (matching the CloudFront TTL) so a republished hotfix propagates in minutes instead of being pinned for a year. |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Affected Components** | CloudFront distribution, API Gateway `GET /` + `GET /{proxy+}` methods (`WebUIRootMethod`, `WebUIProxyMethod`), S3 UI bucket, `WebUIProxyRole`, `WebUIDeployment` / `WebUIDeployerFunction` |
+| **Mitigations** | CloudFront Origin Access Control (OAC) with a restrictive S3 bucket policy; in APIGateway mode the proxy integration assumes a dedicated `WebUIProxyRole` holding `s3:GetObject` on the Web UI bucket and `kms:Decrypt` on the deployment's key only, so traversal cannot reach other stack buckets, and a missing key maps to 404. The stage root (`WebUIRootMethod`) answers a 302 whose `Location` is the fixed `/<stage>/index.html` with the request's query string re-encoded, so the redirect target cannot be pointed elsewhere. The Web UI bucket holds only the prebuilt UI, its `runtime-config.json` (public stack identifiers, UI.T05) and feature bundles — no customer documents — and is SSE-KMS with the deployment's key; with `CustomerManagedKmsKeyArn` and CloudFront hosting, a key whose policy does not let CloudFront decrypt fails the stack operation before any UI object is written with it (`CustomerManagedKmsKeyCloudFrontGrantCheck`). **Caching.** `index.html` and `runtime-config.json` are `no-cache` and are invalidated on each deployment under CloudFront, so a changed stack value or a new UI is served on the next load; only content-hashed files under `assets/` are immutable, and the API Gateway proxy forwards the object's `Cache-Control`. Feature bundles are served with `Cache-Control: max-age=300` (matching the CloudFront TTL) so a republished hotfix propagates in minutes instead of being pinned for a year. **What the deployer writes.** `WebUIDeployerFunction` writes only the files the bundle's manifest lists, refuses an unsafe path, a duplicate, a file whose bytes do not match the manifest's SHA-256, and any key the deployment owns (`runtime-config.json`, its own record, the encryption marker); it never writes or deletes under `features/`, and its role denies both there, so a UI deployment cannot overwrite an extension's bundle. A Delete removes nothing (the bucket is retained), and an update rollback removes only what that update's create wrote. |
+| **Residual risk** | The manifest check is internal consistency, not provenance: the deployer trusts the bundle zip the template names in the artifacts bucket, so whoever can write that bucket decides the UI's code, as they decide the templates (SDK.T and FEAT.T entries cover the artifacts bucket). `WebUIProxyRole` can read every object in the Web UI bucket, including the deployment's file-list record, which names the UI's files and nothing else. |
+| **Evidence** | `src/lambda/webui_deployer/test_index.py::TestBundle::test_a_bundle_naming_a_key_it_may_not_write_is_refused`; `src/lambda/webui_deployer/test_index.py::TestBundle::test_a_file_that_does_not_match_its_digest_is_refused`; `src/lambda/webui_deployer/test_index.py::TestFeaturesUntouched::test_no_deploy_cleanup_or_reencryption_changes_features`; `src/lambda/webui_deployer/test_index.py::TestBundle::test_only_hashed_assets_are_immutable_whatever_the_manifest_says`; `scripts/tests/test_webui_deployer_template.py::test_the_role_denies_writes_under_features`; `scripts/tests/test_webui_deployer_template.py::test_the_s3_proxy_forwards_cache_control`; UNVERIFIED: OAC and the proxy role's scope are not matched to a test here, and nothing in this review was measured against a deployed stack |
 
 ### UI.T05: Client-Side Configuration Exposure
 
@@ -127,14 +146,14 @@ flowchart TD
 |-----------|-------|
 | **Threat ID** | UI.T05 |
 | **Category** | STRIDE: Information Disclosure |
-| **Description** | The React SPA requires configuration values (Cognito pool/client IDs, identity pool ID, REST API endpoint, chat Function URL, bucket names) embedded in client-side code. These could be used to discover and target backend services |
-| **Attack Vector** | Extract configuration from browser developer tools or the JS bundle to identify backend endpoints |
+| **Description** | The React SPA needs configuration values (Cognito user pool and client IDs, identity pool ID, REST API endpoint, chat Function URL, Region, the settings parameter's name, sign-in options). From v0.7.0 they are not compiled into the JavaScript: the stack writes them to `runtime-config.json` beside `index.html`, which the browser fetches before the UI starts and which the hosting layer serves without authentication, as it serves the bundle. These could be used to discover and target backend services |
+| **Attack Vector** | Fetch `runtime-config.json`, or read the values from browser developer tools, to identify backend endpoints |
 | **Impact** | Knowledge of backend endpoints enables targeted attacks against the REST API, the chat Function URL, Cognito, or S3 |
 | **Likelihood** | Medium |
 | **Severity** | Low |
-| **Affected Components** | Web UI JavaScript bundle, runtime config |
-| **Mitigations** | All backend services require authentication; client-side config contains only public endpoint identifiers; authorization is enforced server-side. Security does not depend on endpoint obscurity. Note the corollary for UI.T03: because the endpoint and operation names are inherently public, **server-side authorization is the only thing standing between a Viewer and an Admin operation.** |
-| **Evidence** | UNVERIFIED: no listed mitigation cites a test, gate or make target |
+| **Affected Components** | `runtime-config.json` (written by `WebUIDeployment`), `src/ui/src/runtime-config.ts`, Web UI JavaScript bundle |
+| **Mitigations** | All backend services require authentication; the runtime configuration contains only public endpoint identifiers and holds no secret, bucket name or values the UI resolves at run time (the settings parameter's contents are read through the authenticated role); authorization is enforced server-side. Security does not depend on endpoint obscurity. The bundle itself is the same for every stack: `make ui-build-only`, which both CIs run through `make lint-cicd`, builds with a marker in every `VITE_` variable and fails if one reaches the build output, so a broken development-only fallback in `runtime-config.ts` cannot ship one stack's values to another, and `scripts/tests/test_webui_deployer_template.py` fails if the deployment's runtime-config keys differ from the UI's `RuntimeConfig` type or if any resource sets a `VITE_` variable. Under tenant isolation or an external grant source the file carries no stream URL (AUTH.T14). Note the corollary for UI.T03: because the endpoint and operation names are inherently public, **server-side authorization is the only thing standing between a Viewer and an Admin operation.** |
+| **Evidence** | `make ui-build-only`; `scripts/tests/test_webui_deployer_template.py::test_runtime_config_keys_are_the_ui_type`; `scripts/tests/test_webui_deployer_template.py::test_no_vite_variable_is_set_on_any_resource`; `scripts/tests/test_webui_deployer_template.py::test_runtime_config_reads_no_runtime_resolved_setting`; UNVERIFIED: that the runtime configuration holds no secret is read from the template, not asserted by a test |
 
 ### UI.T06: Object Reads Carry No Document Ownership Axis
 
@@ -165,7 +184,7 @@ flowchart TD
 | **Severity** | Medium |
 | **Affected Components** | `SecurityHeadersPolicy` (main template, `UseCloudFrontHosting`), `WebUIRootMethod` / `WebUIProxyMethod` (api-resolvers template) |
 | **Mitigations** | Both hosting modes now emit the same CSP: in APIGateway mode it is a static integration-response value on the SPA document and asset methods, held once in `Mappings -> WebUiSecurity -> ContentSecurityPolicy` of the api-resolvers template and pinned against the CloudFront copy by `scripts/tests/test_csp_policies_in_sync.py`. The only intended difference from the CloudFront policy is `frame-ancestors 'none'` instead of `'self'`, matching that mode's stricter `X-Frame-Options: DENY` (a CSP `frame-ancestors` overrides `X-Frame-Options`, so copying `'self'` verbatim would *relax* framing there). `nosniff`, HSTS, `X-Frame-Options: DENY` and `Referrer-Policy` remain set per-method, and on the `/op` Lambda responses and the 4xx/5xx gateway responses. APIGateway mode is also typically deployed PRIVATE (VPC-only) or behind the WAF IP allow-list. |
-| **Residual risk / recommendation** | `scripts/tests/test_csp_policies_in_sync.py` asserts the two copies match directive-for-directive (with `frame-ancestors` as the one asserted difference) and that neither `script-src` regains a blanket scheme source, so drift fails the build rather than reaching a GovCloud deployment. All three response codes of both SPA methods (200/404/500) carry the CSP, not just the 200 — a 404 for a missing asset key is still a response from the SPA's own origin. The CSP is deliberately **not** added to the API's `DEFAULT_4XX`/`DEFAULT_5XX` gateway responses or the `/op` JSON responses (non-HTML bodies, already served `nosniff`). The header itself is only observable against a deployed stage (`make stacktest-*`, APIGateway variants). |
+| **Residual risk / recommendation** | `scripts/tests/test_csp_policies_in_sync.py` asserts the two copies match directive-for-directive (with `frame-ancestors` as the one asserted difference) and that neither `script-src` regains a blanket scheme source, so drift fails the build rather than reaching a GovCloud deployment. Every response of both SPA methods carries the CSP: the root's only response, a 302 to `index.html`, and all three of the asset method's (200/404/500), not just the 200 — a 404 for a missing asset key is still a response from the SPA's own origin. The CSP is deliberately **not** added to the API's `DEFAULT_4XX`/`DEFAULT_5XX` gateway responses or the `/op` JSON responses (non-HTML bodies, already served `nosniff`). The header itself is only observable against a deployed stage (`make stacktest-*`, APIGateway variants). |
 | **Evidence** | `scripts/tests/test_csp_policies_in_sync.py`; UNVERIFIED: the citations have not been matched to each listed mitigation |
 
 ## 4. Security Controls Summary
@@ -183,11 +202,14 @@ flowchart TD
 | **Bucket allow-list on file reads** | `_validate_bucket` restricts reads to this stack's buckets, and an **unset** allow-list refuses every request rather than skipping the check | UI.T06 (partial) |
 | **Key-level authorization on file reads** | `key_scope` applies the caller's `allowedConfigVersions` / `allowedTestSets` to Configuration- and Test-Set-bucket keys; `document_scope` applies `allowedConfigVersions` to the **document** owning an Input-, Output- or Evaluation Baseline-bucket key. Each allow-listed bucket has a declared read rule, and a bucket without one is refused. Both fail closed, and both run in the shared `_parse_and_validate_one` | UI.T06 (partial) |
 | **No browser S3 grant** | `CognitoAuthorizedRole` holds no S3 or KMS statement, so every document byte is read through `getFileContents` / `getFilePresignedUrl` / `getFilePresignedUrls`; pinned by `scripts/tests/test_browser_s3_grants.py` | UI.T06 |
-| **Origin access** | CloudFront OAC; scoped `WebUIProxyRole` in APIGateway mode | UI.T04 |
-| **Optional WAF** | WAFv2 REGIONAL default-Block WebACL with IPv4 allow-list on the API stage | UI.T03, UI.T07 |
-| **Private endpoint** | `ApiGatewayVisibility=PRIVATE` + VPCe resource policy | UI.T03, UI.T07 |
+| **Origin access** | CloudFront OAC; scoped `WebUIProxyRole` (Web UI bucket read and key decrypt only) in APIGateway mode; fixed-target stage-root redirect | UI.T04 |
+| **Prebuilt UI deployment** | Built once at publish with no stack value in it; `WebUIDeployment` writes only manifest-listed, digest-matching files, never under `features/` (role deny), and writes `runtime-config.json`; Web UI bucket SSE-KMS with the deployment's key | UI.T04, UI.T05 |
+| **Cache classes** | `no-cache` for `index.html` and `runtime-config.json` (invalidated under CloudFront), immutable only for hashed assets, `Cache-Control` forwarded by the API Gateway proxy | UI.T04 |
+| **No build-environment value in the bundle** | `make ui-build-only` fails if any `VITE_` value reaches `build/` | UI.T05 |
+| **Vendored `xlsx` tarball** | The SheetJS build is committed as `src/ui/vendor/xlsx-0.20.2.tgz` and installed from there, so no install fetches it from a CDN; `scripts/tests/test_vendored_npm_tarballs.py` checks it against the `package-lock.json` integrity hash, which npm does not check for a local tarball | UI.T01 |
+| **Optional WAF** | WAFv2 REGIONAL default-Block WebACL with IPv4 allow-list on the API stage | UI.T03, UI.T07 || **Private endpoint** | `ApiGatewayVisibility=PRIVATE` + VPCe resource policy | UI.T03, UI.T07 |
 | **HTTPS-only / TLS 1.2+** | CloudFront + execute-api minimum TLS policy; no port 80 | UI.T01, UI.T05, AUTH.T11 |
-| **DAST** | Authenticated ZAP scan each integration build (headers, injection, disclosure) | UI.T01, UI.T03, UI.T07 |
+| **DAST** | Authenticated ZAP scan (headers, injection, disclosure), `make stacktest-zap` by hand and the weekly variant-probe schedule in CI; reports, does not gate | UI.T01, UI.T03, UI.T07 |
 
 ## 5. Open Items
 

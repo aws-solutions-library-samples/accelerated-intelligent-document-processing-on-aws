@@ -84,7 +84,7 @@ def _raw_preset() -> dict[str, Any]:
 
 def _merged_preset() -> dict[str, Any]:
     # pattern-2 is what update_configuration resolves for a Pipeline-mode preset
-    # (its get_pattern fallback), and this preset sets use_bda: false.
+    # (its get_pattern fallback), and this preset sets use_aws_blueprints: false.
     return merge_config_with_defaults(
         _raw_preset(), pattern="pattern-2", validate=False
     )

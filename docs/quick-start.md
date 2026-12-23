@@ -111,6 +111,11 @@ ends the conversation.
    deployed with — it becomes active straight away. Otherwise the agent asks
    before making it the active profile, because the active profile is what every
    new document on the stack is processed with.
+
+   While `default` is [hook-only](lambda-hook-inference.md#hook-only-profiles),
+   attaching several files or a zip is refused, even when the active profile is
+   not hook-only, because the new `quickstart-…` profile has nothing stored yet and
+   so follows `default`. A single attached document is not refused when it starts.
 5. **Save and choose processing options.** When you approve the schema, the agent
    saves it as a new configuration profile. For that profile it then decides three
    things from your description and any examples, and tells you in one sentence
@@ -118,7 +123,7 @@ ends the conversation.
 
    | What the agent decides | Its choices | The setting it writes |
    |---|---|---|
-   | How many documents a file holds | one (an invoice, a W-2, a statement) · several (a loan packet, a bundle of forms) · one per page (a stack of scanned receipts) | **Section splitting** under Classification › *Advanced — known document shape*: `disabled`, `llm_determined` or `page` |
+   | How many documents a file holds | one (an invoice, a W-2, a statement) · several (a loan packet, a bundle of forms) · one per page (a stack of scanned receipts) | **Section splitting** under Classification › *Advanced - known document shape*: `disabled`, `llm_determined` or `page` |
    | Whether a document can hold a long table | yes (a bank statement, a transaction log, an invoice with pages of line items) · no | **Extraction mode** under Extraction: `advanced` or `simple` |
    | Whether to summarize each document | off unless you ask for summaries | **Enabled** under *Summarization (Optional)*: `true` or `false` |
 
@@ -170,6 +175,14 @@ and its mention, the guided tour's last step, and the floating panel, and both c
 routes refuse a Quick Start message, so it cannot be reached by calling the API
 directly either. `idp-cli bootstrap` does not go through the chat routes and still
 works.
+
+Quick Start is also off while the active configuration profile is hook-only
+(`model_routing.require_lambda_hook: true`), because its agent calls Bedrock
+directly and cannot use a LambdaHook. The UI hides it in the same places, and both
+chat routes refuse a Quick Start message with a reply saying the active profile is
+hook-only. Activating a profile that is not hook-only brings it back. `idp-cli
+bootstrap --model-lambda-hook-arn` still works, since it sends its model calls to
+the hook. See [Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
 
 ---
 

@@ -129,11 +129,12 @@ The RBAC suites map to specific threat IDs in
 [`threat-modeling/feature-threats/rbac-authentication.md`](./threat-modeling/feature-threats/rbac-authentication.md)
 — e.g. AUTH.T09 (IDOR), AUTH.T10 (token lifecycle), AUTH.T11 (TLS), AUTH.T12
 (input-shape validation). SRT and ZAP provide broad SAST/DAST coverage
-complementary to the per-feature threat analysis. The full threat register (98
-threats) is in
+complementary to the per-feature threat analysis. The full threat register is in
 [`threat-modeling/threat-id-glossary.md`](./threat-modeling/threat-id-glossary.md),
-and [`threat-modeling/README.md`](./threat-modeling/README.md) lists the currently
-**Open** items.
+and [`threat-modeling/README.md`](./threat-modeling/README.md) lists the open items
+requiring action, with each one's status (at the 0.7.0 review no threat is
+**Open**; the listed items are Partially Mitigated with a named residual, or
+Mitigated and kept as the record of what their fix covered).
 
 Read the **Open** list with one convention in mind: a mitigation that depends on a
 change which has not merged is recorded as *pending*, with its issue number, and
@@ -147,12 +148,12 @@ gate is not mistaken for full coverage:
 
 | Surface | Covered? | Threat |
 |---------|----------|--------|
-| UI API `POST /op/{field}` (124 ops × 5 groups) | **Yes** — RBAC static + dynamic | AUTH.T03, AUTH.T08 |
-| A field the dispatcher can route but nothing behind it authorizes | **Partly** — the manifest + static scan is what stands in for a default deny; the dispatcher itself does not refuse an unrecorded field | AUTH.T16 |
-| Hook failure containment across the seven pipeline hook points | **No** — no test asserts that `onError: fail` halts the workflow at each point | HOOK.T07 |
+| UI API `POST /op/{field}` (every declared operation × 5 groups) | **Yes** — RBAC static + dynamic | AUTH.T03, AUTH.T08 |
+| A field the dispatcher can route but nothing behind it authorizes | **Partly** — the dispatcher refuses an operation with no manifest entry (issue #928), and the static scan checks that each declared scope or ownership rule has an enforcement pattern; checks narrower than the group floor are still written per resolver | AUTH.T16 |
+| Hook failure containment across the seven pipeline hook points | **Yes** — offline state-machine tests assert that `onError: fail` reaches a terminal failure state at each point (`patterns/unified/tests/test_workflow_hook_fatal_catch.py`) | HOOK.T07 |
 | Breadth of the shipped CloudFormation deployment service role | **Partly** — `scripts/sdlc/validate_service_role_permissions.py` checks the role has what the stack needs, not that it has no more | SDK.T05 |
-| Chat streaming **Lambda Function URL** (`/chat/*`) | **No** — the harness drives `/op` only | CHAT.T03, CHAT.T06 |
-| **Jobs API** (`/jobs`, M2M OAuth realm) | **No** scope-negative test in the gate | JOB.T02 |
+| Chat streaming **Lambda Function URL** (`/chat/*`) | **Partly** — offline tests of the stream processor cover the ID-token, group and session-owner checks (`src/lambda/chat_stream_processor/tests/test_route_identity.py`), and `make api-test` has live cells for this transport that report only when run against a deployment | CHAT.T03, CHAT.T06 |
+| **Jobs API** (`/jobs`, M2M OAuth realm) | **Partly** — the Jobs API stack test, run by hand or on the weekly schedule, asserts the unauthenticated refusal and the creating client's own read; no test presents a single-scope or second-client token | JOB.T02 |
 | Object-read key scoping — per-user axes (`getFileContents`, `getFilePresignedUrl`, `getFilePresignedUrls`) | **Yes** — out-of-scope-key cases for both axes and all three fields, offline (`get_file_contents_resolver/test_key_scope.py`) | UI.T06 |
 | Object-read key scoping — per **document** | **Partly** — the configuration-profile axis is covered offline (`get_file_contents_resolver/test_document_scope.py`: out-of-profile document, unidentifiable key, unstamped document, whole-batch refusal), and the absence of the browser's own S3 grant is pinned (`scripts/tests/test_browser_s3_grants.py`). Document *ownership* is not modelled at all, so for a caller with no `allowedConfigVersions` there is no out-of-scope case to write | UI.T06, #1033 |
 | CSP in `WebUIHosting=APIGateway` mode | ZAP scans the API, not that hosting mode's SPA responses | UI.T07 |

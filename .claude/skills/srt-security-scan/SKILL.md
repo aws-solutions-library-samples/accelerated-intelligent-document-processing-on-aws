@@ -59,8 +59,11 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
   unreviewed GitHub advisories with no package mapping whose summary names a pinned
   package and a range including its version — the class a commercial scanner
   reports and OSV cannot. Confirm each one by hand before acting. "not checked"
-  means no GitHub token was available. Do not allowlist an unmapped advisory: with
-  no OSV finding to suppress, the entry would fail the audit as stale.
+  means no GitHub token was available. To record a reviewed one, add an allowlist
+  entry marked `"unmapped": true` with its own reason: the audit re-reads that
+  advisory by id on every run, lists it as allowlisted, keeps suppressing it once
+  OSV maps it, and fails the entry as stale when the advisory no longer names a
+  pinned version. An unmarked entry never matches an unmapped advisory.
 - **The dependency steward usually gets there first.** The daily
   `.github/workflows/dep-steward.yml` runs `scripts/security/dep_steward.py` over
   the audit report, unmapped advisories included: it merges transitive npm bumps
@@ -79,9 +82,9 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
     `cdn.sheetjs.com`, which OSV cannot model).
   - Bumping a pin can be blocked downstream: a fix release may raise its own
     floor on a package another manifest caps (check `requires_dist` on PyPI
-    before planning the bump), and a Pillow bump can break SAM's arm64 build
-    (see `feature-platform/pii-anonymizer/hook/Makefile` for the
-    multi-`--platform` workaround).
+    before planning the bump). A Pillow bump no longer breaks an arm64
+    function's build: the publish-time image build resolves wheels for the
+    Lambda runtime's own platform tags (manylinux_2_34 and older).
 
 ## Suppressing a finding so it stays suppressed (SRT *and* ASH)
 
@@ -456,10 +459,12 @@ the check passes, then re-scan to confirm it flips to resolved.
   red in one day and each response added another marker. `make srt-scan` lists them
   under their own non-blocking heading. Everywhere that **ships** they still gate —
   fix the name, or justify that one line. Note where the boundary is, because path
-  shape alone gets it wrong: a `test_*.py` or a `tests/` directory inside a Lambda's
-  `CodeUri` is copied into the artifact verbatim by `sam build`, so it counts as
-  shipped and keeps gating even though it is a test. `ci_paths.is_test_only_path`
-  decides, from the `CodeUri`/`ContentUri` directories the templates declare, and
+  shape alone gets it wrong: a `test_*.py` or a `tests/` directory inside a
+  function's source directory (its `Metadata.IdpImage.source`, or a `CodeUri`)
+  counts as shipped and keeps gating even though it is a test. The image build
+  leaves `tests/` and `test_*.py` out of the image, but the scan does not rely on
+  that. `ci_paths.is_test_only_path` decides, from the `Metadata.IdpImage.source`,
+  `CodeUri` and `ContentUri` directories the templates declare, and
   the rationale — including why no Bandit rule can express this scope — is in
   `NAME_HEURISTIC_EXEMPT` there.
 - **Accepted architectural risk** — the flagged config is intentional and

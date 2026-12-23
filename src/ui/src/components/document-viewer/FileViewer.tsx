@@ -259,7 +259,7 @@ const FileViewer = ({ objectKey, bucket }: FileViewerProps): React.JSX.Element =
       }
 
       // Use s3:// URI scheme (matches what every other file viewer in the app does).
-      // Avoids dependence on the VITE_AWS_REGION build-time env var (which, if missing,
+      // Avoids dependence on the configured region (which, if missing,
       // produces an invalid URL like https://<bucket>.s3.undefined.amazonaws.com/<key>),
       // and sidesteps S3 HTTPS URL encoding issues for keys with special characters.
       const s3Url = `s3://${sourceBucket}/${objectKey}`;

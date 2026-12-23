@@ -37,6 +37,9 @@ import boto3
 import pytest
 from botocore.stub import Stubber
 
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
 _HERE = Path(__file__).resolve().parent
 _MODULE_NAME = "agentcore_gateway_manager_index_under_test"
 
@@ -280,14 +283,14 @@ def test_the_delete_event_still_succeeds_when_cleanup_fails(
         )
     control = _control_client([{"name": GATEWAY_NAME, "gatewayId": GATEWAY_ID}])
     _route(monkeypatch, index, control, logs_client)
-    sent = []
-    monkeypatch.setattr(
-        index.cfnresponse, "send", lambda *a, **k: sent.append((a[2], k))
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
+
+    response = harness.invoke(
+        index.handler, testing.event("Delete", _props(), physical_id=GATEWAY_NAME)
     )
 
-    index.handler({"RequestType": "Delete", "ResourceProperties": _props()}, None)
-
-    assert [status for status, _ in sent] == [index.cfnresponse.SUCCESS]
+    assert response.status == cr.SUCCESS
+    assert "AccessDenied" in response.reason
 
 
 # --- the tool schema ------------------------------------------------------------
@@ -383,3 +386,111 @@ def test_only_the_step_is_required_to_reprocess(index):
     tools = {tool["name"]: tool for tool in index.IDP_TOOLS_SCHEMA}
 
     assert tools["reprocess"]["inputSchema"]["required"] == ["step"]
+
+
+# --- the custom-resource contract: adoption and the Delete table ----------------------
+
+
+@pytest.mark.unit
+def test_an_existing_gateway_is_adopted(index, monkeypatch):
+    control = _control_client([{"name": GATEWAY_NAME, "gatewayId": GATEWAY_ID}])
+    control.get_gateway.return_value = {
+        "gatewayUrl": "https://gw.example/mcp",
+        "gatewayId": GATEWAY_ID,
+        "gatewayArn": "arn:gw",
+    }
+    monkeypatch.setattr(index, "update_gateway_target_if_needed", lambda *a: False)
+    _route(monkeypatch, index, control, None)
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, testing.event("Create", _props()))
+    assert response.status == cr.SUCCESS
+    assert response.physical_id == testing.adopted_id(GATEWAY_NAME)
+    assert response.data["GatewayUrl"] == "https://gw.example/mcp"
+    control.create_gateway.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_gateway_this_create_made_is_not_adopted(index, monkeypatch):
+    control = _control_client([])
+    _route(monkeypatch, index, control, None)
+    monkeypatch.setattr(
+        index,
+        "create_gateway",
+        lambda props, name, client: {
+            "gateway_url": "https://new/mcp",
+            "gateway_id": "new-id",
+            "gateway_arn": "arn:new",
+        },
+    )
+    harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, testing.event("Create", _props()))
+    assert response.physical_id == GATEWAY_NAME
+    assert response.data == {
+        "GatewayUrl": "https://new/mcp",
+        "GatewayId": "new-id",
+        "GatewayArn": "arn:new",
+    }
+
+
+@pytest.mark.unit
+def test_an_unavailable_service_creates_nothing_and_is_kept_on_rollback(
+    index, monkeypatch
+):
+    def denied(props, name):
+        raise RuntimeError("bedrock-agentcore: access denied")
+
+    monkeypatch.setattr(index, "create_or_update_gateway", denied)
+    harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, testing.event("Create", _props()))
+    assert response.status == cr.SUCCESS
+    assert response.data["GatewayId"] == "N/A"
+    assert cr.split_physical_id(response.physical_id)[1] == {"adopted": True}
+
+
+@pytest.mark.unit
+def test_any_other_create_failure_fails(index, monkeypatch):
+    def broken(props, name):
+        raise RuntimeError("ValidationException")
+
+    monkeypatch.setattr(index, "create_or_update_gateway", broken)
+    harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, testing.event("Create", _props()))
+    assert response.status == cr.FAILED
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_follows_the_table(index, monkeypatch, row, adopted):
+    status, stack_id, kind = row
+    deleted = []
+    monkeypatch.setattr(
+        index, "delete_gateway", lambda props, name: deleted.append(name)
+    )
+    harness = testing.Harness(monkeypatch, status)
+    pid = cr.physical_id_with(GATEWAY_NAME, adopted=adopted)
+    response = harness.invoke(
+        index.handler,
+        testing.event("Delete", _props(), physical_id=pid, stack_id=stack_id),
+    )
+    assert response.status == cr.SUCCESS
+    removed = testing.expected_action(kind, adopted) is not cr.DeleteAction.KEEP
+    assert deleted == ([GATEWAY_NAME] if removed else []), (kind, adopted)
+
+
+@pytest.mark.unit
+def test_the_rollback_delete_of_an_adopted_gateway_keeps_it(index, monkeypatch):
+    """The old code's rollback Delete: the fixed-name gateway belongs to
+    the resource the rollback returns to."""
+    deleted = []
+    monkeypatch.setattr(
+        index, "delete_gateway", lambda props, name: deleted.append(name)
+    )
+    harness = testing.Harness(
+        monkeypatch, "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    )
+    harness.invoke(
+        index.handler,
+        testing.event("Delete", _props(), physical_id=testing.adopted_id(GATEWAY_NAME)),
+    )
+    assert deleted == []

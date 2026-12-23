@@ -5,7 +5,7 @@
 
 ``bda_routing`` states the queue processor's rule: an unpinned document is processed
 under the active profile, and goes down the BDA branch when that profile sets
-``use_bda`` and a BDA project is linked to it. The resolver suites drive it through a
+``use_aws_blueprints`` and a BDA project is linked to it. The resolver suites drive it through a
 real ``ConfigurationManager`` on moto (``tests/unit/lambdas/test_process_changes_bda_mode.py``);
 this file pins the rule on its own and the two reads ``raise_errors`` makes strict.
 
@@ -30,9 +30,11 @@ from idp_common.config.constants import ACTIVE_POINTER_KEY, CONFIG_TYPE_CONFIG
 class _Manager:
     """The three reads the rule makes, recording what each was asked."""
 
-    def __init__(self, use_bda, project, active="active-profile"):
+    def __init__(self, use_aws_blueprints, project, active="active-profile"):
         self.config = (
-            type("Config", (), {"use_bda": use_bda})() if use_bda is not None else None
+            type("Config", (), {"use_aws_blueprints": use_aws_blueprints})()
+            if use_aws_blueprints is not None
+            else None
         )
         self.project = project
         self.active = active
@@ -53,7 +55,7 @@ class _Manager:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "use_bda, project, bda",
+    "use_aws_blueprints, project, bda",
     [
         (True, "arn:p", True),
         (True, None, False),  # asks for BDA with no project: the pipeline
@@ -62,15 +64,15 @@ class _Manager:
         (None, "arn:p", False),  # no configuration at all
     ],
 )
-def test_the_routing_rule(use_bda, project, bda):
-    manager = _Manager(use_bda, project)
+def test_the_routing_rule(use_aws_blueprints, project, bda):
+    manager = _Manager(use_aws_blueprints, project)
     routing = bda_routing(manager, "tenant-a")
     assert routing.bda is bda
-    assert routing.requested is bool(use_bda)
+    assert routing.requested is bool(use_aws_blueprints)
     assert routing.version == "tenant-a"
     # The project is read for the same profile, and only when BDA is requested.
     expected = [("config", "tenant-a")]
-    if use_bda:
+    if use_aws_blueprints:
         expected.append(("project", "tenant-a", False))
     assert manager.asked == expected
 
@@ -90,9 +92,9 @@ def test_an_unpinned_document_takes_the_active_profile(pinned):
 
 
 class _RevisionedManager(_Manager):
-    """A profile whose head and pinned revision disagree about ``use_bda``.
+    """A profile whose head and pinned revision disagree about ``use_aws_blueprints``.
 
-    ``revisions`` maps a revision number to its ``use_bda``; a revision absent
+    ``revisions`` maps a revision number to its ``use_aws_blueprints``; a revision absent
     from it is unreadable, raising the way ``_load_revision_config`` does.
     """
 
@@ -106,12 +108,12 @@ class _RevisionedManager(_Manager):
             return self.config
         if revision not in self.revisions:
             raise ValueError(f"Revision r{revision} of '{version}' is not available")
-        return type("Config", (), {"use_bda": self.revisions[revision]})()
+        return type("Config", (), {"use_aws_blueprints": self.revisions[revision]})()
 
 
 @pytest.mark.unit
 class TestPinnedRevision:
-    """``use_bda`` comes from the pinned revision, as the queue processor reads it."""
+    """``use_aws_blueprints`` comes from the pinned revision, as the queue processor reads it."""
 
     @pytest.mark.parametrize("raise_errors", [False, True])
     @pytest.mark.parametrize(

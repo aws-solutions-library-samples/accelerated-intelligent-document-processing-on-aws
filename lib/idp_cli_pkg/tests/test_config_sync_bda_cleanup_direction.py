@@ -60,7 +60,7 @@ def _direction_choices() -> list:
 
 def _client(result):
     client = MagicMock()
-    client.config.sync_bda.return_value = result
+    client.config.sync_blueprints.return_value = result
     return client
 
 
@@ -122,7 +122,7 @@ class TestTheDirectionIsReachable:
 
         flat = _flat(run)
         assert run.exit_code == 0
-        assert "config-sync-bda" in flat
+        assert "config-sync-blueprints" in flat
         assert "--direction cleanup-orphaned" in flat
         # The pointer to the API operation is kept, not replaced: the UI has no
         # control, so that is still the only route for a non-CLI user.
@@ -138,7 +138,7 @@ class TestTheDirectionReachesTheSdk:
             run = CliRunner().invoke(cli, CLEANUP_ARGS + ["--force"])
 
         assert run.exit_code == 0, run.output
-        client.config.sync_bda.assert_called_once_with(
+        client.config.sync_blueprints.assert_called_once_with(
             direction="cleanup_orphaned", mode="replace", config_version="v1"
         )
 
@@ -206,7 +206,7 @@ class TestTheDestructiveOperationConfirms:
 
         assert run.exit_code == 1, run.output
         assert "Cleanup cancelled" in _flat(run)
-        client.config.sync_bda.assert_not_called()
+        client.config.sync_blueprints.assert_not_called()
 
     def test_the_default_answer_is_no(self):
         """A bare Enter must not delete. `default=False` is the whole assertion.
@@ -220,7 +220,7 @@ class TestTheDestructiveOperationConfirms:
             run = CliRunner().invoke(cli, CLEANUP_ARGS, input="\n")
 
         assert run.exit_code == 1
-        client.config.sync_bda.assert_not_called()
+        client.config.sync_blueprints.assert_not_called()
 
     def test_no_terminal_to_confirm_on_deletes_nothing_and_names_force(self):
         """A CI runner with no stdin: nothing deleted, and the remedy is printed.
@@ -235,7 +235,7 @@ class TestTheDestructiveOperationConfirms:
 
         flat = _flat(run)
         assert run.exit_code == 1
-        client.config.sync_bda.assert_not_called()
+        client.config.sync_blueprints.assert_not_called()
         assert "no terminal to confirm on" in flat
         assert "--force" in flat
         # Not the empty generic error this used to produce.
@@ -248,7 +248,7 @@ class TestTheDestructiveOperationConfirms:
             run = CliRunner().invoke(cli, CLEANUP_ARGS, input="y\n")
 
         assert run.exit_code == 0, run.output
-        client.config.sync_bda.assert_called_once()
+        client.config.sync_blueprints.assert_called_once()
 
     def test_force_skips_the_prompt(self):
         """With no input available at all, --force must still run it."""
@@ -257,7 +257,7 @@ class TestTheDestructiveOperationConfirms:
             run = CliRunner().invoke(cli, CLEANUP_ARGS + ["--force"], input="")
 
         assert run.exit_code == 0, run.output
-        client.config.sync_bda.assert_called_once()
+        client.config.sync_blueprints.assert_called_once()
 
     def test_the_prompt_names_the_profile_that_decides_what_survives(self):
         """Naming the wrong profile deletes live blueprints, so the prompt says which."""
@@ -309,5 +309,5 @@ class TestTheDestructiveOperationConfirms:
             )
 
         assert run.exit_code == 0, run.output
-        client.config.sync_bda.assert_called_once()
+        client.config.sync_blueprints.assert_called_once()
         assert "cancelled" not in _flat(run)

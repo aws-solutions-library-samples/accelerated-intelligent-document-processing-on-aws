@@ -468,7 +468,7 @@ def test_the_pinned_seed_release_is_the_one_whose_registry_is_recorded():
 
     dockerfile = (
         Path(__file__).resolve().parents[5]
-        / "feature-platform/idp-data-generator/Dockerfile"
+        / "feature-platform/idp-data-generator/agent-source/Dockerfile"
     ).read_text(encoding="utf-8")
     (pinned,) = _re.findall(r"seed-data(?:\[[^\]]*\])?==([0-9][^\"\s]*)", dockerfile)
     assert pinned == engine.SEED_DATA_VERSION

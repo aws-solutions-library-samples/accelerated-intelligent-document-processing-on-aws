@@ -78,6 +78,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -372,21 +373,6 @@ def _traced_without_a_grant(template: dict) -> dict[str, str]:
 # Mapping a function resource to the source tree that runs inside it.
 # --------------------------------------------------------------------------
 
-#: ``patterns/unified/buildspec.yml`` tags each image
-#: ``<basename of the source dir, underscores turned into hyphens>-$IMAGE_VERSION``.
-#: The reverse mapping is derived from the directory listing rather than
-#: transcribed, so a renamed directory cannot leave a stale table behind.
-_IMAGE_TAG = re.compile(r":(?P<tag>[A-Za-z0-9._-]+?)-\$\{ImageVersion\}")
-
-
-def _source_dirs_by_image_tag(template_dir: Path) -> dict[str, Path]:
-    src = template_dir / "src"
-    if not src.is_dir():
-        return {}
-    return {
-        child.name.replace("_", "-"): child for child in src.iterdir() if child.is_dir()
-    }
-
 
 def _flatten_strings(node: Any) -> list[str]:
     """Every string anywhere in ``node`` — enough to find an ``Fn::Sub`` body."""
@@ -402,24 +388,30 @@ def _flatten_strings(node: Any) -> list[str]:
 def _source_for(body: dict, template_path: Path) -> Path | None:
     """The directory holding the function's code, or ``None`` for inline code.
 
-    Handles all three shapes this repo uses: a ``CodeUri`` path relative to the
-    template, an ``ImageUri`` whose tag names a directory under the template's
-    ``src/``, and inline code (which has no directory).
+    Handles both shapes this repo uses: a ``CodeUri`` path relative to the
+    template, and an image's ``Metadata.IdpImage.source``, relative to the
+    repository root. Inline code has no directory.
     """
     props = body.get("Properties") or {}
     template_dir = template_path.parent
+
+    if props.get("PackageType") == "Image" and (body.get("Metadata") or {}).get(
+        "IdpImage"
+    ):
+        # A digest-form image names its code in Metadata.IdpImage.source.
+        try:
+            relative = template_path.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            relative = None
+        if relative is not None:
+            found = idp_common_carriers.function_code_dir(relative.as_posix(), body)
+            if found is not None:
+                return found
 
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str) and code_uri.strip():
         return (template_dir / code_uri).resolve()
 
-    for text in _flatten_strings(props.get("ImageUri")):
-        match = _IMAGE_TAG.search(text)
-        if match:
-            by_tag = _source_dirs_by_image_tag(template_dir)
-            resolved = by_tag.get(match.group("tag"))
-            if resolved is not None:
-                return resolved.resolve()
     return None
 
 

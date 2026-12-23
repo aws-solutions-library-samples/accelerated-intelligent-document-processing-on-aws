@@ -192,9 +192,9 @@ const messages = defineMessages<{
   },
   beginningBda: {
     id: 'documents.processingFlow.beginningBda',
-    defaultMessage: 'Bedrock Data Automation',
+    defaultMessage: 'Blueprint processing',
     description:
-      'Name of the first processing step of a document processed in BDA mode, in Reports › Processing Flow on the document page: the name of that step when the run skipped it, and of the step a run started at. Bedrock Data Automation is the name of an AWS service.',
+      'Name of the first processing step of a document processed in Blueprint mode, in Reports › Processing Flow on the document page: the name of that step when the run skipped it, and of the step a run started at. The step runs on Amazon Bedrock Data Automation or Amazon Textract Insights, whichever the profile selects.',
   },
 });
 

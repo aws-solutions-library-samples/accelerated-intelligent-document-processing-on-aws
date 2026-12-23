@@ -4,9 +4,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.2 |
-| **Last Updated** | 2026-12-13 |
-| **Applies to release** | v0.6.17 |
+| **Document Version** | 1.3 |
+| **Last Updated** | 2026-12-22 |
+| **Applies to release** | v0.7.0 |
 | **Feature** | Tenant declarations, `TenantIsolationMode`, `TenantGrantSource`, per-tenant S3 Access Points, tenant grants to users and to MCP service credentials |
 | **Classification** | Internal |
 
@@ -83,7 +83,8 @@
   (`find_user_row(..., unique=True)`). Admin edits of a scope are refused
   (`_refuse_manual_scope_edit`). An unscoped non-Admin is denied in
   every consumer, whatever `TenantIsolationMode` says, and the `DeniesUnscopedCaller`
-  condition moves the web UI's chat off the Function URL.
+  condition moves the web UI's chat off the Function URL (the stack writes an
+  empty stream URL into the UI's `runtime-config.json`).
 - **`RefreshTokenValidityHours`** (default 720) bounds how long a web session can
   renew itself without a fresh sign-in. A grant removed at the identity provider
   takes effect at the next fresh sign-in.
@@ -179,12 +180,12 @@ flowchart TD
 | **Threat ID** | TEN.T04 |
 | **Category** | STRIDE: Elevation of Privilege, Tampering |
 | **Description** | Under `IdpClaim` the pre-token-generation trigger writes users' scopes, so its role holds `dynamodb:GetItem`, `PutItem`, `UpdateItem` and `DeleteItem` on the whole UsersTable with no key condition, `Query` on its email index, `GetItem` on the ConfigurationTable restricted by `dynamodb:LeadingKeys` to `TenantIndex#__index`, and encrypt and decrypt on the stack key. The UsersTable row holds a user's `persona` as well as their scope, and the UsersTable stream syncs a `persona` change into Cognito groups (`UserSyncFunction`). Which rows and attributes the trigger writes is therefore decided by its code, not by IAM. |
-| **Attack Vector** | A defect in the trigger, in the `idp_common` layer it imports under `IdpClaim`, or in a dependency of either, writes another user's row or a `persona` attribute. |
+| **Attack Vector** | A defect in the trigger, in the `idp_common` modules it imports under `IdpClaim`, or in a dependency of either, writes another user's row or a `persona` attribute. |
 | **Impact** | Changes to any user's scope, or to their role through the stream sync. |
 | **Likelihood** | Low |
 | **Severity** | High |
 | **Affected Components** | `ExternalIdPGroupMappingFunction` in `template.yaml`, `src/lambda/external_idp_group_mapping/index.py`, `idp_common/user_scope.py`, `UserSyncFunction` |
-| **Mitigations** | The grants exist only when `IsTenantGrantFromIdpClaim` holds, and so does the layer. In every other mode the function runs layer-free with no data-plane grant, as it did before tenant grants existed. On an existing row the writer sets only the scope attributes and the row's link to the signing-in account, in one write conditioned on the row recording no account or that one; it never rewrites `persona`, never changes an Admin row, and creates no row for an Admin. A row it creates records the persona the claim maps to and `source: cognito`, so the stream sync does not create a second Cognito account. The trigger runs only on Cognito's invocation, on the fresh-sign-in and linked-provider checks of TEN.T03. Unit tests are in `src/lambda/external_idp_group_mapping/test_index.py`. |
+| **Mitigations** | The data-plane grants exist only when `IsTenantGrantFromIdpClaim` holds. From v0.7.0 the function is a container image built from `src/lambda/external_idp_group_mapping/` with `idp_common` installed in every mode, and the handler imports it only under `IdpClaim`; in every other mode it imports nothing from `idp_common` and holds no data-plane grant, as it did before tenant grants existed. On an existing row the writer sets only the scope attributes and the row's link to the signing-in account, in one write conditioned on the row recording no account or that one; it never rewrites `persona`, never changes an Admin row, and creates no row for an Admin. A row it creates records the persona the claim maps to and `source: cognito`, so the stream sync does not create a second Cognito account. The trigger runs only on Cognito's invocation, on the fresh-sign-in and linked-provider checks of TEN.T03. Unit tests are in `src/lambda/external_idp_group_mapping/test_index.py`. |
 | **Residual risk / recommendation** | IAM cannot express "this user's own row" or "these attributes" for a trigger that runs for every user, so the code is the only bound. A `dynamodb:Attributes` condition limiting `UpdateItem` to the scope attributes would move part of that bound into IAM, and is recommended. |
 | **Evidence** | `src/lambda/external_idp_group_mapping/test_index.py`; UNVERIFIED: the citations have not been matched to each listed mitigation |
 
@@ -216,7 +217,7 @@ flowchart TD
 | **Confining access point policies** | Explicit denies by principal and prefix; account-root principals refused; `tenancy audit --principals` | TEN.T02 |
 | **One writer per grant source** | Admin scope edits refused under `IdpClaim` and `Api`; exactly one tenant or the deny marker; grants bound to the account's Cognito `sub` | TEN.T03 |
 | **Trusted-claim checks** | Linked provider, fresh sign-in only, grant failure fails the sign-in | TEN.T03, TEN.T04 |
-| **Conditional trigger grants** | UsersTable and layer only under `IsTenantGrantFromIdpClaim`; tenant index read restricted by `dynamodb:LeadingKeys` | TEN.T04 |
+| **Conditional trigger grants** | UsersTable, tenant-index and key grants only under `IsTenantGrantFromIdpClaim`, and `idp_common` imported only then; tenant index read restricted by `dynamodb:LeadingKeys` | TEN.T04 |
 | **Lookup alarm** | `TenantIsolationLookupFailedAlarm` (`Strict` only) | TEN.T05 |
 
 ## 5. Open Items

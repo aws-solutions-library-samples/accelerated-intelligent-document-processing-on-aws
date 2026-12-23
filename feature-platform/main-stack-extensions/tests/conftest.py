@@ -58,7 +58,11 @@ if (_GATE_DIR / "first_party_provenance.py").is_file():
 #: `sanitize_event_for_logging` is what keeps request payloads out of the logs, and a
 #: divergence in seven of the eight copies would have been invisible to every test
 #: here, because no test ever imported them.
-PER_LAMBDA_HELPERS = ("log_sanitizer",)
+#:
+#: `feature_version_guard` is the same shape: byte-identical copies beside the three
+#: indexes whose removal operations it guards (test_feature_version_guard.py).
+#: Not every lambda ships every helper.
+PER_LAMBDA_HELPERS = ("log_sanitizer", "feature_version_guard")
 
 
 def _load_module(module_dir: Path, module_alias: str):

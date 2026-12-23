@@ -28,6 +28,10 @@ from idp_sdk.models.terraform import (
 
 logger = logging.getLogger(__name__)
 
+#: The tag every resource the extension Terraform runner creates carries
+#: (value: the host's name); the runner's role writes only what carries it.
+RUNNER_TAG = "idp:extension-runner"
+
 # The saved plan the adopt-user-pool and apply phases check; removed afterwards,
 # because a plan file holds the variable values, NoEcho ones included.
 MIGRATION_PLAN_FILE = "idp-cli-migrate.tfplan"
@@ -39,6 +43,530 @@ class TerraformOperation:
     def __init__(self, client):
         self._client = client
         self.migrate_from_genai_idp_terraform = GenaiIdpTerraformMigration(client)
+
+    # -- feature-platform extensions -----------------------------------------
+
+    def _extension_region(self) -> str:
+        region = self._client._region
+        if not region:
+            raise IDPConfigurationError("a region is required for an extension module")
+        return region
+
+    @staticmethod
+    def default_pointer_url(template_url: str) -> str:
+        """The main module's pointer beside a published main template URL
+        (``<prefix>/terraform/idp-terraform-latest.json``)."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        return tf.default_pointer_url(template_url)
+
+    @staticmethod
+    def translate_extension_template(
+        checkout: str,
+        template: str,
+        out: str,
+        *,
+        offline: bool = False,
+        log: Optional[Callable[[str], None]] = None,
+    ) -> Path:
+        """Translate an extension template into a Terraform module at ``out``.
+
+        Runs ``checkout``'s translator (``terraform/translator``,
+        ``python -m idp_tf.cli --extension``); ``offline`` translates a source
+        template with local code paths. Raises ``IDPStackError`` with the
+        translator's message when the template cannot be expressed.
+        """
+        from idp_sdk._core import extension_terraform as ext
+
+        return ext.translate_template(
+            Path(checkout), Path(template), Path(out), offline=offline, log=log
+        )
+
+    def publish_extension_module(
+        self,
+        module_dir: str,
+        *,
+        bucket: str,
+        extension_base: str,
+        feature_id: str,
+        version: str,
+        public: bool = False,
+        s3_client: Any = None,
+    ) -> Dict[str, str]:
+        """Upload an extension's translated module beside its template.
+
+        ``module_dir`` is the translator's output (``idp-feature-cli publish
+        --terraform`` writes it). The zip is deterministic; it and its ``.sha256``
+        go under ``<extension_base>/<version>/terraform/`` and the pointer to
+        ``<extension_base>/terraform/latest.json``, last.
+
+        Returns:
+            ``{"moduleUrl", "sha256", "pointerUrl", "zipKey"}``.
+        """
+        import boto3
+
+        from idp_sdk._core import extension_terraform as ext
+
+        region = self._extension_region()
+        s3 = s3_client or boto3.client("s3", region_name=region)
+        published = ext.upload_module(
+            s3,
+            module_dir=Path(module_dir),
+            bucket=bucket,
+            region=region,
+            extension_base=extension_base,
+            feature_id=feature_id,
+            version=version,
+            make_public=public,
+        )
+        return {
+            "moduleUrl": published.module_url,
+            "sha256": published.sha256,
+            "pointerUrl": published.pointer_url,
+            "zipKey": published.zip_key,
+        }
+
+    def deploy_extension(
+        self,
+        *,
+        stack_name: str,
+        parameters: Dict[str, str],
+        terraform_dir: str,
+        template_url: Optional[str] = None,
+        module_url: Optional[str] = None,
+        module_sha256: Optional[str] = None,
+        optional_parameters: Optional[Dict[str, Optional[str]]] = None,
+        extra_parameters: Optional[Dict[str, str]] = None,
+        terraform_state: Optional[str] = None,
+        terraform_lock_table: Optional[str] = None,
+        terraform_use_lockfile: bool = False,
+        terraform_bin: str = "terraform",
+        allow_replace_stateful: bool = False,
+    ) -> Dict[str, Any]:
+        """Install or update an extension's Terraform module in its own root
+        configuration (``idp_sdk/_core/extension_terraform.py``). Calls no
+        CloudFormation API.
+
+        Args:
+            stack_name: The extension's name (its ``AWS::StackName``),
+                ``<host>-feature-<featureId>`` as a CloudFormation install names it.
+            parameters: CloudFormation parameter values the module must take
+                (``MainStackName``, ``FeatureBucket``).
+            terraform_dir: The root configuration directory.
+            template_url: The published template; the module is the one
+                ``<base>/terraform/latest.json`` beside it names.
+            module_url: The module zip, in place of the pointer's.
+            module_sha256: Its checksum, when known.
+            optional_parameters: Values passed only where the module declares the
+                parameter; ``None`` values are skipped.
+            extra_parameters: The operator's values (``--parameters``), by
+                CloudFormation name. Each must be a parameter the module declares
+                and not one of ``parameters``; anything else is refused with the
+                names the module takes. One for the same key as
+                ``optional_parameters`` wins, as in ``idp-cli deploy``.
+            terraform_state: ``local`` (default) or ``s3://<bucket>/<key>``.
+            terraform_lock_table: A DynamoDB lock table for an S3 state.
+            terraform_use_lockfile: Lock an S3 state with S3-native locking
+                (``use_lockfile``; Terraform or OpenTofu 1.10 or later).
+            terraform_bin: ``terraform`` or ``tofu``.
+            allow_replace_stateful: Apply a plan that deletes or replaces a
+                resource holding data.
+
+        Every parameter of the module not given here keeps the value the
+        directory's previous deploy gave it (``idp-cli-parameters.json``, or
+        ``terraform.tfvars`` in a directory written before that record), as
+        ``idp-cli deploy --terraform`` keeps a host's and a CloudFormation update
+        keeps each parameter it is not given; a parameter new in the module takes
+        its default.
+
+        Returns:
+            ``{"directory", "moduleUrl", "sha256", "outputs", "kept"}``, ``kept``
+            the names of the parameters kept from the previous deploy.
+        """
+        from idp_sdk._core import extension_terraform as ext
+        from idp_sdk._core import terraform_deploy as tf
+
+        region = self._extension_region()
+        url, sha = module_url, module_sha256
+        if not url:
+            if not template_url:
+                raise IDPConfigurationError("pass template_url or module_url")
+            pointer = ext.pointer_url_for_template(template_url)
+            ext.check_pointer_is_current(template_url, pointer)
+            url, sha = ext.resolve_module(None, pointer)
+        data = tf.load_module_zip(url, sha)
+        declared = set((tf.manifest_from_zip(data).get("parameters") or {}).keys())
+        extra = dict(extra_parameters or {})
+        managed = sorted(k for k in extra if k in parameters or k == "HostValueSource")
+        if managed:
+            raise IDPConfigurationError(
+                f"the installer sets {', '.join(managed)} itself; use its own "
+                "option instead of --parameters"
+            )
+        unknown = sorted(k for k in extra if k not in declared)
+        if unknown:
+            valid = sorted(declared - set(parameters) - {"HostValueSource"})
+            raise IDPConfigurationError(
+                f"the extension module declares no parameter {', '.join(unknown)}. "
+                f"It takes: {', '.join(valid) or '(none)'}"
+            )
+        values = dict(parameters)
+        for key, value in (optional_parameters or {}).items():
+            if value is not None and key in declared:
+                values[key] = value
+        # Last, so a --parameters value wins over the option for the same key, as
+        # in idp-cli deploy.
+        values.update(extra)
+        deployment = ext.ExtensionDeployment(
+            directory=Path(terraform_dir).resolve(),
+            region=region,
+            stack_name=stack_name,
+            terraform_bin=terraform_bin,
+            state=ext.StateLocation.parse(
+                terraform_state, region, terraform_lock_table, terraform_use_lockfile
+            ),
+        )
+        manifest = deployment.write(data, url, values)
+        deployment.apply(manifest, allow_replace_stateful=allow_replace_stateful)
+        return {
+            "directory": str(deployment.directory),
+            "moduleUrl": url,
+            "sha256": deployment.module_sha256,
+            "outputs": deployment.outputs(),
+            "kept": list(deployment.kept),
+        }
+
+    def destroy_extension(
+        self,
+        *,
+        stack_name: str,
+        terraform_dir: str,
+        terraform_state: Optional[str] = None,
+        terraform_lock_table: Optional[str] = None,
+        terraform_use_lockfile: bool = False,
+        terraform_bin: str = "terraform",
+    ) -> List[str]:
+        """Uninstall an extension deployed by :meth:`deploy_extension`:
+        ``terraform destroy`` in its root configuration, after removing from
+        state what its template retains. Returns those retained addresses."""
+        from idp_sdk._core import extension_terraform as ext
+
+        region = self._extension_region()
+        deployment = ext.ExtensionDeployment(
+            directory=Path(terraform_dir).resolve(),
+            region=region,
+            stack_name=stack_name,
+            terraform_bin=terraform_bin,
+            state=ext.StateLocation.parse(
+                terraform_state, region, terraform_lock_table, terraform_use_lockfile
+            ),
+        )
+        return deployment.destroy()
+
+    # -- extensions as a Terraform host serves them (web UI and runner) --------
+
+    @staticmethod
+    def host_extension_names(host: str, feature_id: str) -> Dict[str, str]:
+        """``{"stackName", "stateKey", "installedModuleKey"}`` of an extension the
+        host's extension Terraform runner manages; refuses a malformed id with
+        ``ValueError``."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        stack = eth.feature_stack_name(host, eth.check_feature_id(feature_id))
+        return {
+            "stackName": stack,
+            "stateKey": eth.state_key(stack),
+            "installedModuleKey": eth.installed_module_key(stack),
+        }
+
+    @staticmethod
+    def check_host_extension_action(action: Any) -> str:
+        """``install``, ``update`` or ``uninstall``; anything else is ``ValueError``."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.check_action(action)
+
+    def host_extension_module(
+        self,
+        catalog_entry: Dict[str, Any],
+        *,
+        artifact_bucket: str,
+        artifact_prefix: str,
+        s3_client: Any = None,
+    ) -> Any:
+        """The extension's current published module, read and checked as a host
+        serves it (``idp_sdk/_core/extension_terraform_host.py``): only from this
+        host's artifacts (or a marketplace extension's public seller bucket),
+        and only when it matches its pointer's sha256 and its ``.sha256``.
+
+        Returns a ``VerifiedModule`` (``location``, ``version``, ``module_url``,
+        ``sha256``, ``data``, ``manifest``). Raises ``ExtensionModuleError``."""
+        import boto3
+        from botocore import UNSIGNED
+        from botocore.config import Config
+
+        from idp_sdk._core import extension_terraform_host as eth
+
+        region = self._extension_region()
+        location = eth.module_location(
+            catalog_entry,
+            region=region,
+            artifact_bucket=artifact_bucket,
+            artifact_prefix=artifact_prefix,
+        )
+        if location.public:
+            client = boto3.client(
+                "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+            )
+        else:
+            client = s3_client or boto3.client("s3", region_name=region)
+
+        def read(bucket: str, key: str) -> bytes:
+            if bucket != location.bucket or not key.startswith(f"{location.base}/"):
+                raise eth.ExtensionModuleError(
+                    f"s3://{bucket}/{key} is outside the extension's artifacts"
+                )
+            return client.get_object(Bucket=bucket, Key=key)["Body"].read()
+
+        return eth.load_verified_module(location, read)
+
+    @staticmethod
+    def host_extension_configuration(
+        module: Any,
+        *,
+        action: str,
+        host: str,
+        permissions_boundary_arn: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """The root configuration and commands that install, update or uninstall
+        ``module`` from a pipeline of the customer's own (the same files
+        :meth:`deploy_extension` writes, with the published zip as the module
+        source and its sha256 checked by ``terraform init``)."""
+        from idp_sdk._core import extension_terraform_host as eth
+
+        return eth.generate_configuration(
+            module,
+            action=action,
+            host=host,
+            permissions_boundary_arn=permissions_boundary_arn,
+        )
+
+    def host_extension_apply(
+        self,
+        module: Any,
+        *,
+        host: str,
+        terraform_dir: str,
+        state_bucket: str,
+        state_kms_key_id: Optional[str] = None,
+        previous_module: Optional[bytes] = None,
+        permissions_boundary_arn: Optional[str] = None,
+        terraform_bin: str = "terraform",
+    ) -> Dict[str, str]:
+        """Install or update ``module`` (a ``VerifiedModule``) in a fresh root
+        configuration with its state in ``state_bucket`` (S3-native locking):
+        the extension Terraform runner's apply. ``previous_module`` is the zip
+        the last apply installed, so the plan guard protects what that release
+        holds. Returns the parameter values applied."""
+        from idp_sdk._core import extension_terraform_host as eth
+        from idp_sdk._core import terraform_deploy as tf
+
+        deployment = self._host_deployment(
+            module.location.feature_id,
+            host,
+            terraform_dir,
+            state_bucket,
+            state_kms_key_id,
+            terraform_bin,
+        )
+        if previous_module is not None:
+            tf.install_module(deployment.directory, previous_module)
+        values = eth.module_parameters(module, host, permissions_boundary_arn)
+        manifest = deployment.write(module.data, module.module_url, values)
+        deployment.apply(manifest, allow_replace_stateful=False)
+        return values
+
+    def host_extension_destroy(
+        self,
+        module_data: bytes,
+        *,
+        host: str,
+        feature_id: str,
+        feature_bucket: Optional[str],
+        terraform_dir: str,
+        state_bucket: str,
+        state_kms_key_id: Optional[str] = None,
+        permissions_boundary_arn: Optional[str] = None,
+        terraform_bin: str = "terraform",
+    ) -> List[str]:
+        """Uninstall an extension the runner installed, with the module zip and
+        the ``FeatureBucket`` its install applied. Returns the retained addresses
+        removed from state (left in the account)."""
+        from idp_sdk._core import terraform_deploy as tf
+
+        deployment = self._host_deployment(
+            feature_id,
+            host,
+            terraform_dir,
+            state_bucket,
+            state_kms_key_id,
+            terraform_bin,
+        )
+        values = {"MainStackName": host}
+        if feature_bucket:
+            values["FeatureBucket"] = feature_bucket
+        declared = (tf.manifest_from_zip(module_data).get("parameters") or {}).keys()
+        if permissions_boundary_arn and "PermissionsBoundaryArn" in declared:
+            values["PermissionsBoundaryArn"] = permissions_boundary_arn
+        deployment.write(module_data, "the installed module", values)
+        return deployment.destroy()
+
+    def _host_deployment(
+        self,
+        feature_id: str,
+        host: str,
+        terraform_dir: str,
+        state_bucket: str,
+        state_kms_key_id: Optional[str],
+        terraform_bin: str,
+    ) -> Any:
+        from idp_sdk._core import extension_terraform as ext
+
+        region = self._extension_region()
+        names = self.host_extension_names(host, feature_id)
+        return ext.ExtensionDeployment(
+            directory=Path(terraform_dir).resolve(),
+            region=region,
+            stack_name=names["stackName"],
+            terraform_bin=terraform_bin,
+            state=ext.StateLocation(
+                bucket=state_bucket,
+                key=names["stateKey"],
+                region=region,
+                use_lockfile=True,
+                kms_key_id=state_kms_key_id or None,
+            ),
+            default_tags={RUNNER_TAG: host},
+        )
+
+    def adopt_awscc(
+        self,
+        terraform_dir: str,
+        module: str,
+        module_address: str = "module.idp",
+        terraform_bin: str = "terraform",
+        *,
+        apply: bool = False,
+    ) -> TerraformMigrationStepResult:
+        """Prepare a root configuration you wrote yourself to upgrade onto a
+        module that no longer creates resources through ``awscc``.
+
+        ``idp-cli deploy --terraform`` does this itself. A deployment whose root
+        configuration calls the module directly needs it once, before the first
+        ``terraform plan`` on the new module: earlier modules created some
+        resources through the ``hashicorp/awscc`` provider, and the new one
+        writes them with ``hashicorp/aws``, which Terraform cannot move between.
+
+        Reads the state with ``terraform state pull`` in ``terraform_dir``, and
+        writes ``idp-adopt-awscc.tf`` there: one ``import`` block per resource
+        the new module (``module``: its directory, zip, or ``idp-terraform.json``)
+        adopts, at ``module_address``. With ``apply`` it then removes the old
+        addresses from state (``terraform state rm``); without, it lists them.
+        The resources stay in AWS throughout. The next ``terraform plan`` must
+        show each import and no replacement of any of them; apply it, then delete
+        the file.
+        """
+        from idp_sdk._core import terraform_adopt as adopt
+        from idp_sdk._core import terraform_deploy as tf
+
+        directory = Path(terraform_dir).resolve()
+        manifest = _read_module_manifest(Path(module))
+        runner = tf.TerraformRunner(terraform_bin, directory)
+        state = adopt.raw_state(runner.capture("state", "pull"))
+        adoptions = (
+            adopt.plan_adoptions(state, manifest, module_address) if state else []
+        )
+        leftovers = adopt.leftover_awscc_addresses(state, [a.old for a in adoptions])
+        forgotten = adopt.forgettable_leftovers(leftovers)
+        destroyed = [a for a in leftovers if a not in forgotten]
+        removed = [a.old for a in adoptions] + forgotten
+        if adoptions:
+            adopt.write_adoption_file(directory, adoptions)
+        if apply and removed:
+            runner.state_rm(removed)
+        imports = adopt.read_adoption_file(directory)
+        notes = []
+        if forgotten:
+            notes.append(
+                "earlier API Gateway deployments are removed from state, not "
+                "deleted: " + adopt.FORGET_LEFTOVER_TYPES["awscc_apigateway_deployment"]
+            )
+        if destroyed:
+            notes.append(
+                "the state still holds awscc resources the module no longer has; "
+                "the plan destroys them through awscc, so keep an awscc provider "
+                "configured for that apply: " + ", ".join(destroyed)
+            )
+        counted = adopt.counted_imports(imports)
+        if counted:
+            notes.append(
+                "these imports exist only while the module's settings create them; "
+                "keep the settings the earlier release had (for the stack KMS key, "
+                "CustomerManagedKmsKeyArn empty), or the plan is refused with "
+                f"{adopt.ADOPTION_TARGET_ABSENT_MARKER!r}: " + ", ".join(counted)
+            )
+        if not imports:
+            notes.append(
+                "nothing to adopt: the state holds no awscc resource the module replaces"
+            )
+        elif apply:
+            notes.append(
+                f"run `{Path(terraform_bin).name} plan`: it must import every address "
+                f"in {adopt.ADOPTION_FILE} and replace none of them; then apply, and "
+                "delete that file"
+            )
+        else:
+            notes.append(
+                "nothing was removed from state; re-run with apply=True (--apply), or "
+                "remove the old addresses yourself, before planning"
+            )
+        return TerraformMigrationStepResult(
+            phase="adopt-awscc",
+            applied=bool(apply and removed),
+            ok=True,
+            changes=[f"state rm {a}" for a in removed]
+            + [f"import {i.to} (id {i.id})" for i in imports],
+            notes=notes,
+            back_out=(
+                [
+                    "the removed addresses are listed above; `terraform import` each "
+                    "into its old awscc address with the old module to put it back"
+                ]
+                if apply and removed
+                else []
+            ),
+            details={
+                "adoptionFile": str(directory / adopt.ADOPTION_FILE)
+                if imports
+                else None,
+                "removed": removed,
+                "leftoversDestroyed": destroyed,
+                "imports": [{"to": i.to, "id": i.id} for i in imports],
+            },
+        )
+
+
+def _read_module_manifest(path: Path) -> Dict[str, Any]:
+    """``idp-terraform.json`` from a module directory, a module zip, or the file."""
+    from idp_sdk._core import terraform_deploy as tf
+
+    if path.is_dir():
+        path = path / tf.MANIFEST_NAME
+    if not path.exists():
+        raise IDPConfigurationError(f"{path} does not exist")
+    if path.suffix == ".zip":
+        return tf.manifest_from_zip(path.read_bytes())
+    return json.loads(path.read_text())
 
 
 class GenaiIdpTerraformMigration:

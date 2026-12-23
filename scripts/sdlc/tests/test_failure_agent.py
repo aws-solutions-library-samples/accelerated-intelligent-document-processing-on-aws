@@ -100,7 +100,7 @@ def test_extraction_is_far_smaller_than_the_full_log():
     [
         "Traceback (most recent call last):",
         "IDPProcessingError: boom",
-        "❌ Step 4: BDA mode failed",
+        "❌ Step 4: Blueprint mode failed",
         "Command failed with exit code -9",
         "✗ Error: something broke",
         "ROLLBACK_IN_PROGRESS",

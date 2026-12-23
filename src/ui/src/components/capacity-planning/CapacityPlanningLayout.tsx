@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable react/no-array-index-key */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { calculateCapacity as calculateCapacityOp } from '../../graphql/generated';
 import {
@@ -24,7 +24,7 @@ import {
   ExpandableSection,
 } from '@cloudscape-design/components';
 import useConfiguration from '../../hooks/use-configuration';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { blueprintService, blueprintServiceName, isBlueprintMeteringKey, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
 import useSettingsContext from '../../contexts/settings';
@@ -41,6 +41,7 @@ import { chooseOpeningProfile, isProfileReadable } from '../../utils/readable-pr
 import { classificationModelOf } from '../../utils/classification-config';
 import { useFormatters } from '../../i18n/format';
 import { countLlmComparisons, escalationModelOf, evaluationModelOf } from './demand-lines';
+import { getRuntimeConfig, UI_CONSTANTS } from '../../runtime-config';
 
 // The split-then-classify strategy meters its halves as Splitting and
 // SectionClassification instead of Classification; all three are the
@@ -99,7 +100,6 @@ interface ProcessingConfig {
   // Percent of documents assumed to escalate when metering cannot measure it;
   // empty means the planner's stated default.
   escalationRate?: string;
-  missingConfig?: string;
 }
 
 interface CapacityMetric {
@@ -254,6 +254,38 @@ const quotaWarningMessages = defineMessages<{ header: NoMessageValues; body: NoM
   },
 });
 
+const blueprintModeMessages = defineMessages<{
+  notSupported: { readonly service: string; readonly strong: MessageTag; readonly code: MessageTag };
+  noQuotaCause: NoMessageValues;
+}>({
+  notSupported: {
+    id: 'capacityPlanning.blueprintMode.notSupported',
+    defaultMessage:
+      '<strong>⚠️ Blueprint mode is not supported.</strong> This configuration profile processes documents with {service} (<code>use_aws_blueprints: true</code>). Capacity planning sizes the Pipeline mode steps (OCR, Classification, Extraction, Assessment, Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.',
+    description:
+      'Warning on the Capacity Planning page when the chosen configuration profile is in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights. <code> marks a configuration setting, which stays as is. "Calculate Capacity Requirements" names a button.',
+  },
+  noQuotaCause: {
+    id: 'capacityPlanning.blueprintMode.noQuotaCause',
+    defaultMessage: 'The configuration profile runs in Blueprint mode, which capacity planning does not support',
+    description: 'One item of the list of possible causes when the capacity calculation returned no quota requirements.',
+  },
+});
+
+const strongChunks = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+const codeChunks = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
+
+// Its own component so that `useIntl` runs only for a Blueprint-mode profile.
+const BlueprintModeNotSupported = ({ configuration }: { configuration: Record<string, unknown> | null }): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <FormattedMessage
+      {...blueprintModeMessages.notSupported}
+      values={{ service: blueprintServiceName(blueprintService(configuration), intl), strong: strongChunks, code: codeChunks }}
+    />
+  );
+};
+
 // Time period constants from main Document List
 const _DOCUMENT_LIST_SHARDS_PER_DAY = 6;
 
@@ -362,20 +394,10 @@ const CapacityPlanningLayout = () => {
 
   const [_configurationError, _setConfigurationError] = useState<string | null>(null);
 
-  const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => {
-    const defaultMaxLatency = import.meta.env.VITE_DEFAULT_MAX_LATENCY;
-    if (!defaultMaxLatency) {
-      return {
-        timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }],
-        maxLatency: '7', // Temporary fallback for initialization
-        missingConfig: 'VITE_DEFAULT_MAX_LATENCY',
-      };
-    }
-    return {
-      timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }], // Start with 9 AM
-      maxLatency: defaultMaxLatency,
-    };
-  });
+  const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => ({
+    timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }], // Start with 9 AM
+    maxLatency: UI_CONSTANTS.defaultMaxLatency,
+  }));
 
   const [loading, setLoading] = useState(false);
   // Populate reads documents in rounds, so it takes long enough to need its own state.
@@ -457,43 +479,8 @@ const CapacityPlanningLayout = () => {
     const estimateRequestsFromTokens = (tokens: number, stepType: string) => {
       if (!tokens || tokens === 0) return 0;
 
-      // Get max tokens per request from environment or use defaults
-      const maxTokensConfig = import.meta.env.VITE_MAX_TOKENS_PER_REQUEST;
-      let maxTokensPerRequest;
-
-      if (maxTokensConfig) {
-        try {
-          const config = JSON.parse(maxTokensConfig);
-          maxTokensPerRequest = config[stepType] || config.default || parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
-        } catch (e) {
-          maxTokensPerRequest = parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
-        }
-      } else {
-        // Get default max tokens per request by step type from environment - required for capacity planning
-        const defaultTokensConfig = import.meta.env.VITE_DEFAULT_TOKENS_BY_STEP;
-        if (!defaultTokensConfig) {
-          logger.warn('VITE_DEFAULT_TOKENS_BY_STEP environment variable is not configured');
-          return 1; // Return minimal value when config missing
-        }
-
-        let defaults;
-        try {
-          defaults = JSON.parse(defaultTokensConfig);
-        } catch (e) {
-          logger.error('VITE_DEFAULT_TOKENS_BY_STEP contains invalid JSON');
-          return 1;
-        }
-
-        maxTokensPerRequest = defaults[stepType];
-        if (!maxTokensPerRequest) {
-          const defaultMaxTokens = import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST;
-          if (!defaultMaxTokens) {
-            logger.warn(`No token configuration found for step type: ${stepType}`);
-            return 1;
-          }
-          maxTokensPerRequest = parseInt(defaultMaxTokens, 10);
-        }
-      }
+      // Per-step request size the planner assumes; a step with no entry uses the default.
+      const maxTokensPerRequest = UI_CONSTANTS.defaultTokensByStep[stepType] ?? UI_CONSTANTS.defaultMaxTokensPerRequest;
 
       // Estimate requests based on token chunking
       return Math.max(1, Math.ceil(tokens / maxTokensPerRequest));
@@ -551,27 +538,17 @@ const CapacityPlanningLayout = () => {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.summarizationTokens += Number(tokenCount) || 0;
           data.summarizationRequests += estimateRequestsFromTokens(tokenCount, 'Summarization');
-        } else if (key.startsWith('BDAProject/bda/') && metrics.pages) {
+        } else if (isBlueprintMeteringKey(key) && metrics.pages) {
           const pages = Number(metrics.pages) || 0;
-          // Extract page count from BDA-mode metering
+          // Extract page count from Blueprint-mode metering (either service)
           data.avgPages = Math.max(data.avgPages, pages);
-          logger.debug(`📄 Extracted page count from BDA ${key}: ${pages} pages`);
-          const tokensPerPageConfig = import.meta.env.VITE_BDA_TOKENS_PER_PAGE;
-          if (!tokensPerPageConfig) {
-            logger.warn('VITE_BDA_TOKENS_PER_PAGE environment variable is not configured for BDA-mode documents');
-            return; // Skip this entry in forEach
-          }
-          const estimatedTokensPerPage = parseInt(tokensPerPageConfig, 10);
-          if (Number.isNaN(estimatedTokensPerPage)) {
-            logger.error('VITE_BDA_TOKENS_PER_PAGE must be a valid number');
-            return; // Skip this entry in forEach
-          }
-          const totalTokens = pages * estimatedTokensPerPage;
+          logger.debug(`📄 Extracted page count from Blueprint-mode ${key}: ${pages} pages`);
+          const totalTokens = pages * UI_CONSTANTS.bdaTokensPerPage;
           data.summarizationTokens += totalTokens;
           data.summarizationRequests += estimateRequestsFromTokens(totalTokens, 'Summarization');
         }
         // Also check for PageCount field in metrics (common pattern)
-        if (metrics.pages && !key.startsWith('BDAProject/')) {
+        if (metrics.pages && !key.startsWith('BDAProject/') && !key.startsWith('TextractInsights/')) {
           const pageCount = Number(metrics.pages) || 0;
           data.avgPages = Math.max(data.avgPages, pageCount);
           logger.debug(`📄 Extracted page count from ${key}.pages: ${pageCount} pages`);
@@ -1252,7 +1229,7 @@ const CapacityPlanningLayout = () => {
 
   // Capacity planning sizes the pipeline (Textract + Bedrock) only. Every stack
   // deploys the unified pattern, and the calculator's API names the pipeline
-  // `PATTERN-2`; BDA mode is not supported (see the BDA alert below).
+  // `PATTERN-2`; Blueprint mode is not supported (see the BDA alert below).
   const getDeployedPattern = () => {
     if (deploymentSettings?.IDPPattern && String(deploymentSettings.IDPPattern).split(' ')[0].toLowerCase() === 'unified') {
       return 'PATTERN-2';
@@ -2225,16 +2202,14 @@ const CapacityPlanningLayout = () => {
           </Alert>
         )}
 
-        {isBdaModeConfig(configuration as Record<string, unknown> | null) && (
+        {usesAwsBlueprints(configuration as Record<string, unknown> | null) && (
           <Alert type="warning">
-            <strong>⚠️ BDA mode is not supported.</strong> This configuration profile processes documents with Bedrock Data Automation (
-            <code>use_bda: true</code>). Capacity planning sizes the pipeline mode steps (OCR, Classification, Extraction, Assessment,
-            Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.
+            <BlueprintModeNotSupported configuration={configuration as Record<string, unknown> | null} />
           </Alert>
         )}
 
         {configuration &&
-          !isBdaModeConfig(configuration as Record<string, unknown>) &&
+          !usesAwsBlueprints(configuration as Record<string, unknown>) &&
           !classificationModelOf(configuration?.classification) && (
             <Alert type="warning">
               <strong>⚠️ No classification model configured.</strong> Configure models in <strong>View/Edit Configuration</strong> for
@@ -2864,7 +2839,7 @@ const CapacityPlanningLayout = () => {
           variant="primary"
           onClick={calculateCapacityRequirements}
           loading={loading}
-          disabled={!selectedConfigVersion || !configuration || isBdaModeConfig(configuration as Record<string, unknown>)}
+          disabled={!selectedConfigVersion || !configuration || usesAwsBlueprints(configuration as Record<string, unknown>)}
         >
           {!selectedConfigVersion ? 'Loading configuration profile...' : 'Calculate Capacity Requirements'}
         </Button>
@@ -2933,7 +2908,9 @@ const CapacityPlanningLayout = () => {
                       <li>No token usage configured (check Expected Token Usage section)</li>
                       <li>All OCR token values are zero</li>
                       <li>Backend calculation returned empty quota requirements</li>
-                      <li>The configuration profile runs in BDA mode, which capacity planning does not support</li>
+                      <li>
+                        <FormattedMessage {...blueprintModeMessages.noQuotaCause} />
+                      </li>
                     </ul>
                     <div>
                       <strong>Debug info:</strong>
@@ -3236,7 +3213,7 @@ const CapacityPlanningLayout = () => {
                     }
 
                     // Open AWS Service Quotas console for Bedrock service using current region
-                    const region = import.meta.env.VITE_AWS_REGION;
+                    const region = getRuntimeConfig().region;
 
                     if (region) {
                       // User has AWS region - direct to Service Quotas console

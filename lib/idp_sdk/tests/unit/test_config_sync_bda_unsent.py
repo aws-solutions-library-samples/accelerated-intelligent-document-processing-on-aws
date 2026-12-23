@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """A class the BDA sync did not send has to reach the SDK's caller (issue #1755).
 
-`BdaBlueprintService` does not send a class whose blueprint would have no
+`BlueprintService` does not send a class whose blueprint would have no
 properties, because BDA rejects one. Its status entry is a `success` carrying an
 `empty_blueprint` warning: nothing failed, but no blueprint exists for it. Both SDK
 entry points that run a sync count `success` entries as synced, so without this the
@@ -49,13 +49,13 @@ def _doubles(statuses):
     manager = MagicMock()
     manager.get_bda_project_arn.return_value = PROJECT_ARN
     config = MagicMock()
-    config.use_bda = True
+    config.use_aws_blueprints = True
     manager.get_configuration.return_value = config
     return (
         manager,
         patch.multiple(
-            "idp_common.bda.bda_blueprint_service",
-            BdaBlueprintService=MagicMock(return_value=service),
+            "idp_common.blueprints.service",
+            BlueprintService=MagicMock(return_value=service),
         ),
         patch(
             "idp_common.config.configuration_manager.ConfigurationManager",

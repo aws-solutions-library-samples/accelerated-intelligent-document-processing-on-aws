@@ -15,6 +15,8 @@ See [docs/lambda-hook-inference.md](../../docs/lambda-hook-inference.md) for ful
 | **GENAIIDP-chandra-ocr-hook** | Calls the [Chandra OCR 2](https://github.com/datalab-to/chandra) hosted API for high-quality OCR. Converts page images to structured Markdown, JSON, or HTML. |
 | **GENAIIDP-mistral-ocr-hook** | Calls the hosted [Mistral OCR](https://mistral.ai/news/ocr-4/) API for high-quality OCR. Returns Markdown **plus per-word confidence scores and bounding-box geometry** (in Amazon Textract format) so extraction confidence and spatial localization work in Assessment and the UI. Fully serverless — no SageMaker/GPU. |
 | **GENAIIDP-cohere-parse-hook** | Calls the hosted [Cohere Parse](https://cohere.com/blog/parse) API for low-cost OCR ($1.50 / 1,000 pages). Converts Cohere's HTML tables to Markdown pipe tables and returns **bounding boxes for tables and figures**. **No confidence scores** — Cohere Parse does not provide them. Fully serverless. |
+| **GENAIIDP-bedrock-embeddings-proxy** | Answers protocol version 2 **`embed`** requests (section classification by embeddings, SEMANTIC evaluation, multi-document discovery) with a Bedrock embeddings model (Cohere Embed v4 by default, as the US cross-Region profile `us.cohere.embed-v4:0`; set `TargetModelId` to `eu.` or `global.cohere.embed-v4:0` elsewhere). Use as a starting template for an embedding gateway. |
+| **GENAIIDP-bedrock-converse-v2-proxy** | Forwards **agentic** requests — protocol version 2 `converse` requests carrying the whole conversation and its tools, sent by agentic extraction and agentic policy discovery — to Bedrock Converse unchanged, and echoes `protocolVersion: 2`. Answers protocol version 1 requests too, so one function can serve a whole profile. |
 | **GENAIIDP-w2-copy-consistency** | **Assessment** hook (not OCR): deterministically flags Form-W2 fields that disagree across duplicate copies of the same employee on one page (hand-filled Copy B vs Copy C). Pure Python comparison — no LLM call, no added inference cost. No-op passthrough for every other document class. |
 
 ## Naming Convention
@@ -322,6 +324,62 @@ real confidence judgement while it is active.
 cd samples/lambda-hook-inference/GENAIIDP-w2-copy-consistency
 python test_local.py
 ```
+
+### Embeddings Configuration
+
+```bash
+cd samples/lambda-hook-inference/GENAIIDP-bedrock-embeddings-proxy
+sam build
+sam deploy --guided \
+  --stack-name GENAIIDP-bedrock-embeddings-proxy \
+  --parameter-overrides \
+    IDPWorkingBucket=<your-idp-working-bucket-name> \
+    IDPDiscoveryBucket=<your-idp-discovery-bucket-name>
+```
+
+Then set any of the embedding settings to the hook:
+
+```yaml
+classification:
+  split_then_classify:
+    section_classification:
+      embeddings:
+        model: "LambdaHook"
+        model_lambda_hook_arn: "<FunctionArn>"
+evaluation:
+  semantic_method:
+    model_id: "LambdaHook"
+    model_lambda_hook_arn: "<FunctionArn>"
+discovery:
+  multi_document:
+    embedding_model_id: "LambdaHook"
+    model_lambda_hook_arn: "<FunctionArn>"
+```
+
+The function answers only `embed` requests and refuses anything else. The request
+and reply are described under [Embedding requests](../../docs/lambda-hook-inference.md#embedding-requests).
+
+### Agentic Extraction Configuration
+
+```bash
+cd samples/lambda-hook-inference/GENAIIDP-bedrock-converse-v2-proxy
+sam build
+sam deploy --guided \
+  --stack-name GENAIIDP-bedrock-converse-v2-proxy \
+  --parameter-overrides \
+    IDPWorkingBucket=<your-idp-working-bucket-name> \
+    TargetModelId=us.anthropic.claude-sonnet-4-6
+```
+
+```yaml
+extraction:
+  mode: advanced
+  model: "LambdaHook"
+  model_lambda_hook_arn: "<FunctionArn>"
+```
+
+The target model must support tool use. The request and reply are described under
+[Converse requests with tools](../../docs/lambda-hook-inference.md#converse-requests-with-tools).
 
 ## Request/Response Format
 

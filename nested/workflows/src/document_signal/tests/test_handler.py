@@ -189,10 +189,19 @@ def test_the_rule_matches_only_manifests_review_status_and_review_results(templa
     assert json.loads(sweep["Targets"][0]["Input"]) == {"sweep": True}
 
 
-def test_the_signal_function_has_narrow_grants(template):
+def _signal_role_policies(template):
     role = template["Resources"]["DocumentSignalFunctionRole"]["Properties"]
-    (policy,) = role["Policies"]
+    policies = {p["PolicyName"]: p for p in role["Policies"]}
+    # The grants, and the deny that keeps the function's log group deleted after
+    # a stack delete. Nothing else.
+    assert sorted(policies) == ["KeepLogGroupDeleted", "WorkflowDocumentSignal"]
+    return policies
+
+
+def test_the_signal_function_has_narrow_grants(template):
+    policy = _signal_role_policies(template)["WorkflowDocumentSignal"]
     statements = policy["PolicyDocument"]["Statement"]
+    assert all(st["Effect"] == "Allow" for st in statements)
     by_action = {}
     for statement in statements:
         for action in _actions(statement):
@@ -212,6 +221,22 @@ def test_the_signal_function_has_narrow_grants(template):
         "Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
     } in tracking
     assert not any(a.endswith("*") and ":" not in a[:-1] for a in by_action)
+
+
+def test_the_signal_function_cannot_recreate_its_log_group(template):
+    """It runs on a schedule, so it may be running while the stack is deleted;
+    without the deny its last log lines would recreate the group (#1754)."""
+    policy = _signal_role_policies(template)["KeepLogGroupDeleted"]
+    (statement,) = policy["PolicyDocument"]["Statement"]
+    assert statement["Effect"] == "Deny"
+    assert statement["Action"] == "logs:CreateLogGroup"
+    assert statement["Resource"] == [
+        {
+            "Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}"
+            ":log-group:${DocumentSignalFunctionLogGroup}"
+        },
+        {"GetAtt": "DocumentSignalFunctionLogGroup.Arn"},
+    ]
 
 
 def test_the_step_function_submits_only_under_the_workflow_prefix(template):

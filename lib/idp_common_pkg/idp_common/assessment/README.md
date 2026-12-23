@@ -374,6 +374,26 @@ mode complete correctly on the first try:
    section heavy in scalars, or carrying a second list, gets a smaller batch instead
    of one planned to overrun the cap.
 
+   When the fixed part leaves no room for even one row (fixed part + one row + the
+   per-call overhead exceeds the cap), the sizer returns
+   `bedrock.sizing.CONFIDENCE_DOES_NOT_FIT` (0) instead of clamping to one row,
+   whatever `list_batch_size` is, because a one-row batch still carries the whole
+   fixed part. `assess_results_batched` then scores the section in separate scopes
+   (`_assess_in_separate_scopes`): the fixed part packed in extraction order into
+   groups that each fit (`bedrock.sizing.partition_confidence_fields`), then the
+   sliced list on its own. Each scope goes back through `assess_results_batched`, so
+   it keeps batching, the adaptive splitter and every recovery rung, and a group
+   whose own list cannot carry the rest of the group is split again. Every
+   top-level field is in exactly one scope, so each field and row is scored once;
+   `split_stats["separate_scopes"]` counts the scopes. The wall-clock guard is
+   checked before each scope, and a refused scope comes back as deadline
+   placeholders. The integrated-mode row retry does the same thing more simply: it
+   only keeps the target list's rows, so it sends that list on its own. Two cases
+   are not split further: a single group or scalar field too large for a call by
+   itself, which gets a call of its own and the ordinary truncation handling, and
+   an escalation model with a smaller cap than the primary, whose batch keeps the
+   one-row floor.
+
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
    1-column list, 13 for 3 columns and 5 for 8 (Nova Lite: 12, 12 and 5, because
@@ -921,12 +941,45 @@ against the remaining time minus a 90s safety reserve, pricing one call at
 
 | Where | Granularity | Price of one call | Added |
 |---|---|---|---|
-| Every batch of the primary pass's sequential loop (`assess_results_batched`) | per batch | flat 60s | #1488 |
+| Every batch of the primary pass's sequential loop (`assess_results_batched`) | per batch | `max(slowest dispatch so far, 60s)` | #1488, #2568 |
 | The cache-warming batch that precedes a concurrent fan-out | per pass | flat 60s | #1488 |
-| Each wave of the concurrent fan-out (up to `max_concurrent_batches` batches) | **per wave** | flat 60s | #1488 |
+| Each wave of the concurrent fan-out (up to `max_concurrent_batches` batches) | **per wave** | `max(slowest dispatch so far, 60s)` | #1488, #2568 |
 | Further bisection of a truncated slice (`_assess_slice_adaptive`) | per split | `max(measured, 60s)` | 1.5 |
 | Every recovery call, retry **and** escalation (`_splice_missing_rows`) | **per chunk** | `max(measured, 60s)` | #958 |
 | Before an escalation *round* (`_retry_missing_rows` rung 2) | per round | flat 60s | 1.5 |
+
+**The primary pass prices a dispatch at the slowest one it has measured (#2568).**
+A flat price corrects itself for every decision except the last: a wave cleared with
+150 s left that takes longer than 60 s eats the reserve the rest of the section's
+work needs, and a wave is as slow as its slowest call. So the sequential batches and
+the fan-out's waves are priced at the slowest dispatch this pass has already made
+(the warm batch counts), never below 60 s. Only the first dispatch is unmeasured.
+
+**The dispatch guard bounds when a call starts, not when it ends.** A confidence
+call may block for up to its 300 s read timeout. The Assessment Lambda therefore
+gives the pass the function's deadline less 45 s (`_HARD_STOP_RESERVE_SECONDS`),
+runs it on a worker thread, and stops waiting for it at that same moment. A pass
+that stops on its own guard finishes before then and keeps its partial scores. A
+pass still running then is abandoned: its scores, partial or not, are discarded,
+the section is degraded (`AssessmentTimedOut`, see the table below), and the
+`abandon_event` passed to `process_document_section` stops the abandoned pass
+rewriting the extraction result if it finishes later. Past that deadline the
+dispatch guard and the Bedrock retry gate refuse, so in that invocation the
+abandoned pass begins no new dispatch and no retry; it can still finish calls
+already in flight, and start a decision-model request already queued in that
+path's pool. Partial scores are kept only when this guard stops the pass itself;
+they are discarded when the hard stop or a Lambda timeout ends it.
+
+Three limits of the hard stop. **Metering:** a pass merges its model usage into
+the document only when it completes, so a section degraded this way, or by
+`RecordAssessmentTimeoutStep`, does not report the confidence-model usage it
+incurred. **A late write:** the abandon check and the extraction-result write are
+two steps, so a hard stop landing between them lets the pass's scores and the
+degrade note both be written, in either order; the section record in DynamoDB
+carries the degrade either way. **After the invocation:** a pass thread blocked on
+a call resumes when the container next thaws, and the worker threads it started
+then read the next invocation's deadline, so a call failing there can be retried
+against that budget; its output is still never written.
 
 **60s is a floor, not a ceiling.** Which rows have more than the floor to work
 with is a property of where the check sits.
@@ -1003,11 +1056,14 @@ honest value for a pass whose cache-warming batch was already refused. Note that
 `assessment_parsing_succeeded` is about whether the model's JSON could be *read*
 and is `True` on such a pass — it is not evidence that any call was made.
 
-As defense in depth, the Step Functions
-`ExtractionStep`/`AssessmentStep`/`ShardExtractionStep` retry sets include
-`States.Timeout` / `Lambda.Unknown`, so a genuine timeout is retried and resumes
-via the per-shard S3 persistence and the Assessment step's "skip if
-`explainability_info` already present" short-circuit.
+As defense in depth, the Step Functions `ExtractionStep`/`ShardExtractionStep`
+retry sets include `States.Timeout` / `Lambda.Unknown`, so a genuine timeout is
+retried once and resumes via the per-shard S3 persistence. `AssessmentStep` does
+**not** retry a timeout, because the pass persists nothing until it completes and a
+retry would repeat it; it catches the timeout codes instead and routes to
+`RecordAssessmentTimeoutStep`, which degrades the section — or, when the killed
+invocation had already written `explainability_info`, takes the ordinary "skip if
+already assessed" short-circuit (#2568).
 
 ### What to alarm on when a section ends up with no confidence at all
 
@@ -1018,7 +1074,8 @@ trace, by construction rather than by convention:
 
 | Cause | Entry point | Issue code |
 |---|---|---|
-| The pass ran and failed **deterministically** — the confidence model rejecting the input outright, most often `ValidationException: Input is too long for requested model.` (#901), or Amazon Bedrock's content filter withholding its reply, in which case the issue's remedy names the block rather than the input size | `degrade_section_to_no_confidence`, called from the Assessment Lambda's non-transient branch | `assessment_failed_confidence_unavailable` |
+| The pass ran and failed **deterministically** — the confidence model rejecting the input outright, most often `ValidationException: Input is too long for requested model.` (#901), or Amazon Bedrock's content filter withholding its reply, in which case the issue's remedy names the block rather than the input size, or the request-size guard refusing the confidence request's page images (`RequestImagePayloadTooLarge`, found on the cause chain), in which case the remedy names smaller `extraction.confidence.image` dimensions and says a larger context window does not help (#2601) | `degrade_section_to_no_confidence`, called from the Assessment Lambda's non-transient branch | `assessment_failed_confidence_unavailable` |
+| The pass **did not finish in time** (#2568): the Assessment Lambda stopped waiting for it `_HARD_STOP_RESERVE_SECONDS` (45 s) before its timeout, or the Lambda was killed on its timeout and the state machine's `RecordAssessmentTimeoutStep` re-invoked it with `assessment_timed_out`. Any partial scores are discarded; the error is `AssessmentTimedOut` and the remedy names the time limit | `degrade_section_to_no_confidence` with an `AssessmentTimedOut` | `assessment_failed_confidence_unavailable` |
 | The pass **never ran**: the section had no `extraction_result_uri`, no `page_ids`, an extraction result whose `inference_result` was empty, or none of its pages present in the document (#1006) | `skip_section_no_confidence`, called from `process_document_section`'s early returns | `assessment_skipped_confidence_unavailable` |
 
 Neither fails the document. For the first that is #901's deliberate trade — the
@@ -1747,8 +1804,35 @@ Key behaviors:
   (`"ocr"`/`"ocr-paragraph"`/`"ocr-normalized"`/`"ocr-fuzzy"`/`"ocr-weak"`/`"llm"`) and, when available,
   `ocr_confidence` (0–1). `"ocr-weak"` marks a box whose matched line covers less than
   half the value, which is how to count such boxes in a stored artifact without
-  re-deriving the tiers. The LLM `confidence`/`confidence_reason` are never modified,
-  so HITL and confidence alerts are unaffected.
+  re-deriving the tiers. Grounding itself never modifies the LLM
+  `confidence`/`confidence_reason`; the one step that may, run after it, is the
+  repeated-text reconciliation below.
+- **Repeated-text reconciliation** (`repeated_text_confidence.py`): the confidence
+  prompt's `{OCR_TEXT_CONFIDENCE}` table has no positions, so when a short value is
+  printed more than once with different OCR confidences the model can copy the
+  wrong line's figure (the W-2 box-12 code `C` at 98.9 scored 0.786, the figure of
+  the vertical "Code" label's `C`). `reconcile_repeated_text_confidence` runs after
+  `ground_assessment_geometry` over the same `page_data_by_page` and replaces a
+  **list-row** leaf's `confidence` with its grounded line's OCR confidence only when
+  the grounded line's text is the value verbatim, another line on the scope's pages
+  has that text with a different confidence, and the model's score is that other
+  line's figure as the table prints it (78.6 as 0.786) or at two decimals, rounded or
+  cut (0.79, 0.78) — Nova Lite was measured writing both 0.786 and 0.78 for the same
+  field on identical requests — is no spelling of the grounded line's figure, and is
+  below 1.0. The leaf keeps the model's score as `model_confidence` and gets
+  `confidence_source: "ocr_grounded_line"`; a `confidence_reason` is replaced. A leaf
+  with no `confidence_threshold` is skipped. It returns one record per change, and
+  `apply_reconciled_alerts` rebuilds those paths' threshold alerts so the stored
+  alerts match the stored scores. Scalars are skipped because `ocr_only` grounding
+  has no positional evidence for picking between two occurrences of a scalar; a
+  case-insensitive match (`"A"` boxed on the label letter `"a"`) is not evidence
+  either. It is called at all three grounding sites: the standalone step
+  (`process_document_section`), each shard (`_ground_shard_assessment`, whose records
+  the shard runner applies to the shard's own alerts) and the merge
+  (`_attach_explainability`, only when the alert paths index the merged rows, since
+  shard-local paths cannot be matched). Replayed over 2,558 scored leaves in 15
+  saved runs of the lending package it changed only that W-2 leaf. Tests:
+  `tests/unit/assessment/test_repeated_text_confidence.py`.
 - **Config gate**: `extraction.geometry.mode` (`ocr_only` default | `llm_grounded` | `llm` | `off`). The legacy `assessment.ground_geometry_in_ocr: false` maps to `llm`; old configs are migrated on read.
 - **Safe fallback**: absent `pageData.json`, `geometryAvailable: false`, or no value match →
   keep the LLM-estimated box (identical to prior behavior). `pageData.json` is read from S3, so
@@ -2053,7 +2137,13 @@ alerts carrying a row index are kept unjudged.
 The tracking item stores the list as `MissingRequiredFields` beside
 `ConfidenceThresholdAlerts`, bounded the same way (at most 50 per section and 300
 per document, with `MissingRequiredFieldsTotal` recorded when a section's list was
-truncated), and the document count as `MissingRequiredFieldCount`. The document list's
+truncated), and the document count as `MissingRequiredFieldCount`. The row reader
+restores that total as `Section.missing_required_total`, as it restores
+`ConfidenceThresholdAlertsTotal` as `Section.confidence_alert_total`, so a document
+reloaded from the row writes the true figure back rather than the stored subset's
+length, and `run_plan.clearing.recount` counts the larger of the two. Assigning a
+new list to the section discards the loaded total, so a step that rebuilds the list
+on a reloaded document does not carry the old figure forward. The document list's
 `TypeDateIndexV2` projects that count, so the list shows it for every document
 processed since the count was introduced; an older row, or one served from
 `TypeDateIndex` while `TypeDateIndexV2` backfills after an upgrade, shows a dash.

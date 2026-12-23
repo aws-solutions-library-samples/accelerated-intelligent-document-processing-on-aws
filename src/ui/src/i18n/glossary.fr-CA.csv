@@ -7,10 +7,12 @@ agent,agent,Noun in this UI (AI agent); masculine generic. Alternative: agent co
 agent chat,clavardage avec l’agent,Noun phrase; clavardage per OQLF.
 Amazon Athena,Amazon Athena,"Product name, unchanged."
 Amazon Bedrock,Amazon Bedrock,"Product name, unchanged."
+Amazon Bedrock Data Automation,Amazon Bedrock Data Automation,"Product name, unchanged; one of the two services Blueprint mode runs on."
 Amazon Cognito,Amazon Cognito,"Product name, unchanged."
 Amazon GuardDuty,Amazon GuardDuty,"Product name, unchanged."
 Amazon S3,Amazon S3,"Product name, unchanged."
 Amazon Textract,Amazon Textract,"Product name, unchanged."
+Amazon Textract Insights,Amazon Textract Insights,"Product name, unchanged; one of the two services Blueprint mode runs on."
 annotator,annotateur,Noun; masculine generic; alternative: annotateur ou annotatrice.
 annotators,annotateurs,"Noun, plural; masculine generic. Translate matches whole terms, so plurals get their own row."
 API key,clé d’API,Noun phrase; alternative: clé API.
@@ -25,6 +27,9 @@ AWS Secrets Manager,AWS Secrets Manager,"Product name, unchanged."
 AWS Step Functions,AWS Step Functions,"Product name, unchanged."
 background job,travail en arrière-plan,Noun phrase; alternative: traitement en arrière-plan.
 Bedrock Data Automation,Bedrock Data Automation,"Product name, unchanged."
+blueprint,plan,"Noun; a document class as an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights) holds it, as in Confiance du plan."
+Blueprint mode,mode Plans,"Noun phrase; the processing mode that runs on an AWS managed blueprint service, beside Pipeline mode. Plans takes the capital, as the mode's name."
+blueprint project,projet de plans,"Noun phrase; the project, on Amazon Bedrock Data Automation or Amazon Textract Insights, that holds a configuration profile's blueprints."
 bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitation.
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
@@ -70,10 +75,13 @@ e-mail address,adresse courriel,Noun phrase.
 earlier reviews,révisions précédentes,"Noun phrase, plural."
 end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
+error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
 error message,message d’erreur,Noun phrase.
 evaluation baseline,référence d’évaluation,"Noun phrase; alternative: base de référence d’évaluation, ligne de base."
 evaluation report,rapport d’évaluation,Noun phrase.
 evaluation results,résultats d’évaluation,Noun phrase.
+extension,extension,"Noun, feminine; an add-on installed into the IDP stack from the extension catalog."
+extension Terraform runner,exécuteur Terraform des extensions,"Noun phrase; the host's container task that applies an extension's Terraform module in the account."
 extracted data,données extraites,"Noun phrase, plural; feminine. Also the name of a queue setting (Edit, View only, Hidden)."
 extraction results,résultats d’extraction,Noun phrase.
 extraction schema,schéma d’extraction,Noun phrase.
@@ -83,6 +91,8 @@ field edits,modifications des champs,"Noun phrase, plural; saved changes to extr
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
+hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
+host value,valeur de l’hôte,"Noun phrase; a value the IDP stack publishes for its installed extensions to read, such as a bucket name or the user pool. Plural: valeurs de l’hôte."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.
@@ -174,6 +184,8 @@ tags,étiquettes,"Noun, plural; alternative: balises."
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
 task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
+Terraform module,module Terraform,Noun phrase; the published package an extension is deployed from on a Terraform host.
+Terraform state,état Terraform,Noun phrase; where Terraform records what it deployed.
 test execution,exécution de test,Noun phrase; alternative: exécution d’essai.
 test executions,exécutions de test,"Noun phrase, plural."
 test run,exécution de test,Noun phrase; alternative: série d’essais. Duplicate target with test execution intended.

@@ -424,6 +424,12 @@ class TestMultiDocumentSourceScope:
         monkeypatch.setenv("SCOPED_SOURCE_INPUT_BUCKET", INPUT_BUCKET)
         monkeypatch.setenv("MULTI_DOC_SOURCE_TEST_SET_BUCKET", "test-set-bucket")
         monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "config-table")
+        # The table above is not one moto holds, so the hook-only check could
+        # not read it and would refuse every start, retryably (#2765). That check
+        # is tested in test_hook_only.py; here it is taken out.
+        monkeypatch.setattr(
+            index, "_refuse_multi_doc_if_hook_only", lambda version: None
+        )
         current = {"entries": []}
 
         class _Store:

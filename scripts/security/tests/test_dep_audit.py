@@ -46,6 +46,9 @@ def _offline_unmapped(monkeypatch):
     """
     monkeypatch.setattr(dep_audit, "github_token", lambda: "test-token")
     monkeypatch.setattr(dep_audit, "fetch_unreviewed", lambda token: ([], []))
+    monkeypatch.setattr(
+        dep_audit, "fetch_unreviewed_by_id", lambda token, ids: ([], [])
+    )
 
 
 def subprocess_result(code, out, err):
@@ -1353,6 +1356,207 @@ class TestNpmNamesInTheUnmappedMatch:
             [("npm", "decimal.js", "1.0.0")],
         )
         assert found == []
+
+
+@pytest.mark.unit
+class TestUnmappedAllowlist:
+    """An unmapped advisory is triaged with an entry marked ``"unmapped": true``.
+
+    Without the marker there was no way to record that an unmapped advisory had
+    been reviewed: an entry for one matched no OSV finding and failed as stale, so
+    every reviewed advisory stayed on the review list beside the new ones.
+    """
+
+    ADV = "domutils 2.8.0 before 4.1.0 contains a memory exhaustion flaw"
+    NODE = "domutils@3.2.2\n"
+
+    def _entry(self, **extra):
+        return {
+            "GHSA-unmp|domutils": {
+                "id": "GHSA-unmp",
+                "package": "domutils",
+                "unmapped": True,
+                "reason": "build-time only, over the repository's own files",
+                **extra,
+            }
+        }
+
+    def _run(self, tmp_path, monkeypatch, allowlist, advisories, by_id=None, args=()):
+        _manifests(tmp_path, monkeypatch, node=self.NODE)
+        _osv(monkeypatch, {}, {}, allowlist=allowlist)
+        monkeypatch.setattr(
+            dep_audit, "fetch_unreviewed", lambda token: (advisories, [])
+        )
+        asked = []
+
+        def by_id_stub(token, ids):
+            asked.extend(sorted(ids))
+            return by_id if by_id is not None else ([], [])
+
+        monkeypatch.setattr(dep_audit, "fetch_unreviewed_by_id", by_id_stub)
+        out = tmp_path / "r.json"
+        rc = dep_audit.main(["--no-generate", "--json", str(out), *args])
+        return rc, json.loads(out.read_text()), asked
+
+    def test_a_marked_entry_moves_the_advisory_off_the_review_list(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        rc, report, _ = self._run(
+            tmp_path, monkeypatch, self._entry(), [_unreviewed(self.ADV)]
+        )
+        assert rc == 0
+        assert report["unmapped"]["findings"] == []
+        assert [f["id"] for f in report["unmapped"]["allowlisted"]] == ["GHSA-unmp"]
+        assert report["stale_allowlist"] == []
+        out = capsys.readouterr().out
+        assert "UNMAPPED ADVISORIES — allowlisted (1)" in out
+        assert "build-time only" in out
+
+    def test_an_unmarked_entry_does_not_suppress_an_unmapped_advisory(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """It would read as stale on every run that skips the pass, so it must
+        not match on the runs that do either; the stale hint names the marker."""
+        entry = self._entry()
+        del entry["GHSA-unmp|domutils"]["unmapped"]
+        rc, report, _ = self._run(tmp_path, monkeypatch, entry, [_unreviewed(self.ADV)])
+        assert rc == 1
+        assert [f["id"] for f in report["unmapped"]["findings"]] == ["GHSA-unmp"]
+        assert [e["key"] for e in report["stale_allowlist"]] == ["GHSA-unmp|domutils"]
+        assert '"unmapped": true' in capsys.readouterr().out
+
+    def test_a_marked_entry_is_stale_once_the_advisory_excludes_the_pin(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """The package moved past the stated range: the triage has nothing left
+        to cover, and keeping it would pre-approve the id."""
+        monkeypatch.setattr(self, "NODE", "domutils@4.1.2\n")
+        rc, report, _ = self._run(
+            tmp_path, monkeypatch, self._entry(), [_unreviewed(self.ADV)]
+        )
+        assert rc == 1
+        assert [e["key"] for e in report["stale_allowlist"]] == ["GHSA-unmp|domutils"]
+
+    def test_an_advisory_older_than_the_window_is_read_by_id(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """Day 61 changes nothing about the advisory, so it must not make the
+        entry stale."""
+        rc, report, asked = self._run(
+            tmp_path,
+            monkeypatch,
+            self._entry(),
+            [],
+            by_id=([_unreviewed(self.ADV)], []),
+        )
+        assert asked == ["GHSA-unmp"]
+        assert rc == 0 and report["stale_allowlist"] == []
+        assert [f["id"] for f in report["unmapped"]["allowlisted"]] == ["GHSA-unmp"]
+
+    def test_an_advisory_read_in_the_window_is_not_fetched_again(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        _, _, asked = self._run(
+            tmp_path, monkeypatch, self._entry(), [_unreviewed(self.ADV)]
+        )
+        assert asked == []
+
+    def test_an_id_that_could_not_be_read_is_unchecked_not_stale(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        rc, report, _ = self._run(
+            tmp_path, monkeypatch, self._entry(), [], by_id=([], ["GHSA-unmp"])
+        )
+        assert rc == 0
+        assert report["stale_allowlist"] == []
+        assert report["unchecked_allowlist"] == ["GHSA-unmp|domutils"]
+
+    def test_an_id_read_and_absent_is_stale(self, tmp_path, monkeypatch, capsys):
+        """Withdrawn, or reviewed without OSV reporting this pin."""
+        rc, report, _ = self._run(
+            tmp_path, monkeypatch, self._entry(), [], by_id=([], [])
+        )
+        assert rc == 1
+        assert [e["key"] for e in report["stale_allowlist"]] == ["GHSA-unmp|domutils"]
+
+    def test_skipping_the_pass_leaves_a_marked_entry_unchecked(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """GitHub's dep_audit workflow passes --no-unmapped; it must stay green."""
+        rc, report, asked = self._run(
+            tmp_path, monkeypatch, self._entry(), [], args=("--no-unmapped",)
+        )
+        assert rc == 0 and asked == []
+        assert report["stale_allowlist"] == []
+        assert report["unchecked_allowlist"] == ["GHSA-unmp|domutils"]
+        assert "ALLOWLIST ENTRIES NOT CHECKED" in capsys.readouterr().out
+
+    def test_an_unmarked_entry_is_still_stale_when_the_pass_is_skipped(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """The not-checked state is for marked entries only."""
+        entry = self._entry()
+        del entry["GHSA-unmp|domutils"]["unmapped"]
+        rc, report, _ = self._run(
+            tmp_path, monkeypatch, entry, [], args=("--no-unmapped",)
+        )
+        assert rc == 1 and report["unchecked_allowlist"] == []
+
+    def test_an_expired_entry_puts_the_advisory_back_on_the_review_list(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import datetime as dt
+
+        monkeypatch.setattr(dep_audit, "today", lambda: dt.date(2026, 12, 20))
+        rc, report, _ = self._run(
+            tmp_path,
+            monkeypatch,
+            self._entry(expires="2026-12-15"),
+            [_unreviewed(self.ADV)],
+        )
+        assert rc == 0 and report["stale_allowlist"] == []
+        rows = report["unmapped"]["findings"]
+        assert [r["allowlist_expired"] for r in rows] == ["2026-12-15"]
+        assert report["unmapped"]["allowlisted"] == []
+        assert "EXPIRED on 2026-12-15" in capsys.readouterr().out
+
+    def test_the_entry_keeps_suppressing_once_osv_maps_the_advisory(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        """The day GitHub reviews it, OSV reports it; the triage carries over
+        instead of the nightly run turning red on an advisory already judged."""
+        _manifests(tmp_path, monkeypatch, node=self.NODE)
+        _osv(
+            monkeypatch,
+            {"npm|domutils|3.2.2": ["GHSA-unmp"]},
+            {"GHSA-unmp": _advisory("HIGH", name="domutils", fixed="4.1.0")},
+            allowlist=self._entry(),
+        )
+        assert dep_audit.main(["--no-generate"]) == 0
+        assert "matched no finding" not in capsys.readouterr().out
+
+
+@pytest.mark.unit
+class TestFetchUnreviewedById:
+    def test_each_id_is_requested_and_only_that_id_kept(self, monkeypatch):
+        monkeypatch.undo()
+        calls = []
+
+        def page(url, token):
+            calls.append(url)
+            if "GHSA-bad" in url:
+                raise RuntimeError("rate limited")
+            return [{"ghsa_id": "GHSA-good"}, {"ghsa_id": "GHSA-other"}], ""
+
+        monkeypatch.setattr(dep_audit, "_ghsa_page", page)
+        got, unread = dep_audit.fetch_unreviewed_by_id("t", ["GHSA-good", "GHSA-bad"])
+        assert [a["ghsa_id"] for a in got] == ["GHSA-good"]
+        assert unread == ["GHSA-bad"]
+        assert all(
+            u.startswith(dep_audit.GHSA_URL + "?") and "type=unreviewed" in u
+            for u in calls
+        )
+        assert any("ghsa_id=GHSA-good" in u for u in calls)
 
 
 @pytest.mark.unit

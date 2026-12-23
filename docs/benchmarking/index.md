@@ -7,6 +7,14 @@ SPDX-License-Identifier: MIT-0
 
 # Benchmarking Guide — How the IDP Benchmark Suite Works
 
+This page answers how the benchmark suite measures a configuration and what each number
+it reports means. It documents the harness for the people who maintain it and run it
+for each release. If you are choosing a configuration, start with
+[Benchmarks by Problem Set](../benchmark-guidance/index.md), which gives measured
+guidance for each problem set described in [IDP Fundamentals](../idp-fundamentals/index.md):
+digitization (OCR), splitting and section classification, key information extraction,
+and confidence assessment.
+
 The benchmark suite (`benchmarks/` in the repo) is a repeatable, scientific harness
 that runs the accelerator end-to-end across a controlled matrix of **document
 types/sizes** and **configuration options**, then quantifies every result on seven
@@ -234,11 +242,61 @@ reference test sets to reference, with each doc's ground-truth pointer and confi
    stack, pricing hash, date), diffs against `results/baseline.json` to flag regressions,
    and emits figures.
 
+### BDA cells
+
+A cell whose configuration sets `use_aws_blueprints: true` — the `ocr: bda` axis value, in the
+`core-bda-*` cells — is a Blueprint-mode cell. The product sends a document to BDA only when a
+BDA project is linked to its configuration profile. With none linked it processes the
+document in Pipeline mode, the run completes normally, and the document carries a
+`routing_bda_project_not_linked` warning (see
+[Configuration profiles](../configuration-profiles.md)). Releases up to 0.6.18 record no
+such warning.
+
+`run_matrix.py` therefore links a project before it launches a BDA cell. For every
+uploaded version whose configuration selects Blueprint mode it runs the product's own sync,
+`idp-cli config-sync-bda --direction idp-to-bda`, which creates the profile's BDA project,
+pushes each document class to a blueprint and links the project to the profile, and then
+reads `BdaProjectArn` back from the profile's row. A version that cannot be linked, or
+whose sync exits 0 without linking anything, is not launched: its cells are listed in the
+runmap and in `summary.json`'s `meta` (`bda_project_failed_versions`,
+`cells_skipped_bda_project`) and the grid exits non-zero. The linked projects are recorded
+in `bda_projects`. They and their blueprints are not stack resources, so deleting the stack
+leaves them behind; delete them with `aws bedrock-data-automation
+delete-data-automation-project` and `delete-blueprint` when you tear the stack down.
+
+The scorer then reads the branch each run actually took, so a configuration is never
+trusted to have been honoured. `processing_path` on every row is read from the execution's
+input, whose `document.use_bda` (written beside `document.use_aws_blueprints`) is the value the workflow's routing step branches on, and
+from the run's metering when the execution can no longer be described (Step Functions
+keeps it for 90 days): only the BDA branch meters `BDAProject/` pages, and only the
+pipeline meters OCR, classification and extraction. `path_mismatch` names any successful
+run of a BDA cell that took the pipeline, or whose branch could not be read.
+`aggregate.cell_stats` leaves those runs out of every statistic and counts them in
+`n_path_mismatch`, and `aggregate.py` and both `--compare` modes print them under
+`NOT MEASURED AS LABELLED`. The same rule applies to a summary scored before
+`processing_path` existed, from the phases in its rows.
+
+⚠️ **No committed BDA row measures BDA.** Every BDA-labelled run in `benchmarks/results/`,
+from v0.5.16 through v0.6.18, metered the pipeline's OCR, classification and extraction
+phases and no BDA pages, because no BDA project was linked on any benchmark stack. Every
+BDA figure on these pages and in the release audit trail is therefore a Pipeline-mode
+figure. The committed grids are not rescored; aggregating any of them with the current
+harness publishes no figure for its BDA cells.
+
+The `bdacheck` suite runs the two BDA cells alone on the `corefast` documents, which is the
+quick way to confirm that a stack processes them through BDA. In Blueprint mode BDA itself
+classifies and extracts, so the extraction mode and assessment setting the two cells differ
+by are not read and the cells measure one configuration. On a stack deployed from the
+published v0.6.18 template in December 2026, with the projects linked by the harness, all six
+`bdacheck` runs took the BDA branch, metered `BDAProject/` pages and no OCR, classification
+or extraction, and cost the same per document in both cells.
+
 ## Suites (cost-tiered)
 
 | Suite | Scope | Use |
 |-------|-------|-----|
 | `smoke` | 2 cells × 2 tiny docs | Per-PR gate (minutes) |
+| `bdacheck` | the 2 Blueprint-mode cells × 3 docs (≤100 rows) | Confirms a stack runs the BDA cells through BDA (see [BDA cells](#bda-cells)) |
 | `corefast` | 19 decision cells × 3 docs (≤100 rows) × **3 repeats** (171 runs/side) | **Release-vs-release A/B** — the grid that completes on *both* the previous published release and the new one (see notes) |
 | `coresynth` | 19 decision cells × 7 synthetic docs (**133 runs**) | **Standard single-release run** — the cross-config grid the Configuration Guidance paper reports |
 | `simplegrid` | the 9 simple-mode cells of `coresynth` × 7 synthetic docs (**63 runs**) | **Lightweight-model grid** — for a model that cannot run the agentic path (Nova Lite/Pro, [#895](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/895)) the full `coresynth` never finishes; this is what the guide's Nova rows are computed on |
@@ -287,12 +345,14 @@ model only appears there if it has been swept, and the table records when:
 | **Claude Sonnet 5** (default) | ✅ | ✅ **2026-11-07 and 2026-11-09, v0.6.14** (`coresynth` 133 runs, plus `cost`, `advverify`, `astravalue`, `astracap`) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed, recall **0.9531** over 73,820 cells (v0.6.16) — all of the shortfall simple-mode truncation on the 17-page document (7 of 13 runs return 43–201 of 800 rows, each `COMPLETED` and flagged), 1.0000 in advanced mode. Its `pricing.yaml` rows carried Sonnet 4.6's rates, 1.5× its published price, until [#1830](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1830); the guide's v0.6.16 figures are at the published rates, the v0.6.14 figures it quotes for comparison are re-priced to them, and Sonnet 5 figures from earlier editions are as priced then |
 | Sonnet 5 `:1m` | ✅ | ✅ **2026-11-07, v0.6.14** (`coresynth`, 133 runs) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | recall 0.9520, cell accuracy 0.9998 over 73,584 cells (v0.6.16) — the same simple-mode truncation as Sonnet 5 (7 of 13 runs short). Its pricing history is Sonnet 5's. The 1M window rescued no request on this corpus |
 | **Claude Opus 5** | ✅ | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `opus55value` 20) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 at recall **1.0000** and cell accuracy **1.0000** over the full 83,790 cells, $107.68 over the grid (v0.6.16) — and dominated by Opus 5.5, which reaches the same cell accuracy for 19% less |
-| **Claude Opus 5.5** | ✅ (`extraction_model` sweep + the `opus55value` pair) | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `opus55value` 20) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed at cell accuracy **1.0000** over 83,718 cells and recall 0.9973 (one Bedrock-LLM OCR run lost a section to a Bedrock content-filter refusal) for **$87.51** (v0.6.16) — the cheapest arm at ceiling cell accuracy on an essentially full denominator (Claude Sonnet 5.5 is also at 1.0000, on the 72,930 cells of the rows it returned), 19% below Opus 5 and 64% above the shipped default. In the dedicated pair it is 16% cheaper than Opus 5 on identical denominators, 14% in simple mode and 20% in advanced. ⚠️ **The `forcing` axis has no measurement for it**: it rejects a forced `toolChoice` (`tool_choice: type "tool" and "any" are not supported for this model`), so its `force-on` cells run the prose path with `forced_tool_attempted=0`. Thinking cannot be disabled, and its default effort is `medium` where Opus 5's is `high` (per the model card; a default is not observable from a response, so this is cited rather than measured). That default does not apply to these figures: every v0.6.16 benchmark cell, like the shipped extraction default, sends `low` |
+| **Claude Opus 5.5** | ✅ (`extraction_model` sweep + the `opus55value` pair) | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `opus55value` 20) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed at cell accuracy **1.0000** over 83,718 cells and recall 0.9973 (one Bedrock-LLM OCR run lost a section to a Bedrock content-filter refusal) for **$87.51** (v0.6.16) — the cheapest arm at ceiling cell accuracy on an essentially full denominator (Claude Sonnet 5.5 is also at 1.0000, on the 72,930 cells of the rows it returned), 19% below Opus 5 and 64% above the shipped default. Those costs were priced while its `us.` row carried the `global.` rates, 1/1.1 of the rates it carries since [#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812); the Opus 5 `us.` row carried the `global.` rates as well, so the 19% compares the two at the same band, and a new run of Opus 5.5 is priced 10% higher per token. In the dedicated pair it is 16% cheaper than Opus 5 on identical denominators, 14% in simple mode and 20% in advanced. ⚠️ **The `forcing` axis has no measurement for it**: it rejects a forced `toolChoice` (`tool_choice: type "tool" and "any" are not supported for this model`), so its `force-on` cells run the prose path with `forced_tool_attempted=0`. Thinking cannot be disabled, and its default effort is `medium` where Opus 5's is `high` (per the model card; a default is not observable from a response, so this is cited rather than measured). That default does not apply to these figures: every v0.6.16 benchmark cell, like the shipped extraction default, sends `low` |
 | **OpenAI GPT-6 Astra** | ✅ | ✅ **2026-11-07, v0.6.14** (`coresynth` 133 runs, `astravalue` 100, `astracap` 12) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed, recall 0.9999 and the lowest cell accuracy of the grid, **0.9737** over 83,780 cells (v0.6.16) — all of it the `enforce-off` cell, where with validation off it emits amounts as strings; $141.45, a **lower bound** (long-context band above 272,000 input tokens). On the 26-page `dense_250` in simple mode it returns no usable row key on 10 of 10 runs, with nothing reporting a problem — [guide §5.2](./config-guidance.md#52-is-a-premium-model-worth-it) |
 | `global.openai.gpt-6-astra` | ❌ deliberately; measured in `astravalue` only | ✅ 2026-11-07, v0.6.14 (20 runs) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | same weights, cheaper: $20.65 against `us.`'s $26.69 over about 13,000 cells (v0.6.16), most of the gap the `us.` arm's first repeats ($16.51 against $17.57 on the warm ones); same simple-mode failure on `dense_250` |
 | Claude Haiku 4.5 (classification only) | ❌ not on the axis (see below) | 2026-09-12, **v0.6.8** (133 runs) — not re-measured | reproducible on demand with `--set classification_model=haiku45` |
 | **Claude Haiku 5.5** | ✅ (`extraction_model` **and** `classification_model` sweeps) | ✅ **2026-11-09, v0.6.14** (extraction sweep 133 runs, classification sweep 133 runs) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | **Extraction:** 133 of 133 completed, recall 0.9665, cell accuracy 0.9997 over 78,056 cells (v0.6.16) — accuracy parity with the default on the rows it returns, a milder form of the same simple-mode truncation on the 17-page document, and two runs that returned no rows at all. **Classification:** 133 of 133 sections correct, indistinguishable from the Nova 2 Lite default (131 of 133). ⚠️ **Cost cannot be quoted**: Anthropic prices it in two prompt-length bands (5× on every token type above 100,000 input tokens) while `pricing.yaml` holds one flat rate, and its agentic shard budget is 578,400 tokens, so every dollar figure for it is a lower bound and no ratio is published. It accepts `reasoning_effort` (default `medium` per the model card) and a forced `toolChoice`; its prompt-cache minimum is 512 tokens; images cost high-resolution tokens (~4,770 for a 2550×3301 page) |
 | **Claude Sonnet 5.5** | ✅ | ✅ **2026-11-09, v0.6.14** (`coresynth`, 133 runs; first measured v0.6.12) · re-measured **2026-11-26, v0.6.16** ([scope](./config-guidance.md#scope-of-this-edition)) | 133 of 133 completed, recall **0.8980** (v0.6.16) — **14 of its runs return 2–20 rows of a 400-row list**, all in simple mode, 1 of them with no completeness issue ([#1494](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1494)); 1.0000 on every other document, including the 800-row one. Do not use it for lists of a few hundred rows. Its per-token input and output rates are **identical** to Sonnet 5's published price ($2.20/$11.00 per 1M, `us.`/`eu.`) with cache reads at half, so the guide's grid figures for the two ($55.51 against $53.39) are close for that reason. It **rejects** a forced `toolChoice` (a `forcing` A/B is invalid on it), its default window is 1M with no `:1m` id (a 578,400-token agentic shard budget against Sonnet 5's 18,400), and its prompt-cache minimum is 512 tokens |
+| Claude Sonnet 5.6 | ✅ (added to the `extraction_model` sweep in December 2026) | ❌ not yet measured | the next release's model sweep is its first measurement; quote no accuracy, completeness or cost figure for it until then. Its per-token rates in `pricing.yaml` equal Sonnet 5.5's. It **rejects** a forced `toolChoice` (a `forcing` A/B is invalid on it), its thinking **cannot be disabled**, it accepts all five `reasoning_effort` levels, and its default window is 1M with no `:1m` id |
+| Claude Opus 5.6 | ✅ (added to the `extraction_model` sweep in December 2026) | ❌ not yet measured | the next release's model sweep is its first measurement; quote no figure for it until then. It shares Sonnet 5.6's four behaviours above (no benchmark cell disables thinking on any model, so that one does not separate it from the 5.5 rows). `pricing.yaml` prices its `us.` id at the same rates as the Opus 5.5 `us.` row, so a new cost report compares the two at one band; the Opus 5.5 figures in the row above were priced at the `global.` band and so are not comparable with one |
 | xAI Grok 4.6 | ❌ | — | not yet measured — see `docs/grok-models.md` for its documented capabilities |
 
 The classification-model axis (Nova 2 Lite default · Sonnet 5 · Haiku 5.5) and the
@@ -476,6 +536,13 @@ reads are 0.4× Opus 5's per-token cost, not 0.8×. And "fewer tokens" is a thir
 the price list says nothing about. The rate card alone predicts about −20%; anything
 beyond that is the token claim, and anything short of it is worth explaining before it
 is published.
+
+Those rates are the `global.` band, and the figures below were priced at it for both
+models, because both `us.` rows carried it when they were measured. Since
+[#2812](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2812) the Opus 5.5 `us.` row carries the regional band ($4.40/$22.00) while
+the Opus 5 `us.` row carries $5.00/$25.00, so a new run of this pair prices Opus 5.5's
+input and output at 0.88× Opus 5's, and its rate-card prediction is about −12%, not the
+−20% the figures below were measured against.
 
 | Doc | Size | What it isolates |
 |---|---|---|

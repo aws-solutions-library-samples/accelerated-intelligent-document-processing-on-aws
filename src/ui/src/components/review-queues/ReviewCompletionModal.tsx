@@ -140,9 +140,9 @@ const messages = defineMessages<{
   discardWarning: {
     id: 'reviewQueues.completionModal.discardWarning',
     defaultMessage:
-      'The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in BDA mode).',
+      'The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in Blueprint mode).',
     description:
-      'Warning shown when Send back for reprocessing is chosen. Classification is a processing step; BDA mode is the processing mode that uses Bedrock Data Automation.',
+      'Warning shown when Send back for reprocessing is chosen. Classification is a processing step; Blueprint mode is the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights).',
   },
   noteLabel: {
     id: 'reviewQueues.completionModal.noteLabel',

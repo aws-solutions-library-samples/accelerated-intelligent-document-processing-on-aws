@@ -10,6 +10,7 @@ chunking, and cost tracking.
 """
 
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -547,6 +548,7 @@ class RuleValidationService:
         top_p: float = 0.1,
         max_tokens: Optional[int] = None,
         context: str = "RuleValidation",
+        model_lambda_hook_arn: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Async wrapper for bedrock.invoke_model.
@@ -557,18 +559,24 @@ class RuleValidationService:
         loop = asyncio.get_running_loop()
 
         # Run the synchronous bedrock.invoke_model in an executor
+        # ``model_lambda_hook_arn`` is used by the client only when ``model_id`` is
+        # ``LambdaHook``; it is a keyword because it follows ``service_tier`` in
+        # the client's signature.
         response = await loop.run_in_executor(
             None,
-            bedrock.invoke_model,
-            model_id,
-            system_prompt,
-            [{"text": content}],  # content as list
-            temperature,
-            top_k,
-            top_p,
-            max_tokens,
-            None,
-            context,
+            functools.partial(
+                bedrock.invoke_model,
+                model_id,
+                system_prompt,
+                [{"text": content}],
+                temperature,
+                top_k,
+                top_p,
+                max_tokens,
+                None,
+                context,
+                model_lambda_hook_arn=model_lambda_hook_arn,
+            ),
         )
 
         return response
@@ -658,6 +666,7 @@ class RuleValidationService:
                     top_p=cv_config.top_p,
                     max_tokens=cv_config.max_tokens,
                     context="RuleValidation",
+                    model_lambda_hook_arn=cv_config.model_lambda_hook_arn,
                 )
 
                 call_duration = time.time() - start_time

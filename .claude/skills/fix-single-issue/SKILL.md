@@ -23,7 +23,9 @@ fast pre-filter that stops you spending a CI cycle on a lint error.
 **This applies to one PR only.** If a session is running several of these at
 once, it must not wait for a full CI pass on each one in turn: verify each PR
 locally, merge the heads into one batch branch, and gate a single PR to
-`develop` on CI. See the CI-efficiency rule in
+`develop` on CI. The GitLab `integration_tests` job is the same: it holds the
+single `integration_deploy` slot for one to three hours, so run it once per batch,
+never once per PR. See the CI-efficiency rules in
 [`.claude/rules/lint-and-gates.md`](../../rules/lint-and-gates.md).
 
 **Don't wait for CI that cannot change the answer.** A PR that touches only

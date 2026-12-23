@@ -105,7 +105,7 @@ class TestConditionalProfileWrites:
                 state["interleaved"] = True
                 other.save_configuration(
                     CONFIG_TYPE_CONFIG,
-                    IDPConfig(notes="theirs", use_bda=True),
+                    IDPConfig(notes="theirs", use_aws_blueprints=True),
                     version=PROFILE,
                 )
             return config
@@ -118,7 +118,7 @@ class TestConditionalProfileWrites:
         guard_calls = []
 
         def guard(before, after, profile):
-            guard_calls.append(before.use_bda)
+            guard_calls.append(before.use_aws_blueprints)
 
         manager.handle_update_custom_configuration(
             {"notes": "mine"}, version=PROFILE, write_guard=guard
@@ -126,7 +126,7 @@ class TestConditionalProfileWrites:
 
         stored = manager.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
         assert stored.notes == "mine"
-        assert stored.use_bda is True
+        assert stored.use_aws_blueprints is True
         # The guard judged the configuration the save actually replaced.
         assert guard_calls[-1] is True
 

@@ -57,7 +57,7 @@ class TestHITLTableParity:
         assert sse["KMSMasterKeyId"] == {
             "!If": [
                 "UseSuppliedKmsKey",
-                {"!GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"},
+                {"!GetAtt": "CustomerManagedKmsKeyCheckG2.KeyArn"},
                 {"!Ref": "CustomerManagedEncryptionKey"},
             ]
         }

@@ -22,6 +22,7 @@ checked without AWS is what decides whether a green run means anything:
   * the Makefile target refuses to run without the four values it needs.
 """
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -137,6 +138,52 @@ def test_plan_summary_reads_the_last_plan_line():
         "Plan: 9 to add, 131 to change, 9 to destroy.\n"
     )
     assert tut.plan_summary(text) == {"add": 9, "change": 131, "destroy": 9}
+
+
+def test_plan_summary_reads_a_plan_that_imports_and_forgets():
+    # The upgrade from 0.6.18 imports the awscc adoptions and forgets the renamed
+    # custom resources, so its plan line leads with imports and ends with forgets
+    # (OpenTofu 1.13.9's wording; Terraform 1.7.5 prints the same leading clause).
+    text = (
+        "\x1b[1mPlan:\x1b[0m 110 to import, 351 to add, 200 to change, "
+        "317 to destroy, 31 to forget.\n"
+    )
+    assert tut.plan_summary(text) == {
+        "import": 110,
+        "add": 351,
+        "change": 200,
+        "destroy": 317,
+        "forget": 31,
+    }
+    assert tut.plan_summary(
+        "Plan: 2 to import, 0 to add, 1 to change, 0 to destroy."
+    ) == {
+        "import": 2,
+        "add": 0,
+        "change": 1,
+        "destroy": 0,
+    }
+
+
+def test_the_summary_names_imports_and_forgets():
+    text = tut.summarise(
+        {
+            "status": "PASSED",
+            "stackName": "tfup1",
+            "region": "us-west-2",
+            "upgradePlan": {
+                "import": 110,
+                "add": 351,
+                "change": 200,
+                "destroy": 317,
+                "forget": 31,
+            },
+        }
+    )
+    assert (
+        "Upgrade plan: 110 to import, 351 to add, 200 to change, 317 to destroy, "
+        "31 to forget"
+    ) in text
 
 
 def test_plan_summary_is_none_when_the_log_holds_no_plan():
@@ -657,6 +704,7 @@ def _preflight_clients(account="123456789012", roles=None, buckets=()):
         # never built: every service the preflight touches is a fake.
         "kms": _Client(),
         "bedrock-data-automation": _Client(),
+        "ec2": _Client({"describe_network_interfaces": {"NetworkInterfaces": []}}),
     }
 
 
@@ -895,11 +943,37 @@ def _bucket(label):
     )
 
 
+#: The recorded run's records of the CodeBuild run resources. The fixture holds
+#: each object's ETag and size, not the id inside it, so the run's verify phase is
+#: what found these to be crhelper-generated ids (``tut.crhelper_generated_id``):
+#: on both sides of that run, ``src/lambda/start_codebuild``'s poller finished with
+#: ``return True``, which is what makes crhelper generate one.
+RECORDED_GENERATED_ID_RECORDS = (
+    "state/tfup/CodeBuildRun.json",
+    "state/tfup-PATTERNSTACK/DockerBuildRun.json",
+    "state/tfup-MULTIDOCDISCOVERYSTACK/DockerBuildRun.json",
+)
+
+
+def _defaulted(before):
+    return [k for k in RECORDED_GENERATED_ID_RECORDS if k in before]
+
+
 @pytest.mark.parametrize("label", sorted(FIXTURE["buckets"]))
 def test_the_recorded_upgrades_bucket_rewrites_are_each_accounted_for(label):
     role, before, after = _bucket(label)
-    cmp = tut.compare_bucket(role, before, after)
+    cmp = tut.compare_bucket(role, before, after, _defaulted(before))
     assert (cmp["missing"], cmp["changed"]) == ([], [])
+
+
+def test_the_recorded_build_run_records_are_the_ones_that_changed():
+    """Non-vacuity for ``RECORDED_GENERATED_ID_RECORDS``: each one changed."""
+    changed = [
+        k
+        for label in FIXTURE["buckets"]
+        for k in tmt.compare_objects(*_bucket(label)[1:])["changed"]
+    ]
+    assert set(RECORDED_GENERATED_ID_RECORDS) <= set(changed)
 
 
 def test_without_the_rules_the_recorded_run_reports_what_it_reported():
@@ -986,7 +1060,9 @@ def test_a_changed_record_of_a_custom_resource_that_owns_data_is_reported():
     key = "state/tfup/S3VectorBucketAndIndex.json"
     before[key] = {"etag": '"1"', "size": 80}
     after[key] = {"etag": '"2"', "size": 80}
-    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+    assert tut.compare_bucket(role, before, after, _defaulted(before))["changed"] == [
+        key
+    ]
 
 
 def test_one_new_label_template_accounts_for_one_missing_one():
@@ -1054,9 +1130,38 @@ def test_a_revision_dropped_from_the_index_is_reported():
     assert not tut.upgrade_item_change("configuration", before, after)
 
 
-def test_a_revision_an_upgrade_rewrote_is_reported():
+def test_the_published_revisions_stored_hash_may_be_re_recorded():
+    # A stack save refreshes the published revision's storedHash under the new
+    # release's code (_refresh_published_stored_hash), and that is by design.
     before, after = _rows()["ConfigRevIndex#default"]
     after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    assert tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_revision_an_upgrade_rewrote_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][2]["M"]["notes"] = {"S": "rewritten"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_stored_hash_rewritten_with_another_attribute_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    after["Revisions"]["L"][2]["M"]["pinned"] = {"BOOL": True}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_two_revisions_with_a_rewritten_stored_hash_are_reported():
+    # Only one revision of a profile is published, so only one is refreshed.
+    before, after = _rows()["ConfigRevIndex#default"]
+    after["Revisions"]["L"][1]["M"]["storedHash"] = {"S": "0"}
+    after["Revisions"]["L"][2]["M"]["storedHash"] = {"S": "0"}
+    assert not tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_stored_hash_removed_by_an_upgrade_is_reported():
+    before, after = _rows()["ConfigRevIndex#default"]
+    del after["Revisions"]["L"][2]["M"]["storedHash"]
     assert not tut.upgrade_item_change("configuration", before, after)
 
 
@@ -1282,16 +1387,66 @@ def test_compare_bucket_accounts_for_a_defaulted_id_in_a_bridge_bucket_only():
     before[key] = {"etag": '"1"', "size": 107}
     after[key] = {"etag": '"2"', "size": 52}
 
-    assert tut.compare_bucket(role, before, after)["changed"] == [key]
-    cmp = tut.compare_bucket(role, before, after, [key])
+    assert tut.compare_bucket(role, before, after, _defaulted(before))["changed"] == [
+        key
+    ]
+    cmp = tut.compare_bucket(role, before, after, [key, *_defaulted(before)])
     assert cmp["changed"] == []
-    assert {"key": key, "kind": "changed", "rule": "bridge-log-stream-physical-id"} in (
+    assert {"key": key, "kind": "changed", "rule": "bridge-defaulted-physical-id"} in (
         cmp["expectedRewrites"]
     )
     assert (
         key
         in tut.compare_bucket("configuration_bucket", before, after, [key])["changed"]
     )
+
+
+# -- a record whose old id was crhelper's random one -------------------------
+#
+# Up to 0.6.18 the CodeBuild run resources reported crhelper's generated id,
+# ``<stack>_<logical id>_<8 characters>``, which is new on every run. A record
+# holding one may change; a stable id may not.
+
+
+@pytest.mark.parametrize("lid", ["CodeBuildRun", "DockerBuildRun"])
+def test_a_crhelper_generated_id_qualifies_and_a_stable_one_does_not(lid):
+    key = f"state/rv18-PATTERNSTACK/{lid}.json"
+    generated = f"rv18-PATTERNSTACK_{lid}_7UZV3D04"
+    assert tut.crhelper_generated_id(key, generated)
+    assert tut.defaulted_physical_id_keys(
+        {key: generated}, {key: f"rv18-PATTERNSTACK_{lid}_Q2W3E4R5"}
+    ) == [key]
+    stable = f"rv18-PATTERNSTACK-{lid}"
+    assert not tut.crhelper_generated_id(key, stable)
+    assert tut.defaulted_physical_id_keys({key: stable}, {key: generated}) == []
+
+
+@pytest.mark.parametrize(
+    "key,physical_id",
+    [
+        # another resource's generated id
+        ("state/s/CodeBuildRun.json", "s_DockerBuildRun_7UZV3D04"),
+        # another stack's
+        ("state/s/CodeBuildRun.json", "t_CodeBuildRun_7UZV3D04"),
+        # the wrong suffix
+        ("state/s/CodeBuildRun.json", "s_CodeBuildRun_7uzv3d04"),
+        ("state/s/CodeBuildRun.json", "s_CodeBuildRun_7UZV3D0"),
+        ("state/s/CodeBuildRun.json", "s_CodeBuildRun"),
+        # not a bridge record
+        ("terraform/cfn-resource-directory.json", "s_CodeBuildRun_7UZV3D04"),
+    ],
+)
+def test_only_the_records_own_generated_id_is_recognised(key, physical_id):
+    assert not tut.crhelper_generated_id(key, physical_id)
+
+
+def test_the_build_runs_are_no_longer_accepted_by_name():
+    """A changed record of either is now judged by its old id, not waved through."""
+    assert not {"CodeBuildRun", "DockerBuildRun"} & tut.BRIDGE_PER_RUN_PHYSICAL_IDS
+    role, before, after = _bucket("cfn_bridge:root")
+    key = "state/tfup/CodeBuildRun.json"
+    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+    assert tut.compare_bucket(role, before, after, [key])["changed"] == []
 
 
 class _Body:
@@ -1365,3 +1520,274 @@ def test_verify_and_the_snapshot_use_the_record_ids():
     assert 'self.ctx["bridgeRecordIds"]' in inspect.getsource(
         tut.Run.phase_snapshot_before
     )
+
+
+def test_a_bridge_bucket_the_release_removes_is_retired_and_no_other():
+    """The image release leaves the multi-document stack without a custom resource,
+    so its module has no bridge and the bridge's bucket goes with it. That bucket is
+    retired from the comparison; a data bucket or a bridge bucket still present is
+    not, and a missing data bucket stays a finding."""
+    roles = {
+        "idp-multidoc-cfnbridge": "cfn_bridge",
+        "idp-root-cfnbridge": "cfn_bridge",
+        "idp-input": "input_bucket",
+    }
+    modules = {
+        "idp-multidoc-cfnbridge": "module.idp.module.multidocdiscoverystack",
+        "idp-root-cfnbridge": "module.idp",
+        "idp-input": "module.idp",
+    }
+    after = _bucket_state(("cfn_bridge", "idp-root-cfnbridge"))
+    retired = tut.retired_bridge_buckets(list(roles), roles, modules, after)
+    assert retired == ["idp-multidoc-cfnbridge"]
+    # The root module's bridge bucket is never retired, nor one no record places.
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, _bucket_state()) == [
+        "idp-multidoc-cfnbridge"
+    ]
+    assert tut.retired_bridge_buckets(list(roles), roles, {}, after) == []
+
+
+@pytest.mark.parametrize(
+    "key,covered",
+    [
+        ("browserconfig.xml", True),
+        ("index.html", True),
+        ("features/pii-anonymizer/remoteEntry.js", False),
+        ("assets/index-abc123.js", False),
+    ],
+)
+def test_the_web_ui_deployer_may_rewrite_only_top_level_bundle_files(key, covered):
+    rule = tut.upgrade_rewrite("web_ui_bucket", key, "changed", [])
+    assert (rule is not None) == covered, rule
+
+
+def test_a_replaced_nested_bridge_bucket_is_not_retired():
+    """The pattern stack still has custom resources after the upgrade, so its bridge
+    bucket being gone and another in its place is a replacement, not a retirement."""
+    roles = {"idp-pattern-cfnbridge-old": "cfn_bridge"}
+    modules = {"idp-pattern-cfnbridge-old": "module.idp.module.patternstack"}
+    after = {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": "module.idp.module.patternstack",
+                "type": "aws_s3_bucket",
+                "name": "cfn_bridge",
+                "instances": [{"attributes": {"bucket": "idp-pattern-cfnbridge-new"}}],
+            }
+        ]
+    }
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, after) == []
+
+
+def _module_buckets(*rows):
+    """A state holding ``(module, resource name, bucket)`` S3 buckets."""
+    return {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": module,
+                "type": "aws_s3_bucket",
+                "name": name,
+                "instances": [{"attributes": {"bucket": bucket}}],
+            }
+            for module, name, bucket in rows
+        ]
+    }
+
+
+#: The bridge and data buckets of a 0.6.17 deployment with workflows on, as its
+#: state held them before the upgrade (measured on the workflows upgrade run):
+#: the workflows stack is a counted module, the multi-document stack is not.
+BEFORE_0617 = _module_buckets(
+    ("module.idp", "cfn_bridge", "wf-cfnbridge"),
+    ("module.idp", "engine_artifact_bucket", "wf-engineartifactbucket"),
+    ("module.idp", "input_bucket", "wf-inputbucket"),
+    ("module.idp.module.documentkb[0]", "cfn_bridge", "wf-documentk-cfnbridge"),
+    (
+        "module.idp.module.multidocdiscoverystack",
+        "cfn_bridge",
+        "wf-multidocd-cfnbridge",
+    ),
+    ("module.idp.module.patternstack", "cfn_bridge", "wf-patternst-cfnbridge"),
+    ("module.idp.module.workflowsstack[0]", "cfn_bridge", "wf-workflows-cfnbridge"),
+)
+#: After the upgrade: the multi-document and workflows stacks have no custom
+#: resource left, so no bridge, and the engine's artifact bucket was deleted (the
+#: documented --terraform-allow-replace-stateful step).
+AFTER_0617 = _module_buckets(
+    ("module.idp", "cfn_bridge", "wf-cfnbridge"),
+    ("module.idp", "input_bucket", "wf-inputbucket"),
+    ("module.idp.module.documentkb[0]", "cfn_bridge", "wf-documentk-cfnbridge"),
+    ("module.idp.module.patternstack", "cfn_bridge", "wf-patternst-cfnbridge"),
+)
+
+
+def test_a_0617_deployments_retired_nested_bridges_are_recognised():
+    """Both nested stacks' bridge buckets, the counted module's included, are
+    retired; the root, knowledge base and pattern bridges are kept, and the
+    deleted artifact bucket, which is no bridge, is not retired."""
+    roles = tut.bucket_roles(BEFORE_0617)
+    modules = tut.bucket_modules(BEFORE_0617)
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, AFTER_0617) == [
+        "wf-multidocd-cfnbridge",
+        "wf-workflows-cfnbridge",
+    ]
+
+
+def test_a_bucket_the_upgrade_deleted_is_not_listed_again():
+    """Verify used to list every non-retired snapshotted bucket after the upgrade,
+    so a deleted one ended it with NoSuchBucket before any finding was reported.
+    It is now left to the identity check and the data comparison."""
+    roles = tut.bucket_roles(BEFORE_0617)
+    retired = ["wf-multidocd-cfnbridge", "wf-workflows-cfnbridge"]
+    assert tut.buckets_to_read_after(sorted(roles), retired, AFTER_0617) == [
+        "wf-cfnbridge",
+        "wf-documentk-cfnbridge",
+        "wf-inputbucket",
+        "wf-patternst-cfnbridge",
+    ]
+
+
+def test_verify_reads_again_only_the_buckets_the_upgraded_state_holds():
+    import inspect
+
+    source = inspect.getsource(tut.Run.phase_verify)
+    assert "buckets_to_read_after(" in source
+
+
+# -- the web UI deployment re-encrypting earlier assets, and RequireLambdaHook --
+#
+# Upgrading 0.6.18 to a release that encrypts the web UI bucket with the
+# deployment's key re-encrypts every earlier asset in place (new ETag, same size),
+# and every save of a Config row writes RequireLambdaHook, which 0.6.18's rows
+# never had.
+
+_KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+#: Named the way the web UI deployer (src/lambda/webui_deployer) names it.
+MARKER_NAME = "assets/.encrypted-" + hashlib.sha256(_KEY_ARN.encode()).hexdigest()[:16]
+
+
+def test_the_marker_pattern_matches_the_name_the_deployer_writes():
+    """Read the web UI deployer's own marker naming, so a rename of the marker fails
+    here instead of silently disabling the rule."""
+    source = (
+        Path(__file__).resolve().parents[3] / "src/lambda/webui_deployer/index.py"
+    ).read_text()
+    assert 'ENCRYPTION_MARKER_PREFIX = "assets/.encrypted-"' in source
+    assert "hashlib.sha256(kms_key_arn.encode()).hexdigest()[:16]" in source
+    assert tut.WEB_UI_REENCRYPTION_MARKER.fullmatch(MARKER_NAME)
+    assert not tut.UPGRADE_REWRITES[
+        [r.name for r in tut.UPGRADE_REWRITES].index("web-ui-asset-reencrypted")
+    ].pattern.fullmatch(MARKER_NAME), "the marker itself is not an asset"
+
+
+def test_a_reencrypted_web_ui_asset_is_expected_and_a_resized_one_is_reported():
+    before = {
+        "assets/index-abc.js": {"etag": '"1"', "size": 100},
+        "assets/index-def.css": {"etag": '"3"', "size": 40},
+    }
+    after = {
+        "assets/index-abc.js": {"etag": '"2"', "size": 100},
+        "assets/index-def.css": {"etag": '"4"', "size": 41},
+        MARKER_NAME: {"etag": '"5"', "size": 0},
+    }
+    cmp = tut.compare_bucket("web_ui_bucket", before, after)
+    assert cmp["changed"] == ["assets/index-def.css"], "a resize is no re-encryption"
+    assert {
+        "key": "assets/index-abc.js",
+        "kind": "changed",
+        "rule": "web-ui-asset-reencrypted",
+    } in cmp["expectedRewrites"]
+
+
+def test_reencryption_is_only_expected_under_assets_in_the_web_ui_bucket():
+    marker = MARKER_NAME
+    for role, key in (
+        ("web_ui_bucket", "extensions/x/bundle.js"),
+        ("configuration_bucket", "assets/a.js"),
+    ):
+        before = {key: {"etag": '"1"', "size": 5}}
+        after = {key: {"etag": '"2"', "size": 5}, marker: {"etag": '"9"', "size": 0}}
+        assert tut.compare_bucket(role, before, after)["changed"] == [key]
+
+
+def test_without_the_marker_a_same_size_asset_change_is_still_reported():
+    """No re-encryption pass ran, so a same-name asset with new bytes of the same
+    length is what corruption looks like, and it stays a finding."""
+    before = {"assets/index-abc.js": {"etag": '"1"', "size": 100}}
+    after = {"assets/index-abc.js": {"etag": '"2"', "size": 100}}
+    assert tut.compare_bucket("web_ui_bucket", before, after)["changed"] == [
+        "assets/index-abc.js"
+    ]
+
+
+def test_a_marker_already_there_before_the_upgrade_accounts_for_nothing():
+    marker = MARKER_NAME
+    before = {
+        "assets/index-abc.js": {"etag": '"1"', "size": 100},
+        marker: {"etag": '"9"', "size": 0},
+    }
+    after = {
+        "assets/index-abc.js": {"etag": '"2"', "size": 100},
+        marker: {"etag": '"9"', "size": 0},
+    }
+    assert tut.compare_bucket("web_ui_bucket", before, after)["changed"] == [
+        "assets/index-abc.js"
+    ]
+
+
+def test_a_stack_save_may_add_require_lambda_hook():
+    before, after = _rows()["Config#default"]
+    after["RequireLambdaHook"] = {"BOOL": False}
+    assert tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_custom_profile_gaining_require_lambda_hook_must_still_keep_its_settings():
+    """The new attribute is allowed, but a custom profile is still held to keeping
+    every setting it had, which is what protects a user's own edits."""
+    kept = _custom_row({"classification": {"model": "m"}})
+    saved = dict(
+        _custom_row({"classification": {"model": "m"}}),
+        RequireLambdaHook={"BOOL": False},
+    )
+    assert tut.upgrade_item_change("configuration", kept, saved)
+    lost = dict(_custom_row({}), RequireLambdaHook={"BOOL": False})
+    assert not tut.upgrade_item_change("configuration", kept, lost)
+
+
+def test_the_static_files_come_from_the_ui_source_and_exclude_the_entry_page():
+    public = Path(__file__).resolve().parents[3] / "src" / "ui" / "public"
+    expected = {
+        str(p.relative_to(public))
+        for p in public.rglob("*")
+        if p.is_file() and p.name != "index.html"
+    }
+    assert expected, "src/ui/public holds no static files, so the rule is vacuous"
+    assert set(tut.WEB_UI_STATIC_FILES) == expected
+
+
+def test_a_rewritten_static_file_is_expected_and_an_unknown_root_file_is_reported():
+    static = sorted(tut.WEB_UI_STATIC_FILES)[0]
+    before = {
+        static: {"etag": '"1"', "size": 10},
+        "unexpected.js": {"etag": '"3"', "size": 10},
+    }
+    after = {
+        static: {"etag": '"2"', "size": 10},
+        "unexpected.js": {"etag": '"4"', "size": 10},
+    }
+    cmp = tut.compare_bucket("web_ui_bucket", before, after)
+    assert cmp["changed"] == ["unexpected.js"]
+    assert {"key": static, "kind": "changed", "rule": "web-ui-static-file"} in cmp[
+        "expectedRewrites"
+    ]
+
+
+def test_static_file_names_are_only_expected_in_the_web_ui_bucket():
+    static = sorted(tut.WEB_UI_STATIC_FILES)[0]
+    before = {static: {"etag": '"1"', "size": 10}}
+    after = {static: {"etag": '"2"', "size": 10}}
+    assert tut.compare_bucket("configuration_bucket", before, after)["changed"] == [
+        static
+    ]

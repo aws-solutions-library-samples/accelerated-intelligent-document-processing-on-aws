@@ -1,8 +1,26 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
+"""S3VectorManagerFunction: the S3 Vectors bucket and index, and the knowledge base on them.
+
+One function serves two custom resources, told apart by ``ResourceType``, both under
+the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* ``S3VectorBucketAndIndexG2``: Create adopts a bucket and index that already exist
+  (their names are fixed per stack, so the resource this one replaces may have made
+  them). Delete removes every index and then the bucket on a stack delete, and on a
+  rollback only when this resource's own Create made the bucket, because the
+  rolled-back knowledge base still points at an adopted index and its vectors.
+* ``S3VectorsKnowledgeBase``: Create adopts the knowledge base of the same name
+  (ListKnowledgeBases) instead of creating a second one. Delete removes the knowledge
+  base its physical id names on a stack delete, and on a rollback only one this
+  Create made.
+
+A Delete when a later update removed or replaced either resource removes what its
+physical id names (the contract's default), because the resource is gone from the
+template.
+"""
 
 import boto3
-import cfnresponse
 import hashlib
 import json
 import logging
@@ -10,6 +28,7 @@ import os
 import time
 from botocore.config import Config
 from botocore.exceptions import ClientError, ConnectionError as BotocoreConnectionError, HTTPClientError
+from idp_common.cfn import custom_resource
 
 # Set up logging
 logger = logging.getLogger()
@@ -102,147 +121,146 @@ def get_partition(region):
 
 
 def lambda_handler(event, context):
+    """Custom resource handler for S3 Vectors and Knowledge Base management.
+
+    Every request is answered by the contract, even when the handler fails.
     """
-    Custom Resource handler for S3 Vectors and Knowledge Base management.
-    Handles CREATE, UPDATE, and DELETE operations for S3 Vector buckets, indices, and Knowledge Base.
-    
-    This function is designed to ALWAYS send a CloudFormation response, even on catastrophic failures.
-    """
-    response_sent = False
-    
     try:
-        # Safe event logging (handle potential JSON serialization issues)
-        try:
-            logger.info(f"Event: {json.dumps(event)}")
-        except Exception as log_error:
-            logger.info(f"Event received (logging error: {str(log_error)})")
-        
-        # Validate required event structure
-        if 'RequestType' not in event:
-            raise ValueError("Missing required RequestType in event")
-        if 'ResourceProperties' not in event:
-            raise ValueError("Missing required ResourceProperties in event")
-            
-        # Get request type and properties
-        request_type = event['RequestType']
-        properties = event['ResourceProperties']
-        
-        resource_type = properties.get('ResourceType', 'S3VectorBucketAndIndex')
-        
-        # Route to appropriate handler
-        if resource_type == 'S3VectorBucketAndIndex':
-            response_data = handle_s3_vector_resources(event, context, properties)
-        elif resource_type == 'S3VectorsKnowledgeBase':
-            response_data = handle_knowledge_base_resources(event, context, properties)
-        else:
-            raise ValueError(f"Unknown ResourceType: {resource_type}")
-        
-        # Success - send positive response with proper PhysicalResourceId
-        physical_id = get_physical_resource_id(event, properties, response_data)
-        logger.info(f"Operation completed successfully: {response_data}")
-        logger.info(f"Using PhysicalResourceId: {physical_id}")
-        
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, response_data, physicalResourceId=physical_id)
-        response_sent = True
-        
-    except Exception as e:
-        # Comprehensive error handling with multiple fallback mechanisms
-        try:
-            error_msg = f"Error in S3 Vectors management: {str(e)}"
-            logger.error(error_msg)
-            logger.error(f"Exception type: {type(e).__name__}")
-            
-            # Get appropriate PhysicalResourceId for failed resource
-            physical_id = get_physical_resource_id_for_failure(event, properties)
-            logger.info(f"Using PhysicalResourceId for failure: {physical_id}")
-            
-            # Send failure response with PhysicalResourceId
-            cfnresponse.send(event, context, cfnresponse.FAILED, {}, 
-                           physicalResourceId=physical_id, reason=error_msg[:1024])
-            response_sent = True
-            
-        except Exception as cfn_error:
-            # Last resort error handling if even cfnresponse fails
-            logger.error(f"CRITICAL: Failed to send CFN response: {str(cfn_error)}")
-            logger.error(f"Original error was: {str(e)}")
-            
-            # Attempt basic cfnresponse with fallback PhysicalResourceId
-            try:
-                fallback_physical_id = event.get('PhysicalResourceId', context.log_stream_name)
-                cfnresponse.send(event, context, cfnresponse.FAILED, {}, physicalResourceId=fallback_physical_id)
-                response_sent = True
-            except Exception as final_error:
-                logger.error(f"FINAL FAILURE: Cannot send basic CFN response: {str(final_error)}")
-                # CloudFormation will timeout and handle this as a failure
-    
-    # Final safety check
-    if not response_sent:
-        logger.error("WARNING: No CloudFormation response was sent - stack may hang")
-        
-    return {"statusCode": 200}
+        logger.info(f"Event: {json.dumps(event)}")
+    except Exception as log_error:
+        logger.info(f"Event received (logging error: {str(log_error)})")
+    return custom_resource.run(
+        event,
+        context,
+        create=create_resource,
+        update=update_resource,
+        destroy=destroy_resource,
+        remove_created=remove_created_resource,
+    )
 
 
-def handle_s3_vector_resources(event, context, properties):
-    """Handle S3 Vector bucket and index operations."""
-    request_type = event['RequestType']
-    
+def _resource_type(request):
+    if "ResourceProperties" not in request.event:
+        raise ValueError("Missing required ResourceProperties in event")
+    resource_type = request.properties.get('ResourceType', 'S3VectorBucketAndIndex')
+    if resource_type not in ('S3VectorBucketAndIndex', 'S3VectorsKnowledgeBase'):
+        raise ValueError(f"Unknown ResourceType: {resource_type}")
+    return resource_type
+
+
+def create_resource(request):
+    if _resource_type(request) == 'S3VectorBucketAndIndex':
+        data = create_s3_vector_bucket_and_index(request)
+        adopted = data.get('Status') in ('Existing', 'IndexCreated')
+        physical = f"s3vectors://{data.get('BucketName')}/{data.get('IndexName')}"
+    else:
+        data, adopted = create_or_adopt_knowledge_base(request)
+        physical = f"bedrock-kb://{data.get('KnowledgeBaseId', '')}"
+    logger.info(f"Operation completed successfully: {data}")
+    return custom_resource.Created(physical_id=physical, data=data, adopted=adopted)
+
+
+def update_resource(request):
+    if _resource_type(request) == 'S3VectorBucketAndIndex':
+        data = update_s3_vector_bucket_and_index(request)
+    else:
+        data = update_knowledge_base(request)
+    logger.info(f"Operation completed successfully: {data}")
+    if request.physical_id:
+        return custom_resource.Updated(data=data)
+    # No id to keep (never seen in practice): derive one as a Create would.
+    if _resource_type(request) == 'S3VectorBucketAndIndex':
+        physical = f"s3vectors://{data.get('BucketName')}/{data.get('IndexName')}"
+    else:
+        physical = f"bedrock-kb://{data.get('KnowledgeBaseId', '')}"
+    return custom_resource.Updated(data=data, physical_id=physical)
+
+
+def destroy_resource(request):
+    """A stack delete (or a failed first create): remove what the resource names."""
+    if _resource_type(request) == 'S3VectorBucketAndIndex':
+        return delete_s3_vector_bucket_and_index(request)
+    return delete_knowledge_base_resource(request)
+
+
+def remove_created_resource(request):
+    """A rollback of the update whose Create made this resource: remove only what a
+    successful Create made, which its physical id records."""
+    if _resource_type(request) == 'S3VectorBucketAndIndex':
+        if not request.physical_id.startswith('s3vectors://'):
+            return "no bucket was created; nothing removed"
+        return delete_s3_vector_bucket_and_index(request)
+    if not request.physical_id.startswith('bedrock-kb://'):
+        return "no knowledge base was created; nothing removed"
+    return delete_knowledge_base_resource(request)
+
+
+def _vector_settings(request):
+    properties = request.properties
     raw_bucket_name = properties.get('BucketName', '')
     bucket_name = sanitize_bucket_name(raw_bucket_name)
     index_name = properties.get('IndexName', '')
-    embedding_model = properties.get('EmbeddingModel', '')
-    region = properties.get('Region', '')
-    kms_key_arn = properties.get('KmsKeyArn', '')
-    
-    # Extract configurable index properties
     index_config = index_config_from_properties(properties)
-    
     logger.info(f"Raw bucket name: {raw_bucket_name}, Sanitized bucket name: {bucket_name}")
     logger.info(f"Index properties - Dimension: {index_config['dimension']}, Metric: {index_config['distance_metric']}, Metadata: {index_config['metadata_configuration']}")
-    
-    # Initialize S3 Vectors client
-    s3vectors_client = boto3.client('s3vectors', region_name=region)
-    
-    if request_type == 'Create':
-        logger.info(f"Creating S3 Vector bucket: {bucket_name}")
-        return create_s3_vector_resources(s3vectors_client, bucket_name, index_name, embedding_model, kms_key_arn, index_config)
-        
-    elif request_type == 'Update':
-        logger.info(f"Updating S3 Vector bucket: {bucket_name}")
-        old_properties = event.get('OldResourceProperties', {})
-        old_raw_bucket_name = old_properties.get('BucketName', '')
-        old_bucket_name = sanitize_bucket_name(old_raw_bucket_name)
-        old_index_name = old_properties.get('IndexName', '')
-        
-        # If the bucket name changed, delete the old bucket and its indexes and
-        # create the new one. If only the index name changed, keep the bucket
-        # and the old index, and create the new index in it. The old index is
-        # not deleted here: the knowledge base keeps pointing at it, and if the
-        # stack update rolls back, the rollback returns to it with its vectors.
-        # The stack Delete deletes it with every other index in the bucket.
-        if old_bucket_name != bucket_name:
-            if old_bucket_name:
-                delete_s3_vector_resources(
-                    s3vectors_client, old_bucket_name, old_index_name, strict=False
-                )
-            return create_s3_vector_resources(s3vectors_client, bucket_name, index_name, embedding_model, kms_key_arn, index_config)
-        if old_index_name != index_name:
-            return create_s3_vector_resources(s3vectors_client, bucket_name, index_name, embedding_model, kms_key_arn, index_config)
-        else:
-            # Names haven't changed. S3 Vectors has no UpdateIndex, so a changed
-            # dimension, distance metric or metadata configuration can only be
-            # applied by recreating the index, which deletes its vectors. Any
-            # other property change (embedding model, KMS key) keeps the index,
-            # recreating it only if it is missing.
-            old_index_config = index_config_from_properties(old_properties)
-            recreate = index_config_differs(old_index_config, index_config)
-            return update_s3_vector_info(
-                s3vectors_client, bucket_name, index_name, index_config, recreate_index=recreate
+    client = boto3.client('s3vectors', region_name=properties.get('Region', ''))
+    return client, bucket_name, index_name, index_config
+
+
+def create_s3_vector_bucket_and_index(request):
+    """Create the bucket and index, or adopt them when they already exist."""
+    s3vectors_client, bucket_name, index_name, index_config = _vector_settings(request)
+    logger.info(f"Creating S3 Vector bucket: {bucket_name}")
+    return create_s3_vector_resources(
+        s3vectors_client,
+        bucket_name,
+        index_name,
+        request.properties.get('EmbeddingModel', ''),
+        request.properties.get('KmsKeyArn', ''),
+        index_config,
+    )
+
+
+def update_s3_vector_bucket_and_index(request):
+    s3vectors_client, bucket_name, index_name, index_config = _vector_settings(request)
+    embedding_model = request.properties.get('EmbeddingModel', '')
+    kms_key_arn = request.properties.get('KmsKeyArn', '')
+    logger.info(f"Updating S3 Vector bucket: {bucket_name}")
+    old_properties = request.old_properties
+    old_bucket_name = sanitize_bucket_name(old_properties.get('BucketName', ''))
+    old_index_name = old_properties.get('IndexName', '')
+
+    # If the bucket name changed, delete the old bucket and its indexes and
+    # create the new one. If only the index name changed, keep the bucket
+    # and the old index, and create the new index in it. The old index is
+    # not deleted here: the knowledge base keeps pointing at it, and if the
+    # stack update rolls back, the rollback returns to it with its vectors.
+    # The stack Delete deletes it with every other index in the bucket.
+    if old_bucket_name != bucket_name:
+        if old_bucket_name:
+            delete_s3_vector_resources(
+                s3vectors_client, old_bucket_name, old_index_name, strict=False
             )
-            
-    elif request_type == 'Delete':
-        logger.info(f"Deleting S3 Vector bucket: {bucket_name}")
-        delete_s3_vector_resources(s3vectors_client, bucket_name, index_name, context=context)
-        return {'Status': 'Deleted'}
+        return create_s3_vector_resources(s3vectors_client, bucket_name, index_name, embedding_model, kms_key_arn, index_config)
+    if old_index_name != index_name:
+        return create_s3_vector_resources(s3vectors_client, bucket_name, index_name, embedding_model, kms_key_arn, index_config)
+    # Names haven't changed. S3 Vectors has no UpdateIndex, so a changed
+    # dimension, distance metric or metadata configuration can only be
+    # applied by recreating the index, which deletes its vectors. Any
+    # other property change (embedding model, KMS key) keeps the index,
+    # recreating it only if it is missing.
+    old_index_config = index_config_from_properties(old_properties)
+    recreate = index_config_differs(old_index_config, index_config)
+    return update_s3_vector_info(
+        s3vectors_client, bucket_name, index_name, index_config, recreate_index=recreate
+    )
+
+
+def delete_s3_vector_bucket_and_index(request):
+    s3vectors_client, bucket_name, index_name, _config = _vector_settings(request)
+    logger.info(f"Deleting S3 Vector bucket: {bucket_name}")
+    delete_s3_vector_resources(s3vectors_client, bucket_name, index_name, context=request.context)
+    return f"deleted vector bucket {bucket_name}"
 
 
 DEFAULT_METADATA_CONFIGURATION = {
@@ -321,57 +339,87 @@ def sanitize_bucket_name(bucket_name):
     return sanitized
 
 
-def handle_knowledge_base_resources(event, context, properties):
-    """Handle Knowledge Base creation with S3 Vectors using Bedrock API."""
-    request_type = event['RequestType']
-    
-    kb_name = properties.get('Name', '')
-    description = properties.get('Description', '')
-    role_arn = properties.get('RoleArn', '')
-    embedding_model_arn = properties.get('EmbeddingModelArn', '')
-    index_arn = properties.get('IndexArn', '')  # Now expects IndexArn directly
-    region = properties.get('Region', '')
-    kms_key_arn = properties.get('KmsKeyArn', '')
-    
-    # Initialize Bedrock Agent client
-    # Only Delete gets the bounded client: its own retries and deadline sit on
-    # top of it. Create and Update have no retries of their own, so they keep
-    # botocore's default retry budget.
-    client_kwargs = {'config': KB_CLIENT_CONFIG} if request_type == 'Delete' else {}
-    bedrock_agent_client = boto3.client('bedrock-agent', region_name=region, **client_kwargs)
-    
-    if request_type == 'Create':
-        logger.info(f"Creating Knowledge Base with S3 Vectors: {kb_name}")
-        return create_knowledge_base_s3_vectors(
-            bedrock_agent_client, kb_name, description, role_arn, 
-            embedding_model_arn, index_arn, kms_key_arn,
-            client_token=knowledge_base_client_token(event)
-        )
-        
-    elif request_type == 'Update':
-        logger.info(f"Updating Knowledge Base: {kb_name}")
-        # For updates, extract KB ID from PhysicalResourceId
-        physical_resource_id = event.get('PhysicalResourceId', '')
-        if physical_resource_id:
-            kb_id = extract_knowledge_base_id_from_physical_id(physical_resource_id)
-            if kb_id:
-                return get_knowledge_base_info(bedrock_agent_client, kb_id)
-        
-        # Fallback: create new if we can't find existing
-        return create_knowledge_base_s3_vectors(
-            bedrock_agent_client, kb_name, description, role_arn, 
-            embedding_model_arn, index_arn, kms_key_arn,
-            client_token=knowledge_base_client_token(event)
-        )
-            
-    elif request_type == 'Delete':
-        logger.info(f"Deleting Knowledge Base: {kb_name}")
-        physical_resource_id = event.get('PhysicalResourceId', '')
-        if physical_resource_id:
-            kb_id = extract_knowledge_base_id_from_physical_id(physical_resource_id)
-            if kb_id:
-                delete_knowledge_base(bedrock_agent_client, kb_id, context)
-        return {'Status': 'Deleted'}
+def _knowledge_base_settings(request):
+    properties = request.properties
+    return {
+        'name': properties.get('Name', ''),
+        'description': properties.get('Description', ''),
+        'role_arn': properties.get('RoleArn', ''),
+        'embedding_model_arn': properties.get('EmbeddingModelArn', ''),
+        'index_arn': properties.get('IndexArn', ''),  # Now expects IndexArn directly
+        'kms_key_arn': properties.get('KmsKeyArn', ''),
+    }
+
+
+def _bedrock_agent(request, bounded=False):
+    """The Bedrock Agent client. Only a Delete gets the bounded client: its own
+    retries and deadline sit on top of it. Create and Update have no retries of
+    their own, so they keep botocore's default retry budget."""
+    client_kwargs = {'config': KB_CLIENT_CONFIG} if bounded else {}
+    return boto3.client(
+        'bedrock-agent', region_name=request.properties.get('Region', ''), **client_kwargs
+    )
+
+
+def find_knowledge_base_by_name(bedrock_agent_client, name):
+    """The id of the knowledge base called ``name``, or None (ListKnowledgeBases,
+    every page)."""
+    token = None
+    while True:
+        params = {'maxResults': 100}
+        if token:
+            params['nextToken'] = token
+        response = bedrock_agent_client.list_knowledge_bases(**params)
+        for summary in response.get('knowledgeBaseSummaries', []):
+            if summary.get('name') == name:
+                return summary.get('knowledgeBaseId')
+        token = response.get('nextToken')
+        if not token:
+            return None
+
+
+def create_or_adopt_knowledge_base(request):
+    """``(data, adopted)``: the knowledge base of this name if one exists, so a Create
+    that replaces another resource takes over its knowledge base (and its data
+    sources and ingested vectors) instead of creating a second one."""
+    settings = _knowledge_base_settings(request)
+    client = _bedrock_agent(request)
+    existing = find_knowledge_base_by_name(client, settings['name'])
+    if existing:
+        logger.info(f"Adopting existing Knowledge Base {settings['name']}: {existing}")
+        return get_knowledge_base_info(client, existing), True
+    logger.info(f"Creating Knowledge Base with S3 Vectors: {settings['name']}")
+    data = create_knowledge_base_s3_vectors(
+        client,
+        settings['name'],
+        settings['description'],
+        settings['role_arn'],
+        settings['embedding_model_arn'],
+        settings['index_arn'],
+        settings['kms_key_arn'],
+        client_token=knowledge_base_client_token(request.event),
+    )
+    return data, False
+
+
+def update_knowledge_base(request):
+    logger.info(f"Updating Knowledge Base: {request.properties.get('Name', '')}")
+    # For updates, extract KB ID from PhysicalResourceId
+    if request.physical_id:
+        kb_id = extract_knowledge_base_id_from_physical_id(request.physical_id)
+        if kb_id:
+            return get_knowledge_base_info(_bedrock_agent(request), kb_id)
+    # Fallback: adopt the knowledge base of this name, or create one.
+    return create_or_adopt_knowledge_base(request)[0]
+
+
+def delete_knowledge_base_resource(request):
+    logger.info(f"Deleting Knowledge Base: {request.properties.get('Name', '')}")
+    kb_id = extract_knowledge_base_id_from_physical_id(request.physical_id) if request.physical_id else None
+    if not kb_id:
+        return "no knowledge base id in the physical id; nothing deleted"
+    delete_knowledge_base(_bedrock_agent(request, bounded=True), kb_id, request.context)
+    return f"deleted knowledge base {kb_id}"
 
 
 def extract_knowledge_base_id_from_physical_id(physical_id):
@@ -1103,70 +1151,3 @@ def update_s3_vector_info(s3vectors_client, bucket_name, index_name, index_confi
     except ClientError as e:
         logger.error(f"Error updating S3 Vector bucket info: {e}")
         raise
-
-
-def get_physical_resource_id(event, properties, response_data):
-    """
-    Generate appropriate PhysicalResourceId for successful operations.
-    This is crucial for CloudFormation to properly track resource lifecycle.
-    """
-    request_type = event['RequestType']
-    resource_type = properties.get('ResourceType', 'S3VectorBucketAndIndex')
-    
-    # For CREATE operations, generate new PhysicalResourceId
-    if request_type == 'Create':
-        if resource_type == 'S3VectorBucketAndIndex':
-            bucket_name = response_data.get('BucketName', properties.get('BucketName', ''))
-            index_name = response_data.get('IndexName', properties.get('IndexName', ''))
-            return f"s3vectors://{bucket_name}/{index_name}"
-            
-        elif resource_type == 'S3VectorsKnowledgeBase':
-            kb_id = response_data.get('KnowledgeBaseId', '')
-            return f"bedrock-kb://{kb_id}"
-            
-    # For UPDATE and DELETE operations, preserve existing PhysicalResourceId
-    elif request_type in ['Update', 'Delete']:
-        existing_physical_id = event.get('PhysicalResourceId', '')
-        if existing_physical_id:
-            return existing_physical_id
-    
-    # Fallback: generate based on resource type and properties
-    if resource_type == 'S3VectorBucketAndIndex':
-        bucket_name = properties.get('BucketName', 'unknown-bucket')
-        index_name = properties.get('IndexName', 'unknown-index')
-        return f"s3vectors://{bucket_name}/{index_name}"
-    elif resource_type == 'S3VectorsKnowledgeBase':
-        kb_name = properties.get('Name', 'unknown-kb')
-        return f"bedrock-kb://{kb_name}-{event.get('RequestId', 'unknown')[:8]}"
-    
-    # Ultimate fallback
-    return f"custom-resource-{event.get('RequestId', 'unknown')[:8]}"
-
-
-def get_physical_resource_id_for_failure(event, properties):
-    """
-    Generate appropriate PhysicalResourceId for failed operations.
-    Ensures CloudFormation can still track the resource even on failure.
-    """
-    request_type = event['RequestType']
-    resource_type = properties.get('ResourceType', 'S3VectorBucketAndIndex')
-    
-    # For UPDATE and DELETE failures, always preserve existing PhysicalResourceId
-    if request_type in ['Update', 'Delete']:
-        existing_physical_id = event.get('PhysicalResourceId', '')
-        if existing_physical_id:
-            return existing_physical_id
-    
-    # For CREATE failures, generate a reasonable PhysicalResourceId
-    # This prevents CloudFormation from getting confused about resource identity
-    if resource_type == 'S3VectorBucketAndIndex':
-        bucket_name = properties.get('BucketName', 'failed-bucket')
-        index_name = properties.get('IndexName', 'failed-index')
-        return f"s3vectors-failed://{bucket_name}/{index_name}"
-        
-    elif resource_type == 'S3VectorsKnowledgeBase':
-        kb_name = properties.get('Name', 'failed-kb')
-        return f"bedrock-kb-failed://{kb_name}-{event.get('RequestId', 'unknown')[:8]}"
-    
-    # Ultimate fallback
-    return f"failed-custom-resource-{event.get('RequestId', 'unknown')[:8]}"

@@ -24,9 +24,11 @@ Design notes (see scratch/assessment-ocr-grounding-plan.md):
   page}]``, 0-1, 1-indexed page). Two additive keys are written on the field
   assessment: ``geometry_source`` ("ocr" | "ocr-paragraph" | "ocr-normalized" |
   "ocr-fuzzy" | "ocr-weak" | "llm") and, when a
-  matched line carries OCR confidence, ``ocr_confidence`` (0-1). The LLM
-  ``confidence`` / ``confidence_reason`` are never overwritten, so HITL thresholds
-  and ``confidence_threshold_alerts`` are unaffected.
+  matched line carries OCR confidence, ``ocr_confidence`` (0-1). This module never
+  overwrites the LLM ``confidence`` / ``confidence_reason``. The callers then run
+  :mod:`idp_common.assessment.repeated_text_confidence`, which may replace a list
+  row's score the model read off another line with the same text, and rebuilds
+  that field's ``confidence_threshold_alerts`` entry to match.
 """
 
 import bisect

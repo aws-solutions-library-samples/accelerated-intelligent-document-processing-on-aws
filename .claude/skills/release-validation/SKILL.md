@@ -33,6 +33,7 @@ every tier has a row in the record — including any that could not run, with th
 | I | Terraform property parity | a Terraform deployment of the release stores what a CloudFormation deployment of it stores |
 | J | Migration from `genai-idp-terraform` | a deployment of the separate upstream Terraform implementation moves onto this release's module in place, keeping its data, users and passwords |
 | K | In-place Terraform upgrade `PREV → VERSION` | the Terraform customer's upgrade path: pointing an existing deployment at this release's module replaces no bucket, table, user pool or key, and loses no data |
+| N | In-place upgrade `PREV → VERSION` with an extension installed, before the publish | updating the main stack before its extension is refused and rolls back, and the documented order (extension, then main stack) keeps the extension, the data and the users |
 
 > **What "validated" means here.** `docs/release-validation/README.md` defines the
 > tier list and the record format; `docs/release-validation/v0.6.6.md` is the worked
@@ -112,6 +113,17 @@ both in the validation record.
    the `[Unreleased]` CHANGELOG section). A defect serious enough to warrant a patch
    release makes the expensive half of tier F throwaway work — better to know before
    spending two days than after. See the warning under **Outputs**.
+8. **Check the publish toolchain.** The build tier and the two transform tiers
+   publish from source, and the publish builds every container image and the web UI
+   on this host (the transform tiers always leave out the two images below). `make check-build-tools` must report Docker with a reachable daemon
+   and buildx, the `idp-publish` builder, Node.js 26 or later and npm (`make
+   setup-build-tools` installs buildx and creates the builder). On an x86_64 host the
+   Strands Decider and Test Set Generator images are built by the remote arm64
+   builder, an AWS CodeBuild build in the publishing account, unless
+   `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves them and their two extensions out; see
+   [docs/deployment.md](../../../docs/deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+   for the permissions and network access it needs. The deployed stacks build
+   nothing.
 
 ## The tiers
 
@@ -246,12 +258,18 @@ to the published VERSION template with `UsePreviousValue=true` on every paramete
 process the same document → diff the outputs. Record: parameter-set diff (added /
 removed / newly required), `UPDATE_COMPLETE` with no rollback, `Description` now
 `(v<VERSION>)`, and the per-section field / null / **value-difference** counts (the
-v0.6.6 record's table). Tail the `UpdateDefaultConfig` Lambda during the update; it
+v0.6.6 record's table). Tail the `UpdateDefaultConfigG2` (before 0.7.0, `UpdateDefaultConfig`) Lambda during the update; it
 is where upgrades deadlock. **Pull the S3 outputs before teardown** — an
 `UPDATE_COMPLETE` that silently broke extraction is still a regression, and you
 cannot prove otherwise once the bucket is gone.
 
-Skill: `test-upgrade.md` (including rollback-deadlock recovery).
+Skill: `test-upgrade.md` (including rollback-deadlock recovery). For an upgrade from a
+release whose functions were zip files, also run `idp-cli upgrade check` before the
+update and after it, record that `UpgradeNeutraliser` shimmed the previous release's
+functions and that none carries the shim afterwards, and compare the stack's state
+before and after (section 6b of that skill). When the PREV stack has extensions
+installed, update them to VERSION before the main stack; the main stack's update is
+refused at `ImageBootstrapPreflight` otherwise.
 
 Tiers K and J below ask this question of a Terraform customer, and unlike this tier
 both are scripted end to end: K is the same upgrade (an existing deployment of the
@@ -311,9 +329,9 @@ premium end earns its price. Three pieces:
 
 | Piece | Runs | Output in the guide |
 |---|---|---|
-| **extraction-model sweep** — `coresynth --set extraction_model=<m>` for every value in the matrix's `sweeps.extraction_model` axis (today `nova_lite`, `nova_pro`, `sonnet5`, `sonnet5_1m`, `opus5`, `opus55`, `astra`; Sonnet 4.6 is the control). Read the axis, do not trust this list: it is a convenience copy and the count beside it is what makes a stale copy invisible — the sweep would simply run one model short. A model that cannot run the agentic path (the Nova models — #895) never finishes `coresynth`; run `simplegrid --set extraction_model=<m>` for it instead and say so in the table | 7 × 133 (or 63) | a model table: recall, cell accuracy, typed accuracy, cost/doc, wall, mean confidence and % below 0.9 — same grid, same docs, so rows are comparable |
+| **extraction-model sweep** — `coresynth --set extraction_model=<m>` for every value in the matrix's `sweeps.extraction_model` axis (Sonnet 4.6 is the control). Read the axis itself: no copy of it is kept here, because a copy goes stale silently and the sweep would then run models short. A model that cannot run the agentic path (the Nova models — #895) never finishes `coresynth`; run `simplegrid --set extraction_model=<m>` for it instead and say so in the table | 133 per model (63 on `simplegrid`) | a model table: recall, cell accuracy, typed accuracy, cost/doc, wall, mean confidence and % below 0.9 — same grid, same docs, so rows are comparable |
 | **premium head-to-head** — `astravalue` (Sonnet 5 vs GPT-6 Astra vs `global.` Astra, simple + advanced, 4 docs 3–26 pages, 5 repeats) and `astracap` (the 66-page ceiling, 25-page-shard arms) | 100 + 12 | "Is a ~4× model worth it?" — answered as a ratio (accuracy gained per dollar) per document size, including the capacity band where only the 1M-context model completes in one request |
-| **classification / confidence model sweeps** — `coresynth --set classification_model=<m>` and `--set confidence_model=<m>` over their axes (`nova_2_lite`, `sonnet5`, `haiku45`; `nova_lite`, `nova_2_lite`, `sonnet5`) | 3–4 × 133 each | which lightweight model is enough for classification and the confidence pass, and what upgrading it buys |
+| **classification / confidence model sweeps** — `coresynth --set classification_model=<m>` and `--set confidence_model=<m>` over their `sweeps` axes in `config_matrix.yaml` (read them there) | 133 per arm | which lightweight model is enough for classification and the confidence pass, and what upgrading it buys |
 
 Write the verdict as a **model-selection section** in `config-guidance.md` §5: a
 table with one row per selectable model (cost tier, accuracy, completeness at each
@@ -571,6 +589,93 @@ nothing, while a finding has no disposition. The export does not carry the task 
 used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
 not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
+### M. Terraform with CloudFormation denied (one deployment of the `VERSION` module)
+
+docs/terraform.md says the module deploys where every `cloudformation:` action is
+denied, once the label stack is off. This tier checks that against the release's own
+module rather than the build CI last published.
+
+```bash
+make stacktest-terraform-no-cloudformation MODULE_URL=<VERSION module zip url> \
+    STACK_NAME=nocfnN REGION=<region> WORK_DIR=<a directory outside /tmp> \
+    [DEPLOY_ROLE_ARN=<role your session may assume>]
+```
+
+The driver (`scripts/sdlc/terraform_no_cloudformation_test.py`) assumes
+`DEPLOY_ROLE_ARN` (by default the role of your own session, whose trust policy must
+then allow it to assume itself) with a session policy that denies `cloudformation:*`,
+proves the role alone may call CloudFormation and the deny refuses `ListStacks` and the
+Cloud Control `ListResources` while ordinary reads still work, and runs `idp-cli deploy
+--terraform --terraform-no-label` under it, with the feature platform and the extension
+Terraform runner on. Under the same deny it then installs the sample extension
+(`docs-by-status`) with `idp-feature-cli deploy --terraform`, re-plans, updates (its
+`LogLevel`) and uninstalls it, and installs and uninstalls it again through the runner,
+started from the web UI's API as an Admin the driver creates. It covers the deploy, the
+re-plan, one document's processing and that extension's lifecycle, not the agents or
+the other features. A role-chained session lasts one hour, so the apply has to finish in
+that hour. It needs `cloudtrail:LookupEvents` for the caller, a deploy role that can
+create the runner's ECS cluster and task definition and the extension's resources, and
+a network the runner's task can leave: either a default VPC in the Region whose
+internet gateway traffic VPC Block Public Access does not block (check with
+`aws ec2 describe-vpc-block-public-access-options`; `block-ingress` or
+`block-bidirectional` breaks that path), or `--parameters` (`PARAMETERS=` on the make target) with `DeployInVPC=true` and
+the ids of a VPC whose private subnets have a NAT gateway, which is how CI runs it. It
+creates no IAM role of its own.
+
+**Pass:** exit 0 and `result.json` status `PASS`: the deploy applied, the re-plan under
+the deny is empty, no CloudFormation stack is named after the deployment,
+`lending_package.pdf` reached a SUCCEEDED execution, every extension phase passed (both
+runner runs SUCCEEDED), and CloudTrail holds no CloudFormation or Cloud Control event by
+any denied session or by a role named after the deployment, refused or not, with the
+runner's roles shown to be covered. Record the `CloudTrail:`, `Extension:`, `Runner`
+and `Runner roles in CloudTrail:` lines from `summary.txt`. On GitLab it also
+runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
+see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+
+### N. In-place upgrade `PREV → VERSION` with an extension installed (scripted, before the publish)
+
+Tier E upgrades a stack with no extension and compares extracted values. This tier is
+the other half of the customer path: a `PREV` stack with `PREV`'s published
+`docs-by-status` extension installed, upgraded in the order
+docs/migration-v0618-to-v070.md gives, with the wrong order tried first and required to
+be refused. It is scripted end to end by the same driver the weekly CloudFormation-upgrade
+schedule runs.
+
+```bash
+idp-cli publish --source-dir <absolute checkout at the release commit> \
+    --bucket-basename <your bucket> --prefix <prefix> --region <region>
+make stacktest-cfn-upgrade STACK_NAME=cfnupN TO_TEMPLATE_URL=<the idp-main.yaml it printed> \
+    REGION=<region> WORK_DIR=<a directory outside /tmp> \
+    [ROLE_ARN=<service role> PERMISSIONS_BOUNDARY_ARN=<the boundary it requires>]
+```
+
+⚠️ **Run it before `make release` publishes `VERSION`.** The driver deploys the newest
+published release (`PREV` until the publish) from its version-pinned
+`idp-main_<PREV>.yaml`, and installs the extension template the release bucket serves at
+`extensions/docs-by-status/template.yaml`, which is version-free: the publish of `VERSION`
+overwrites it. The driver refuses a template that is not `PREV`'s (its `InstalledVersion`
+against `PREV`'s catalog, and the artifacts it references), so after the publish the tier
+cannot start a `PREV` extension at all, and the record says NOT RUN with that reason, or
+cites the last run of the weekly schedule on the release commit. That is why this is a
+tier of its own rather than tier E's procedure: E runs after the publish, against both
+published templates, and compares extracted values section by section, which this driver
+does not; this tier needs `PREV`'s extension, which exists only before it.
+
+**Pass:** exit 0 and `result.json` status `PASS`, which means the stack and extension of
+`PREV` deployed and answered; `idp-cli upgrade check` refused the main stack's update,
+naming the extension stack as the importer of each export `VERSION` changes, and a direct
+`UpdateStack` was refused by `ImageBootstrapPreflight` with the same names and `Nothing was
+changed.`, before any function or custom resource but the image bootstrap's own, rolling
+back to `UPDATE_ROLLBACK_COMPLETE`; the extension and then the main stack updated; `idp-cli
+upgrade check` passes afterwards; Step 3 processed `lending_package.pdf`; and the extension,
+the seeded document, user and profile, the absence of the upgrade shim and both
+neutralisers all checked out. Record the per-phase table from `summary.txt` and its
+`Premature main-stack update:` line, and any note: a caller without
+`cloudformation:ListImports` gets a note that the check could not name the importers. A
+`VERSION` that changes no export `PREV`'s extension imports records that phase as not
+applicable. On GitLab it also runs on the weekly CloudFormation-upgrade schedule, while that
+schedule is active; see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+
 ## Operating a multi-hour run — what actually goes wrong
 
 The tiers above are the easy part. A full battery is **two days of wall clock** with
@@ -650,7 +755,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 
 | Deliverable | Path | Notes |
 |---|---|---|
-| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–L) gets a row, including the ones that were NOT RUN, with the reason |
+| Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–N) gets a row, including the ones that were NOT RUN, with the reason |
 | Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
 | Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |

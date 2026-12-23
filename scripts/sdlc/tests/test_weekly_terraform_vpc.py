@@ -259,6 +259,7 @@ def test_main_refuses_a_vpc_run_before_any_sweep_or_deploy(
         "IDP_RUN_PROBES",
         "IDP_RUN_TERRAFORM_MIGRATION",
         "IDP_RUN_TERRAFORM_UPGRADE",
+        "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION",
         *TEST_VPC_ENV,
     ):
         monkeypatch.setenv(key, "")
@@ -268,6 +269,8 @@ def test_main_refuses_a_vpc_run_before_any_sweep_or_deploy(
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: dict(options))
     published = []
     monkeypatch.setattr(cbd, "publish_summary_to_s3", published.append)

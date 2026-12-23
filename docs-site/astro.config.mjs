@@ -141,6 +141,7 @@ export default defineConfig({
           label: "Processing Modes",
           items: [
             { label: "BDA Mode Reference", slug: "pattern-1" },
+            { label: "Amazon Textract Insights", slug: "textract-insights" },
             { label: "Pipeline Mode Reference", slug: "pattern-2" },
             { label: "Discovery", slug: "discovery" },
             { label: "Policy Discovery", slug: "policy-discovery" },
@@ -190,28 +191,15 @@ export default defineConfig({
             { label: "Test Studio", slug: "test-studio" },
             { label: "Creating Custom Test Sets", slug: "creating-custom-test-sets" },
             { label: "MLflow Experiment Tracking", slug: "mlflow-integration" },
-            {
-              label: "Release Validation",
-              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
-              items: [{ autogenerate: { directory: "release-validation" } }],
-            },
           ],
         },
         {
           label: "Benchmarks & Performance",
+          // Configuration guidance only. The benchmark harness internals, the
+          // one-off studies and the per-release records are maintainer material
+          // and live in "Release Quality" below.
           items: [
-            { label: "Benchmarking Guide", slug: "benchmarking" },
             { label: "Configuration Guidance", slug: "benchmarking/config-guidance" },
-            {
-              label: "Release Audit Trail",
-              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
-              items: [{ autogenerate: { directory: "benchmarking/releases" } }],
-            },
-            {
-              label: "Studies",
-              // One-off, harness-measured investigations; README.md is the index.
-              items: [{ autogenerate: { directory: "benchmarking/studies" } }],
-            },
             { label: "Extraction Scaling Guide", slug: "extraction-scaling-guide" },
           ],
         },
@@ -382,8 +370,37 @@ export default defineConfig({
           ],
         },
         {
+          // Maintainer records of how each release was measured and validated.
+          // Grouped here by purpose only: every page keeps its slug, so the
+          // release-validation skill and `make benchmark-release` write to the
+          // same paths and existing links resolve.
+          label: "Release Quality",
+          items: [
+            { label: "Benchmarking Guide", slug: "benchmarking" },
+            {
+              label: "Release Audit Trail",
+              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
+              items: [{ autogenerate: { directory: "benchmarking/releases" } }],
+            },
+            {
+              label: "Release Validation",
+              // README.md is the index; per-release vX.Y.Z.md entries auto-list.
+              items: [{ autogenerate: { directory: "release-validation" } }],
+            },
+            {
+              label: "Benchmark Studies",
+              // One-off, harness-measured investigations; README.md is the index.
+              items: [{ autogenerate: { directory: "benchmarking/studies" } }],
+            },
+          ],
+        },
+        {
           label: "Migration",
           items: [
+            {
+              label: "v0.6.18 → v0.7.0 Migration",
+              slug: "migration-v0618-to-v070",
+            },
             {
               label: "v0.6.17 → v0.6.18 Migration",
               slug: "migration-v0617-to-v0618",

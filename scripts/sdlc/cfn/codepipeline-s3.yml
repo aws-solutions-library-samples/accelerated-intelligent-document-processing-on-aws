@@ -77,15 +77,23 @@ Parameters:
       security group, and an execute-api interface endpoint) owned by this
       pipeline stack and reused by every CI run. The deployment-variant probes
       that require a VPC (headless Jobs API, PRIVATE API Gateway hosting)
-      reference it instead of standing up a throwaway VPC per run — so no probe
+      reference it instead of standing up a throwaway VPC per run - so no probe
       creates/destroys VPCs, they all run in parallel, and the account's 5-VPC
       quota is never exhausted. Its ids are handed to CodeBuild as
       IDP_TEST_VPC_ID / IDP_TEST_PRIVATE_SUBNET_IDS / IDP_TEST_LAMBDA_SG_ID /
       IDP_TEST_APIGW_VPCE_ID. Set 'false' to skip it (VPC-requiring probes then
       skip themselves with a logged note). NOTE: a NAT gateway carries a small
-      standing cost (~US$32/mo + data) — this is the deliberate trade for
+      standing cost (~US$32/mo + data) - this is the deliberate trade for
       quota-safe, fully-parallel VPC probes.
 
+  BuildKitImage:
+    Type: String
+    Default: ''
+    Description: >-
+      BuildKit image the deployment's publish creates its idp-publish builder from,
+      as <ref>@sha256:<digest>. Empty uses the pin in images/base-images.lock.json,
+      which is on Docker Hub; point it at a copy in this account's ECR (or a
+      pull-through cache) to avoid Docker Hub's anonymous pull limits.
   TestVpcCidr:
     Type: String
     Default: 10.30.0.0/16
@@ -102,7 +110,7 @@ Resources:
   # ==========================================================================
   # Persistent CI test VPC (gated by CreateTestVpc, default true)
   #
-  # Owned by THIS pipeline stack and reused by every CI run — the harness never
+  # Owned by THIS pipeline stack and reused by every CI run - the harness never
   # creates or destroys a VPC. Deployment-variant probes that require a VPC
   # (headless Jobs API, PRIVATE API Gateway hosting) reference these ids, passed
   # to CodeBuild as env vars below. This is the same topology as the retired
@@ -255,7 +263,7 @@ Resources:
   TestVpcLambdaSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Condition: MakeTestVpc
-    # checkov:skip=CKV_AWS_382: "Test VPC — permissive egress so Lambdas reach AWS services via NAT."
+    # checkov:skip=CKV_AWS_382: "Test VPC - permissive egress so Lambdas reach AWS services via NAT."
     Properties:
       GroupDescription: !Sub "${AWS::StackName} IDP Lambda SG (CI test VPC)"
       VpcId: !Ref TestVpc
@@ -429,6 +437,44 @@ Resources:
                   - cloudformation:ValidateTemplate
                   - cloudformation:ListStacks
                 Resource: '*'
+              # `idp-cli upgrade check`, which the weekly CloudFormation-upgrade
+              # run (scripts/sdlc/cfn_upgrade_test.py) runs before and after its
+              # update, lists the importers of each export the release changes, so
+              # that it can name an extension stack that must be updated first.
+              # ListImports supports no resource-level permission; it returns stack
+              # names only. Without it the check reports that it could not list
+              # them and the run records that in its summary.
+              - Effect: Allow
+                Action:
+                  - cloudformation:ListImports
+                Resource: '*'
+              # A template that declares the SAM transform is processed through a
+              # change set, and CloudFormation authorises that change set against
+              # the transform's own AWS-owned ARN as well as the stack. The feature
+              # extensions the variant probes install keep the transform, so
+              # without this their create is refused in its first seconds and
+              # OnFailure=DELETE removes the stack (the piitok probe, 2026-12-18).
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
+        - PolicyName: HostValueReadAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # idp-feature-cli deploy reads the host's published value set,
+              # /idp/<host>/ContractVersion, with the installing identity before it
+              # creates the feature stack, and refuses an unreadable set rather
+              # than installing against the wrong source. The variant probes
+              # install extensions onto their own idp-* hosts, so this role is that
+              # identity (the piitok probe, 2026-12-22). Read only, and only under
+              # the hosts this pipeline deploys.
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/idp/idp-*'
         - PolicyName: LimitedIAMAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -499,6 +545,15 @@ Resources:
                 Action:
                   - lambda:ListFunctions
                 Resource: '*'
+              # Glue: the teardown stops a stack's running crawler before the
+              # delete, since CloudFormation cannot delete a running crawler
+              # (teardown_sweeps.stop_crawlers). Read and stop only, on the
+              # crawlers of idp- stacks (named <stack>-document-sections-crawler).
+              - Effect: Allow
+                Action:
+                  - glue:GetCrawler
+                  - glue:StopCrawler
+                Resource: !Sub 'arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:crawler/idp-*'
               # DynamoDB
               - Effect: Allow
                 Action:
@@ -537,6 +592,16 @@ Resources:
                   - cognito-idp:ListUsers
                   - cognito-idp:ListUsersInGroup
                 Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+              # The no-CloudFormation driver's CloudTrail check
+              # (scripts/sdlc/terraform_no_cloudformation_test.py, phase cloudtrail):
+              # reads the account's event history for CloudFormation and Cloud
+              # Control events since the run started. Read only. LookupEvents
+              # supports no resource-level permission, so Resource is "*"; it
+              # returns management-event records and no data from any resource.
+              - Effect: Allow
+                Action:
+                  - cloudtrail:LookupEvents
+                Resource: '*'
               # Step Functions
               - Effect: Allow
                 Action:
@@ -574,8 +639,8 @@ Resources:
         - PolicyName: DeploymentVariantProbeReadAccess
           # Read-only APIs the deployment-variant probe validators call to
           # assert a variant's distinguishing feature deployed correctly:
-          #   * apigateway GET  — GLOBAL/PRIVATE endpoint type + headless Jobs API
-          #   * wafv2  Get/List — WAF-enabled probe (WebACL exists + associated)
+          #   * apigateway GET  - GLOBAL/PRIVATE endpoint type + headless Jobs API
+          #   * wafv2  Get/List - WAF-enabled probe (WebACL exists + associated)
           # None support resource-level scoping for these read ops.
           PolicyDocument:
             Version: '2012-10-17'
@@ -600,7 +665,7 @@ Resources:
                   - sts:GetCallerIdentity
                 Resource: '*'
               # The failure-analysis agent (scripts/sdlc/failure_agent.py) runs
-              # on credentials from this assume, NOT on this role's own — this
+              # on credentials from this assume, NOT on this role's own - this
               # role is effectively admin, and the CI account is shared with
               # concurrent pipelines, so an agent inheriting it could delete
               # another run's in-flight stack. Scoped to the `*-failure-agent`
@@ -814,7 +879,7 @@ Resources:
               - 'cognito-idp:AdminGetUser'
               # Revokes the test user's tokens for the logout check
               # (SEC-2.4-LOGOUT-REVOCATION). Without it that check cannot be run,
-              # and a check that could not be run is not a pass — it fails the
+              # and a check that could not be run is not a pass - it fails the
               # gate, which is the whole point of that rule.
               - 'cognito-idp:AdminUserGlobalSignOut'
               # Reads each test user's group membership back out of the pool
@@ -829,7 +894,7 @@ Resources:
 
   # EC2/VPC access for the API Gateway + VPC hosting test (Step 4b in
   # codebuild_deployment.py): it deploys a self-contained throwaway VPC
-  # (scripts/sdlc/apigw-hosting-test-vpc.yaml — VPC, subnets, IGW, NAT gateway +
+  # (scripts/sdlc/apigw-hosting-test-vpc.yaml - VPC, subnets, IGW, NAT gateway +
   # EIP, route tables, security groups, execute-api VPC endpoint) to validate
   # PRIVATE API Gateway hosting, then tears it all down. Networking create/*
   # actions cannot be resource-scoped (the resource does not exist yet), so
@@ -897,7 +962,7 @@ Resources:
               #
               # The sweep that exists to break that was refused for eleven weeks
               # because this action was granted only inside the
-              # !If [DeployInVPC] policy on CodeBuildRole above — a condition
+              # !If [DeployInVPC] policy on CodeBuildRole above - a condition
               # this account does not meet (VpcId is empty), so the grant was
               # never created while reading as present in the template. It
               # belongs here, where the policy is unconditional.
@@ -951,7 +1016,7 @@ Resources:
           - Name: IDP_FAILURE_SNS_TOPIC
             Value: !Ref FailureNotificationTopic
           # Persistent CI test VPC ids consumed by the VPC-requiring probes
-          # (headless, PRIVATE APIGW). Empty when CreateTestVpc=false — the
+          # (headless, PRIVATE APIGW). Empty when CreateTestVpc=false - the
           # harness then skips those probes with a logged note.
           - Name: IDP_TEST_VPC_ID
             Value: !If [MakeTestVpc, !Ref TestVpc, '']
@@ -971,6 +1036,10 @@ Resources:
           # without a code change.
           - Name: IDP_FAILURE_AGENT
             Value: '1'
+          # The BuildKit image the publish's docker-container builder runs (see the
+          # BuildKitImage parameter). Empty: the pinned one from Docker Hub.
+          - Name: BUILDKIT_IMAGE
+            Value: !Ref BuildKitImage
           # Read-only credentials the agent runs on. Built by convention from
           # the IAM stack's role name rather than imported, because that stack
           # (scripts/sdlc/cfn/sdlc-iam-role.yml) exports nothing and is deployed
@@ -988,7 +1057,7 @@ Resources:
           # Bounded by IAM role headroom rather than by cost: one IDP stack
           # carries ~122 roles against an account quota of 5000, and role
           # exhaustion fails EVERY deploy in the account. Hence both a TTL and a
-          # ceiling on how many may be held at once — on reaching the ceiling a
+          # ceiling on how many may be held at once - on reaching the ceiling a
           # failing run tears down as it always did and logs which markers hold
           # the slots. The startup reaper (cleanup_stale_idp_stacks) takes a
           # retained stack as soon as its marker expires.
@@ -1107,14 +1176,14 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${BucketNamePrefix}-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}'
-          # ⚠️ ListAllMyBuckets requires Resource '*' — it is an account-level
+          # Warning: ListAllMyBuckets requires Resource '*' - it is an account-level
           # operation with no resource to scope to, so the bucket-scoped grants
           # above (and even an `s3:*` on a bucket ARN) cannot cover it. Without
           # it `cleanup_stale_idp_buckets` fails on its first call every run and
           # silently reaps nothing: the reaper logged one AccessDenied line and
           # carried on, so the only visible symptom was `idp-` buckets
           # accumulating for months. The reaper has to list the account to work
-          # at all — the buckets it exists to find are exactly those whose stack
+          # at all - the buckets it exists to find are exactly those whose stack
           # is already gone, so there is nothing else to enumerate them from.
           #
           # Listing bucket NAMES is all this grants; reading or deleting their
@@ -1129,10 +1198,10 @@ Resources:
           # markers (deleted when their stack is reaped, so a dead marker cannot
           # hold a retention slot) and expired diagnostics bundles.
           #
-          # ⚠️ Whether this is the effective permission depends on a parameter.
+          # Warning: Whether this is the effective permission depends on a parameter.
           # The `S3Access` policy on this same role grants `s3:*` on the
           # hardcoded `genaiic-sdlc-sourcecode-<account>-<region>`, which AT THE
-          # DEFAULT `BucketNamePrefix` is this same bucket — so on a default
+          # DEFAULT `BucketNamePrefix` is this same bucket - so on a default
           # deployment delete is permitted there regardless of what this says,
           # and these two prefixes are not a confinement. Override
           # `BucketNamePrefix` and they become the only delete grant, i.e. a
@@ -1203,6 +1272,31 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*'
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*'
+          # Amazon Textract Insights, for the integration steps that sync a
+          # Blueprint mode profile to a Textract Insights project and probe whether
+          # the service answers in the CI Region (steps 18 and 19). The same
+          # project and blueprint lifecycle as the Bedrock Data Automation grant
+          # above, scoped to this account and Region; ListBlueprints and
+          # ListProjects are collection operations with no resource to scope to.
+          - Effect: Allow
+            Action:
+              - 'textract:ListBlueprints'
+              - 'textract:ListProjects'
+            Resource: '*'
+          - Effect: Allow
+            Action:
+              - 'textract:CreateBlueprint'
+              - 'textract:CreateBlueprintVersion'
+              - 'textract:UpdateBlueprint'
+              - 'textract:DeleteBlueprint'
+              - 'textract:GetBlueprint'
+              - 'textract:CreateProject'
+              - 'textract:UpdateProject'
+              - 'textract:GetProject'
+              - 'textract:DeleteProject'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*'
+              - !Sub 'arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*'
           - Effect: Allow
             Action:
               - 'bedrock:ListIngestionJobs'

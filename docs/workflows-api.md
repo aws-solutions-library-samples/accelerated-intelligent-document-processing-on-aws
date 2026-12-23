@@ -67,7 +67,7 @@ an invocation with no identity is.
 API Gateway's event carries no signature, so the IAM route trusts the event it is given.
 The API id is not a secret: it is the host name in `WorkflowsIamApiUrl` and the
 `WorkflowsIamApiId` export. So a principal that may invoke the Workflow API function
-directly (`lambda:InvokeFunction` on `<StackName>-workflows-api`, which the host
+directly (`lambda:InvokeFunction` on `<StackName>-workflows-api-img`, which the host
 dispatcher's role holds in order to serve the Cognito route) can send the IAM route's
 event in the name of any registered service role's ARN. Treat a grant of direct invoke
 on that function as a grant of everything the registered service roles may call. The
@@ -114,7 +114,12 @@ message naming the reason. Nothing is dropped:
 * each role is an `AWS::IAM::Role` resource of the registering stack, checked with
   `cloudformation:ListStackResources` on the `stackId` the registration names. A role in a
   nested stack of the extension's stack is not found, so declare the calling roles in the
-  extension's top-level template;
+  extension's top-level template. An extension installed as a Terraform module has no
+  stack: on a host deployed with Terraform each role must instead have the name the
+  extension's own module generates for a role of its top-level template, under the
+  default name of the extension's install, and a host deployed with CloudFormation
+  rejects such a registration
+  (see [Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform));
 * the service roles requested are within the extension's catalog entry's
   `workflowServiceRoles`.
 

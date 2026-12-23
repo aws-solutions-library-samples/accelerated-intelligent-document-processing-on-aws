@@ -44,6 +44,7 @@ import logging
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional
 
 from idp_common import testrun_documents
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     SCOPE_CACHE_TTL_SECONDS,
     ScopeLookupError,
@@ -95,10 +96,13 @@ def caller_claims(event: Optional[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 
 def caller_groups(claims: Mapping[str, Any]) -> List[str]:
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    return [str(g) for g in groups]
+    """The caller's Cognito groups, in whichever form the transport delivered them.
+
+    A list, the REST API authorizer's comma-joined string, and the HTTP API JWT
+    authorizer's bracketed ``"[Admin Reviewer]"`` string are all read, by the
+    parser :mod:`idp_common.api_adapter` uses (:mod:`idp_common.cognito_groups`).
+    """
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def is_unscoped_caller(claims: Mapping[str, Any]) -> bool:

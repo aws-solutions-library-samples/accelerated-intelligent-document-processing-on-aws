@@ -42,7 +42,7 @@ reply, not the accuracy of the values. On 75 real invoices, 3 runs each
 | Extraction model | Structured outputs | Forced tool |
 |---|---|---|
 | Claude Haiku 4.5, Haiku 5.5, Sonnet 4.5, Sonnet 4.6, Sonnet 5, Opus 4.5, Opus 4.6, Opus 4.7, Opus 4.8, Opus 5 | ✅ | ✅ |
-| Claude Sonnet 5.5, Opus 5.5 | ✅ | ❌ |
+| Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6, Opus 5.6 | ✅ | ❌ |
 | Amazon Nova, xAI Grok, OpenAI GPT-6 Astra | ❌ | ✅ |
 | OpenAI GPT-5.x, a custom Lambda hook | ❌ | ❌ |
 
@@ -52,7 +52,9 @@ A per-class model override is checked the same way.
 
 - **It never fails a document.** A model it doesn't support, a schema too large for
   it, or a schema Bedrock rejects falls back, and the reason is recorded in the
-  section's metadata.
+  section's metadata. A request Bedrock refuses as too long, or over its images,
+  is not a schema rejection: it is not sent again, and the section fails as it
+  would with structured outputs off.
 - **Large schemas fall back.** It allows up to 28 optional fields: the first 16 are
   sent as required but nullable, so a missing field comes back as `null`, and up
   to 12 more stay optional. Any union allowance left over makes required fields

@@ -22,7 +22,7 @@ import Editor, { type OnMount } from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
@@ -33,7 +33,13 @@ import ConfigBuilder from './ConfigBuilder';
 import { routingRefusal } from '../config-routing/routing-types';
 import PromptPreview from './PromptPreview';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
-import BdaSyncConfirmModal, { requestBdaSync, type BdaSyncDirection } from './BdaSyncConfirmModal';
+import BdaSyncConfirmModal, {
+  projectArnInvalid,
+  projectArnPlaceholder,
+  requestBdaSync,
+  type BdaSyncDirection,
+} from './BdaSyncConfirmModal';
+import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import UnrecordedChangesAlert from '../common/UnrecordedChangesAlert';
 import ViewModeDropdown, { type ViewMode } from '../common/ViewModeDropdown';
 import useConfigProfileRevisions from '../../hooks/use-config-profile-revisions';
@@ -63,9 +69,9 @@ const messages = defineMessages<{
 }>({
   syncAction: {
     id: 'configuration.layout.syncAction',
-    defaultMessage: 'sync this profile with BDA',
+    defaultMessage: "sync this profile's blueprints",
     description:
-      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when Sync from BDA or Sync to BDA on a configuration profile failed.',
+      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when Sync blueprints from project or Sync blueprints to project on a configuration profile failed.',
   },
   unsavedChanges: {
     id: 'configuration.layout.unsavedChanges',
@@ -118,6 +124,229 @@ const messages = defineMessages<{
     description: 'Button, on the error of a missing configuration profile, that opens the list of configuration profiles.',
   },
 });
+
+type Strong = { readonly strong: MessageTag };
+
+/** The Blueprint-mode actions, banners and the Sync blueprints from project dialog. */
+const blueprintMessages = defineMessages<{
+  menuSyncFrom: NoMessageValues;
+  menuSyncTo: NoMessageValues;
+  syncedFrom: NoMessageValues;
+  syncedTo: NoMessageValues;
+  syncedBoth: NoMessageValues;
+  syncSucceededHeader: NoMessageValues;
+  syncErrorHeader: NoMessageValues;
+  creatingHeader: NoMessageValues;
+  creatingBody: { readonly service: string };
+  linkedHeader: NoMessageValues;
+  linkedNeedsSyncHeader: NoMessageValues;
+  linkedProject: { readonly service: string };
+  syncStatus: Strong & { readonly status: string };
+  lastSynced: { readonly time: string };
+  needsSyncBody: Strong;
+  noProjectHeader: NoMessageValues;
+  noProjectBody: Strong & { readonly service: string };
+  fromHeader: NoMessageValues;
+  fromCancel: NoMessageValues;
+  fromConfirm: NoMessageValues;
+  fromReplaceWarning: Strong;
+  fromModeLabel: NoMessageValues;
+  fromModeDescription: NoMessageValues;
+  fromReplaceLabel: NoMessageValues;
+  fromReplaceDescription: NoMessageValues;
+  fromMergeLabel: NoMessageValues;
+  fromMergeDescription: NoMessageValues;
+  fromNoLinkedProject: { readonly service: string };
+  fromLinkedProject: { readonly code: MessageTag; readonly arn: string };
+  fromArnLabel: NoMessageValues;
+  fromArnOptional: NoMessageValues;
+  fromArnRequired: { readonly service: string };
+}>({
+  menuSyncFrom: {
+    id: 'configuration.blueprints.menuSyncFrom',
+    defaultMessage: 'Sync blueprints from project…',
+    description:
+      "Item of the Actions menu on a configuration profile in Blueprint mode: opens the dialog that imports the blueprints of the profile's blueprint project as document classes.",
+  },
+  menuSyncTo: {
+    id: 'configuration.blueprints.menuSyncTo',
+    defaultMessage: 'Sync blueprints to project…',
+    description:
+      "Item of the Actions menu on a configuration profile in Blueprint mode: opens the dialog that syncs the profile's document classes to the blueprints of its blueprint project.",
+  },
+  syncedFrom: {
+    id: 'configuration.blueprints.syncedFrom',
+    defaultMessage: 'Document classes have been synchronized from the blueprint project.',
+    description: 'Success message after Sync blueprints from project, when the server gave no message of its own.',
+  },
+  syncedTo: {
+    id: 'configuration.blueprints.syncedTo',
+    defaultMessage: 'Document classes have been synchronized to the blueprint project.',
+    description: 'Success message after Sync blueprints to project, when the server gave no message of its own.',
+  },
+  syncedBoth: {
+    id: 'configuration.blueprints.syncedBoth',
+    defaultMessage: 'Document classes have been synchronized in both directions.',
+    description: 'Success message after a two-way blueprint sync, when the server gave no message of its own.',
+  },
+  syncSucceededHeader: {
+    id: 'configuration.blueprints.syncSucceededHeader',
+    defaultMessage: 'Blueprint sync completed successfully',
+    description: "Header of the success banner after syncing a configuration profile's document classes with its blueprint project.",
+  },
+  syncErrorHeader: {
+    id: 'configuration.blueprints.syncErrorHeader',
+    defaultMessage: 'Blueprint sync error',
+    description: "Header of the error banner when syncing a configuration profile's document classes with its blueprint project failed.",
+  },
+  creatingHeader: {
+    id: 'configuration.blueprints.creatingHeader',
+    defaultMessage: 'Blueprint project creation in progress',
+    description: 'Header of the banner shown while a blueprint project is being created for the configuration profile.',
+  },
+  creatingBody: {
+    id: 'configuration.blueprints.creatingBody',
+    defaultMessage:
+      'Creating a {service} project and syncing blueprints... This may take a few moments. The project ARN will appear once creation is complete.',
+    description:
+      'Body of the banner shown while a blueprint project is being created, beside a spinner. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
+  },
+  linkedHeader: {
+    id: 'configuration.blueprints.linkedHeader',
+    defaultMessage: 'Blueprint project linked',
+    description: 'Header of the banner on a configuration profile in Blueprint mode that has a linked blueprint project.',
+  },
+  linkedNeedsSyncHeader: {
+    id: 'configuration.blueprints.linkedNeedsSyncHeader',
+    defaultMessage: 'Blueprint project linked — sync required',
+    description:
+      'Header of the banner on a configuration profile in Blueprint mode whose linked blueprint project may be out of sync with its document classes.',
+  },
+  linkedProject: {
+    id: 'configuration.blueprints.linkedProject',
+    defaultMessage: 'Blueprint project ({service}):',
+    description:
+      "Label before the ARN of the configuration profile's linked blueprint project, in the banner on a profile in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.",
+  },
+  syncStatus: {
+    id: 'configuration.blueprints.syncStatus',
+    defaultMessage: '— Status: <strong>{status}</strong>',
+    description:
+      "Follows the linked blueprint project's ARN in the banner: the project's sync status as the server records it, for example in-sync. <strong> marks it in bold.",
+  },
+  lastSynced: {
+    id: 'configuration.blueprints.lastSynced',
+    defaultMessage: '— Last synced: {time}',
+    description: "Follows the linked blueprint project's ARN in the banner. {time} is the date and time of the last sync.",
+  },
+  needsSyncBody: {
+    id: 'configuration.blueprints.needsSyncBody',
+    defaultMessage:
+      'Configuration and blueprint project may be out of sync. Use <strong>Sync blueprints to project</strong> to push your configuration classes as blueprints, or <strong>Sync blueprints from project</strong> to import existing project blueprints as configuration classes.',
+    description:
+      'Body of the banner on a configuration profile whose blueprint project may be out of sync. Each bold text names an item of the Actions menu.',
+  },
+  noProjectHeader: {
+    id: 'configuration.blueprints.noProjectHeader',
+    defaultMessage: 'Blueprint mode on — no project linked',
+    description: 'Header of the warning on a configuration profile in Blueprint mode that has no linked blueprint project.',
+  },
+  noProjectBody: {
+    id: 'configuration.blueprints.noProjectBody',
+    defaultMessage:
+      'Blueprint mode is on, with {service}, but no blueprint project is linked to this version. Use <strong>Sync blueprints to project</strong> to create or link a project, or <strong>Sync blueprints from project</strong> to import blueprints from an existing project.',
+    description:
+      'Body of the warning on a configuration profile in Blueprint mode that has no linked blueprint project. Each bold text names an item of the Actions menu. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
+  },
+  fromHeader: {
+    id: 'configuration.blueprints.fromHeader',
+    defaultMessage: 'Sync blueprints from project',
+    description:
+      "Header of the dialog that imports the blueprints of a blueprint project as the configuration profile's document classes, opened from the Actions menu item of the same name.",
+  },
+  fromCancel: {
+    id: 'configuration.blueprints.fromCancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the Sync blueprints from project dialog without syncing.',
+  },
+  fromConfirm: {
+    id: 'configuration.blueprints.fromConfirm',
+    defaultMessage: 'Sync blueprints',
+    description: "Button of the Sync blueprints from project dialog that imports the project's blueprints as document classes.",
+  },
+  fromReplaceWarning: {
+    id: 'configuration.blueprints.fromReplaceWarning',
+    defaultMessage:
+      '<strong>Replace</strong> mode will remove all document classes in this configuration profile that are not in the blueprint project.',
+    description: 'Warning in the Sync blueprints from project dialog while Replace is chosen. The bold text names that option.',
+  },
+  fromModeLabel: {
+    id: 'configuration.blueprints.fromModeLabel',
+    defaultMessage: 'Sync mode',
+    description: 'Label of the choice, in the Sync blueprints from project dialog, between Replace and Merge.',
+  },
+  fromModeDescription: {
+    id: 'configuration.blueprints.fromModeDescription',
+    defaultMessage: 'Choose how blueprints are applied to your configuration profile.',
+    description: 'Hint under the Sync mode choice in the Sync blueprints from project dialog.',
+  },
+  fromReplaceLabel: {
+    id: 'configuration.blueprints.fromReplaceLabel',
+    defaultMessage: 'Replace',
+    description: 'Sync blueprints from project dialog: the sync mode that removes classes the project does not have.',
+  },
+  fromReplaceDescription: {
+    id: 'configuration.blueprints.fromReplaceDescription',
+    defaultMessage: 'Align configuration profile with the blueprint project. Classes not in the project will be removed.',
+    description: 'Hint of the Replace sync mode in the Sync blueprints from project dialog.',
+  },
+  fromMergeLabel: {
+    id: 'configuration.blueprints.fromMergeLabel',
+    defaultMessage: 'Merge',
+    description: 'Sync blueprints from project dialog: the sync mode that keeps the existing classes.',
+  },
+  fromMergeDescription: {
+    id: 'configuration.blueprints.fromMergeDescription',
+    defaultMessage: 'Import project blueprints into configuration profile. Existing classes will be kept.',
+    description: 'Hint of the Merge sync mode in the Sync blueprints from project dialog.',
+  },
+  fromNoLinkedProject: {
+    id: 'configuration.blueprints.fromNoLinkedProject',
+    defaultMessage:
+      'No blueprint project is currently linked to this configuration profile. Enter the ARN of the {service} project to import blueprints from. The project will be linked to this version for future syncs.',
+    description:
+      'Sync blueprints from project dialog, when the profile has no linked blueprint project. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
+  },
+  fromLinkedProject: {
+    id: 'configuration.blueprints.fromLinkedProject',
+    defaultMessage: 'Syncing from linked project: <code>{arn}</code>. You can enter a different ARN below to override.',
+    description:
+      'Sync blueprints from project dialog, when the profile has a linked blueprint project. {arn} is its ARN; <code> shows it in a code font.',
+  },
+  fromArnLabel: {
+    id: 'configuration.blueprints.fromArnLabel',
+    defaultMessage: 'Blueprint project ARN',
+    description: 'Label of the field, in the Sync blueprints from project dialog, for the ARN of the blueprint project to sync from.',
+  },
+  fromArnOptional: {
+    id: 'configuration.blueprints.fromArnOptional',
+    defaultMessage: 'Optional — leave empty to use the linked project.',
+    description: 'Hint under the Blueprint project ARN field when the profile has a linked blueprint project.',
+  },
+  fromArnRequired: {
+    id: 'configuration.blueprints.fromArnRequired',
+    defaultMessage: 'Enter the ARN of the {service} project to sync from.',
+    description:
+      'Hint under the Blueprint project ARN field when the profile has no linked blueprint project. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
+  },
+});
+
+const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+const inlineCode = (chunks: React.ReactNode[]): React.JSX.Element => (
+  <Box variant="code" display="inline" fontSize="body-s">
+    {chunks}
+  </Box>
+);
 
 // Shown as the disabled-reason tooltip on actions that cannot run against the
 // stack-managed `default` version (the user must first create an editable copy).
@@ -308,8 +537,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
     setVersionDescription(currentVersion?.description || '');
   }, [currentVersionName, currentVersion?.description, fetchConfiguration]);
 
-  // BDA sync actions are only relevant when this is a BDA mode configuration.
-  const isBdaConfigActive = Boolean(mergedConfig?.use_bda || formValues?.use_bda);
+  // Blueprint sync actions are only relevant when this is a Blueprint-mode configuration.
+  const isBdaConfigActive = usesAwsBlueprints(mergedConfig) || usesAwsBlueprints(formValues);
+  // The service the saved profile selects: a sync runs on the saved configuration only.
+  const selectedBlueprintService = blueprintService(mergedConfig);
+  const selectedBlueprintServiceName = blueprintServiceName(selectedBlueprintService, intl);
 
   // What the server refused about the routing table on the last save, for the Routing tab.
   const routingServerError = routingRefusal(saveError);
@@ -1146,7 +1378,15 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
 
       console.log('Save parameters:', { currentVersionName, configToSave, versionDescription });
-      const success = await updateConfiguration(currentVersionName, configToSave, versionDescription);
+      // The server's reason for refusing the save (a hook-only profile that names a
+      // Bedrock model, a routing rule) is shown in the save's alert, above the editor,
+      // which stays as it is so the user can correct what it names.
+      let refusal: string | null = null;
+      const success = await updateConfiguration(currentVersionName, configToSave, versionDescription, {
+        onError: (message) => {
+          refusal = message;
+        },
+      });
 
       if (success) {
         setSuccessMessage(saveAsDefault ? 'Configuration saved as new default.' : 'Configuration saved successfully.');
@@ -1156,7 +1396,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         // Refresh versions list after successful save
         await fetchVersions();
       } else {
-        setSaveError('Failed to save configuration. Please try again.');
+        setSaveError(refusal || 'Failed to save configuration. Please try again.');
       }
     } catch (err) {
       console.error('Save error:', err);
@@ -1283,6 +1523,8 @@ const ConfigurationLayout = (): React.JSX.Element => {
         await fetchConfiguration(currentVersionName);
         // Reset description to current version's description
         setVersionDescription(currentVersion?.description || '');
+        // A reset can turn the profile's hook-only setting off, which the app reads from the list.
+        await fetchVersions();
       } else {
         setSaveError('Failed to reset configuration. Please try again.');
       }
@@ -1324,15 +1566,12 @@ const ConfigurationLayout = (): React.JSX.Element => {
 
       if (response?.success) {
         setSyncSuccess(true);
-        const directionLabel =
-          (
-            {
-              bda_to_idp: 'from BDA to IDP',
-              idp_to_bda: 'from IDP to BDA',
-              bidirectional: 'bidirectionally',
-            } as Record<string, string>
-          )[direction] || direction;
-        setSyncSuccessMessage(String(response.message || `Document classes have been synchronized ${directionLabel}.`));
+        const syncedMessage = {
+          bda_to_idp: blueprintMessages.syncedFrom,
+          idp_to_bda: blueprintMessages.syncedTo,
+          bidirectional: blueprintMessages.syncedBoth,
+        }[direction];
+        setSyncSuccessMessage(String(response.message || intl.formatMessage(syncedMessage)));
 
         // If there are partial failures, also show the error details
         const syncErr = response.error;
@@ -1691,19 +1930,19 @@ const ConfigurationLayout = (): React.JSX.Element => {
                       disabled: !currentVersionName,
                       disabledReason: 'Open a configuration profile first',
                     },
-                    // Both directions call syncBdaIdp, which writes the profile, so a role
+                    // Both directions call syncBlueprints, which writes the profile, so a role
                     // that cannot write it is not offered them.
                     ...(isBdaConfigActive && canWrite
                       ? [
                           {
                             id: 'sync-from-bda',
-                            text: 'Sync from BDA…',
+                            text: intl.formatMessage(blueprintMessages.menuSyncFrom),
                             disabled: hasUnsavedChanges,
                             disabledReason: 'Save your changes first',
                           },
                           {
                             id: 'sync-to-bda',
-                            text: 'Sync to BDA…',
+                            text: intl.formatMessage(blueprintMessages.menuSyncTo),
                             disabled: hasUnsavedChanges,
                             disabledReason: 'Save your changes first',
                           },
@@ -1878,14 +2117,19 @@ const ConfigurationLayout = (): React.JSX.Element => {
                 setSyncSuccess(false);
                 setSyncSuccessMessage('');
               }}
-              header="BDA/IDP sync completed successfully"
+              header={intl.formatMessage(blueprintMessages.syncSucceededHeader)}
             >
               {syncSuccessMessage}
             </Alert>
           )}
 
           {syncError && (
-            <Alert type="error" dismissible onDismiss={() => setSyncError(null)} header="BDA/IDP sync error">
+            <Alert
+              type="error"
+              dismissible
+              onDismiss={() => setSyncError(null)}
+              header={intl.formatMessage(blueprintMessages.syncErrorHeader)}
+            >
               <SpaceBetween size="s">
                 {syncError.includes('Failed to sync classes:') ? (
                   <div>
@@ -1919,22 +2163,26 @@ const ConfigurationLayout = (): React.JSX.Element => {
             </Alert>
           )}
 
-          {/* BDA Project Status Banner */}
+          {/* Blueprint project status banner: the project and the service the profile selects. */}
           {isBdaConfigActive && currentVersion && (
             <>
               {bdaProjectCreating ? (
-                <Alert type="info" header="BDA Project Creation In Progress">
+                <Alert type="info" header={intl.formatMessage(blueprintMessages.creatingHeader)}>
                   <Box variant="p">
-                    <Spinner size="normal" /> Creating BDA project and syncing blueprints... This may take a few moments. The project ARN
-                    will appear once creation is complete.
+                    <Spinner size="normal" />{' '}
+                    <FormattedMessage {...blueprintMessages.creatingBody} values={{ service: selectedBlueprintServiceName }} />
                   </Box>
                 </Alert>
               ) : currentVersion.bdaProjectArn ? (
                 <Alert
                   type={currentVersion.bdaSyncStatus === 'needs-sync' ? 'warning' : 'info'}
-                  header={currentVersion.bdaSyncStatus === 'needs-sync' ? 'BDA Project Linked — Sync Required' : 'BDA Project Linked'}
+                  header={intl.formatMessage(
+                    currentVersion.bdaSyncStatus === 'needs-sync'
+                      ? blueprintMessages.linkedNeedsSyncHeader
+                      : blueprintMessages.linkedHeader,
+                  )}
                 >
-                  BDA project:{' '}
+                  <FormattedMessage {...blueprintMessages.linkedProject} values={{ service: selectedBlueprintServiceName }} />{' '}
                   <Box variant="code" display="inline" fontSize="body-s">
                     {currentVersion.bdaProjectArn as string}
                   </Box>
@@ -1942,28 +2190,34 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     <>
                       <br />
                       <br />
-                      Configuration and BDA project blueprints may be out of sync. Use <strong>Sync to BDA</strong> to push your
-                      configuration classes as BDA blueprints, or <strong>Sync from BDA</strong> to import existing project blueprints as
-                      configuration classes.
+                      <FormattedMessage {...blueprintMessages.needsSyncBody} values={{ strong }} />
                     </>
                   ) : (
                     <>
                       {currentVersion.bdaSyncStatus && (
                         <>
                           {' '}
-                          &mdash; Status: <strong>{currentVersion.bdaSyncStatus as string}</strong>
+                          <FormattedMessage
+                            {...blueprintMessages.syncStatus}
+                            values={{ status: currentVersion.bdaSyncStatus as string, strong }}
+                          />
                         </>
                       )}
                       {currentVersion.bdaLastSyncedAt && (
-                        <> &mdash; Last synced: {formatDateTime(new Date(currentVersion.bdaLastSyncedAt as string))}</>
+                        <>
+                          {' '}
+                          <FormattedMessage
+                            {...blueprintMessages.lastSynced}
+                            values={{ time: formatDateTime(new Date(currentVersion.bdaLastSyncedAt as string)) }}
+                          />
+                        </>
                       )}
                     </>
                   )}
                 </Alert>
               ) : (
-                <Alert type="warning" header="BDA Enabled — No Project Linked">
-                  BDA is enabled but no BDA project is linked to this version. Use <strong>Sync to BDA</strong> to create or link a project,
-                  or <strong>Sync from BDA</strong> to import blueprints from an existing project.
+                <Alert type="warning" header={intl.formatMessage(blueprintMessages.noProjectHeader)}>
+                  <FormattedMessage {...blueprintMessages.noProjectBody} values={{ service: selectedBlueprintServiceName, strong }} />
                 </Alert>
               )}
             </>
@@ -2151,7 +2405,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         </Form>
       </Container>
 
-      {/* Both sync dialogs send syncBdaIdp, which the API admits for a role that can write
+      {/* Both sync dialogs send syncBlueprints, which the API admits for a role that can write
           the profile only; the menu items that open them are gated the same way. */}
       {canWrite && (
         <>
@@ -2160,6 +2414,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
             purpose="sync"
             profileName={currentVersionName}
             linkedProjectArn={(currentVersion?.bdaProjectArn as string | undefined) ?? null}
+            service={selectedBlueprintService}
             loading={syncingDirection === 'idp_to_bda'}
             onDismiss={() => setShowSyncToBdaConfirmModal(false)}
             onConfirm={(arn) => {
@@ -2168,7 +2423,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
             }}
           />
 
-          {/* Sync from BDA — Choose mode and optionally provide ARN */}
+          {/* Sync blueprints from project — choose the mode and optionally give an ARN */}
           <Modal
             visible={showSyncFromBdaModal}
             onDismiss={() => {
@@ -2176,7 +2431,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
               setSyncFromBdaArnInput('');
               setSyncFromBdaMode('replace');
             }}
-            header="Sync from BDA"
+            header={intl.formatMessage(blueprintMessages.fromHeader)}
             footer={
               <Box float="right">
                 <SpaceBetween direction="horizontal" size="xs">
@@ -2188,7 +2443,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                       setSyncFromBdaMode('replace');
                     }}
                   >
-                    Cancel
+                    <FormattedMessage {...blueprintMessages.fromCancel} />
                   </Button>
                   <Button
                     variant="primary"
@@ -2202,7 +2457,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     loading={syncingDirection === 'bda_to_idp'}
                     disabled={!currentVersion?.bdaProjectArn && (!syncFromBdaArnInput.trim() || !syncFromBdaArnInput.startsWith('arn:aws'))}
                   >
-                    Sync from BDA
+                    <FormattedMessage {...blueprintMessages.fromConfirm} />
                   </Button>
                 </SpaceBetween>
               </Box>
@@ -2211,56 +2466,56 @@ const ConfigurationLayout = (): React.JSX.Element => {
             <SpaceBetween size="m">
               {syncFromBdaMode === 'replace' && (
                 <Alert type="warning">
-                  <strong>Replace</strong> mode will remove all document classes in this configuration profile that are not in the BDA
-                  project.
+                  <FormattedMessage {...blueprintMessages.fromReplaceWarning} values={{ strong }} />
                 </Alert>
               )}
-              <FormField label="Sync Mode" description="Choose how BDA blueprints are applied to your configuration profile.">
+              <FormField
+                label={intl.formatMessage(blueprintMessages.fromModeLabel)}
+                description={intl.formatMessage(blueprintMessages.fromModeDescription)}
+              >
                 <RadioGroup
                   value={syncFromBdaMode}
                   onChange={({ detail }) => setSyncFromBdaMode(detail.value)}
                   items={[
                     {
                       value: 'replace',
-                      label: 'Replace',
-                      description: 'Align configuration profile with BDA project. Classes not in BDA will be removed.',
+                      label: intl.formatMessage(blueprintMessages.fromReplaceLabel),
+                      description: intl.formatMessage(blueprintMessages.fromReplaceDescription),
                     },
                     {
                       value: 'merge',
-                      label: 'Merge',
-                      description: 'Import BDA blueprints into configuration profile. Existing classes will be kept.',
+                      label: intl.formatMessage(blueprintMessages.fromMergeLabel),
+                      description: intl.formatMessage(blueprintMessages.fromMergeDescription),
                     },
                   ]}
                 />
               </FormField>
               {!currentVersion?.bdaProjectArn && (
                 <Box>
-                  No BDA project is currently linked to this configuration profile. Enter the ARN of the BDA project to import blueprints
-                  from. The project will be linked to this version for future syncs.
+                  <FormattedMessage {...blueprintMessages.fromNoLinkedProject} values={{ service: selectedBlueprintServiceName }} />
                 </Box>
               )}
               {Boolean(currentVersion?.bdaProjectArn) && (
                 <Box>
-                  Syncing from linked project:{' '}
-                  <Box variant="code" display="inline" fontSize="body-s">
-                    {currentVersion?.bdaProjectArn as string}
-                  </Box>
-                  . You can enter a different ARN below to override.
+                  <FormattedMessage
+                    {...blueprintMessages.fromLinkedProject}
+                    values={{ arn: currentVersion?.bdaProjectArn as string, code: inlineCode }}
+                  />
                 </Box>
               )}
               <FormField
-                label="BDA Project ARN"
+                label={intl.formatMessage(blueprintMessages.fromArnLabel)}
                 description={
                   currentVersion?.bdaProjectArn
-                    ? 'Optional — leave empty to use the linked project.'
-                    : 'Enter the ARN of the BDA Data Automation project to sync from.'
+                    ? intl.formatMessage(blueprintMessages.fromArnOptional)
+                    : intl.formatMessage(blueprintMessages.fromArnRequired, { service: selectedBlueprintServiceName })
                 }
-                errorText={syncFromBdaArnInput && !syncFromBdaArnInput.startsWith('arn:aws') ? 'ARN must start with arn:aws' : ''}
+                errorText={syncFromBdaArnInput && !syncFromBdaArnInput.startsWith('arn:aws') ? projectArnInvalid(intl) : ''}
               >
                 <Input
                   value={syncFromBdaArnInput}
                   onChange={({ detail }) => setSyncFromBdaArnInput(detail.value)}
-                  placeholder="arn:aws:bedrock:us-east-1:123456789012:data-automation-project/..."
+                  placeholder={projectArnPlaceholder(selectedBlueprintService, intl)}
                 />
               </FormField>
             </SpaceBetween>

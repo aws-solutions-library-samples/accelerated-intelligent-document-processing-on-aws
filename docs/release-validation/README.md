@@ -7,6 +7,9 @@ SPDX-License-Identifier: MIT-0
 
 # Release Validation Records
 
+This page answers which tests that need a real deployed stack were run against each
+release, and what they found.
+
 One record per release, capturing **every test that needs a real deployed stack** — the tiers
 that cannot run in the CI pipeline and therefore do not appear in any build log. Each record
 is written once and never overwritten.
@@ -55,6 +58,7 @@ two PRs that carry the results. The per-tier make targets remain runnable on the
 | Template transforms (`--headless`, `--govcloud`) | that a **transformed** template deploys and processes a document — the only tier that can | `make transform-deploy-test-all` |
 | Seller Entitlement Service e2e | that the service deploys into a seller account and refuses correctly | `make stacktest-seller` |
 | In-place upgrade (X→Y) | that a customer's existing stack survives `update-stack` without rollback **and keeps working** | see [`test-upgrade`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/.claude/skills/test-upgrade/SKILL.md) |
+| In-place upgrade with an extension installed (X→Y, before the publish) | that updating the main stack before its extension is refused and rolls back, and that the documented order keeps the extension, the data and the users | `make stacktest-cfn-upgrade STACK_NAME=… TO_TEMPLATE_URL=…` |
 | Release benchmark A/B | accuracy / completeness / cost / latency vs the previous published release | `make benchmark-release` |
 
 Every method above, plus the layers that *do* run in CI, is described in

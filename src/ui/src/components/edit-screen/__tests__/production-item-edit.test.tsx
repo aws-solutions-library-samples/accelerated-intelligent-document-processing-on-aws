@@ -442,7 +442,7 @@ describe('finishing a review', () => {
     chooseSendBack();
 
     expect(completion()!.findContent().findAlert()!.getElement().textContent).toContain(
-      'The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in BDA mode).',
+      'The corrections and any page regrouping are discarded, and the document is processed again from classification (from the beginning in Blueprint mode).',
     );
     // The ending is the only choice: the server decides where the run starts.
     expect(completion()!.findContent().findAllRadioGroups()).toHaveLength(1);
@@ -977,7 +977,7 @@ describe('the actions', () => {
     });
   });
 
-  it('do not offer Edit Page Grouping for a document processed in BDA mode, saying why, even to the holder', () => {
+  it('do not offer Edit Page Grouping for a document processed in Blueprint mode, saying why, even to the holder', () => {
     server.detail = detailFor({ state: 'CLAIMED', ownerEmail: ADMIN, isMine: true, processingMode: 'bda' } as Partial<ReviewItem>);
     renderScreen();
     expect(regroupItem()).toMatchObject({ disabled: true, disabledReason: BDA_REGROUP_REASON });
@@ -985,7 +985,7 @@ describe('the actions', () => {
     expect(readOnly()).toBe(false);
   });
 
-  it('say BDA mode, not claiming, is why an Annotator cannot regroup an unassigned BDA document', () => {
+  it('say Blueprint mode, not claiming, is why an Annotator cannot regroup an unassigned Blueprint-mode document', () => {
     Object.assign(role, { isAdmin: false, isAnnotator: true, canWrite: false });
     server.detail = detailFor({ state: 'OPEN', ownerEmail: null, isMine: false, processingMode: 'bda' } as Partial<ReviewItem>);
     renderScreen();

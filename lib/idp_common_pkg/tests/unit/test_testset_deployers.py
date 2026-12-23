@@ -13,6 +13,7 @@ refreshed on an update.
 
 import importlib.util
 import os
+import re
 import sys
 import types
 from unittest.mock import MagicMock, patch
@@ -69,14 +70,14 @@ def _load(directory):
             importlib.import_module(name)
         except ImportError:
             stubs[name] = MagicMock(name=name)
-    # Every deployer ships its own cfnresponse and log_sanitizer; drop any copy a
-    # previous load cached so each module binds to its own.
+    # Every deployer ships its own log_sanitizer; drop any copy a previous load
+    # cached so each module binds to its own.
     with (
         patch.dict(sys.modules, stubs),
         patch.dict(os.environ),
         patch.object(sys, "path", [str(lambda_dir), *sys.path]),
     ):
-        for name in ("cfnresponse", "log_sanitizer"):
+        for name in ("log_sanitizer",):
             sys.modules.pop(name, None)
         spec = importlib.util.spec_from_file_location(
             f"deployer_{directory}", lambda_dir / "index.py"
@@ -100,17 +101,21 @@ def _tracking_table_definition():
     return definition
 
 
+#: The environment both deployer fixtures load a module under (fake credentials).
+_DEPLOYER_ENV = {
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_REGION": "us-east-1",
+    "AWS_ACCESS_KEY_ID": "AKIA" + "IOSFODNN7EXAMPLE",
+    "AWS_SECRET_ACCESS_KEY": "testing",
+    "TRACKING_TABLE": TABLE_NAME,
+    "TESTSET_BUCKET": BUCKET_NAME,
+}
+
+
 @pytest.fixture(params=sorted(DEPLOYERS))
 def deployer(request):
     """(module, test set id, extra create args, table, s3, responses) per deployer."""
-    env = {
-        "AWS_DEFAULT_REGION": "us-east-1",
-        "AWS_REGION": "us-east-1",
-        "AWS_ACCESS_KEY_ID": "AKIA" + "IOSFODNN7EXAMPLE",
-        "AWS_SECRET_ACCESS_KEY": "testing",
-        "TRACKING_TABLE": TABLE_NAME,
-        "TESTSET_BUCKET": BUCKET_NAME,
-    }
+    env = _DEPLOYER_ENV
     test_set_id, source, extra = DEPLOYERS[request.param]
     with mock_aws(), patch.dict(os.environ, env):
         module = _load(request.param)
@@ -123,15 +128,15 @@ def deployer(request):
         s3.create_bucket(Bucket=BUCKET_NAME)
         responses = []
 
-        def send(event, context, status, data):
-            responses.append((status, data))
+        def send(event, response, context=None):
+            responses.append((response.status, response.data))
 
         with (
             patch.object(module, "dynamodb", boto3.resource("dynamodb")),
             patch.object(module, "s3_client", s3),
             patch.object(module, "TRACKING_TABLE", TABLE_NAME),
             patch.object(module, "TESTSET_BUCKET", BUCKET_NAME),
-            patch.object(module.cfnresponse, "send", send),
+            patch.object(module.custom_resource, "send", send),
         ):
             yield types.SimpleNamespace(
                 module=module,
@@ -241,7 +246,7 @@ class TestDeployerLeavesAUserSetAlone:
         assert _folder_keys(d) == []
         # Reported, not failed: a name clash must not block a stack update.
         [(status, data)] = d.responses
-        assert status == d.module.cfnresponse.SUCCESS
+        assert status == d.module.custom_resource.SUCCESS
         assert data["Status"] == "ID_IN_USE"
         assert d.test_set_id in data["Message"]
 
@@ -259,7 +264,7 @@ class TestDeployerLeavesAUserSetAlone:
 
         assert _row(d) == created["row"]
         [(status, data)] = d.responses
-        assert status == d.module.cfnresponse.SUCCESS
+        assert status == d.module.custom_resource.SUCCESS
         assert data["Status"] == "DEPLOYMENT_FAILED"
 
     def test_a_failed_claim_deploys_nothing(self, deployer):
@@ -471,11 +476,285 @@ class TestDeployerStillRefreshesItsOwnSet:
         assert created == _row(d)["source"] == d.module.DATASET_SOURCE == d.source
 
 
+#: deployer directory -> the `source` already on its rows, for a deployer that writes
+#: several fixed ids from one custom resource (``TEST_SETS`` maps id -> name).
+MULTI_SET_DEPLOYERS = {
+    "extractbenchpro_dataset_deployer": "huggingface:llamaindex/ExtractBenchPro",
+}
+
+
+@pytest.fixture(params=sorted(MULTI_SET_DEPLOYERS))
+def multi_set_deployer(request):
+    """(module, ids, table, s3, responses) for a deployer writing several ids."""
+    env = _DEPLOYER_ENV
+    with mock_aws(), patch.dict(os.environ, env):
+        module = _load(request.param)
+        table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName=TABLE_NAME,
+            BillingMode="PAY_PER_REQUEST",
+            **_tracking_table_definition(),
+        )
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket=BUCKET_NAME)
+        responses = []
+
+        def send(event, response, context=None):
+            responses.append((response.status, response.data))
+
+        with (
+            patch.object(module, "dynamodb", boto3.resource("dynamodb")),
+            patch.object(module, "s3_client", s3),
+            patch.object(module, "TRACKING_TABLE", TABLE_NAME),
+            patch.object(module, "TESTSET_BUCKET", BUCKET_NAME),
+            patch.object(module.custom_resource, "send", send),
+        ):
+            yield types.SimpleNamespace(
+                module=module,
+                ids=sorted(module.TEST_SETS),
+                source=MULTI_SET_DEPLOYERS[request.param],
+                table=table,
+                s3=s3,
+                responses=responses,
+            )
+
+
+def _multi_row(d, test_set_id):
+    key = {"PK": f"testset#{test_set_id}", "SK": "metadata"}
+    return d.table.get_item(Key=key).get("Item")
+
+
+def _multi_user_row(test_set_id):
+    return {
+        "PK": f"testset#{test_set_id}",
+        "SK": "metadata",
+        "ItemType": "testset",
+        "InitialEventTime": "2026-01-01T00:00:00Z",
+        "id": test_set_id,
+        "name": test_set_id,
+        "description": "mine",
+        "fileCount": 4,
+        "source": "uploaded",
+        "status": "COMPLETED",
+        "createdAt": "2026-01-01T00:00:00Z",
+    }
+
+
+def _multi_deploy(d):
+    """Stand-in for deploy_dataset: a file and a COMPLETED row per id."""
+
+    def deploy(version, descriptions, remaining=None):
+        for test_set_id in d.ids:
+            d.s3.put_object(
+                Bucket=BUCKET_NAME, Key=f"{test_set_id}/input/a.pdf", Body=b"x"
+            )
+            d.module.create_testset_record(test_set_id, version, "from the stack", 1)
+        return {"DatasetVersion": version}
+
+    return deploy
+
+
+def _multi_event(version="2.0", request_type="Update"):
+    return {
+        "RequestType": request_type,
+        "ResourceProperties": {"DatasetVersion": version},
+    }
+
+
+@pytest.mark.unit
+class TestMultiSetDeployerLeavesUserSetsAlone:
+    @pytest.mark.parametrize("held", [0, -1])
+    def test_a_user_set_on_any_id_refuses_every_id(self, multi_set_deployer, held):
+        d = multi_set_deployer
+        user_id = d.ids[held]
+        d.table.put_item(Item=_multi_user_row(user_id))
+        deploy = MagicMock()
+        with patch.object(d.module, "deploy_dataset", deploy):
+            d.module.handler(_multi_event(), None)
+
+        status, data = d.responses[-1]
+        assert status == "SUCCESS" and data["Status"] == "ID_IN_USE"
+        deploy.assert_not_called()
+        assert _multi_row(d, user_id) == _multi_user_row(user_id)
+        for other in d.ids:
+            if other != user_id:
+                assert _multi_row(d, other) is None, f"{other} was claimed"
+        assert "Contents" not in d.s3.list_objects_v2(Bucket=BUCKET_NAME)
+
+    def test_a_user_set_created_after_the_check_is_still_refused(
+        self, multi_set_deployer
+    ):
+        d = multi_set_deployer
+        user_id = d.ids[-1]
+        real_check = d.module.held_by_another_set
+
+        def check_then_race(test_set_id):
+            held = real_check(test_set_id)
+            if test_set_id == user_id:
+                d.table.put_item(Item=_multi_user_row(user_id))
+            return held
+
+        deploy = MagicMock()
+        with (
+            patch.object(d.module, "held_by_another_set", check_then_race),
+            patch.object(d.module, "deploy_dataset", deploy),
+        ):
+            d.module.handler(_multi_event(), None)
+
+        status, data = d.responses[-1]
+        assert status == "SUCCESS" and data["Status"] == "ID_IN_USE"
+        deploy.assert_not_called()
+        assert _multi_row(d, user_id) == _multi_user_row(user_id)
+
+    def test_a_lost_race_puts_the_claimed_rows_back(self, multi_set_deployer):
+        # An update finds both of its own sets, claims the first, and then loses
+        # the second id to a user's set. The first set must be left as it was,
+        # COMPLETED, not UPDATING under a deployment that never runs.
+        d = multi_set_deployer
+        for test_set_id in d.ids:
+            d.module.create_testset_record(test_set_id, "1.0", "old", 1)
+        before = {tid: _multi_row(d, tid) for tid in d.ids}
+        first, last = list(d.module.TEST_SETS)[0], list(d.module.TEST_SETS)[-1]
+        real_claim = d.module.claim_row
+
+        def race_then_claim(test_set_id, version):
+            if test_set_id == last:
+                d.table.put_item(Item=_multi_user_row(last))
+            return real_claim(test_set_id, version)
+
+        deploy = MagicMock()
+        with (
+            patch.object(d.module, "claim_row", race_then_claim),
+            patch.object(d.module, "deploy_dataset", deploy),
+        ):
+            d.module.handler(_multi_event("2.0"), None)
+
+        status, data = d.responses[-1]
+        assert status == "SUCCESS" and data["Status"] == "ID_IN_USE"
+        deploy.assert_not_called()
+        assert _multi_row(d, first) == before[first]
+        assert _multi_row(d, last) == _multi_user_row(last)
+
+    def test_its_own_rows_are_refreshed_on_an_update(self, multi_set_deployer):
+        d = multi_set_deployer
+        for test_set_id in d.ids:
+            d.module.create_testset_record(test_set_id, "1.0", "old", 1)
+        with patch.object(d.module, "deploy_dataset", _multi_deploy(d)):
+            d.module.handler(_multi_event("2.0"), None)
+
+        status, _ = d.responses[-1]
+        assert status == "SUCCESS"
+        for test_set_id in d.ids:
+            row = _multi_row(d, test_set_id)
+            assert row["datasetVersion"] == "2.0" and row["status"] == "COMPLETED"
+            assert row["source"] == d.source == d.module.DATASET_SOURCE
+
+    def test_a_failed_record_does_not_replace_a_user_set(self, multi_set_deployer):
+        d = multi_set_deployer
+        user_id = d.ids[0]
+        d.table.put_item(Item=_multi_user_row(user_id))
+        with pytest.raises(ClientError):
+            d.module.create_failed_testset_record(user_id, "2.0", "boom")
+        assert _multi_row(d, user_id) == _multi_user_row(user_id)
+
+
 def test_every_test_set_deployer_is_covered():
-    # A new fixed-id deployer added without this coverage fails here.
-    found = {
+    # A new fixed-id deployer added without this coverage fails here: one writing a
+    # single id declares TEST_SET_ID, one writing several declares TEST_SETS.
+    single = {
         path.parent.name
         for path in LAMBDA_ROOT.glob("*/index.py")
         if "TEST_SET_ID =" in path.read_text(encoding="utf-8")
     }
-    assert found == set(DEPLOYERS)
+    multi = {
+        path.parent.name
+        for path in LAMBDA_ROOT.glob("*/index.py")
+        if re.search(r"^TEST_SETS\s*=", path.read_text(encoding="utf-8"), re.M)
+    }
+    assert single == set(DEPLOYERS)
+    assert multi == set(MULTI_SET_DEPLOYERS)
+
+
+# --- the custom-resource contract's Delete ------------------------------------
+
+
+from idp_common.cfn import custom_resource as cr  # noqa: E402
+from idp_common.cfn import testing as cr_testing  # noqa: E402
+
+
+def _status_is(monkeypatch, status):
+    """The stack status the contract reads, and a record of every read. The deployer
+    fixtures already capture the response through ``custom_resource.send``."""
+    reads = []
+
+    def stack_status(event):
+        reads.append(event)
+        return None if cr.is_terraform(event) else status
+
+    monkeypatch.setattr(cr, "stack_status", stack_status)
+    return reads
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_a_delete_keeps_the_set_in_every_row(deployer, monkeypatch, row, adopted):
+    """The deployer's test set outlives the resource: no row of the contract's table
+    deletes its row or its files, and every Delete is answered SUCCESS."""
+    status, stack_id, _kind = row
+    d = deployer
+    d.module.create_testset_record("2.0", "from the stack", 1, *d.extra)
+    d.s3.put_object(
+        Bucket=BUCKET_NAME, Key=f"{d.module.DATASET_PREFIX}input/a.pdf", Body=b"x"
+    )
+    before = (_row(d), _folder_keys(d))
+    reads = _status_is(monkeypatch, status)
+    pid = cr.physical_id_with("test-stack-Resource", adopted=adopted)
+    d.module.handler(
+        cr_testing.event("Delete", physical_id=pid, stack_id=stack_id), None
+    )
+    assert d.responses == [(cr.SUCCESS, {})]
+    assert (_row(d), _folder_keys(d)) == before
+    # Nothing to decide, so the stack status is not even read.
+    assert reads == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
+def test_a_multi_set_delete_keeps_every_set(multi_set_deployer, monkeypatch, row):
+    status, stack_id, _kind = row
+    d = multi_set_deployer
+    for test_set_id in d.ids:
+        d.module.create_testset_record(test_set_id, "2.0", "from the stack", 1)
+    before = [_multi_row(d, test_set_id) for test_set_id in d.ids]
+    _status_is(monkeypatch, status)
+    d.module.handler(
+        cr_testing.event("Delete", physical_id="p", stack_id=stack_id), None
+    )
+    assert d.responses == [(cr.SUCCESS, {})]
+    assert [_multi_row(d, test_set_id) for test_set_id in d.ids] == before
+
+
+@pytest.mark.unit
+def test_a_create_over_its_own_deployed_version_adopts_it(deployer, monkeypatch):
+    """A Create (a new logical id during an upgrade) finds this deployer's COMPLETED
+    row at the same version, with its files, and keeps it instead of redeploying."""
+    d = deployer
+    d.module.create_testset_record("2.0", "old text", 1, *d.extra)
+    d.s3.put_object(
+        Bucket=BUCKET_NAME, Key=f"{d.module.DATASET_PREFIX}input/a.pdf", Body=b"x"
+    )
+    files = _folder_keys(d)
+    _status_is(monkeypatch, "UPDATE_IN_PROGRESS")
+    deploy = MagicMock()
+    with patch.object(d.module, "deploy_dataset", deploy):
+        d.module.handler(
+            cr_testing.event(
+                "Create", {"DatasetVersion": "2.0", "DatasetDescription": "new text"}
+            ),
+            None,
+        )
+    [(status, data)] = d.responses
+    assert status == cr.SUCCESS and "already exists" in data["Message"]
+    deploy.assert_not_called()
+    assert _row(d)["status"] == "COMPLETED"
+    assert _folder_keys(d) == files

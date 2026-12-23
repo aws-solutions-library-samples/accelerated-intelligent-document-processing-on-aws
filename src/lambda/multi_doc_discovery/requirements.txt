@@ -1,3 +1,8 @@
-# Multi-Document Discovery Lambda requirements
-# Most dependencies come from Lambda layers (idp_common, numpy, etc.)
-# This file lists only additional runtime dependencies not in layers
+# Multi-Document Discovery image requirements.
+# One requirements file serves every image built from this directory: the root
+# stack's prepare function and the four nested/multi-doc-discovery functions
+# (embed, cluster, analyze, save). dmn, docs_service and image are the extras of
+# the base layer the prepare function used; multi_document_discovery carries
+# scikit-learn, scipy, numpy, strands-agents, jinja2, Pillow and pypdfium2 for the
+# four discovery steps.
+../../../lib/idp_common_pkg[dmn,docs_service,image,multi_document_discovery]

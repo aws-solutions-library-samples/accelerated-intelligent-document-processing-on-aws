@@ -49,8 +49,17 @@ def cognito_user_lookup(
         groups = client.admin_list_groups_for_user(
             UserPoolId=user_pool_id, Username=users[0]["Username"]
         ).get("Groups", [])
+        attributes = {
+            a.get("Name"): a.get("Value")
+            for a in users[0].get("Attributes", [])
+            if a.get("Name")
+        }
         return UserInfo(
-            email=email, exists=True, groups=frozenset(g["GroupName"] for g in groups)
+            email=email,
+            exists=True,
+            groups=frozenset(g["GroupName"] for g in groups),
+            issued_email=str(attributes.get("email") or ""),
+            sub=str(attributes.get("sub") or ""),
         )
 
     return lookup

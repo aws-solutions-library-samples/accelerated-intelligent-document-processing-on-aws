@@ -588,32 +588,6 @@ class TestPackagedSourceDirsFromAContainerBuild:
             {"src/ocr_function", "src/hooks_function"}
         )
 
-    def test_the_real_unified_buildspec_yields_every_tree_it_names(self):
-        """Against this repository, so the parse is measured on the live spelling.
-
-        The number is derived from the file rather than written here: every
-        `export FUNCTION_` line in the buildspec the unified pattern's build project
-        points at has to come back as a directory.
-        """
-        buildspec = PROJECT_ROOT / "patterns" / "unified" / "buildspec.yml"
-        declared = {
-            match.group("path")
-            for match in ci_paths._FUNCTION_EXPORT_RE.finditer(
-                buildspec.read_text(encoding="utf-8")
-            )
-        }
-        assert len(declared) >= 10, f"only {len(declared)} exports found: {declared}"
-
-        found = ci_paths._function_source_dirs(
-            PROJECT_ROOT,
-            "patterns/unified/buildspec.yml",
-            buildspec.read_text(encoding="utf-8"),
-        )
-        assert found == declared, (
-            "the parse did not return every tree the buildspec names. Missing: "
-            f"{sorted(declared - (found or set()))}"
-        )
-
     def test_a_quoted_buildspec_path_resolves(self, tmp_path):
         """YAML permits quoting a scalar, and the quotes are not part of the path.
 
@@ -733,3 +707,75 @@ class TestPackagedSourceDirsFromAContainerBuild:
         ]
         assert ci_paths._resolve_candidates("../../escape.yml", "") == []
         assert None not in ci_paths._resolve_candidates("../x.yml", "ext")
+
+
+class TestPackagedSourceDirsFromAPublishBuiltImage:
+    """A publish-built image names its tree in ``Metadata.IdpImage.source``.
+
+    Such a function has no ``CodeUri`` and no CodeBuild project, so without this
+    reader its tree drops out of the packaged set, and a test-shaped file beside its
+    handler stops gating where it gated while the tree was a ``CodeUri``.
+    """
+
+    BLOCK = (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Resources:\n"
+        "  F:\n"
+        "    Type: AWS::Serverless::Function\n"
+        "    Metadata:\n"
+        "      # the image's tree\n"
+        "      IdpImage:\n"
+        "        recipe: python\n"
+        "        source: nested/x/src/lambda/f\n"
+        "    Properties:\n"
+        "      PackageType: Image\n"
+        "      ImageUri: !Sub \"${ImageRepositoryUri}@<IMAGE_DIGEST:f>\"\n"
+    )
+    FLOW = BLOCK.replace(
+        "      IdpImage:\n        recipe: python\n        source: nested/x/src/lambda/f\n",
+        "      IdpImage: {recipe: python, source: ./nested/x/src/lambda/f}\n",
+    )
+
+    @pytest.mark.parametrize("form", ["BLOCK", "FLOW"])
+    def test_the_image_source_is_packaged_and_keeps_its_tests_gating(
+        self, tmp_path, form
+    ):
+        TestPackagedSourceDirsFromAContainerBuild._repo(
+            tmp_path,
+            {"nested/x/template.yaml": getattr(self, form)},
+            dirs=("nested/x/src/lambda/f",),
+        )
+        packaged = packaged_source_dirs(tmp_path)
+        assert packaged == frozenset({"nested/x/src/lambda/f"})
+        assert not is_test_only_path("nested/x/src/lambda/f/test_index.py", packaged)
+
+    def test_a_source_that_names_no_directory_adds_nothing(self, tmp_path):
+        TestPackagedSourceDirsFromAContainerBuild._repo(
+            tmp_path, {"nested/x/template.yaml": self.BLOCK}
+        )
+        assert packaged_source_dirs(tmp_path) == frozenset()
+
+    def test_a_sibling_key_after_the_mapping_is_not_read_as_its_source(self):
+        text = (
+            "    Metadata:\n"
+            "      IdpImage:\n"
+            "        recipe: python\n"
+            "    Properties:\n"
+            "      source: not/the/image\n"
+        )
+        assert ci_paths._idp_image_sources(text) == []
+
+    def test_the_real_tree_packages_the_converted_image_trees(self):
+        """Non-vacuity against this checkout: a converted function's tree is read."""
+        root = Path(__file__).resolve().parents[3]
+        packaged = packaged_source_dirs(root)
+        assert packaged is not None
+        for tree in (
+            "nested/api-resolvers/src/lambda/http_api_dispatcher",
+            "patterns/unified/src/ocr_function",
+            "nested/bedrockkb/src/get_seed_urls",
+            "nested/workflows/src/workflows_api",
+            "src/lambda/multi_doc_discovery",
+        ):
+            assert tree in packaged, tree
+

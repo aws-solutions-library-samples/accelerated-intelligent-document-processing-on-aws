@@ -27,7 +27,10 @@
 #                              into the concrete list of
 #                              AWS::Cognito::UserPoolGroup names in
 #                              template.yaml, so a group added there joins the
-#                              set without editing any operation here.
+#                              set without editing any operation here, unless
+#                              it is marked `idp:group-kind: capability`, which
+#                              grants a permission rather than a role (the
+#                              PiiRevealer group) and is left out.
 #                  IAM_ONLY  = backend/IAM principals only; every Cognito
 #                              caller must be rejected (403)
 #
@@ -829,9 +832,19 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
+    scope_enforced_in: handler
     args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
     note: >-
       Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
+  syncBlueprints:
+    groups: [Admin, Author]
+    kind: mutation
+    scope_checked: true
+    enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
+    scope_enforced_in: handler
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      The current name of syncBdaIdp, routed to the same resolver through FIELD_ALIASES, which runs the same group and config-version-scope checks whichever name reached it; the groups and the reasoning are syncBdaIdp's. Every direction writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile; it has no blueprint project, so the unknown direction is answered with CONFIGURATION_ERROR before any service call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -1787,6 +1800,37 @@ operations:
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reason: "Other (see note)", reviewNote: "rbac" }
     note: >-
       Returns the caller's own item to its queue, keeping the draft (Release), with a reason from the queue's release list. Only the holder may release (NOT_LEASE_HOLDER).
+  revealProtectedValues:
+    groups: [Admin, Author, Reviewer]
+    kind: read
+    enforced_in: nested/api-resolvers/src/lambda/value_protection_resolver/index.py
+    document_scope_checked: true
+    scope_enforced_in: reveal
+    args: { objectKey: "__sectest-nonexistent__", content: "{}", pageIds: [] }
+    # The matrix's users hold no PiiRevealer (a capability group, not a role), and
+    # the probe names no tracked document, so the resolver refuses every admitted
+    # role; the cell asserts that refusal and that it is not the group floor's.
+    object_scoped_roles: [Admin, Author, Reviewer]
+    note: >-
+      Returns protected values (PII tokens restored) for the review screen. On top
+      of the group floor above, the resolver requires the PiiRevealer group, which
+      is a capability group and therefore never part of any group floor, then the
+      document in the caller's scope, then a profile with value_protection
+      enabled. The provider it invokes must be tagged idp:feature-id and records
+      every call.
+  protectReviewEdits:
+    groups: [Admin, Author, Reviewer]
+    kind: mutation
+    alias_of: revealProtectedValues
+    enforced_in: nested/api-resolvers/src/lambda/value_protection_resolver/index.py
+    document_scope_checked: true
+    scope_enforced_in: protect_edits
+    args: { objectKey: "__sectest-nonexistent__", edits: "[]" }
+    object_scoped_roles: [Admin, Author, Reviewer]
+    note: >-
+      Converts values typed in the real-values view back to tokens before a draft
+      is saved; same checks as revealProtectedValues. Mints a token for a value the
+      vault does not hold, so the provider writes, which is why it is a mutation.
   saveReviewDraft:
     groups: [Admin, Annotator, Reviewer]
     kind: mutation
@@ -1832,7 +1876,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
-      Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
+      Sends a document in review back to be processed again, starting at classification (the beginning in Blueprint mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
   skipReviewItem:
     groups: [Admin]
     kind: mutation
@@ -2228,6 +2272,41 @@ operations:
     args: { featureId: "__nope__" }
     note: schema directive switched from the silently-ignored @aws_auth to
       @aws_cognito_user_pools(cognito_groups:[Admin]). Formerly GAP-06.
+  # The three extension Terraform fields are served by one Lambda,
+  # ExtensionTerraformFunction, created only on a Terraform host; on a
+  # CloudFormation stack their map entry is empty and they answer 404 for
+  # everyone, which the dynamic test reads as the feature being absent.
+  getExtensionTerraformConfiguration:
+    groups: [Admin]
+    kind: read
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__", action: "install" }
+    note: >-
+      Admin only, like getFeatureLaunchUrl, which it replaces on a Terraform host:
+      it returns the root configuration that installs, updates or uninstalls an
+      extension, which names the host's buckets and the published module. It
+      applies nothing.
+  startExtensionTerraformRun:
+    groups: [Admin]
+    kind: mutation
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__", action: "install" }
+    note: >-
+      Admin only: it starts an ECS task that creates, changes or deletes an
+      extension's resources in this account with the runner's role. The caller
+      names only the extension and the action; the module comes from the catalog
+      and is checked against its sha256.
+  getExtensionTerraformRun:
+    groups: [Admin]
+    kind: read
+    conditional: feature_platform
+    enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
+    args: { featureId: "__nope__" }
+    note: >-
+      Admin only: a run's status and its Terraform log, which names the
+      extension's resources and the host values it read.
   # ==========================================================================
   # Workflows (optional; EnableWorkflows=true) — docs/workflows-api.md
   # ==========================================================================
@@ -2795,7 +2874,7 @@ mcp_clients:
   # Every Cognito client the gateway authorizer admits through the template, and
   # how the interceptor resolves a token from it: `user` (a signed-in user, named
   # in the interceptor's MCP_USER_CLIENT_IDS) or `registry` (a row in the MCP
-  # credential registry, which McpDefaultCredential writes for the stack-created
+  # credential registry, which McpDefaultCredentialG2 writes for the stack-created
   # client). The scan fails if the template admits a client this list does not
   # declare, or wires one in a way its kind does not match. Clients an Admin
   # creates are added to the gateway at run time and are registry rows by

@@ -25,7 +25,8 @@ So the rules are:
 **Why these live in a leaf module that imports only the standard library.** Both are
 needed by ladders on two sides of an import boundary. ``utils.bedrock_utils`` holds
 the decorators the streamed agentic path uses; ``bedrock/client.py`` holds the
-non-streamed ``converse``, embedding, LambdaHook and OpenAI Responses ladders. The
+``converse`` (non-streamed and streamed), embedding, LambdaHook and OpenAI
+Responses ladders. The
 second cannot reach the first cheaply: ``utils/__init__`` imports
 ``idp_common.config.models``, whose package ``__init__`` comes back through
 ``configuration_manager`` -> ``merge_utils`` -> ``idp_common.bedrock``. Measured,

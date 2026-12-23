@@ -33,6 +33,8 @@ from urllib.parse import unquote
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from idp_common.config_scope import find_scope_row
+
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
@@ -42,14 +44,11 @@ _HOOK_FUNCTION_ARN = os.environ.get("HOOK_FUNCTION_ARN", "")
 _USERS_TABLE = os.environ.get("USERS_TABLE_NAME", "")
 _WINDOW_RE = re.compile(r"^(\d+)([hdw])$")
 
-# The two key spaces a caller's scope row is found on, on the HOST's UsersTable,
-# and the claim each is read from. Restated from ``idp_common.config_scope`` — this
-# extension ships as its own stack with no ``idp_common`` layer — and held to that
+# The claim each of the HOST UsersTable's two key spaces is read from. The row
+# itself is found by ``idp_common.config_scope.find_scope_row``, the host's own
+# lookup, so this route and every host view choose the same row for an address
+# held by more than one user record. The claim rule is restated and held to that
 # module by ``scripts/tests/test_scope_lookup_fail_closed.py``.
-USERS_TABLE_SCOPE_INDEX = "EmailIndex"
-USERS_TABLE_SCOPE_KEY = "email"
-USERS_TABLE_SUB_POINTER_PREFIX = "SUB#"
-USERS_TABLE_USER_KEY_PREFIX = "USER#"
 SCOPE_KEY_CLAIM = "email"
 SCOPE_SUB_CLAIM = "sub"
 
@@ -76,7 +75,8 @@ def _ddb() -> Any:
 
 
 # Strict tenant isolation (the host's ``TenantIsolationMode``). Restated from
-# ``idp_common.config_scope`` for the same reason as the scope rule below. The mode
+# ``idp_common.config_scope`` rather than imported because the mode is read
+# differently here. The mode
 # is read at run time from the SSM parameter the host publishes rather than from an
 # environment variable set at deploy time, because the host's value could then never
 # change once this stack imported it.
@@ -205,8 +205,7 @@ def _caller_email(event: Dict[str, Any]) -> str:
 
     This mirrors ``caller_email_from_claims`` in the host's
     ``idp_common.config_scope``, which is the canonical statement of the rule.
-    The logic is restated here rather than imported because this extension ships
-    as its own stack with no ``idp_common`` layer; the shared static gate in
+    The logic is restated here, and the shared static gate in
     ``scripts/tests/test_scope_lookup_fail_closed.py`` covers this file so the
     two cannot drift.
     """
@@ -220,18 +219,6 @@ def _caller_sub(event: Dict[str, Any]) -> str:
     as the hash key of ``EmailIndex``. A request body is not a source for it.
     """
     return str(_caller_claims(event).get(SCOPE_SUB_CLAIM) or "").strip()
-
-
-def _sub_pointer_key(caller_sub: str) -> Dict[str, str]:
-    """The UsersTable key of the pointer item for one Cognito ``sub``."""
-    key = f"{USERS_TABLE_SUB_POINTER_PREFIX}{caller_sub}"
-    return {"PK": key, "SK": key}
-
-
-def _user_row_key(user_id: str) -> Dict[str, str]:
-    """The UsersTable key of the row holding one user's scope."""
-    key = f"{USERS_TABLE_USER_KEY_PREFIX}{user_id}"
-    return {"PK": key, "SK": key}
 
 
 def _caller_groups(event: Dict[str, Any]) -> list:
@@ -266,39 +253,13 @@ def _caller_allowed_versions(email: str, caller_sub: str = "") -> Optional[list]
         # No UsersTable wired — cannot evaluate scope; deny for the mapping.
         raise ScopeLookupError("USERS_TABLE_NAME not configured")
     try:
-        from boto3.dynamodb.conditions import Key as _Key
-
         table = _ddb().Table(_USERS_TABLE)
-        row = None
-        if caller_sub:
-            pointer = table.get_item(Key=_sub_pointer_key(caller_sub)).get("Item")
-            user_id = str((pointer or {}).get("userId") or "").strip()
-            if user_id:
-                row = table.get_item(Key=_user_row_key(user_id)).get("Item") or None
-            # ⚠️ This leg cannot return an unrestricted row. The host's writer only
-            # creates a pointer for a row that carries a restriction, because the
-            # pointer is read FIRST and so decides the answer — one at an unscoped
-            # row would pin "unrestricted" ahead of whatever the email join would
-            # have found. A pointer resolving an unscoped row means that invariant
-            # is broken, so it is treated as stale and the email join is tried,
-            # which can only tighten. Mirrors ``_row_by_sub`` in the host's
-            # ``idp_common.config_scope``.
-            if row is not None and not _normalize_scope(
-                row.get("allowedConfigVersions")
-            ):
-                logger.warning(
-                    "A host UsersTable %s pointer names a row carrying no "
-                    "allowedConfigVersions; treating it as stale",
-                    USERS_TABLE_SUB_POINTER_PREFIX,
-                )
-                row = None
-        if row is None and email:
-            resp = table.query(
-                IndexName=USERS_TABLE_SCOPE_INDEX,
-                KeyConditionExpression=_Key(USERS_TABLE_SCOPE_KEY).eq(email),
-            )
-            items = resp.get("Items", [])
-            row = items[0] if items else None
+        # The host's own row lookup, called rather than restated, so this route
+        # finds the same row as every host view: the ``SUB#<sub>`` pointer first
+        # (discarded as stale when it names a row carrying no restriction), then
+        # every ``EmailIndex`` page for the address, choosing the row recording
+        # this caller's sub, then one recording no sub, then any other.
+        row = find_scope_row(table, email, caller_sub)
     except Exception as exc:  # noqa: BLE001
         # No caller email in the message: it lands in a log group and is re-raised
         # to a route that may surface it. Mirrors the canonical module, which omits
@@ -455,10 +416,9 @@ def _scope_allows(allowed: Optional[list], profile_name: Optional[str]) -> bool:
     target**, because an object with no profile name cannot be proven in scope.
 
     ⚠️ This restates ``scope_allows`` from ``idp_common.config_scope``, which is
-    canonical. It is not imported because this extension ships as its own stack
-    with no ``idp_common`` layer — the same reason ``_caller_email`` restates
-    ``caller_email_from_claims``. Keep the two in step; a scope matcher that
-    differs between call sites is the same class of bug as a lookup that does.
+    canonical, as ``_caller_email`` restates ``caller_email_from_claims``. Keep the
+    two in step; a scope matcher that differs between call sites is the same class
+    of bug as a lookup that does.
     """
     entries = _normalize_scope(allowed)
     if not entries:
@@ -518,6 +478,10 @@ def lambda_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             {
                 "feature": "pii-anonymizer",
                 "hookFunctionArn": _HOOK_FUNCTION_ARN or None,
+                # The tokenize-and-restore mode's tokenizer, written into all three
+                # of its hook entries and value_protection by the wizard.
+                "tokenizerFunctionArn": os.environ.get("TOKENIZER_FUNCTION_ARN")
+                or None,
                 # The Config Pairing wizard offers detection models for this
                 # Region: a us. inference profile cannot be invoked from an EU one.
                 "region": os.environ.get("AWS_REGION") or None,

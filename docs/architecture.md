@@ -15,7 +15,7 @@ SPDX-License-Identifier: MIT-0
    - Picks up messages in batches
    - Manages workflow concurrency using DynamoDB counter
    - Starts Step Functions executions
-4. Step Functions workflow runs the steps for the processing mode the `use_bda` configuration flag selects, generating output in the Output S3 bucket
+4. Step Functions workflow runs the steps for the processing mode the `use_aws_blueprints` configuration flag selects, generating output in the Output S3 bucket
 5. Workflow completion events update tracking and metrics
 
 ![Architecture Diagram](../images/IDP.UnifiedPatterns.drawio.png)
@@ -78,7 +78,10 @@ The main template handles all pattern-agnostic resources and infrastructure:
 - Web UI Infrastructure:
   - CloudFront Distribution (default) or API Gateway ([API Gateway Hosting](./apigateway-hosting.md))
   - S3 Bucket for static web assets
-  - CodeBuild project for UI deployment
+  - `WebUIDeployment` custom resource, which copies the release's prebuilt UI into that bucket and writes its `runtime-config.json`
+- Container image delivery:
+  - `ImageRepository`, the stack's own Amazon ECR repository (none when `ExternalImageRepositoryUri` names one you own)
+  - `ImageBootstrap`, the custom resource that copies the release's images from the artifacts bucket into it before any function is created. Every Lambda function is an arm64 container image built when the release is published, except the bootstrap's own `ImageBootstrapFunction`; see [Container-Based Lambda Deployment](./deployment.md#container-based-lambda-deployment)
 - Authentication:
   - Cognito User Pool and Client
   - Identity Pool for secure AWS resource access
@@ -88,16 +91,17 @@ The UI-facing API itself lives in the `nested/api-resolvers/` nested stack, desc
 ### Nested Stacks
 
 The main template stays under CloudFormation's per-template resource limit by
-delegating whole subsystems to nested stacks. Two of the five are conditional and
-the other three are created by every deployment:
+delegating whole subsystems to nested stacks. The `Created` column says which ones
+every deployment creates and which are conditional:
 
 | Logical id | Source | Created | Contents |
 |---|---|---|---|
-| `PATTERNSTACK` | `patterns/unified/` | Always | The Step Functions state machine and every processing Lambda for both the BDA and pipeline modes, plus the pattern CloudWatch dashboard |
+| `PATTERNSTACK` | `patterns/unified/` | Always | The Step Functions state machine and every processing Lambda for both the Blueprint and Pipeline modes, plus the pattern CloudWatch dashboard |
 | `APIRESOLVERSTACK` | `nested/api-resolvers/` | Always | The API Gateway REST API and dispatcher Lambda the Web UI calls, and the resolver Lambdas behind it |
 | `MULTIDOCDISCOVERYSTACK` | `nested/multi-doc-discovery/` | Always | The discovery workflow that infers blueprints from sample documents. The resources exist in every deployment and sit idle until someone starts a discovery job |
 | `DOCUMENTKB` | `nested/bedrockkb/` | `Condition: ShouldCreateDocumentKnowledgeBase` | The optional Bedrock Knowledge Base and its ingestion resources |
 | `FeaturePlatformStack` | `feature-platform/main-stack-extensions/` | `Condition: IsFeaturePlatformEnabled` | The `InstalledFeatures` table and the registration/hook resolver Lambdas that third-party features call at install time |
+| `WORKFLOWSSTACK` | `nested/workflows/` | `Condition: IsWorkflowsEnabled` | The [workflows](./workflows-design.md) feature: its API, trigger, step and document-signal Lambdas, its tables, the role of the state machines it creates per workflow, and the DMN decision engine (a Java 21 Lambda) |
 
 `APIRESOLVERSTACK` was historically named `nested/appsync/` with the logical id
 `APPSYNCSTACK`, from when the Web UI talked to AWS AppSync. AppSync has since been
@@ -108,12 +112,12 @@ For detailed information about configuration capabilities, see [configuration.md
 
 ## Unified Pattern Architecture
 
-The solution uses a **Unified Pattern** that combines both BDA and pipeline processing modes into a single deployment. The `use_bda` configuration flag (set via the UI) controls which processing path is used at runtime:
+The solution uses a **Unified Pattern** that combines both Blueprint and pipeline processing modes into a single deployment. The `use_aws_blueprints` configuration flag (set via the UI) controls which processing path is used at runtime:
 
 ![Unified Architecture](../images/IDP.UnifiedPatterns.drawio.png)
 
-- **Pipeline mode** (`use_bda: false`, default) — OCR → Classification → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
-- **BDA mode** (`use_bda: true`) — BDA Invoke → Assemble Document → Policy Rule Validation → Review Routing → Summarization → Evaluation
+- **Pipeline mode** (`use_aws_blueprints: false`, default) — OCR → Classification → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
+- **Blueprint mode** (`use_aws_blueprints: true`) — an AWS managed blueprint service, Amazon Bedrock Data Automation or [Amazon Textract Insights](./textract-insights.md) as `blueprint_service` chooses, splits, classifies and extracts: BDA Invoke → Assemble Document → Policy Rule Validation → Review Routing → Summarization → Evaluation
 
 ### Shared Processing Steps
 
@@ -135,7 +139,7 @@ step; a step the run does not do is not entered and fires no hook.
 | A reprocess | The step that was chosen | The person who starts it |
 | After a completed review | **Apply Review Changes**, which writes the reviewer's corrections into the document; then policy rule validation, Review Routing, summarization and evaluation | The system |
 | After a completed review in which the page grouping was changed (Pipeline mode) | **Extraction**, for the sections that were added, whose pages changed or that have no extracted values; then Apply Review Changes and the steps after it | The system |
-| After a review that is sent back | **Classification** in Pipeline mode, the beginning in BDA mode | The system |
+| After a review that is sent back | **Classification** in Pipeline mode, the beginning in Blueprint mode | The system |
 | After a review that is removed or skipped | Policy rule validation | The system |
 | After a rejected review | Nowhere: the document ends `REJECTED` without invoking a Lambda function | The system |
 | Process Changes after saved edits | The first step the edits affect: classification, extraction or policy rule validation | The system |
@@ -152,7 +156,7 @@ it to `ApplyReviewChangesStep` before policy rule validation. See
 
 For detailed information on deploying this solution, see [deployment.md](./deployment.md).
 
-The unified pattern is deployed as a single nested stack (`PATTERNSTACK`) containing the Lambda functions for both processing modes — the BDA branch, the pipeline branch, and the shared tail — so both paths are always present and neither needs a redeployment to switch to. There is no pattern selector parameter; the processing mode is controlled entirely by the `use_bda` configuration flag set via the UI.
+The unified pattern is deployed as a single nested stack (`PATTERNSTACK`) containing the Lambda functions for both processing modes — the BDA branch, the pipeline branch, and the shared tail — so both paths are always present and neither needs a redeployment to switch to. There is no pattern selector parameter; the processing mode is controlled entirely by the `use_aws_blueprints` configuration flag set via the UI.
 
 > **Note**: The separate Pattern 1 and Pattern 2 deployments have been deprecated in favor of this unified architecture. See [pattern-1.md](./pattern-1.md) and [pattern-2.md](./pattern-2.md) for historical reference.
 
@@ -388,15 +392,15 @@ passes through. Seven hook points exist:
 | `postSummarization` | After summarization |
 | `postprocessing` | After evaluation, as the workflow's last step |
 
-Four of the seven fire in both BDA and pipeline modes, for two different reasons.
+Four of the seven fire in both Blueprint and pipeline modes, for two different reasons.
 `preprocessing` is the first state of a run that starts at the beginning, so it runs
-before the `use_bda` choice is made and even when OCR is disabled. The two branches
+before the `use_aws_blueprints` choice is made and even when OCR is disabled. The two branches
 rejoin at policy rule validation, so `postRuleValidation`, `postSummarization` and
 `postprocessing` all sit on the shared tail. A hook fires only on a run that does its
 step: a run that starts later (a reprocess from a later step, the run after a
 completed review) does not fire the hooks of the steps before its start. Only `postOcr`,
 `postClassification` and `postExtraction` are on the pipeline branch alone; a
-BDA-mode document never reaches them. All seven are dispatched by a
+Blueprint-mode document never reaches them. All seven are dispatched by a
 single `PipelineHooksDispatcherFunction` in the pattern stack, which invokes your
 Lambda, applies its response, and enforces the guardrails; you never wire a state
 machine transition yourself. A hook returns its changes under the

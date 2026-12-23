@@ -226,11 +226,11 @@ document = orchestrator.consolidate_and_save(document, config=config, multiple_s
 
 ## Infrastructure Modules
 
-### BDA (`idp_common.bda`)
+### Blueprints (`idp_common.blueprints`)
 
-Integration with Amazon Bedrock Data Automation for end-to-end document processing.
+Blueprint mode: end-to-end document processing by Amazon Bedrock Data Automation or Amazon Textract Insights, chosen per profile with `blueprint_service`.
 
-**Key classes:** `BdaInvocationService` (invoke BDA projects), `BdaBlueprintService` (manage BDA blueprints and schema conversion).
+**Key classes:** `BlueprintService` (sync document classes to blueprints and back), `BlueprintRuntime` (start a job on the service a project belongs to), `BlueprintJobResults` (read a job's results), and the `BlueprintBackend` interface each service implements. `idp_common.bda` remains as a compatibility alias of this package. See the [module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/blueprints/README.md).
 
 ### Discovery (`idp_common.discovery`)
 
@@ -579,7 +579,7 @@ Each module has its own detailed README with comprehensive usage examples:
 | Rule Validation | [`lib/idp_common_pkg/idp_common/rule_validation/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/rule_validation/README.md) |
 | Discovery | [`lib/idp_common_pkg/idp_common/discovery/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/discovery/README.md) |
 | Agents | [`lib/idp_common_pkg/idp_common/agents/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/agents/README.md) |
-| BDA | [`lib/idp_common_pkg/idp_common/bda/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/bda/README.md) |
+| BDA | [`lib/idp_common_pkg/idp_common/blueprints/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/blueprints/README.md) |
 | OCR | [`lib/idp_common_pkg/idp_common/ocr/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/ocr/README.md) |
 | Schema | [`lib/idp_common_pkg/idp_common/schema/README.md`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/main/lib/idp_common_pkg/idp_common/schema/README.md) |
 | Notifications | [`lib/idp_common_pkg/idp_common/notifications/README.md`](../lib/idp_common_pkg/idp_common/notifications/README.md) |

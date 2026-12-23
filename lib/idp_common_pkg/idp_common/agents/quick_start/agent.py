@@ -132,6 +132,11 @@ Uploaded documents (highest-fidelity path):
   you will summarize the results when they arrive. NEVER say you don't see the
   files or ask the user to upload again - the upload succeeded and Discovery
   takes a few minutes. The results arrive as a separate message (below).
+- When a message says documents are attached but Discovery DID NOT START on
+  them, say so plainly in one or two sentences and give the reason it quotes; do
+  not say it is running or that results will arrive. If the message says sending
+  the documents again can succeed, tell the user they can send them again in a
+  moment; otherwise do not ask them to upload again.
 - When you receive such an upload-result message, summarize the discovered
   document types clearly, say they were saved as a new configuration profile
   (the message names it, and says whether it is active), and ask whether the
@@ -201,7 +206,7 @@ Processing options (how files become documents, and summaries):
 - set_processing_options refuses 'default' and stack-managed profiles (its result
   then carries "refused": true). Then say plainly that this profile's settings
   are on Configuration > View/Edit Configuration: section splitting under
-  Classification, in "Advanced — known document shape", "Extraction mode" under
+  Classification, in "Advanced - known document shape", "Extraction mode" under
   Extraction, and summaries under "Summarization (Optional)". Any other "error"
   from set_processing_options says what stopped it: tell the user, and retry only
   when it says to try again. Or offer to save their document class into a new

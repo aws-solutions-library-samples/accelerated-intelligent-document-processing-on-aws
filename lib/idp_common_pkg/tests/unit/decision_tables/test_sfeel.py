@@ -156,10 +156,78 @@ class TestNumbers:
         assert _result("= 0.1", value) is False
         assert _result("> 0.1", value) is True
 
-    def test_a_float_is_its_exact_value(self):
+    def test_a_float_is_read_as_its_shortest_decimal_form(self):
+        # Issue #2628. The double nearest 0.1 is slightly above the decimal 0.1,
+        # and the one nearest 0.8 slightly above 0.8; read in binary, `= 0.1`
+        # fails and `> 0.8` holds for a value sitting on the threshold.
         assert _result("= 0.5", 0.5) is True
-        # 0.1 as a double is not the decimal 0.1.
-        assert _result("= 0.1", 0.1) is False
+        assert _result("= 0.1", 0.1) is True
+        assert _result("> 0.8", 0.8) is False
+        assert _result(">= 0.8", 0.8) is True
+        assert _result("< 0.8", 0.8) is False
+        assert _result("[0.8..0.9]", 0.8) is True
+        assert _result("(0.8..0.9]", 0.8) is False
+        assert _result("= 0.3", 0.3) is True
+
+    def test_a_computed_float_keeps_the_digits_it_prints_as(self):
+        # 0.1 + 0.2 is the double printed 0.30000000000000004, so it is that
+        # decimal: not equal to 0.3 and above it. The shortest decimal form is
+        # what the value is, not what a calculation was meant to produce.
+        value = 0.1 + 0.2
+        assert repr(value) == "0.30000000000000004"
+        assert _result("= 0.3", value) is False
+        assert _result("> 0.3", value) is True
+        assert _result("= 0.30000000000000004", value) is True
+
+    @pytest.mark.parametrize(
+        "value, literal",
+        [
+            (1e-7, "0.0000001"),
+            (1e16, "10000000000000000"),
+            (1.5e300, "1" + "5" + "0" * 299),
+            (123456789.123, "123456789.123"),
+            (-0.7, "-0.7"),
+        ],
+    )
+    def test_small_and_large_floats_sit_on_their_literal(self, value, literal):
+        assert _result(f"= {literal}", value) is True
+        assert _result(f"> {literal}", value) is False
+        assert _result(f"< {literal}", value) is False
+
+    def test_integers_are_unchanged(self):
+        assert _result("= 7", 7) is True
+        assert _result("> 6.999", 7) is True
+        big = 10**30 + 1
+        assert _result(f"= {big}", big) is True
+        assert _result(f"> {10**30}", big) is True
+
+    @pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+    def test_a_non_finite_float_is_not_a_number(self, value):
+        assert _result("= 1", value) is False
+        assert _result("> 1", value) is None
+
+    def test_a_float_subclass_is_read_by_its_float_digits(self):
+        class Printed(float):
+            def __repr__(self):
+                return f"Printed({float.__repr__(self)})"
+
+        assert _result("= 0.1", Printed(0.1)) is True
+        assert _result("> 0.8", Printed(0.8)) is False
+
+    def test_the_rule_validator_still_reads_a_float_in_binary(self):
+        # `exact_numeric_reading` is shared with the Z3 rule validator, whose
+        # behaviour #2628 deliberately leaves alone: there a float is its exact
+        # binary value. Only the S-FEEL reader changed.
+        from idp_common.field_paths import exact_numeric_reading
+        from idp_common.rule_validation.z3.type_coercion import (
+            exact_numeric_reading as validator_reading,
+        )
+
+        assert validator_reading is exact_numeric_reading
+        assert exact_numeric_reading(0.1, "Real") == Fraction(0.1)
+        assert exact_numeric_reading(0.1, "Real") != Fraction(1, 10)
+        assert exact_numeric_reading(0.8, "Real") > Fraction(4, 5)
+        assert exact_numeric_reading(1e-7, "Real") == Fraction(1e-7)
 
     def test_a_boolean_is_not_a_number(self):
         assert _result("= 1", True) is False

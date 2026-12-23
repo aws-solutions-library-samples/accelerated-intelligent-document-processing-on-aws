@@ -85,6 +85,7 @@ class _Pool:
         self.attributes: dict[str, dict[str, str]] = {}
         self.managed: list[tuple[str, dict]] = []
         self.rows: dict[str, str] = {}
+        self.capabilities: dict[str, set[str]] = {}
 
     def aws(self, *args: str, region: str | None = None) -> dict | None:
         self.aws_calls.append(args)
@@ -94,6 +95,12 @@ class _Pool:
             pairs = json.loads(args[args.index("--user-attributes") + 1])
             named = self.attributes.setdefault(username, {})
             named.update({pair["Name"]: pair["Value"] for pair in pairs})
+            return None
+        if args[:2] == ("cognito-idp", "admin-add-user-to-group"):
+            assert username in self.existing, "group added to a user not created"
+            self.capabilities.setdefault(username, set()).add(
+                args[args.index("--group-name") + 1]
+            )
             return None
         if args[:2] != ("cognito-idp", "admin-get-user"):
             raise AssertionError(f"unexpected aws call {args!r}")
@@ -904,3 +911,48 @@ def test_the_command_line_offers_long_lived_on_teardown(monkeypatch):
         ["teardown", "idp-ux-nightly", "--email", "ux-test-1@example.invalid"],
     )
     assert default.long_lived is False
+
+
+@pytest.mark.unit
+def test_the_capability_groups_are_read_from_the_template(monkeypatch):
+    module = _module_with(_Pool(), monkeypatch)
+    assert module.CAPABILITY_GROUPS == ("PiiRevealer",)
+    assert "PiiRevealer" not in module.VALID_GROUPS
+
+
+@pytest.mark.unit
+def test_a_persona_is_given_a_capability_on_top_of_its_role(monkeypatch):
+    pool = _Pool()
+    module = _module_with(pool, monkeypatch)
+
+    args = _setup_args(key="Admin-revealer", capability=["PiiRevealer"])
+    assert module.cmd_setup(args) == 0
+
+    email = "ux-persona-admin-revealer@example.invalid"
+    assert [(e, g) for e, g, _ in pool.created] == [(email, "Admin")]
+    assert pool.capabilities == {email: {"PiiRevealer"}}
+
+
+@pytest.mark.unit
+def test_a_capability_is_granted_to_an_existing_persona_without_a_new_password(
+    monkeypatch, capsys
+):
+    email = "ux-persona-admin-revealer@example.invalid"
+    pool = _Pool(existing={email})
+    module = _module_with(pool, monkeypatch)
+
+    args = _setup_args(key="Admin-revealer", capability=["PiiRevealer"])
+    assert module.cmd_setup(args) == 0, "the grant asked for landed"
+
+    assert pool.created == [], "no new password is set"
+    assert pool.capabilities == {email: {"PiiRevealer"}}
+    assert "now holds PiiRevealer" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_a_capability_without_long_lived_is_refused(monkeypatch):
+    pool = _Pool()
+    module = _module_with(pool, monkeypatch)
+    with pytest.raises(SystemExit, match="--capability"):
+        module.cmd_setup(_setup_args(long_lived=False, capability=["PiiRevealer"]))
+    assert pool.created == []

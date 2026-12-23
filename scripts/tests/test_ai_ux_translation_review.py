@@ -395,9 +395,9 @@ def test_the_budget_is_split_with_headroom_and_counts_the_larger_cost(
     first, second = record["locales"]
     assert first["counted_usd"] == 3.0
     pinned = second["session"]["pinned_cost_usd"]
-    assert pinned == pytest.approx(0.024)
+    assert pinned == pytest.approx(0.0264)
     assert second["counted_usd"] == pytest.approx(pinned)
-    assert record["spent_usd"] == pytest.approx(3.024)
+    assert record["spent_usd"] == pytest.approx(3.0264)
 
 
 @pytest.mark.unit

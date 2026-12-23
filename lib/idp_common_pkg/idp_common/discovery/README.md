@@ -203,6 +203,32 @@ analysis and `DocumentVisualTool` to that cluster's members and to
 `max_sample_size` distinct documents (viewing one again is free). A request outside
 either bound returns a tool error the agent can read, rather than an image.
 
+### Every request the multi-document agent sends is held to the request size
+
+A repeated view is free against `max_sample_size` but not against the request: the
+agent's conversation is never trimmed (`NullConversationManager`), so every
+`get_document_image` call adds an image that every later request re-sends.
+`DiscoveryAgent._create_agent` therefore installs
+`idp_common.utils.agent_request_size.install_agent_request_size_guard`, the guard
+agentic extraction uses, on the agent's Bedrock client: each request over
+`image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` is sent as a re-encoded copy, and
+`agent.messages` keeps its own bytes (see
+[the extraction README](../extraction/README.md#every-agent-model-call-is-held-to-the-request-size--idp_commonutilsagent_request_size)
+for the ladder and its costs). A request the last rung cannot fit raises
+`RequestImagePayloadTooLarge` before it is sent; `analyze_cluster` finds it on the
+cause chain (Strands wraps it in `EventLoopException`) and records the cluster as
+failed with a message naming the image count, the bytes, the budget and the
+configured `max_sample_size` (which bounds distinct documents, not repeated views,
+and the message says so), rather than the refusal's own text, whose remedy names
+the extraction stage's image settings. `DocumentVisualTool` compresses each document
+once and returns the same bytes object on every view, so the guard's ladder, which
+encodes each distinct object once per rung, re-encodes a repeatedly viewed document
+once rather than once per view
+([#2601](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2601)).
+
+Tests: `tests/unit/discovery/test_discovery_request_size.py`, which runs the real
+agent with only `converse_stream` scripted.
+
 ### Rules discovery saves only into a named profile
 
 `RulesDiscovery` with a configuration manager (that is, without `config=`) requires
@@ -434,6 +460,49 @@ silently dropped rather than reported.** `without_ground_truth`,
 `model_id` and `user_prompt`. `rules` is `RuleDiscoveryConfig`, which spells them
 `model` and `task_prompt`. `discovery.rules.model_id` and
 `discovery.without_ground_truth.model` are both unread keys.
+
+### Sending discovery calls to a LambdaHook
+
+`without_ground_truth`, `with_ground_truth`, `auto_split` and `rules` take
+`model_id` (`model` for `rules`) `LambdaHook` with a `model_lambda_hook_arn` beside
+it, and their calls then go to that Lambda function instead of Bedrock (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The sample
+document is a Converse `document` block, which `BedrockClient` uploads under
+`temp/lambdahook/` and sends as `document.source.s3Location`; the discovery
+functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
+falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Run through `idp-cli discover` or
+the SDK against a stack, `DiscoveryOperation._hook_staging_bucket` looks up the
+stack's `DiscoveryBucket` for each operation and passes it to `ClassesDiscovery`
+(`lambda_hook_staging_bucket=`), unless the caller set either variable. It is
+not written to the process environment, so a process working with two stacks
+stages each one's documents in its own bucket. A headless stack has none, and a
+hook call that has to stage a document then fails naming both variables. Rule discovery's agentic path
+(`rules.agentic.enabled`) sends every agent turn to `rules.model_lambda_hook_arn`
+when `rules.model` is `LambdaHook`, by passing that ARN to `structured_output` as
+`extraction.model_lambda_hook_arn`.
+
+`multi_document.model_lambda_hook_arn` is read by two steps. With
+`embedding_model_id: LambdaHook`, `EmbeddingService` sends each document image to
+it as a protocol version 2 `embed` request (context `discovery/embedding`), staged
+in the discovery bucket by the embed function; and the reflection report, the one
+single-call analysis step, uses it when `analysis_model_id` is `LambdaHook`. One
+function serving both reads the request's `operation`. The per-cluster analysis
+agent reads the same
+`analysis_model_id` and has no hook route yet, so `analysis_model_id: LambdaHook`
+is refused: `merge_utils.validate_config` reports it as an error, a
+`ConfigurationManager` save that sets it raises `ConfigurationValidationError`,
+and `startMultiDocDiscovery` refuses a job whose profile has it, all with
+`lambda_hook_coverage.MULTI_DOC_ANALYSIS_HOOK_MESSAGE`. The save step's hook
+branch for the reflection is therefore reached only by a profile stored without
+those checks; otherwise it keeps the built-in analysis model, as before.
+
+Under a hook-only profile the whole pipeline is refused before a job starts, and
+each step that calls a model (the embed step, every cluster analysis and the save
+step, before its reflection call) checks
+the job's profile again with `hook_only.refuse_if_job_profile_is_hook_only`, so a
+profile made hook-only while the job runs stops it at the next such step. That
+check raises the retryable `HookOnlyPolicyUnconfirmed` when the state cannot be
+read and none is known, and the state machine retries it on each of those steps.
 
 ### Models written in code follow the Region
 

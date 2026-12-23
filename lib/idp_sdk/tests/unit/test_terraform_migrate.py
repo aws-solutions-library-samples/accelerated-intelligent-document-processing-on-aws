@@ -163,6 +163,43 @@ class TestPlan:
         for address, import_id in SPIKE_IMPORTS.items():
             assert planned.get(address) == import_id, address
 
+    def test_a_module_writing_the_key_and_groups_with_aws_gets_aws_imports(
+        self, tmp_path
+    ):
+        """A module from the aws translation mode declares the key and the groups
+        as hashicorp/aws resources; the plan imports there, with those types'
+        import ids, instead of at the awscc addresses older modules had."""
+        groups = ("viewer", "admin", "reviewer", "author")
+        source = module_copy(
+            tmp_path,
+            replace=[
+                (
+                    'resource "awscc_kms_key" "customer_managed_encryption_key" {',
+                    'resource "aws_kms_key" "customer_managed_encryption_key" {',
+                ),
+                *[
+                    (
+                        f'resource "awscc_cognito_user_pool_group" "{g}_group" {{',
+                        f'resource "aws_cognito_user_group" "{g}_group" {{',
+                    )
+                    for g in groups
+                ],
+            ],
+        )
+        plan = tm.build_plan(
+            old_state(), source, admin_email=ADMIN, user_lookup=admin_exists
+        )
+        planned = {r.new_address: r.import_id for r in plan.imports}
+        assert planned["module.idp.aws_kms_key.customer_managed_encryption_key"] == (
+            KEY_ID
+        )
+        for g in groups:
+            name = g.capitalize()
+            assert planned[f"module.idp.aws_cognito_user_group.{g}_group"] == (
+                f"{POOL}/{name}"
+            )
+        assert not any("awscc_" in (a or "") for a in planned)
+
     def test_the_user_pool_is_imported_by_its_own_phase_not_adopt_tf(self):
         plan = build()
         pool = next(r for r in plan.imports if r.kind == "user_pool")
@@ -2750,6 +2787,12 @@ class TestTerraformCredentials:
         assert tm.terraform_role_arn(main) == ROLE_ARN
         main.write_text(tf.render_provider_blocks(REGION))
         assert tm.terraform_role_arn(main) is None
+
+    def test_a_main_tf_without_an_awscc_block_is_read_by_its_aws_block(self, tmp_path):
+        main = tmp_path / "main.tf"
+        main.write_text(tf.render_provider_blocks(REGION, ROLE_ARN, awscc=False))
+        assert 'provider "awscc"' not in main.read_text()
+        assert tm.terraform_role_arn(main) == ROLE_ARN
 
     def test_providers_that_disagree_are_refused(self, tmp_path):
         main = tmp_path / "main.tf"

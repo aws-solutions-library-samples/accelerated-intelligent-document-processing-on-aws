@@ -1,3 +1,5 @@
-# idp_common provided by Lambda Layer (IDPCommonAgentsLayer)
-# Layer includes: core + agents (strands-agents, bedrock-agentcore, etc.)
-# idp_sdk bundled directly with Lambda function code
+../../../lib/idp_common_pkg[agents]
+# idp_common[agents]: strands-agents, bedrock-agentcore and the rest.
+# The batch tools (tools/batch_*.py) import idp_sdk's client, which the removed
+# idp_common layers used to carry beside idp_common.
+../../../lib/idp_sdk

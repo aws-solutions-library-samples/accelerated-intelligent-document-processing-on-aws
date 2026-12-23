@@ -26,7 +26,7 @@ run on its own with `PHASE=`, which is how a stopped release is resumed.
 | Phase | Command | Steps |
 |---|---|---|
 | `git` | `make release PHASE=git` | Preflight: `VERSION` final, tree clean, `develop` and `main` identical locally and on both remotes, `main` an ancestor of `develop`, no `v<x.y.z>` tag or GitHub Release yet, the CHANGELOG section's Templates block naming every Region `scripts/aws-release.sh` publishes, and `make solution-profile-check` passing. Then it merges `develop` into `main` with `--no-ff` and the message `Merge branch 'develop' v<x.y.z>`, tags `v<x.y.z>`, and pushes `main` and the tag to both remotes |
-| `publish` | `make release PHASE=publish` | Preflight: HEAD is the tag on both remotes, tree clean, `idp-cli --version` matches, and the account and role of the credentials, which the confirmation names. With `RELEASE_ACCOUNT_ID` set, a different account is refused. Then it runs `scripts/aws-release.sh` (log in `scratch/release-<x.y.z>-publish.log`), printing each Region's start and finish with its duration, a heartbeat every minute with the publisher's latest status line, and a warning after five minutes with no output. While that runs it creates the GitHub Release as a **draft**, titled `v<x.y.z>`, with the CHANGELOG section from its heading through its Templates block as the notes. It then verifies, without credentials, every Region's versioned template, floating template, `idp-main-latest.json` and template `Description`, and only then publishes the release as latest. After that it runs phase `post` |
+| `publish` | `make release PHASE=publish` | Preflight: HEAD is the tag on both remotes, tree clean, `idp-cli --version` matches, and the account and role of the credentials, which the confirmation names. With `RELEASE_ACCOUNT_ID` set, a different account is refused. Then it runs `scripts/aws-release.sh` (log in `scratch/release-<x.y.z>-publish.log`; the Decider and Test Set Generator images are built and released, from an x86_64 host in the remote arm64 builder, so the credentials need its permissions (`docs/release-runbook.md` section 1.4, and `iam-roles/publisher/` for a ready-made role covering one bucket basename); `IDP_SKIP_DOCKERFILE_IMAGES=1` in the environment leaves them out, any other value is refused, and the publish step prints which it is doing. The decider adds about 8 minutes of CodeBuild time to the first Region, and about 2.7 GB per Region once the image layout is uploaded), printing each Region's start and finish with its duration, a heartbeat every minute with the publisher's latest status line, and a warning after five minutes with no output. While that runs it creates the GitHub Release as a **draft**, titled `v<x.y.z>`, with the CHANGELOG section from its heading through its Templates block as the notes. It then verifies, without credentials, every Region's versioned template, floating template, `idp-main-latest.json` and template `Description`, and only then publishes the release as latest. After that it runs phase `post` |
 | `post` | `make release PHASE=post` | `make docs-deploy` from the tag. Then it switches to `develop`, fast-forwards it to `main`, runs `make version V=<x.y.z+1>.dev1`, commits `Start <x.y.z+1>.dev1 development`, and pushes `develop` to both remotes. `SKIP_DOCS=1` or `SKIP_BUMP=1` leaves out one half |
 
 `DRY_RUN=1` prints every command and runs only the read-only checks; with a dirty tree or
@@ -34,9 +34,16 @@ before the tag exists it reports those as warnings instead of stopping. At a ter
 confirmation can be typed instead of passing `CONFIRM=`; the Bash tool and `!` commands
 have no terminal, so they must pass it.
 
-The publish took 17 minutes for 0.6.16: about 6 for the first Region, which builds, and
-3 to 5 for each later one, which reuses that build and only uploads. Isengard
-credentials can expire during a long run; start with a fresh session.
+The publish builds every Lambda container image and the web UI on the host it runs
+on, so that terminal also needs the publish toolchain: Docker with a reachable daemon
+and the buildx plugin, the `idp-publish` builder, Node.js 26 or later and npm. `make
+check-build-tools` reports it and `make setup-build-tools` installs buildx and creates
+the builder; without them the publish stops at its prerequisite check in the first
+Region. The publish took 17 minutes for 0.6.16, whose functions were zip files: about 6
+for the first Region, which builds, and 3 to 5 for each later one, which reuses that
+build and only uploads. From 0.7.0 the first Region also builds every container image,
+so it takes longer; that duration has not been recorded here yet. The publishing
+account's credentials can expire during a long run; start with a fresh session.
 
 ## Procedure
 

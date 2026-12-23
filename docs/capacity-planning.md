@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/6e668c2f-c6dc-490e-a4ce-10c533cd330e
 **The arithmetic assumes the Textract-plus-Bedrock pipeline**, whose well-defined
 processing steps (OCR, Classification, Extraction, Assessment, Summarization) carry
 predictable Bedrock model quota requirements. A deployment running documents through
-BDA mode (`use_bda: true`) has a different step set and a different quota profile, and
+Blueprint mode (`use_aws_blueprints: true`) has a different step set and a different quota profile, and
 capacity planning does not support it — see
 [Pipeline mode only](#pipeline-mode-only).
 
@@ -115,7 +115,7 @@ The capacity calculation system provides the following analysis through its reso
 - **Single-class document validation** - multi-class documents are not supported
 
 **Metering Data Processing**:
-- Context-prefixed key parsing (OCR/, Classification/, Splitting/, SectionClassification/, Extraction/, Assessment/, Summarization/, BDAProject/bda/)
+- Context-prefixed key parsing (OCR/, Classification/, Splitting/, SectionClassification/, Extraction/, Assessment/, Summarization/, BDAProject/bda/, TextractInsights/textract-insights/)
 - All three classification contexts are summed into the one classification figure: `Classification/` carries the Bedrock tokens under `strategy: combined`, and `Splitting/` and `SectionClassification/` carry them under `strategy: split_then_classify` (see [Which context the tokens arrive under](#which-context-the-tokens-arrive-under))
 - Token count aggregation from inputTokens, outputTokens, and totalTokens fields
 - Request count calculation: average requests per document from metering samples
@@ -294,15 +294,19 @@ requirement is a floor: add that demand to the models it uses yourself.
 - `RECOMMENDATION_LARGE_DOC_THRESHOLD`: Token threshold for large document warning
 - `RECOMMENDATION_HIGH_PAGE_THRESHOLD`: Page count threshold for high page warning
 
-### Environment Variables (UI)
+### UI defaults
 
-**UI Configuration Parameters**:
-- `VITE_DEFAULT_MAX_LATENCY`: Default maximum latency setting in **seconds** (default: 60)
-- `VITE_DEFAULT_TOKENS_BY_STEP`: JSON object with default token limits per processing step
-- `VITE_DEFAULT_MAX_TOKENS_PER_REQUEST`: Default maximum tokens per API request (4000)
-- `VITE_BDA_TOKENS_PER_PAGE`: Estimated tokens per page for BDA-mode documents (2000)
-- `VITE_AWS_REGION`: AWS region for console URL generation (required)
-- `VITE_BEDROCK_MODEL_QUOTA_CODES`: Optional JSON mapping for direct quota code links
+The planner's starting values are fixed in the UI (`UI_CONSTANTS` in
+`src/ui/src/runtime-config.ts`); no stack parameter sets them:
+
+- Maximum latency: 60 **seconds**
+- Tokens per model request, by step: OCR 4000, Classification 2000, Extraction 8000,
+  Assessment 4000, Summarization 4000
+- Tokens per request for any other step: 4000
+- Estimated tokens per page for Blueprint-mode documents: 2000
+
+The AWS Region used for console URLs is the stack's, read from the UI's
+`runtime-config.json` (see [Runtime configuration](./web-ui.md#runtime-configuration-runtime-configjson)).
 
 ## Using the Capacity Planning System
 
@@ -322,9 +326,9 @@ is present in every deployment.
 
 Capacity planning calculates quota requirements for the pipeline mode steps (OCR,
 Classification, Extraction, Assessment, Summarization), which is the right basis for a
-configuration profile whose documents run in pipeline mode (`use_bda: false`). It does
-not support BDA mode. When the selected profile sets `use_bda: true`, the screen shows a
-**⚠️ BDA mode is not supported** alert and disables **Calculate Capacity
+configuration profile whose documents run in pipeline mode (`use_aws_blueprints: false`). It does
+not support Blueprint mode. When the selected profile sets `use_aws_blueprints: true`, the screen shows a
+**⚠️ Blueprint mode is not supported** alert and disables **Calculate Capacity
 Requirements**, because the quota requirements it would report are for steps those
 documents never call.
 
@@ -543,8 +547,7 @@ Where:
 **Direct AWS Console Integration**:
 - "Request Increase" buttons that open AWS Service Quotas console
 - Region-specific console URLs using configured AWS region
-- Direct links to specific model quotas when `VITE_BEDROCK_MODEL_QUOTA_CODES` is configured
-- Fallback to generic Bedrock quotas page when configuration is missing
+- The Amazon Bedrock page of the Service Quotas console in the stack's Region
 
 **OCR Quota Handling**:
 - OCR quota requirements are **automatically skipped** when OCR tokens are 0 (OCR not in use)

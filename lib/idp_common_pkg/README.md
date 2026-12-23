@@ -17,7 +17,7 @@ This README provides a high-level overview of the package. For detailed document
 - [**Summarization**](idp_common/summarization/README.md): Document summary generation
 - [**DynamoDB**](idp_common/dynamodb/README.md): Document tracking storage in the TrackingTable, plus the [document service factory](idp_common/docs_service_README.md) most Lambdas call
 - [**Reporting**](idp_common/reporting/README.md): Analytics data storage and management
-- [**BDA**](idp_common/bda/README.md): Integration with Bedrock Data Automation
+- [**BDA**](idp_common/blueprints/README.md): Integration with Bedrock Data Automation
 
 ## ✨ Components
 

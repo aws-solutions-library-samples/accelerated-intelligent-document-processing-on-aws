@@ -118,7 +118,7 @@
       "I001": 1
     },
     "nested/bedrockkb/src/s3_vectors_manager/handler.py": {
-      "F841": 2,
+      "F841": 1,
       "I001": 1
     },
     "patterns/unified/src/assessment_function/assessment_validator.py": {
@@ -168,9 +168,6 @@
     "src/lambda/agent_chat_processor/index.py": {
       "I001": 1
     },
-    "src/lambda/agentcore_gateway_manager/index.py": {
-      "I001": 1
-    },
     "src/lambda/agentcore_mcp_handler/index.py": {
       "F541": 3
     },
@@ -215,9 +212,6 @@
     },
     "src/lambda/create_chat_session_resolver/index.py": {
       "F401": 1,
-      "I001": 1
-    },
-    "src/lambda/dashboard_merger/index.py": {
       "I001": 1
     },
     "src/lambda/discovery_processor/index.py": {
@@ -274,9 +268,6 @@
     "src/lambda/multi_doc_discovery/save_handler.py": {
       "I001": 1
     },
-    "src/lambda/ocr_benchmark_deployer/index.py": {
-      "I001": 1
-    },
     "src/lambda/ocr_benchmark_deployer/test_local.py": {
       "F401": 2,
       "I001": 1
@@ -298,9 +289,6 @@
     },
     "src/lambda/test_set_zip_extractor/index.py": {
       "F541": 1,
-      "I001": 1
-    },
-    "src/lambda/update_settings/index.py": {
       "I001": 1
     },
     "src/lambda/user_sync/index.py": {
@@ -345,7 +333,6 @@
     "nested/bedrockkb/src/opensearch_index_custom_resource/oss_utils.py",
     "nested/bedrockkb/src/s3_vectors_manager/handler.py",
     "nested/bedrockkb/src/start_ingestion_job_custom_resource/handler.py",
-    "nested/bedrockkb/src/start_ingestion_job_custom_resource/test_handler.py",
     "notebooks/_run_nb.py",
     "notebooks/_validate_notebooks.py",
     "notebooks/examples/demo-lambda/GENAIIDP-notebook-demo-extractor.py",
@@ -383,11 +370,9 @@
     "scripts/sdlc/validate_service_role_permissions.py",
     "scripts/security/live_checks/oidc_provider/deploy.py",
     "scripts/security/live_checks/verify_execution_scope.py",
-    "scripts/security/live_checks/verify_idp_group_mapping.py",
     "scripts/srt/ci_paths.py",
     "scripts/srt/tests/test_ci_paths.py",
     "scripts/srt/tests/test_scanner_health.py",
-    "scripts/test_api_rbac.py",
     "scripts/tests/test_asl_placeholder_substitution.py",
     "scripts/tests/test_check_python_arn_partitions.py",
     "scripts/tests/test_contributing_doc.py",
@@ -411,7 +396,6 @@
     "src/lambda/backfill_gsi_attributes/index.py",
     "src/lambda/batch_pre_processor/index.py",
     "src/lambda/batch_pre_processor/test_index.py",
-    "src/lambda/bda_ocr_project/tests/test_index.py",
     "src/lambda/calculate_capacity/index.py",
     "src/lambda/calculate_capacity/test_capacity_calculations.py",
     "src/lambda/calculate_capacity/test_validation.py",
@@ -435,7 +419,6 @@
     "src/lambda/finetuning_job_status_checker/index.py",
     "src/lambda/finetuning_list_documents/index.py",
     "src/lambda/finetuning_merge_data/index.py",
-    "src/lambda/initialize_counter/index.py",
     "src/lambda/ipset_updater/index.py",
     "src/lambda/job_tracker/test_index.py",
     "src/lambda/lookup_function/index.py",
@@ -456,7 +439,6 @@
     "src/lambda/start_codebuild/index.py",
     "src/lambda/test_file_copier/test_index.py",
     "src/lambda/test_set_zip_extractor/index.py",
-    "src/lambda/update_settings/index.py",
     "src/lambda/user_management/test_scan_pagination.py",
     "src/lambda/user_sync/index.py",
     "src/lambda/w2_dataset_deployer/index.py",
@@ -464,8 +446,8 @@
     "src/lambda/workflow_tracker/test_notify_circuit_breaker.py"
   ],
   "highWaterMark": {
-    "lintDebtFiles": 67,
-    "lintFindings": 165,
-    "formatDebtFiles": 147
+    "lintDebtFiles": 63,
+    "lintFindings": 160,
+    "formatDebtFiles": 141
   }
 }

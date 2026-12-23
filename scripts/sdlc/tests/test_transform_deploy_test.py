@@ -98,6 +98,8 @@ CORE = {
     "OutputBucket": "AWS::S3::Bucket",
     "TrackingTable": "AWS::DynamoDB::Table",
     "PATTERNSTACK": "AWS::CloudFormation::Stack",
+    "ImageBootstrap": "Custom::IdpImageBootstrap",
+    "UpgradeNeutraliser": "Custom::IdpUpgradeNeutraliser",
 }
 
 
@@ -124,6 +126,32 @@ def test_headless_fails_if_ui_survived(wired):
     result = _run("headless", wired)
     assert not result["success"]
     assert "UserPool" in result["error"]
+
+
+def test_headless_fails_if_the_ui_deployer_survived(wired):
+    """The prebuilt UI's deployer is UI: a surviving one is a headless failure."""
+    wired["resources"] = {**CORE, "WebUIDeployment": "Custom::IdpWebUIDeployment"}
+    result = _run("headless", wired)
+    assert not result["success"]
+    assert "WebUIDeployment" in result["error"]
+
+
+@pytest.mark.parametrize("variant_key", ["headless", "govcloud"])
+@pytest.mark.parametrize("missing", ["ImageBootstrap", "UpgradeNeutraliser"])
+def test_both_variants_fail_without_the_image_release_resources(
+    wired, variant_key, missing
+):
+    """Neither transform may remove the image bootstrap or the neutraliser."""
+    wired["resources"] = {
+        **{k: v for k, v in CORE.items() if k != missing},
+        "UserPool": "AWS::Cognito::UserPool",
+    }
+    if variant_key == "headless":
+        del wired["resources"]["UserPool"]
+    result = _run(variant_key, wired)
+    assert not result["success"]
+    assert f"image release resource missing: {missing}" in result["error"]
+    assert not wired["inference"]
 
 
 def test_headless_fails_if_processing_core_was_stripped(wired):
@@ -588,3 +616,20 @@ def test_phase_rejects_arguments_that_would_bypass_the_state_file(
     rc, _ = _phase(wired, tmp_path, "deploy", *extra)
     assert rc == 2
     assert not any("idp-cli deploy" in c for c in wired["commands"])
+
+
+def test_a_variant_whose_stack_is_left_standing_fails(wired, monkeypatch):
+    # The variant passed; its stack delete did not complete, so it fails (#2753).
+    wired["resources"] = dict(CORE)
+    finding = "stack idp-0101-000000-headless was not deleted: final status X"
+    monkeypatch.setattr(
+        tdt.cbd,
+        "cleanup_stack",
+        lambda r: tdt.cbd.TeardownFindings(
+            [finding], stack_deleted=False, stack_finding=finding
+        ),
+    )
+    result = _run("headless", wired)
+    assert result["success"] is False
+    assert result["failure_type"] == "teardown"
+    assert result["error"] == finding

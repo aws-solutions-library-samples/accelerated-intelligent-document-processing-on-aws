@@ -257,6 +257,13 @@ def test_script_src_admits_no_inline_or_evaluated_script():
 #: omits it is a same-origin script/style delivered with no policy at all.
 WEB_UI_METHODS = ("WebUIRootMethod", "WebUIProxyMethod")
 CSP_HEADER = "method.response.header.Content-Security-Policy"
+#: The status codes each method answers with. The root is a MOCK that only
+#: redirects to ``index.html``; the proxy serves every file from S3, so its error
+#: responses are reachable by any URL and must carry the policy too.
+WEB_UI_STATUSES = {
+    "WebUIRootMethod": {"302"},
+    "WebUIProxyMethod": {"200", "404", "500"},
+}
 
 
 def _responses(logical_id: str) -> tuple[list[dict], list[dict]]:
@@ -280,9 +287,11 @@ def test_every_web_ui_response_actually_sends_the_policy():
     expected = {"Fn::FindInMap": ["WebUiSecurity", "ContentSecurityPolicy", "Value"]}
     for logical_id in WEB_UI_METHODS:
         integration_responses, method_responses = _responses(logical_id)
-        assert len(integration_responses) >= 3, (
-            f"{logical_id} declares only {len(integration_responses)} integration "
-            "responses; the 200/404/500 set is what this test scopes over"
+        statuses = {r["StatusCode"] for r in integration_responses}
+        assert statuses == WEB_UI_STATUSES[logical_id], (
+            f"{logical_id} answers with {sorted(statuses)}; this test scopes over "
+            f"{sorted(WEB_UI_STATUSES[logical_id])}, so update WEB_UI_STATUSES with "
+            "the new response and keep it carrying the policy"
         )
         for response in integration_responses:
             status = response["StatusCode"]
