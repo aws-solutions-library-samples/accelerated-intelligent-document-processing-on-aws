@@ -447,6 +447,7 @@ class ReviewQueueService:
         s3: Any = None,
         document_loader: Optional[Callable[[str], Any]] = None,
         user_lookup: Optional[Callable[[str], Optional[UserInfo]]] = None,
+        scope_lookup: Optional[Callable[[UserInfo], Optional[list[str]]]] = None,
         output_bucket: str = "",
         document_service: Any = None,
         configuration_of: Optional[Callable[[str, Optional[int]], Any]] = None,
@@ -457,7 +458,9 @@ class ReviewQueueService:
         revision: an object with ``.mode`` and ``.config``. The API resolver
         passes it; without it the mode of an item that records none is unknown.
         ``retention_days`` is how long a case item is kept (the stack's data
-        retention).
+        retention). ``scope_lookup(user)`` returns another user's
+        ``allowedConfigVersions`` (``None`` when unrestricted) and raises when it
+        cannot be read; ``reassign`` holds the assignee to it.
         """
         if s3 is None:
             import idp_common.s3 as s3_module
@@ -471,6 +474,7 @@ class ReviewQueueService:
         self.s3 = s3
         self.document_loader = document_loader
         self.user_lookup = user_lookup
+        self.scope_lookup = scope_lookup
         self.output_bucket = output_bucket
         self.document_service = document_service
         self.configuration_of = configuration_of
@@ -2554,7 +2558,15 @@ class ReviewQueueService:
             email=email,
             groups=frozenset(groups),
             is_admin="Admin" in groups,
+            allowed_versions=self._assignee_scope(info, groups),
         )
+        # The assignee's own calls are held to their configuration-profile scope,
+        # so work they could never open is not assigned to them.
+        if not self._admits(assignee, old.profile):
+            raise ReviewValidationError(
+                "ASSIGNEE_NOT_ELIGIBLE",
+                "the Annotator's configuration scope doesn't include this item",
+            )
         if not self.directory.is_member(
             assignee.model_copy(update={"is_admin": False}), old.profile, old.queue
         ):
@@ -2572,6 +2584,28 @@ class ReviewQueueService:
         if former_email:
             self.notify.claim_released(new, former_email, "reassign")
         return item_view(new, caller)
+
+    def _assignee_scope(self, info: UserInfo, groups: set[str]) -> Optional[list[str]]:
+        """The assignee's ``allowedConfigVersions``; ``None`` when unrestricted.
+
+        An Admin is unscoped and is not looked up. A lookup that fails refuses the
+        assignment rather than reading as "unrestricted". A service built without
+        a ``scope_lookup`` (``create_review_queue_service`` always gives one)
+        applies no scope here.
+        """
+        if "Admin" in groups or self.scope_lookup is None:
+            return None
+        try:
+            return self.scope_lookup(info)
+        except Exception as exc:  # noqa: BLE001 — fail closed on any lookup failure
+            logger.warning(
+                "Refusing review assignment: assignee scope unavailable (%s)",
+                type(exc).__name__,
+            )
+            raise ReviewValidationError(
+                "ASSIGNEE_NOT_ELIGIBLE",
+                "the Annotator's configuration scope could not be read",
+            ) from None
 
     def take_over(
         self, caller: CallerContext, object_key: str, cycle_id: str
@@ -3580,6 +3614,8 @@ def create_review_queue_service(
         return None
     from idp_common.docs_service import create_document_service
 
+    from .caller_scope import user_scope_lookup
+
     documents = create_document_service(mode="dynamodb")
     pool = os.environ.get("USER_POOL_ID", "")
     return ReviewQueueService(
@@ -3588,6 +3624,7 @@ def create_review_queue_service(
         finalize_sender=create_finalize_sender(documents),
         document_loader=documents.get_document,
         user_lookup=cognito_user_lookup(pool) if pool else None,
+        scope_lookup=user_scope_lookup(cache={}),
         output_bucket=os.environ.get("OUTPUT_BUCKET", ""),
         document_service=documents,
         configuration_of=configuration_of,
