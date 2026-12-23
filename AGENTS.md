@@ -7,7 +7,8 @@ agent that follows the `AGENTS.md` convention.
 Keep the project instructions in this file. Do not add a `CLAUDE.md` at any depth:
 when both names exist, Claude Code reads only `CLAUDE.md`, so this file would stop
 loading without any error. `scripts/tests/test_agent_instructions_file.py` fails on
-a tracked `CLAUDE.md`, and `CLAUDE.local.md` is gitignored for the same reason.
+any `CLAUDE.md` that git does not ignore, and `CLAUDE.local.md` is gitignored for
+the same reason.
 
 ## Project Overview
 

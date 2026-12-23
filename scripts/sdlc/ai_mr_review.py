@@ -1063,6 +1063,52 @@ def pin_instructions_to_target_branch(
     return modified, unpinnable
 
 
+def remove_unpinnable(worktree: Path, unpinnable: list[str]) -> list[str]:
+    """Delete each instruction file that :func:`pin_instructions_to_target_branch`
+    could not pin, and return what was deleted.
+
+    A file with no target-branch copy carries only the MR's own text, so it is
+    removed rather than left in force. Without this, a nested ``AGENTS.md`` that
+    an MR adds would stay in the worktree, because ``**/AGENTS.md`` is a ``pin``
+    location and no ``remove`` glob matches it.
+    """
+    removed: list[str] = []
+    for entry in unpinnable:
+        relative = entry.split(" (", 1)[0]
+        path = worktree / relative
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+            removed.append(relative)
+    return removed
+
+
+def prepare_instructions(
+    worktree: Path, target_branch: str
+) -> tuple[list[str], list[str], list[str]]:
+    """Pin the instruction files, then remove the agent configuration.
+
+    Returns ``(modified, unpinnable, removed)``. A head-only instruction file is
+    removed by :func:`remove_unpinnable`, so ``unpinnable`` keeps only entries
+    whose file is still in the worktree.
+    """
+    modified, unpinnable = pin_instructions_to_target_branch(worktree, target_branch)
+    keep = frozenset(
+        relative
+        for relative in instruction_files(worktree, target_branch)
+        if (worktree / relative).is_file()
+        and not any(entry.startswith(f"{relative} (") for entry in unpinnable)
+    )
+    removed = neutralise_agent_config(worktree, keep)
+    removed = sorted(removed + remove_unpinnable(worktree, unpinnable))
+    # A head-only instruction file is gone now, not in force.
+    unpinnable = [
+        entry
+        for entry in unpinnable
+        if (worktree / entry.split(" (", 1)[0]).exists()
+    ]
+    return modified, unpinnable, removed
+
+
 def export_base_tree(destination: Path, iid: int, target_branch: str) -> str:
     """Export the merge-base tree as plain files, for before/after comparison.
 
@@ -1901,24 +1947,11 @@ def review_one(
 
         # The review criteria come from the target branch, never from the MR, and
         # anything in the checkout that would EXECUTE the MR's code is removed.
-        skills_modified, unpinnable = pin_instructions_to_target_branch(
+        skills_modified, unpinnable, removed = prepare_instructions(
             worktree, merge_request.target_branch
         )
-        keep = frozenset(
-            relative
-            for relative in instruction_files(worktree, merge_request.target_branch)
-            if (worktree / relative).is_file()
-            and not any(entry.startswith(f"{relative} (") for entry in unpinnable)
-        )
-        removed = neutralise_agent_config(worktree, keep)
         if removed:
             print(f"  neutralised in worktree: {len(removed)} file(s): {removed[:20]}")
-        # A head-only file under a removed location is gone now, not in force.
-        unpinnable = [
-            entry
-            for entry in unpinnable
-            if (worktree / entry.split(" (", 1)[0]).exists()
-        ]
         for entry in unpinnable:
             print(f"  ⚠️  could not pin: {entry}")
 

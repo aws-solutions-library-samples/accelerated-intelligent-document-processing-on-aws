@@ -617,6 +617,34 @@ def test_the_review_reads_the_target_branch_agents_md(
 
 
 @pytest.mark.unit
+def test_a_nested_agents_md_the_mr_adds_is_removed(mod, tmp_path, monkeypatch) -> None:
+    """A nested ``AGENTS.md`` with no target-branch copy is deleted, not left in force.
+
+    ``**/AGENTS.md`` is a ``pin`` location and no ``remove`` glob matches it, so the
+    removal step alone would keep the MR's own text.
+    """
+    worktree = tmp_path / "head"
+    (worktree / "sub").mkdir(parents=True)
+    (worktree / "AGENTS.md").write_text("HEAD-SUPPLIED\n")
+    (worktree / "sub" / "AGENTS.md").write_text("HEAD-SUPPLIED\n")
+
+    def fake_run(command, **_kwargs):
+        if "ls-tree" in command:
+            return subprocess.CompletedProcess(command, 0, "AGENTS.md\n", "")
+        if command[-1].endswith(":sub/AGENTS.md"):
+            return subprocess.CompletedProcess(command, 128, "", "not in target")
+        return subprocess.CompletedProcess(command, 0, "TARGET COPY\n", "")
+
+    monkeypatch.setattr(mod, "_run", fake_run)
+    _modified, unpinnable, removed = mod.prepare_instructions(worktree, "develop")
+
+    assert "sub/AGENTS.md" in removed
+    assert unpinnable == []
+    assert not (worktree / "sub" / "AGENTS.md").exists()
+    assert (worktree / "AGENTS.md").read_text() == "TARGET COPY\n"
+
+
+@pytest.mark.unit
 def test_the_documented_location_table_is_not_empty() -> None:
     """An empty table parametrises to zero cases, which pytest reports as a skip."""
     assert len(DOCUMENTED_PROJECT_LOCATIONS) >= 15

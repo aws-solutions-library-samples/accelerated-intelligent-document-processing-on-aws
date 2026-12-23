@@ -361,11 +361,12 @@ root, which Claude Code and other coding agents read. Claude Code reads it from
 version 2.1.277 on, and only when no `CLAUDE.md` or `CLAUDE.local.md` is in the
 working directory or a directory above it. So:
 
-- Do not commit a `CLAUDE.md` anywhere. `scripts/tests/test_agent_instructions_file.py`
-  fails on one.
+- Do not add a `CLAUDE.md` anywhere. `scripts/tests/test_agent_instructions_file.py`
+  fails on any `CLAUDE.md` that git does not ignore, committed or not.
 - A personal `CLAUDE.local.md` in your checkout is gitignored, but it stops Claude
   Code from reading `AGENTS.md` for you. To keep one, set Claude Code's **Project
-  instructions** setting to `claude-md-and-agents-md`, which loads both.
+  instructions** setting to `claude-md-and-agents-md`, which loads both. See
+  [How Claude remembers your project](https://code.claude.com/docs/en/memory).
 
 ### Documentation lives in two tiers
 

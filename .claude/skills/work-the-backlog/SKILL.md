@@ -507,7 +507,8 @@ defect:
   `pyrightconfig.json`
 - CI configuration and hooks: `.github/`, `.gitlab-ci.yml`, `scripts/hooks/`
 - `publish.py`, and anything that reads credentials or makes network egress
-- ⚠️ **`AGENTS.md`, `.claude/`, `.clinerules`, `.agents/` and this file.** These are the
+- ⚠️ **`AGENTS.md`, a new `CLAUDE.md`, `.claude/`, `.clinerules`, `.agents/` and this
+  file.** A new `CLAUDE.md` counts because Claude Code reads it in place of `AGENTS.md`. These are the
   instructions the *next* agent and the next run will read, so a change here is a
   persistence mechanism rather than a one-off: weaken a rule in the skill and every
   later cycle inherits it, with no diff for anyone to notice. Nothing an external
