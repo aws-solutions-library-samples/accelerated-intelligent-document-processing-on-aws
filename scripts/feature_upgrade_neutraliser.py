@@ -163,7 +163,9 @@ def released_backers() -> dict[str, list[str]] | None:
             if not match or path == HOST_TEMPLATE or path in NOT_EXTENSIONS:
                 continue
             text = _git("show", f"{tag}:{path}")
-            backers = custom_resource_backers(image_inventory.load_text(text))
+            # A release from 0.7.0 declares the neutraliser and the image bootstrap
+            # too, and the bootstrap is still a zip function: never a target.
+            backers = current_backers(image_inventory.load_text(text))
             found.setdefault(match.group(1), set()).update(backers)
     return {k: sorted(v) for k, v in sorted(found.items())}
 
@@ -180,7 +182,10 @@ def targets_for(template: str, released: dict[str, list[str]]) -> list[str]:
 
 
 def current_backers(document: dict[str, Any]) -> set[str]:
-    """The custom-resource functions of ``document`` the neutraliser targets."""
+    """The custom-resource functions of ``document`` the neutraliser targets: all but
+    the neutraliser's own and the image bootstrap's, which a template of this release
+    and of every release from 0.7.0 declares, and which the neutraliser must never
+    shim (the bootstrap is a live zip function)."""
     current = custom_resource_backers(document)
     current.discard("UpgradeNeutraliserFunction")
     current.discard("ImageBootstrapFunction")
@@ -710,7 +715,7 @@ def released_backers_at(template: Path, refs: list[str]) -> set[str]:
         text = git_revisions.show_at(top, ref, relative)
         if text is None:
             raise SystemExit(f"{relative} does not exist at {ref}")
-        found |= custom_resource_backers(image_inventory.load_text(text))
+        found |= current_backers(image_inventory.load_text(text))
     return found
 
 

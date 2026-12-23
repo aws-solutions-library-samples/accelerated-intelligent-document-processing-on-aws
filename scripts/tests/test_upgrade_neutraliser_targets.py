@@ -347,9 +347,18 @@ def test_the_snapshot_reads_the_tree(snapshot):
         crs = record["customResources"]
         assert len(crs) > 20, version
         assert any("/" in cr for cr in crs), f"{version}: no nested custom resource"
-        assert crs["PATTERNSTACK/UpdateSchemaConfig"]["backers"] == [
-            "UpdateConfigurationFunction"
-        ], version
+        # Renamed with the G2 suffix in 0.7.0, when its function became an image.
+        schema = [
+            crs[cr]
+            for cr in (
+                "PATTERNSTACK/UpdateSchemaConfig",
+                "PATTERNSTACK/UpdateSchemaConfigG2",
+            )
+            if cr in crs
+        ]
+        assert [s["backers"] for s in schema] == [["UpdateConfigurationFunction"]], (
+            version
+        )
 
 
 # --- the template ------------------------------------------------------------------------
@@ -393,7 +402,9 @@ def test_every_old_custom_resource_that_receives_a_delete_is_covered(
     for cr, cls in result.classes.items():
         if cls == "kept":
             continue
-        missing = [b for b in result.backers[cr] if b not in targets]
+        # The backers of the releases whose upgrade changes it; a release that keeps
+        # it (an image still an image) sends no Delete, so its backer is no target.
+        missing = [b for b in result.changed_backers[cr] if b not in targets]
         if missing:
             uncovered.append(f"{cr} ({cls}) <- {missing}")
         if cr.rsplit("/", 1)[-1] in passed and cr not in unt.PASS_DELETES:
@@ -752,6 +763,58 @@ def _release(projects):
 
 def _project(name, prefixed, default):
     return {"name": name, "nameHasStackPrefix": prefixed, "defaultLogGroup": default}
+
+
+def _fn(package):
+    return {"package": package}
+
+
+def test_a_custom_resource_is_classified_per_release_by_its_backers_package():
+    """An image backer that is still an image is updated in place under the same ARN,
+    so a custom resource every release backs that way is kept; one an older release
+    backs with a zip function changes its ServiceToken, and only that release's
+    backers become targets."""
+    snapshot = {
+        "releases": {
+            "0.6.0": {
+                "customResources": {
+                    "Converted": {"backers": ["OldZip"]},
+                    "ZipKept": {"backers": ["Boot"]},
+                },
+                "backingFunctions": {"OldZip": _fn("Zip"), "Boot": _fn("Zip")},
+            },
+            "0.7.0": {
+                "customResources": {
+                    "Converted": {"backers": ["NewImage"]},
+                    "ImageOnly": {"backers": ["NewImage"]},
+                    "ZipKept": {"backers": ["Boot"]},
+                },
+                "backingFunctions": {"NewImage": _fn("Image"), "Boot": _fn("Zip")},
+            },
+        }
+    }
+    current = unt.Tree()
+    image = unt.Function("Image", None, 0, False, None)
+    current.functions["NewImage"] = image
+    current.functions["Boot"] = unt.Function("Zip", "python3.12", 0, False, "i.h")
+    for cr in ("Converted", "ImageOnly"):
+        current.custom_resources[cr] = ["NewImage"]
+    current.custom_resources["ZipKept"] = ["Boot"]
+    result = unt.classify(snapshot, current, {})
+    assert result.classes == {
+        "Converted": "token-changes",
+        "ImageOnly": "kept",
+        "ZipKept": "kept",
+    }
+    assert result.targets == ["OldZip"]
+    assert result.changed_backers == {
+        "Converted": ["OldZip"],
+        "ImageOnly": [],
+        "ZipKept": [],
+    }
+    # An image backer that becomes a zip changes the ServiceToken too.
+    current.functions["NewImage"] = unt.Function("Zip", "python3.12", 0, False, "i.h")
+    assert unt.classify(snapshot, current, {}).classes["ImageOnly"] == "token-changes"
 
 
 def test_a_build_project_is_classified_by_its_name_and_logs_in_every_release():

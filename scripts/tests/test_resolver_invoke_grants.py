@@ -713,7 +713,12 @@ def _old_copies_denied_by_name(
     for record in releases.values():
         functions = record.get("backingFunctions") or {}
         for _, logical_id in targets:
-            name = (functions.get(logical_id) or {}).get("functionName")
+            function = functions.get(logical_id) or {}
+            # Only a zip copy is an old copy the neutraliser probes; an image copy
+            # (every one from 0.7.0) is the current function, updated in place.
+            if function.get("package", "Zip") != "Zip":
+                continue
+            name = function.get("functionName")
             if name:
                 name = name.replace("${AWS::StackName}", STACK)
                 old.add(name.replace("${StackName}", STACK))

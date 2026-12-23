@@ -819,6 +819,18 @@ def test_the_released_backers_snapshot_matches_the_tags():
     )
 
 
+_OWN = {"UpgradeNeutraliserFunction", "ImageBootstrapFunction"}
+
+
+def test_no_target_is_the_neutralisers_own_or_the_image_bootstrap():
+    """Every release from 0.7.0 declares both, and the bootstrap is a live zip function,
+    which the neutraliser would read as an old copy and shim."""
+    released = fun.released_backers() or fun.snapshot()
+    assert not {d: sorted(_OWN & set(b)) for d, b in released.items() if _OWN & set(b)}
+    for template in fun.extension_templates():
+        assert not _OWN & set(fun.targets_for(template, released)), template
+
+
 from git_revisions import GitError  # noqa: E402
 from tag_repository import drop_object, tagged_repo  # noqa: E402
 
