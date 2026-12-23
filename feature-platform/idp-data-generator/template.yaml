@@ -528,7 +528,10 @@ Resources:
               # DeleteAgentRuntime deletes it, both under the caller's permissions.
               # The identity is named after the runtime id, in the account's
               # default directory. The create was checked live against the
-              # identity and, separately, the directory, so both are listed.
+              # identity and, separately, the directory, so both are listed. The
+              # directory entry does not widen the grant to other identities: a
+              # direct create or delete of an identity this pattern does not match
+              # was refused live, naming that identity.
               - Sid: AgentCoreRuntimeWorkloadIdentity
                 Effect: Allow
                 Action:
