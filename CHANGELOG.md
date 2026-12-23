@@ -12,6 +12,7 @@ SPDX-License-Identifier: MIT-0
 ### Fixed
 
 - **`idp-cli process --test-set` and the SDK find the test runner from the stack, not by listing every function in the account.** They read `TestRunnerFunction` and `TestSetResolverFunction` from the stack's API-resolver nested stack with `DescribeStackResource`, and give their CloudFormation and Lambda clients adaptive retries, so the command no longer fails with a throttled `ListFunctions` in an account with many functions. The caller needs `cloudformation:DescribeStackResource` on the stack and its nested stacks instead of `lambda:ListFunctions` (#2894).
+- **The PII anonymizer's Config Pairing wizard writes a model for the tokenizer's LLM detection method.** In **Tokenize and restore** mode, choosing the **LLM** method now asks for the detection model and writes it as `llm_model_id`; the profile it wrote before had none, which the tokenizer refuses, so every document processed under it would have failed. The wizard's warning about a hook-only base profile now also covers a tokenize profile that uses the LLM method. Profiles saved by the earlier wizard with the LLM method need `llm_model_id` added to the tokenizer's post-OCR hook arguments. Extension version 0.3.7. See [Setting up a profile](docs/extensions/pii-anonymizer.md#setting-up-a-profile) (#2882).
 
 ## [0.7.0]
 

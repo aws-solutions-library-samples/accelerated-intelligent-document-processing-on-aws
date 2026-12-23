@@ -214,3 +214,92 @@ def test_signatures_and_figures_are_detected_in_both_image_modes(mode) -> None:
     config = _profile({"ocr": {"backend": "textract"}}, imageMode=mode)["config"]
     names = {f["name"] for f in config["ocr"]["features"]}
     assert {"LAYOUT", "SIGNATURES"} <= names
+
+
+# ---------------------------------------------------------------------------
+# The profile the wizard writes, read by the tokenizer's own settings parser
+# (#2882). A profile the parser refuses fails every document, because each of the
+# tokenizer's hooks runs with onError: fail.
+# ---------------------------------------------------------------------------
+
+TOKENIZER_DIR = MODULE.parents[2] / "tokenizer"
+LLM_MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+def _parse_settings(args_map: dict):
+    """``pii_tokenize.settings.parse_settings``, imported from the tokenizer tree."""
+    import importlib
+    import sys
+
+    sys.path.insert(0, str(TOKENIZER_DIR))
+    try:
+        settings = importlib.import_module("pii_tokenize.settings")
+    finally:
+        sys.path.remove(str(TOKENIZER_DIR))
+    return settings.parse_settings(args_map)
+
+
+def _args_map(config: dict) -> dict:
+    # The pipeline-hooks dispatcher hands a hook its args as `argsMap`, the
+    # {key: value} flattening of the entry's `args` list
+    # (patterns/unified/src/pipeline_hooks_function/index.py).
+    (entry,) = [h for h in config["ocr"]["postHook"] if h["arn"] == ARN]
+    return {str(a["key"]): a.get("value") for a in entry["args"]}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "methods",
+    [
+        ["comprehend"],
+        ["regex"],
+        ["llm"],
+        ["comprehend", "regex"],
+        ["comprehend", "llm"],
+        ["comprehend", "regex", "llm"],
+    ],
+    ids=lambda m: "+".join(m),
+)
+@pytest.mark.parametrize("image_mode", ["text_only", "masked"])
+def test_every_wizard_profile_is_accepted_by_the_tokenizer(methods, image_mode) -> None:
+    patterns = '[{"name": "m", "pattern": "MB-[0-9]{6}", "entityType": "MEMBER_ID"}]'
+    config = _profile(
+        {},
+        methods=methods,
+        imageMode=image_mode,
+        customPatterns=patterns,
+        llmModelId=LLM_MODEL,
+    )["config"]
+    settings = _parse_settings(_args_map(config))
+    assert settings.methods == methods
+    assert settings.image_mode == image_mode
+    assert settings.llm_model_id == (LLM_MODEL if "llm" in methods else "")
+
+
+@pytest.mark.unit
+def test_the_llm_method_writes_the_chosen_model() -> None:
+    config = _profile({}, methods=["comprehend", "llm"], llmModelId=LLM_MODEL)["config"]
+    assert _args_map(config)["llm_model_id"] == LLM_MODEL
+
+
+@pytest.mark.unit
+def test_no_model_is_written_without_the_llm_method() -> None:
+    config = _profile({}, methods=["comprehend"], llmModelId=LLM_MODEL)["config"]
+    assert "llm_model_id" not in _args_map(config)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", [None, "", "  "], ids=["absent", "empty", "blank"])
+def test_the_llm_method_without_a_model_is_refused_before_saving(model) -> None:
+    options = {"methods": ["llm"], "imageMode": "masked", "customPatterns": ""}
+    if model is not None:
+        options["llmModelId"] = model
+    (out,) = _run([("tokenizeProfile", [{}, ARN, options])])
+    assert out.get("error") == "The LLM detection method needs a model.", out
+
+
+@pytest.mark.unit
+def test_the_wizard_passes_its_model_choice_to_the_tokenize_profile() -> None:
+    view = (MODULE.parent / "ConfigPairingView.tsx").read_text(encoding="utf-8")
+    assert "llmModelId: model.value" in view
+    assert 'label="LLM detection model"' in view
