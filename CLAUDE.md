@@ -943,8 +943,9 @@ and exits with the gate's exit code (`make` itself reports any failure as 2; cal
 `python3 scripts/remote_gate.py run` directly for the exact code). The gates run in
 the image both CIs use, with no AWS credentials in their environment, so a
 host-specific result such as a foreign editable install does not reach them. Runs
-share nothing, so several sessions can use it at once. It is a developer tool, not
-a CI gate, and is in neither CI. Configure it once per host with
+share nothing, so several sessions can use it at once. A full `make premerge` takes
+about an hour on the default `BUILD_GENERAL1_XLARGE` and costs about $5; a single
+target costs cents. It is a developer tool, not a CI gate, and is in neither CI. Configure it once per host with
 `python3 scripts/remote_gate.py configure --account <dev account id> --region us-west-2`;
 the stack is `scripts/sdlc/cfn/remote-gate-runner.yml`, and the design, cost and
 measured differences are in `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.

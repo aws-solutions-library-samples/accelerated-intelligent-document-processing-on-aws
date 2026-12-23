@@ -127,7 +127,9 @@ Reference for `work-the-backlog.md`. Split out of it because the coordinator rea
   every fixer can use it at once. Two things to carry into a report: the result is the
   remote instance of the gate, not CI's, so name it as such; and when the client prints
   "this is not a gate verdict" (exit 123, 124, 125 or 130) the remote run did not
-  finish the command, which says nothing about the fix. See
+  finish the command, which says nothing about the fix. Through `make` every
+  failure arrives as exit 2, so read for that line in the output, or call
+  `python3 scripts/remote_gate.py run --target <target>` for the exact code. See
   `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
 
 ---

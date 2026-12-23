@@ -33,7 +33,8 @@ The client works from any worktree; it packages the worktree it is run in, or th
 `--repo` names. Each run gets its own run id, its own keys in the staging bucket, its
 own build and its own output directory, so sessions can run it at once with nothing
 shared between them. The project allows 20 concurrent builds; a build past that
-queues, and one still queued after 30 minutes fails with no verdict (exit 125).
+queues, the client prints a line saying so, and a build still queued after 30
+minutes fails with no verdict (exit 125).
 
 The log streams to stdout as the build writes it. When the build ends, the result
 files (every `test-reports/` directory, every coverage and JUnit XML, the SRT
@@ -48,7 +49,7 @@ with one of these instead:
 | Exit | Meaning |
 |---|---|
 | 2 | A configuration or account problem: no configuration file, or credentials for another account. Nothing was uploaded |
-| 123 | The client lost contact with AWS mid-run (after botocore's standard retries). It stops the build |
+| 123 | The client itself failed: an AWS call failed after botocore's standard retries (uploading, starting, polling or downloading), or an unexpected error, whose traceback it prints. A build already started is stopped |
 | 124 | The build timed out (CodeBuild's timeout, or the client's own deadline 15 minutes later, when it stops the build) |
 | 125 | The build ended without running the command to completion: the environment could not be built (`failed_in` and the log name the phase), the build failed some other way, or it never left the queue |
 | 130 | The build was stopped, or you interrupted the client, which stops it |
@@ -153,7 +154,81 @@ To change the stack, edit the template and run `aws cloudformation deploy
 
 ## Measurements
 
-MEASUREMENTS_PLACEHOLDER
+Measured on 2026-12-22 against `develop` at commit 362842947 and against one open
+pull request's head, with the shared development host (32 vCPU) running other
+sessions' work at a load average between 30 and 65 throughout. Each figure is one run.
+
+### Compute type and cost
+
+The same `make premerge` of `develop` on each Linux x86 size. CodeBuild bills by the
+minute, rounded up; the rates are the us-west-2 on-demand prices from the public
+price list. Queueing and provisioning took about 14 seconds in every build, and the
+environment setup (toolchain, checkout, Python environment) about 90 seconds.
+
+| Compute type | vCPU / memory | Build time | Cost per run | Result |
+|---|---|---|---|---|
+| `BUILD_GENERAL1_LARGE` | 8 / 15 GB | 89.1 min | 90 min x $0.02 = $1.80 | Two false failures: an xdist worker crashed in `make test-cicd`, which also made the coverage ratchet refuse its report |
+| `BUILD_GENERAL1_XLARGE` | 36 / 72 GB | 60.6 min | 61 min x $0.0798 = $4.87 | As expected |
+| `BUILD_GENERAL1_2XLARGE` | 72 / 144 GB | 78.2 min | 79 min x $0.20 = $15.80 | As expected |
+
+`XLARGE` is the default. It was the fastest, and `LARGE` both took half as long again
+and produced a failure the other two did not; the crash is most likely memory, eight
+workers in 15 GB, though the log says only that the worker crashed. `2XLARGE` was
+slower than `XLARGE`. `make premerge` runs its gates one after another, so past the
+size one gate can use the extra cores buy little; why it was slower rather than equal
+was not investigated. A single target costs proportionally less: `make
+api-test-static` took 2 minutes of billed time ($0.16 on `XLARGE`), and a targeted
+pytest run 3 minutes on `LARGE` ($0.06).
+
+### Against a local run
+
+The local `make premerge` of the same commit ran in a separate worktree on the shared
+host, restricted to four CPUs (`taskset -c 0-3`) with pytest capped at four workers
+(`PYTEST_XDIST=-n 4`, `PYTEST_PARALLEL=-n 4`) so as not to add to an already loaded
+host. That is a constrained local run, not a typical one, and the time is not a fair
+measure of the host at rest.
+
+| | Local (4 CPUs, loaded host) | Remote (`XLARGE`) |
+|---|---|---|
+| Wall-clock | 247.7 min | 60.6 min build, 61.7 min from the client's start |
+| Gates failed | 4 | 1 |
+
+Gate by gate:
+
+| Gate | Local | Remote | Why they differ |
+|---|---|---|---|
+| `make lint-cicd` | PASS | PASS | |
+| `make typecheck` | PASS | PASS | |
+| `make api-test-static` | PASS | PASS | |
+| `make test-cicd` | PASS | PASS | |
+| `make test-packages-cicd` | PASS | PASS | |
+| `make coverage-all-cicd` | PASS | PASS | |
+| `make check-coverage-debt-cicd` | PASS | PASS | |
+| `npx vitest run` | FAIL | PASS | Three `PricingLayout.restoreDefault` tests hit vitest's 30-second timeout locally, in a suite that took 1699 s there and 93 s remotely: starvation on the capped, loaded host (inferred from the timeouts, not otherwise measured) |
+| `scripts/check_first_party_deps.py` | FAIL | PASS | The host's shared interpreter has editable installs pointing at another checkout, which the gate refuses; the remote environment installs this tree's packages into its own venv |
+| `scripts/sdlc/validate_service_role_permissions.py` | PASS | PASS | |
+| `make srt-scan` | FAIL | PASS | semgrep failed to install and verify on the host, and the scan refuses to report without its findings; it installs cleanly remotely |
+| `scripts/security/dep_audit.py` | FAIL | FAIL | The `XLARGE` run predates the build installing `jq`, and the audit refused to run without it; the `LARGE` and `2XLARGE` runs and a later re-run had it. With it, both report the same three HIGH advisories against `develop`'s npm dependencies (domutils, es-toolkit, xlsx), which is a real finding on that commit. The secondary counts differ (local: 6 stale allowlist entries and 30 unmapped advisories; remote: none), which does not change the verdict and was not explained |
+| `make terraform-check` | PASS | PASS | |
+| `make dmn-engine-test` | PASS | PASS | |
+| `make images-smoke` | PASS | PASS | |
+
+The three local-only failures are all properties of the shared host, not of the
+commit. The remote run reproduces none of them, which is the second reason to use it
+beyond the load it takes off the host.
+
+### Against GitHub CI
+
+An open pull request's head was run remotely and compared with the pull request's own
+GitHub CI checks at that same commit. Every gate CI ran agreed: each check passed
+there and the corresponding gates passed remotely. The dependency audit has no CI
+result for that pull request, because its workflow is path-filtered and the pull
+request touches no dependency file; remotely it was the run before `jq` was
+installed, and refused to run.
+
+The `XLARGE` run of that head took 60.4 minutes ($4.87). Two other `XLARGE` builds
+and the `LARGE` and `2XLARGE` ones ran at the same time with no interference, which is
+the concurrency the tool is for.
 
 ## What it does not do
 

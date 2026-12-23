@@ -523,7 +523,7 @@ def test_an_aws_error_mid_run_stops_the_build_and_is_not_a_verdict(repo: Path) -
 
     code, _, err = _run(repo, clients)
 
-    assert code == remote_gate.EXIT_CLIENT_LOST
+    assert code == remote_gate.EXIT_CLIENT_ERROR
     assert clients.codebuild.stopped == ["idp-remote-gate-runner:1"]
     assert any("lost contact" in line for line in err)
 
@@ -618,3 +618,65 @@ def test_make_remote_gate_passes_a_quoted_target_intact(tmp_path: Path) -> None:
         "coverage-all-cicd",
         "COVERAGE_ARGS=--only scripts",
     ]
+
+
+class _Refuses:
+    """A client method that raises the way a denied or throttled AWS call does."""
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    def __call__(self, **_kwargs: Any) -> Any:
+        raise RuntimeError(self.message)
+
+
+def test_a_failed_upload_starts_no_build_and_is_not_a_verdict(repo: Path) -> None:
+    clients = _clients({"exit_code": b"0"}, ["SUCCEEDED"])
+    clients.s3.put_object = _Refuses("AccessDenied: s3:PutObject")
+
+    code, _, err = _run(repo, clients)
+
+    assert code == remote_gate.EXIT_CLIENT_ERROR
+    assert clients.codebuild.started == {}
+    assert any("could not upload" in line for line in err)
+
+
+def test_a_refused_start_is_not_a_verdict(repo: Path) -> None:
+    clients = _clients({"exit_code": b"0"}, ["SUCCEEDED"])
+    clients.codebuild.start_build = _Refuses("AccountLimitExceededException")
+
+    code, _, err = _run(repo, clients)
+
+    assert code == remote_gate.EXIT_CLIENT_ERROR
+    assert any("could not start" in line for line in err)
+
+
+def test_an_unexpected_client_error_is_not_exit_1(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def explode(_args: Any) -> int:
+        raise KeyError("boom")
+
+    monkeypatch.setattr(remote_gate, "_package", explode)
+
+    code = remote_gate.main(["package", "--output", str(tmp_path / "x.tar.gz")])
+
+    assert code == remote_gate.EXIT_CLIENT_ERROR
+    assert "not a gate verdict" in capsys.readouterr().err
+
+
+def test_a_queued_build_is_reported_once(repo: Path) -> None:
+    clients = _clients({"exit_code": b"0"}, ["IN_PROGRESS", "IN_PROGRESS", "SUCCEEDED"])
+    original = clients.codebuild.batch_get_builds
+    phases = iter(["QUEUED", "QUEUED", "BUILD"])
+
+    def with_phase(ids: list[str]) -> dict[str, Any]:
+        response = original(ids=ids)
+        response["builds"][0]["currentPhase"] = next(phases, "COMPLETED")
+        return response
+
+    clients.codebuild.batch_get_builds = with_phase
+
+    _, out, _ = _run(repo, clients)
+
+    assert sum("queued" in line for line in out) == 1

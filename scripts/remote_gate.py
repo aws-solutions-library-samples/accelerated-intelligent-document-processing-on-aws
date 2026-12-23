@@ -36,7 +36,8 @@ What a run does:
 5. **Exits with the gate's exit code**, read from the run's ``exit_code`` file,
    which the build writes only after the command returns. With no such file there
    is no verdict, and the client says so and exits 2 (configuration or account),
-   123 (lost contact with AWS), 124 (timed out), 125 (the command did not run to
+   123 (the client itself failed: an AWS call after its retries, or an
+   unexpected error), 124 (timed out), 125 (the command did not run to
    completion) or 130 (stopped or interrupted).
 
 Nothing is shared between runs: each has its own run id, keys, build and output
@@ -72,6 +73,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import traceback
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -88,7 +90,9 @@ DEFAULT_TIMEOUT_MINUTES = 120
 MAX_TARBALL_BYTES = 1024 * 1024 * 1024
 
 #: Path components never put in the tarball, whatever git reports. Each is either
-#: git's own state or something the remote side builds for itself.
+#: git's own state or something the remote side builds for itself. Matched against
+#: whole components at any depth (``src/ui/node_modules/...``), never as a prefix,
+#: so a file such as ``docs/.venv-setup.md`` is still packaged.
 NEVER_PACKAGED_PARTS = frozenset({".git", ".venv", ".aws-sam", "node_modules"})
 
 #: Credential variables that outrank a named profile in boto3.
@@ -99,7 +103,7 @@ AMBIENT_CREDENTIALS = (
 )
 
 EXIT_CONFIG = 2
-EXIT_CLIENT_LOST = 123
+EXIT_CLIENT_ERROR = 123
 EXIT_TIMEOUT = 124
 EXIT_REMOTE_SETUP = 125
 EXIT_INTERRUPTED = 130
@@ -420,9 +424,16 @@ def stream_logs(
     token: str | None = None
     stream: str | None = None
     quiet_reads_after_end = 0
+    reported_queue = False
     build: dict[str, Any] = {}
     while True:
         build = clients.codebuild.batch_get_builds(ids=[build_id])["builds"][0]
+        if build.get("currentPhase") == "QUEUED" and not reported_queue:
+            reported_queue = True
+            out(
+                "remote-gate: the build is queued behind the project's concurrent-build "
+                "limit; it starts when another run ends, or fails after the queue timeout"
+            )
         done = build.get("buildStatus") in TERMINAL_STATUSES
         stream = stream or build.get("logs", {}).get("streamName")
         got = 0
@@ -552,7 +563,11 @@ def run(
         f"{package.meta['file_count']} files, {len(body) / 2**20:.1f} MiB, "
         f"$ {shlex.join(argv)}"
     )
-    clients.s3.put_object(Bucket=config.bucket, Key=key, Body=body)
+    try:
+        clients.s3.put_object(Bucket=config.bucket, Key=key, Body=body)
+    except Exception as error:  # noqa: BLE001 - an upload failure is not a verdict
+        err(f"remote-gate: could not upload the tree: {error}; no build was started")
+        return EXIT_CLIENT_ERROR
     start: dict[str, Any] = {
         "projectName": config.project,
         "sourceTypeOverride": "S3",
@@ -562,7 +577,11 @@ def run(
     }
     if compute_type:
         start["computeTypeOverride"] = compute_type
-    build_id = clients.codebuild.start_build(**start)["build"]["id"]
+    try:
+        build_id = clients.codebuild.start_build(**start)["build"]["id"]
+    except Exception as error:  # noqa: BLE001 - a refused start is not a verdict
+        err(f"remote-gate: could not start a build: {error}")
+        return EXIT_CLIENT_ERROR
     err(f"remote-gate: build {build_id}")
     started = clock()
     # The build's own timeout ends it; this margin covers queueing and the log tail.
@@ -585,7 +604,7 @@ def run(
         # botocore's own retries (standard mode, see _run) have already been spent.
         err(f"remote-gate: lost contact with {build_id}: {error}; stopping it")
         _stop(clients, build_id, err)
-        return EXIT_CLIENT_LOST
+        return EXIT_CLIENT_ERROR
     code = exit_code_of(small, build)
     elapsed = clock() - started
     err(
@@ -766,6 +785,13 @@ def main(argv: list[str] | None = None) -> int:
     except RemoteGateError as error:
         print(f"remote-gate: {error}", file=sys.stderr)
         return EXIT_CONFIG
+    except Exception:  # noqa: BLE001 - exit 1 would read as a gate failure
+        traceback.print_exc()
+        print(
+            "remote-gate: the client failed; this is not a gate verdict",
+            file=sys.stderr,
+        )
+        return EXIT_CLIENT_ERROR
 
 
 if __name__ == "__main__":

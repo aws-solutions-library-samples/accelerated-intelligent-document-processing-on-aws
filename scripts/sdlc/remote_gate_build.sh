@@ -38,6 +38,8 @@
 # built. Only the command's own status is written to results/exit_code; a setup
 # failure writes results/failed_in instead and no exit_code, so the client can
 # tell it apart from a command that itself exited 125.
+# -u but not -e: every step's status is checked explicitly (setup_failed), and the
+# command under test must be allowed to fail so its exit code can be recorded.
 set -u
 
 SRC_DIR="$1"
