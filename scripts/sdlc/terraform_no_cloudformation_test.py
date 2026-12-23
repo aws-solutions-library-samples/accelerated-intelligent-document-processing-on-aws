@@ -132,8 +132,13 @@ WHAT IT DOES NOT COVER
 * An update from one published version of an extension to another: CI publishes
   one version, so the update changes a parameter of the same version. The runner's
   own ``update`` action is not run either.
-* A runner host in a VPC (``DeployInVPC=true``): the task runs in the account's
-  default VPC with a public IP, so the account must have one.
+* In CI, a runner host outside a VPC. The CI build passes ``DeployInVPC=true``
+  and the persistent test VPC's ids, so the runner's task runs in its private
+  subnets and leaves through the VPC's NAT gateway: the CI account's VPC Block
+  Public Access (block-ingress) refuses the default VPC's public-IP path. Run by
+  hand without those parameters, the task runs in the account's default VPC with
+  a public IP, so the account must have one and must not block an internet
+  gateway's traffic.
 * What the extension does once installed: its page and API are not driven, and
   the runner's Terraform configuration tab is read only for its CLI command.
 * That the runner's roles made no CloudFormation call while no run was in
@@ -661,9 +666,12 @@ def default_stack_name(now: Optional[datetime] = None) -> str:
 
 def parse_parameters(text: Optional[str]) -> Dict[str, str]:
     """``"K=V,K2=V2"`` (``--parameters``) as an ordered dict; ValueError for an
-    item with no ``=``."""
+    item with no ``=``. A comma splits items only when a ``Key=`` follows it, as it
+    does in idp-cli's parser (which also splits on whitespace; this one does not),
+    so a list value (``PrivateSubnetIds=a,b``) stays
+    one item."""
     out: Dict[str, str] = {}
-    for item in (text or "").split(","):
+    for item in re.split(r",(?=\s*[A-Za-z][A-Za-z0-9]*=)", text or ""):
         if not item.strip():
             continue
         key, sep, value = item.partition("=")
