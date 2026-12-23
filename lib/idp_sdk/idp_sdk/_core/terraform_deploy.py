@@ -2540,6 +2540,43 @@ def finish_adoption(directory: Path, imports: List[Any]) -> None:
     adopt.remove_adoption_file(directory)
 
 
+def finish_leftovers(runner: "TerraformRunner", directory: Path) -> None:
+    """After a successful apply, remove ``terraform_adopt.LEFTOVER_PROVIDER_FILE``
+    once the state holds no awscc resource (#2890).
+
+    :func:`prepare_adoption` decides about the file before the plan, from the
+    state as it was then, so the apply that destroys the last awscc resource
+    used to leave the file behind until the next deploy, with the directory
+    still declaring the awscc provider. This reads the state again after the
+    apply. The file stays when the state still holds an awscc resource, and
+    when the state cannot be read: the next deploy decides again, and a provider
+    block kept too long is harmless where one removed too early would leave a
+    remaining awscc resource with no provider to destroy it through.
+    """
+    from idp_sdk._core import terraform_adopt as adopt
+
+    if not (Path(directory) / adopt.LEFTOVER_PROVIDER_FILE).exists():
+        return
+    try:
+        state = adopt.raw_state(runner.capture("state", "pull"))
+    except (IDPStackError, ValueError) as error:
+        logger.warning(
+            "Kept %s: the state could not be read after the apply (%s); the next "
+            "deploy removes it once the state holds no awscc resource",
+            adopt.LEFTOVER_PROVIDER_FILE,
+            error,
+        )
+        return
+    if adopt.leftover_awscc_addresses(state, []):
+        return
+    adopt.write_leftover_provider(directory, None)
+    if not (Path(directory) / adopt.LEFTOVER_PROVIDER_FILE).exists():
+        logger.info(
+            "Removed %s: the state holds no awscc resource after the apply",
+            adopt.LEFTOVER_PROVIDER_FILE,
+        )
+
+
 #: The first module whose inline-policy addresses differ from 0.6.15's. An
 #: upgrade from a module before it onto it or past it can finish its apply with
 #: one of a role's inline policies deleted (measured on 0.6.15 to 0.6.16; #2259);

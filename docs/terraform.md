@@ -1768,7 +1768,10 @@ The output names every adoption. Three kinds of `awscc` resource are not adopted
 
 Destroying the layer versions and those resources goes through `awscc`, so for that
 one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers.tf`,
-and deletes the file once no such resource is left.
+and deletes the file at the end of the deploy whose apply leaves no `awscc` resource in
+state, so the directory no longer declares the `awscc` provider once the upgrade is
+done. When the state cannot be read after the apply the file stays, and the next deploy
+removes it.
 
 A root configuration you wrote yourself needs the same preparation once, before the
 first `terraform plan` against the new module:

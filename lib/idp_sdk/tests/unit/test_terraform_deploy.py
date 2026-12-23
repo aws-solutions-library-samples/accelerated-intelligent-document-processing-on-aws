@@ -1386,6 +1386,64 @@ class TestDeployOperation:
         assert result.extension_reapply == reapplied
         assert result.host_value_lines
 
+    def test_an_update_that_creates_the_host_values_reports_them_after_the_apply(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """The pre-flight reads /idp/<host>/ before the apply; an upgrade from a
+        release that published none creates them in the apply, so the report in
+        the result reads them again rather than repeating "publishes no host
+        values" (seen live after an own-backend upgrade from 0.6.18)."""
+        from idp_sdk._core import host_value_drift as drift
+
+        data = _module_zip()
+        pointer = tf.build_pointer("1", MODULE_URL, hashlib.sha256(data).hexdigest())
+        monkeypatch.setattr(
+            tf,
+            "fetch_url",
+            lambda url, s3_factory=None: (
+                json.dumps(pointer).encode() if url.endswith(".json") else data
+            ),
+        )
+        monkeypatch.setattr(tf.shutil, "which", lambda b: f"/usr/bin/{b}")
+        monkeypatch.setattr(
+            tf.subprocess,
+            "run",
+            _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})}),
+        )
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        client = IDPClient(stack_name="tfidp", region=REGION)
+        monkeypatch.setattr(
+            client.upgrade,
+            "_host_value_clients",
+            lambda: ("cfn", "ssm", "ddb", "s3"),
+        )
+        published: dict = {}
+        monkeypatch.setattr(drift, "snapshot", lambda ssm, host: dict(published))
+
+        def preflight(plan_json, stack_name):
+            plan, _ = client.upgrade._start(stack_name, "ssm", "ddb")
+            # The apply that follows creates the host values.
+            published.update({"UserPoolId": "p", "WebUIBucketName": "w"})
+            return plan
+
+        monkeypatch.setattr(
+            client.upgrade, "host_values_from_terraform_plan", preflight
+        )
+        monkeypatch.setattr(
+            client.upgrade, "reapply_extensions", lambda stack_name, plan: []
+        )
+        result = client.stack.deploy_terraform(
+            admin_email="a@example.com",
+            pointer_url="https://s3.us-west-2.amazonaws.com/b/p/terraform/ptr.json",
+            terraform_dir=str(tmp_path),
+        )
+        assert result.operation == "UPDATE"
+        assert result.host_value_lines == [
+            "Note: tfidp published no host values (/idp/tfidp/) before this update "
+            "and publishes 2 after it; no installed extension was reading them "
+            "from Parameter Store before the update"
+        ]
+
     def _adopting_deploy(
         self,
         monkeypatch,
@@ -1610,6 +1668,88 @@ class TestDeployOperation:
                 "module.idp.awscc_apigateway_deployment.api_gateway_deployment0123456789",
             ],
         ]
+
+    def test_the_apply_that_destroys_the_last_awscc_leftover_removes_its_provider(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        """#2890: the leftover provider file was decided from the state before the
+        plan, so it outlived the apply that destroyed the last awscc resource
+        (seen live after upgrades from 0.6.18) until the next deploy."""
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        seen = {}
+
+        class _ApplyDestroysLeftovers(_Calls):
+            def __call__(self, cmd, **kwargs):
+                if cmd[1:2] == ["apply"]:
+                    seen["during apply"] = (
+                        tmp_path / adopt.LEFTOVER_PROVIDER_FILE
+                    ).exists()
+                    after = json.loads(self.outputs["state pull"])
+                    after["resources"] = [
+                        r
+                        for r in after["resources"]
+                        if not r["type"].startswith("awscc_")
+                    ]
+                    self.outputs["state pull"] = json.dumps(after)
+                return super().__call__(cmd, **kwargs)
+
+        calls, deploy = self._adopting_deploy(
+            monkeypatch,
+            tmp_path,
+            [imported],
+            calls_factory=_ApplyDestroysLeftovers,
+        )
+        state = json.loads(calls.outputs["state pull"])
+        state["resources"].append(
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "awscc_lambda_layer_version",
+                "name": "idp_common_base_layer",
+                "instances": [{"attributes": {"layer_version_arn": "arn:l:1"}}],
+            }
+        )
+        calls.outputs["state pull"] = json.dumps(state)
+        deploy()
+        # The plan and apply had the provider to destroy the layer through ...
+        assert seen["during apply"] is True
+        # ... and the deploy that left no awscc resource in state removed it.
+        assert not (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
+        assert calls.cmds[-1] == ["state", "pull"]
+
+    @pytest.mark.parametrize(
+        "readable", [True, False], ids=["awscc-left", "unreadable"]
+    )
+    def test_the_leftover_provider_stays_while_it_may_still_be_needed(
+        self, tmp_path, readable
+    ):
+        """finish_leftovers keeps the file while the state still holds an awscc
+        resource, and when the state cannot be read after the apply."""
+        adopt.write_leftover_provider(tmp_path, 'provider "awscc" {}\n')
+        held = {
+            "version": 4,
+            "resources": [
+                {
+                    "module": "module.idp",
+                    "mode": "managed",
+                    "type": "awscc_cloudwatch_alarm",
+                    "name": "a",
+                    "instances": [{"attributes": {}}],
+                }
+            ],
+        }
+
+        class _Runner:
+            def capture(self, *args):
+                if not readable:
+                    raise IDPStackError("`terraform state pull` failed: lock held")
+                return json.dumps(held)
+
+        tf.finish_leftovers(_Runner(), tmp_path)
+        assert (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).exists()
 
     @pytest.mark.parametrize(
         "changes",
