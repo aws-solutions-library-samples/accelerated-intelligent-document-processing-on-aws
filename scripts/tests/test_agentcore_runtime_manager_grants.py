@@ -16,6 +16,21 @@ which adopts the existing runtime and calls ``UpdateAgentRuntime``, passed.
 The operations are read from the handler's source, so a new call fails here until
 its dependent actions are recorded in ``AUTHORIZED_ACTIONS``. The comparison is
 exact for ``bedrock-agentcore`` actions, so a grant nothing needs fails too.
+
+What this does not cover:
+
+- ``AUTHORIZED_ACTIONS`` is written by hand from the reference and from a live
+  run. A dependent action the service starts checking later is not visible
+  offline, and nothing before a merge creates a fresh runtime with this role,
+  so a green run here says the role matches the recorded table, not that a
+  fresh install succeeds today.
+- The source walk sees calls written as ``<object>.<method>(...)`` and
+  ``get_paginator("<literal>")``. A call made through ``getattr`` or an alias
+  of a bound method, or a parameter passed through a computed ``**`` mapping,
+  is not seen.
+- The runtime id format (the runtime name, a hyphen, a generated suffix) and
+  the workload identity's name (the runtime id) were observed live and are
+  assumed here, as the template's scoping assumes them.
 """
 
 from __future__ import annotations
@@ -38,18 +53,21 @@ TEMPLATE = EXTENSION / "template.yaml"
 ACCOUNT = "111122223333"
 REGION = "us-west-2"
 PARTITION = "aws"
-RUNTIME_ID = "idp_datagen_MyStack-a1B2c3D4e5"
-RUNTIME_ARN = (
-    f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/{RUNTIME_ID}"
-)
-WORKLOAD_DIRECTORY_ARN = f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}:workload-identity-directory/default"
+#: The host stack the template is rendered for. Its hyphen is what the runtime
+#: name's ``SafeName`` replaces, so the rendering exercises that replacement.
+MAIN_STACK_NAME = "My-Stack"
+SAFE_NAME = "My_Stack"
+RUNTIME_ID = f"idp_datagen_{SAFE_NAME}-a1B2c3D4e5"
+ARN_PREFIX = f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}"
+RUNTIME_ARN = f"{ARN_PREFIX}:runtime/{RUNTIME_ID}"
+WORKLOAD_DIRECTORY_ARN = f"{ARN_PREFIX}:workload-identity-directory/default"
 WORKLOAD_IDENTITY_ARN = f"{WORKLOAD_DIRECTORY_ARN}/workload-identity/{RUNTIME_ID}"
 
 #: Per API operation, the IAM actions the Service Authorization Reference for
 #: Amazon Bedrock AgentCore lists as authorized for it, each with the resource ARN
 #: the request is evaluated against. ``CreateAgentRuntimeEndpoint`` during a
-#: create is evaluated against the literal ``runtime/*``, because the runtime id
-#: does not exist yet (that ARN is the one the live AccessDenied named).
+#: create is evaluated against ``runtime/*`` with a literal asterisk, because the
+#: runtime id does not exist yet (that ARN is the one the live AccessDenied named).
 #: Actions the reference lists only for request parameters the handler never
 #: sends are in ``CONDITIONAL_ACTIONS`` instead, with the parameter that
 #: triggers each.
@@ -58,15 +76,12 @@ WORKLOAD_IDENTITY_ARN = f"{WORKLOAD_DIRECTORY_ARN}/workload-identity/{RUNTIME_ID
 #: ``CreateAgentRuntime``. It is here because the service checks it: a role
 #: holding every action the reference lists was refused on it when the handler's
 #: create was run live, once naming the workload identity's ARN and, with that
-#: granted, once naming the default directory's. A request on two resources needs
-#: an allow on each, so both are listed.
+#: granted, once naming the default directory's, so both are listed.
+#: ``DeleteAgentRuntimeEndpoint`` lists both resource types the reference gives it.
 AUTHORIZED_ACTIONS: dict[str, list[tuple[str, str]]] = {
     "CreateAgentRuntime": [
         ("bedrock-agentcore:CreateAgentRuntime", "*"),
-        (
-            "bedrock-agentcore:CreateAgentRuntimeEndpoint",
-            f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/*",
-        ),
+        ("bedrock-agentcore:CreateAgentRuntimeEndpoint", f"{ARN_PREFIX}:runtime/*"),
         ("bedrock-agentcore:CreateWorkloadIdentity", WORKLOAD_DIRECTORY_ARN),
         ("bedrock-agentcore:CreateWorkloadIdentity", WORKLOAD_IDENTITY_ARN),
         ("iam:PassRole", "execution-role"),
@@ -79,6 +94,7 @@ AUTHORIZED_ACTIONS: dict[str, list[tuple[str, str]]] = {
     ],
     "DeleteAgentRuntime": [
         ("bedrock-agentcore:DeleteAgentRuntime", RUNTIME_ARN),
+        ("bedrock-agentcore:DeleteAgentRuntimeEndpoint", RUNTIME_ARN),
         (
             "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
             f"{RUNTIME_ARN}/runtime-endpoint/DEFAULT",
@@ -88,14 +104,18 @@ AUTHORIZED_ACTIONS: dict[str, list[tuple[str, str]]] = {
     ],
 }
 
-#: Resources of the same types that belong to something else in the account: the
-#: endpoint and identity grants must not reach them.
+#: Resources of the same types that belong to something else in the account:
+#: another agent, and the generator of another host whose name starts with this
+#: host's. Every grant scoped to a runtime or identity must miss them.
+_OTHERS = ("other_agent-a1B2c3D4e5", f"idp_datagen_{SAFE_NAME}_two-a1B2c3D4e5")
 FOREIGN_ARNS = [
-    f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}:runtime/other_agent-a1B2c3D4e5",
-    f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}:"
-    "runtime/other_agent-a1B2c3D4e5/runtime-endpoint/DEFAULT",
-    f"arn:{PARTITION}:bedrock-agentcore:{REGION}:{ACCOUNT}:"
-    "workload-identity-directory/default/workload-identity/other_agent-a1B2c3D4e5",
+    arn
+    for other in _OTHERS
+    for arn in (
+        f"{ARN_PREFIX}:runtime/{other}",
+        f"{ARN_PREFIX}:runtime/{other}/runtime-endpoint/DEFAULT",
+        f"{WORKLOAD_DIRECTORY_ARN}/workload-identity/{other}",
+    )
 ]
 
 #: Dependent actions the reference lists that apply only when the request carries
@@ -106,6 +126,15 @@ CONDITIONAL_ACTIONS: dict[str, str] = {
     "iam:PassWorkloadIdentityTemplate": "workloadIdentity",
     "bedrock-agentcore:TagResource": "tags",
 }
+
+#: The two actions with no resource type in the reference, and the one checked
+#: against a literal ``runtime/*``. Nothing else may be granted on a pattern that
+#: reaches every runtime or every resource.
+RESOURCE_TYPELESS = {
+    "bedrock-agentcore:CreateAgentRuntime",
+    "bedrock-agentcore:ListAgentRuntimes",
+}
+CHECKED_ON_LITERAL_STAR = {"bedrock-agentcore:CreateAgentRuntimeEndpoint"}
 
 
 class _CfnLoader(yaml.SafeLoader):
@@ -123,9 +152,35 @@ def _tag(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> dict[str, Any
 
 _CfnLoader.add_multi_constructor("!", _tag)
 
+#: The only ``Fn::Sub`` variable a statement may bind, and its only accepted
+#: definition: the same derivation ``GeneratorAgentRuntimeG2`` names its runtime by.
+SAFE_NAME_DEFINITION = {
+    "Fn::Join": ["_", {"Fn::Split": ["-", {"Ref": "MainStackName"}]}]
+}
+
 
 def _template() -> dict[str, Any]:
     return yaml.load(TEMPLATE.read_text(), Loader=_CfnLoader)
+
+
+def _sub(text: str, variables: dict[str, Any]) -> str:
+    assert "arn:aws:" not in text, f"hardcoded partition in {text}"
+    for name, definition in variables.items():
+        assert name == "SafeName" and definition == SAFE_NAME_DEFINITION, (
+            f"unexpected Fn::Sub variable {name}: {definition}"
+        )
+        text = text.replace("${SafeName}", SAFE_NAME)
+    out = (
+        text.replace("${AWS::Partition}", PARTITION)
+        .replace("${AWS::Region}", REGION)
+        .replace("${AWS::AccountId}", ACCOUNT)
+        .replace("${AWS::URLSuffix}", "amazonaws.com")
+        .replace("${MainStackName}", MAIN_STACK_NAME)
+        .replace("${FeatureId}", "idp-data-generator")
+        .replace("${AgentCoreRuntimeManagerFunctionLogGroup}", "log-group-name")
+    )
+    assert "${" not in out, f"unresolved variable in {text}"
+    return out
 
 
 def _resolve(value: Any) -> list[str]:
@@ -145,16 +200,17 @@ def _resolve(value: Any) -> list[str]:
         if isinstance(item, dict) and "Ref" in item:
             out.append(f"ref:{item['Ref']}")
             continue
-        if isinstance(item, dict):
-            assert set(item) == {"Fn::Sub"}, f"unexpected Resource shape: {item}"
-            item = item["Fn::Sub"]
-        assert isinstance(item, str), f"unexpected Resource shape: {item}"
-        assert "arn:aws:" not in item, f"hardcoded partition in {item}"
-        out.append(
-            item.replace("${AWS::Partition}", PARTITION)
-            .replace("${AWS::Region}", REGION)
-            .replace("${AWS::AccountId}", ACCOUNT)
+        if isinstance(item, str):
+            out.append(_sub(item, {}))
+            continue
+        assert isinstance(item, dict) and set(item) == {"Fn::Sub"}, (
+            f"unexpected Resource shape: {item}"
         )
+        sub = item["Fn::Sub"]
+        if isinstance(sub, list):
+            out.append(_sub(sub[0], sub[1]))
+        else:
+            out.append(_sub(sub, {}))
     return out
 
 
@@ -166,17 +222,28 @@ def _iam_match(pattern: str, arn: str) -> bool:
     return re.fullmatch(regex, arn) is not None
 
 
-def _grants() -> list[tuple[str, list[str]]]:
+def _statements() -> list[dict[str, Any]]:
     role = _template()["Resources"]["AgentCoreRuntimeManagerRole"]
+    return [
+        st
+        for policy in role["Properties"]["Policies"]
+        for st in policy["PolicyDocument"]["Statement"]
+    ]
+
+
+def _actions(st: dict[str, Any]) -> list[str]:
+    action = st.get("Action", [])
+    return action if isinstance(action, list) else [action]
+
+
+def _grants() -> list[tuple[str, list[str]]]:
     grants = []
-    for policy in role["Properties"]["Policies"]:
-        for st in policy["PolicyDocument"]["Statement"]:
-            if st.get("Effect") != "Allow":
-                continue
-            assert "NotAction" not in st and "NotResource" not in st, st
-            actions = st["Action"] if isinstance(st["Action"], list) else [st["Action"]]
-            resources = _resolve(st["Resource"]) if "Resource" in st else []
-            grants.extend((action, resources) for action in actions)
+    for st in _statements():
+        if st.get("Effect") != "Allow":
+            continue
+        assert "NotAction" not in st and "NotResource" not in st, st
+        resources = _resolve(st["Resource"]) if "Resource" in st else []
+        grants.extend((action, resources) for action in _actions(st))
     return grants
 
 
@@ -248,6 +315,20 @@ def test_every_authorized_action_is_granted_on_its_resource(operation: str) -> N
 
 
 @pytest.mark.unit
+def test_no_condition_or_deny_narrows_an_agentcore_grant() -> None:
+    """The match above reads only actions and resources, so a ``Condition`` on an
+    AgentCore allow, or a ``Deny`` naming one, would break a live install with
+    every test here green."""
+    narrowing = [
+        st
+        for st in _statements()
+        if any(a.startswith("bedrock-agentcore") for a in _actions(st))
+        and (st.get("Effect") != "Allow" or "Condition" in st)
+    ]
+    assert not narrowing, narrowing
+
+
+@pytest.mark.unit
 def test_no_agentcore_action_is_granted_that_no_call_needs() -> None:
     needed = {
         action
@@ -262,43 +343,45 @@ def test_no_agentcore_action_is_granted_that_no_call_needs() -> None:
 
 
 @pytest.mark.unit
-def test_only_the_actions_without_a_resource_type_are_on_resource_star() -> None:
-    # CreateAgentRuntime and ListAgentRuntimes declare no resource type in the
-    # reference; every other runtime action is scoped to an ARN.
-    open_actions = {a for a, r in _grants() if "*" in r}
-    assert open_actions <= {
-        "bedrock-agentcore:CreateAgentRuntime",
-        "bedrock-agentcore:ListAgentRuntimes",
-    }, sorted(open_actions)
+def test_only_the_recorded_actions_reach_every_runtime() -> None:
+    """``*`` is for the two actions with no resource type, and ``runtime/*`` for
+    the endpoint create the service checks against that literal string."""
+    every_runtime = f"{ARN_PREFIX}:runtime/unrelated-a1B2c3D4e5"
+    open_actions = {
+        action
+        for action, resources in _grants()
+        if action.startswith("bedrock-agentcore")
+        and any(_iam_match(p, every_runtime) or p == "*" for p in resources)
+    }
+    assert open_actions <= RESOURCE_TYPELESS | CHECKED_ON_LITERAL_STAR, sorted(
+        open_actions
+    )
+    on_star = {a for a, r in _grants() if "*" in r}
+    assert on_star <= RESOURCE_TYPELESS, sorted(on_star)
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "action",
-    [
-        "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
-        "bedrock-agentcore:CreateWorkloadIdentity",
-        "bedrock-agentcore:DeleteWorkloadIdentity",
-    ],
-)
-def test_the_endpoint_and_identity_grants_do_not_reach_another_agent(
-    action: str,
-) -> None:
-    reached = [
-        arn
-        for arn in FOREIGN_ARNS
+@pytest.mark.parametrize("arn", FOREIGN_ARNS)
+def test_the_scoped_grants_do_not_reach_another_runtime(arn: str) -> None:
+    reached = sorted(
+        granted
         for granted, resources in _grants()
-        if granted == action and any(_iam_match(p, arn) for p in resources)
-    ]
-    assert not reached, f"{action} is granted on another agent's resources: {reached}"
+        if granted.startswith("bedrock-agentcore")
+        and granted not in RESOURCE_TYPELESS | CHECKED_ON_LITERAL_STAR
+        and any(_iam_match(p, arn) for p in resources)
+    )
+    assert not reached, f"{reached} reach {arn}"
 
 
 @pytest.mark.unit
-def test_the_delete_side_scope_matches_the_runtime_name() -> None:
-    """The delete grants are scoped to ``idp_datagen_*``, which holds only while
-    the template names every runtime with that prefix (a runtime id and its
-    workload identity's name both begin with the runtime name)."""
+def test_the_scope_uses_the_runtime_name_derivation() -> None:
+    """The grants name the runtime by ``idp_datagen_${SafeName}``, which holds only
+    while the template names the runtime that way (a runtime id and its workload
+    identity's name both begin with the runtime name)."""
     name = _template()["Resources"]["GeneratorAgentRuntimeG2"]["Properties"][
         "AgentRuntimeName"
     ]
-    assert name["Fn::Sub"][0].startswith("idp_datagen_"), name
+    assert name == {
+        "Fn::Sub": ["idp_datagen_${SafeName}", {"SafeName": SAFE_NAME_DEFINITION}]
+    }, name
+    assert MAIN_STACK_NAME.replace("-", "_") == SAFE_NAME
