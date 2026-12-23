@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""Review the translated web UI's screens in fr-CA and the pseudo-locale en-XA.
+"""Review the translated web UI's screens in fr-CA (and ko) and the pseudo-locale en-XA.
 
 For each locale this opens one confined, signed-in headless Chrome
 (``ux_runner.session``), switches the UI to the locale over DevTools
@@ -18,7 +18,7 @@ there through ``scripts/ux_runner/run_in_docker.py translation``)::
 
     python3 scripts/sdlc/ai_ux_translation_review.py --stack NAME \\
         (--web-url https://HOST | --build-dir DIR) \\
-        [--glossary src/ui/src/i18n/glossary.fr-CA.csv] [--locale fr-CA] ...
+        [--glossary src/ui/src/i18n/glossary.fr-CA.csv] [--locale fr-CA] [--locale ko] ...
 
 Environment: ``UX_TEST_PERSONAS`` (the persona's sign-in), ``UX_TEST_UI_ENV``
 (the stack's UI settings, which the egress rules come from) and
@@ -88,6 +88,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -124,6 +125,9 @@ from ux_runner import (  # noqa: E402
 REVIEW_RELAY = "scripts/ux_runner/review_relay.py"
 FLOWS_FILE = "scripts/ux_flows.yaml"
 DEFAULT_GLOSSARY = "src/ui/src/i18n/glossary.fr-CA.csv"
+#: The locales a run reviews when ``--locale`` names none: the release's French
+#: (Canada) pass and the pseudo-locale. Korean (``ko``) is reviewed when named.
+DEFAULT_LOCALES: tuple[str, ...] = ("fr-CA", "en-XA")
 DEFAULT_PERSONA = "Admin"
 DEFAULT_REGION = "ca-central-1"
 DEFAULT_MAX_USD = 40.0
@@ -132,6 +136,24 @@ DEFAULT_MAX_TURNS = 150
 DEFAULT_ARTIFACT_ROOT = Path("test-reports") / "ux-translation-review"
 #: Of a session's even share of what is left, what ``claude`` is told it may spend.
 SESSION_SHARE = 0.9
+
+_GLOSSARY_NAME_RE = re.compile(r"^glossary\.([A-Za-z]{2,3}(?:-[A-Za-z]{2,4})*)\.csv$")
+
+
+def glossary_path(given: Path, locale: str) -> Path:
+    """The glossary file of ``locale`` given the ``--glossary`` argument.
+
+    ``--glossary`` names one translated locale's file: the one its name carries
+    (``glossary.<locale>.csv``), or ``fr-CA`` when the name says nothing, as every
+    earlier run passed it. Every other translated locale reads
+    ``glossary.<locale>.csv`` beside that file, which is where the UI keeps them
+    (``src/ui/src/i18n/``) and where ``run_in_docker.py`` binds them.
+    """
+    match = _GLOSSARY_NAME_RE.match(given.name)
+    named = match.group(1) if match else "fr-CA"
+    return given if named == locale else given.with_name(f"glossary.{locale}.csv")
+
+
 #: The least budget left for which another locale starts.
 MIN_SESSION_USD = 2.0
 #: The largest screenshot copied out of a session.
@@ -261,7 +283,8 @@ class Inputs:
     ui_env: Mapping[str, str]
     base_url: str
     flow_list: Sequence[flows.Flow]
-    glossary: Sequence[translation_prompt.Term]
+    #: Each translated locale's glossary; the pseudo-locale has none.
+    glossaries: Mapping[str, Sequence[translation_prompt.Term]]
 
 
 class LocaleRun:
@@ -342,7 +365,7 @@ class LocaleRun:
             self.locale,
             base_url=inputs.base_url,
             flow_list=inputs.flow_list,
-            glossary=inputs.glossary,
+            glossary=inputs.glossaries.get(self.locale, ()),
         )
         file_root = self._session(inputs, text, run_dir)
         self.audit = self.browser.close(on_audit=self._note_audit)
@@ -690,10 +713,13 @@ class ScreenReview:
                 "scripts/ux_runner/chrome_policy.json says; run "
                 "scripts/ux_runner/install.sh"
             )
-        glossary: tuple[translation_prompt.Term, ...] = ()
-        if "fr-CA" in args.locale:
-            glossary = translation_prompt.read_glossary(Path(args.glossary), "fr-CA")
-            self.record["glossary_terms"] = len(glossary)
+        glossaries: dict[str, tuple[translation_prompt.Term, ...]] = {}
+        for locale in args.locale:
+            if locale in translation_prompt.TRANSLATED:
+                path = glossary_path(Path(args.glossary), locale)
+                glossaries[locale] = translation_prompt.read_glossary(path, locale)
+        if glossaries:
+            self.record["glossary_terms"] = sum(len(g) for g in glossaries.values())
         flow_list = flows.load_flows(paths.HARNESS_ROOT / FLOWS_FILE)
         for name in ("UX_TEST_UI_ENV", "UX_TEST_PERSONAS"):
             if not rt.environ.get(name, "").strip():
@@ -727,7 +753,7 @@ class ScreenReview:
             ui_env=ui_env,
             base_url=args.web_url or paths.UI_ORIGIN + "/",
             flow_list=flow_list,
-            glossary=glossary,
+            glossaries=glossaries,
         )
 
     def _write_files(self) -> None:
@@ -824,13 +850,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--glossary",
         default=DEFAULT_GLOSSARY,
-        help=f"the fr-CA glossary CSV, en,fr-CA,note (default: {DEFAULT_GLOSSARY})",
+        help=(
+            "a translated locale's glossary CSV, en,<locale>,note; the other "
+            "translated locales reviewed read glossary.<locale>.csv beside it "
+            f"(default: {DEFAULT_GLOSSARY})"
+        ),
     )
     parser.add_argument(
         "--locale",
         action="append",
         choices=signin.REVIEW_LOCALES,
-        help="a locale to review, repeatable (default: fr-CA, then en-XA)",
+        help=(
+            "a locale to review, repeatable (default: "
+            f"{', '.join(DEFAULT_LOCALES)}; ko is reviewed when named)"
+        ),
     )
     parser.add_argument(
         "--persona",
@@ -883,7 +916,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="keep each locale's private directory for debugging",
     )
     args = parser.parse_args(argv)
-    args.locale = args.locale or list(signin.REVIEW_LOCALES)
+    args.locale = args.locale or list(DEFAULT_LOCALES)
     if len(set(args.locale)) != len(args.locale):
         parser.error("--locale names each locale once")
     if args.web_url:
