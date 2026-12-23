@@ -631,6 +631,8 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
         "s3:ListBucketVersions",
         "s3:DeleteObjectVersion",
         "logs:DeleteLogGroup",
+        # Whether a group it may not delete exists, before it reports it (#2796).
+        "logs:DescribeLogGroups",
         "sns:Publish",
         "kms:GenerateDataKey",
         "kms:Decrypt",
@@ -647,6 +649,22 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
                 "lambda:ListFunctions",
                 "lambda:GetLayerVersion",
             }
+
+
+def test_the_log_group_existence_check_is_scoped_to_this_accounts_log_groups():
+    """DescribeLogGroups cannot name individual groups; it is held to this account's
+    and Region's log groups, never ``*``."""
+    statements = [
+        s for s in _role_statements() if "logs:DescribeLogGroups" in _actions(s)
+    ]
+    assert len(statements) == 1, statements
+    (statement,) = statements
+    assert statement["Effect"] == "Allow"
+    assert _actions(statement) == ["logs:DescribeLogGroups"]
+    assert statement["Resource"] == {
+        "!Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}"
+        ":log-group:*"
+    }
 
 
 def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):

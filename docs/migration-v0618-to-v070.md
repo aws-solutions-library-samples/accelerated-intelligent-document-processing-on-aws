@@ -328,9 +328,14 @@ aws logs delete-log-group --log-group-name "/aws/codebuild/$PROJECT"
 
 For the `idp-data-generator` extension, run the last two commands with the extension
 stack's name in place of `$NESTED`, after updating the extension. The main stack's
-neutraliser also logs the multi-document group's name. If the delete answers
-`ResourceNotFoundException`, the stack never ran that build without a log group of its
-own, and there is nothing to remove.
+neutraliser also names the multi-document group for deleting by hand (`delete by
+hand` in the custom resource's reason, `to delete by hand` in its log), but only
+after it has checked with `DescribeLogGroups` that the group exists; a stack that
+never ran that build without a log group of its own has none, and then the group
+is not named. If the check itself fails, the name is given with the reason the check
+failed, under `delete by hand if it exists (not checked)` in the reason and as a group
+whose existence was not checked in the log. If the delete answers
+`ResourceNotFoundException`, there is nothing to remove.
 
 ## Publishing from source
 
