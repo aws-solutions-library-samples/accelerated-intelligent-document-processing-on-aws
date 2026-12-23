@@ -1128,7 +1128,7 @@ step, `ExtractionPlanStep`, sets that status when it decides to shard a section.
 row identity, so a record that several shards each extract, for example on detail
 pages and on a summary page of the same records, appears once per shard
 ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
-A single-scope configuration, `extraction.agentic.max_concurrent_batches: 1`, avoids
+Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`, avoids
 it, at the cost of sharding's benefits.
 
 Three things about how that Map handles failure, because they interact:

@@ -146,7 +146,7 @@ global_settings:
     - rule_id: 'GHSA-42h4-gpjh-8xhf'
       path: 'docs-site/**'
       reason: >-
-        domutils removeSubsets CPU (republished from the withdrawn GHSA-7qxh). Docs
+        domutils removeSubsets CPU (republished from the withdrawn GHSA-7qxh-jj2g-65rc). Docs
         build time only; svgo replaces css-select's domutils adapter with its
         own. No fix svgo 4.1.0 can install.
     - rule_id: 'GHSA-q489-h3j7-j39m'

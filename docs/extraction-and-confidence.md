@@ -542,7 +542,7 @@ How the merge treats each kind of value:
   record, for example detail pages plus a summary page of the same records, the
   merged list holds that row once per shard, and nothing reports it
   ([#2857](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2857)).
-  A single-scope configuration, `extraction.agentic.max_concurrent_batches: 1`,
+  Turning sharding off, with `extraction.agentic.max_concurrent_batches: 1`,
   avoids it, at the cost of sharding's benefits.
 - **Conflicts.** When two shards return different non-null values for the same
   field, the value from the earlier pages is kept, because a section normally

@@ -68,6 +68,10 @@ releases:
         kind: recovery
         applies_if: "the idp-data-generator extension is installed or was installed and failed"
         affects: [extension:feature-platform-extension]
+      - text: Set SSEEnabled to true on each branch of an extension's DynamoDB SSESpecification that names a KMS key, where it is false, unset or set from a parameter; the Terraform translator now refuses such a table instead of ignoring the key.
+        kind: action
+        applies_if: "an extension of your own is published or installed as a Terraform module and names a DynamoDB key on a branch without SSEEnabled true"
+        affects: [extension:feature-platform-extension, deployment:terraform]
       - text: Set a Bedrock model in discovery.multi_document.analysis_model_id on a profile that sets it to LambdaHook; such a profile is now refused when multi-document discovery starts, when it is saved, copied or saved as default, and by idp-cli config-validate and config-upload.
         kind: action
         applies_if: "a configuration profile sets discovery.multi_document.analysis_model_id to LambdaHook"
