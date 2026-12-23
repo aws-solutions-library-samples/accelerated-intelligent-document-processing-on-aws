@@ -198,6 +198,7 @@ version, another language parsing the same JSON.
 ## Git Workflow
 - [ ] Branch from `develop` using prefix: `feature/`, `fix/`, `docs/`
 - [ ] Focused, single-issue changes
+- [ ] Every finding against this change's own diff (from the advisory AI review, a nested reviewer, a live test or my own check) is fixed in this PR before it merges, or refuted on the PR with a measurement. Only a defect that pre-dates the diff and lies outside its scope becomes a new issue (see ground rule 7 in [pr-review.md](../pr-review/SKILL.md))
 - [ ] Version bump if needed: `make version V=x.y.z` (PEP 440 compliant)
 
 ### Commit messages and PR descriptions are public and permanent
