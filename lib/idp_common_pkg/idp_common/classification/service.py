@@ -83,6 +83,7 @@ from idp_common.config.schema_constants import (
     TYPE_OBJECT,
     UNCLASSIFIED_CLASS,
     X_AWS_IDP_CLASSIFICATION,
+    X_AWS_IDP_DECISION_MODEL_DESCRIPTION,
     X_AWS_IDP_DOCUMENT_NAME_REGEX,
     X_AWS_IDP_DOCUMENT_TYPE,
     X_AWS_IDP_EXCLUDE_FROM_PROCESSING,
@@ -932,6 +933,9 @@ class ClassificationService:
                     document_page_content_regex=document_page_content_regex,
                     excluded=excluded,
                     exclusion_reason=exclusion_reason,
+                    decision_model_description=(
+                        schema.get(X_AWS_IDP_DECISION_MODEL_DESCRIPTION) or None
+                    ),
                 )
             )
 

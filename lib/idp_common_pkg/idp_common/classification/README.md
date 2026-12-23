@@ -383,7 +383,12 @@ once.
 
 With `section_classification.method: decision_model`,
 `DecisionModelSectionLabeler` (`decision_model_labeler.py`) asks each section one
-`choice` question whose options are the classes and their descriptions. With
+`choice` question whose options are the classes and their descriptions. A class's
+criterion is its `x-aws-idp-decision-model-description`
+(`DocumentType.decision_model_description`) when that is set and not blank, and its
+`description` otherwise; no other reader uses the decision-model description, so the
+LLM prompt and the reporting table descriptions keep the class description (#2040).
+With
 `decision_model.input` `text` or `both` it joins the section's first `max_pages`
 pages into one state (`Page 1:` and its text, then `Page 2:`, and so on).
 

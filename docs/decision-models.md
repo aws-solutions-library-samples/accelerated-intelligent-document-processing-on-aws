@@ -110,6 +110,25 @@ descriptions, so a description is the whole definition of its class. Description
 also count against the model's context window and `max_input_tokens`, so long ones
 leave less room for a section's text.
 
+A decision model does best with short descriptions of what a section's first page
+looks like, each one telling its class apart from the others: on DocSplit sections,
+label accuracy rose from 0.77 with the `docsplit` preset's descriptions to 0.90 with
+one-line visual ones (study SC-12 in
+[Splitting and classification](benchmark-guidance/splitting-and-classification.md)).
+To give the decision model that wording without changing what the LLM prompt, the
+boundary step and the reporting tables read, set the class's
+`x-aws-idp-decision-model-description` (**Decision Model Description** in the
+schema builder). The labeler uses it in place of `description` when it is set and
+falls back to `description` when it is empty:
+
+```yaml
+classes:
+  - $id: letter
+    x-aws-idp-document-type: letter
+    description: Formal correspondence between two parties ...
+    x-aws-idp-decision-model-description: a typed formal letter with a salutation (Dear ...) and a signature
+```
+
 ### 3. Or use it for extraction confidence
 
 Confidence scoring asks whether each extracted value is right. With
