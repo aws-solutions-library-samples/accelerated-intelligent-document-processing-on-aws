@@ -92,6 +92,10 @@ releases:
         kind: action
         applies_if: "Terraform deployments with an external OIDC identity provider, or that install providers from a mirror"
         affects: [deployment:terraform]
+      - text: Upgrade a Terraform deployment from 0.6.15 with CustomerManagedKmsKeyArn as it was (empty), a creation-time choice no update can change; if idp-cli deploy --terraform refuses an adopted resource that no longer exists, find out what happened to it before removing it from state.
+        kind: action
+        applies_if: "Terraform deployments upgrading from a module that used awscc"
+        affects: [deployment:terraform]
       - text: Upgrade OpenTofu to 1.10 or later before deploying or deleting the Terraform module with it; Terraform 1.7 or later is unchanged.
         kind: action
         applies_if: "the Terraform module is deployed with OpenTofu 1.7 to 1.9"

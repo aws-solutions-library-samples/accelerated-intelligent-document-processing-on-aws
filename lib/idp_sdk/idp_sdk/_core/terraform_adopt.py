@@ -129,13 +129,165 @@ def _split(address: str) -> Tuple[str, str, str]:
     return ".".join(parts[:-2]), parts[-2], parts[-1]
 
 
+def target_key_suffix(target: Dict[str, Any], index_key: Any, old: str) -> str:
+    """The instance key an import of ``old`` (whose key is ``index_key``) uses
+    at ``target``, from how the new module keys it (``instanceKind``).
+
+    The old key is an earlier release's, and a resource may have gained ``count``
+    since (the stack KMS key and its alias in 0.7.0 have ``count =
+    local.c_create_stack_kms_key ? 1 : 0``; 0.6.15's awscc ones had none) or lost
+    it, so the old key is not carried over: a ``count`` target is imported at
+    ``[0]`` (a CloudFormation condition renders as ``count = <cond> ? 1 : 0``,
+    so it has no other instance) and a ``single`` one at no key. When the
+    deployment's settings leave a ``count`` target out, ``[0]`` names an instance
+    the configuration does not have and Terraform refuses the plan, which the
+    deploy turns into an explanation and undoes; the old resource is never left
+    out of state (:data:`ADOPTION_TARGET_ABSENT_MARKER`). A ``for_each`` target
+    keeps the old key only when it is a string, the only key ``for_each`` has.
+
+    No published module has ``adoptions`` without ``instanceKind``: the two
+    first ship in the same release. A target without it can come only from a
+    module built from an unreleased development commit, and for that one the
+    old key is carried over, which is wrong wherever the keying changed.
+    """
+    kind = target.get("instanceKind")
+    if kind is None:
+        return _key_suffix(index_key)
+    if kind == "single":
+        return ""
+    if kind == "count":
+        if index_key not in (None, 0):
+            raise IDPConfigurationError(
+                f"cannot adopt {old} as {target['address']}: a counted resource "
+                "of this module has only the instance [0]"
+            )
+        return "[0]"
+    if kind == "for_each":
+        if not isinstance(index_key, str):
+            raise IDPConfigurationError(
+                f"cannot adopt {old} as {target['address']}: that resource is "
+                "keyed with for_each, and the old instance has no string key to "
+                "import it at"
+            )
+        return _key_suffix(index_key)
+    raise IDPConfigurationError(
+        f"cannot adopt {old}: the module names instance kind {kind!r} for "
+        f"{target['address']}, which this version of idp-cli does not know"
+    )
+
+
+#: Terraform's error for an ``import`` block whose ``to`` instance the
+#: configuration does not have: here, a ``count`` target the deployment's
+#: settings leave out (:func:`target_key_suffix`).
+ADOPTION_TARGET_ABSENT_MARKER = "Configuration for import target does not exist"
+
+
+def counted_imports(imports: Iterable[Import]) -> List[str]:
+    """The import addresses with a ``[0]`` (a counted resource, or one in a counted
+    module): the ones a setting can leave out."""
+    return sorted(i.to for i in imports if "[0]" in i.to)
+
+
+def absent_target_message(imports: Iterable[Import]) -> str:
+    """Why a plan that hit :data:`ADOPTION_TARGET_ABSENT_MARKER` was refused."""
+    counted = counted_imports(imports)
+    return (
+        "The plan was refused: an import in "
+        f"{ADOPTION_FILE} names an instance this module's configuration does not "
+        f"have (Terraform: {ADOPTION_TARGET_ABSENT_MARKER!r}). That happens when "
+        "an earlier release's awscc resource is adopted at an address this module "
+        "creates only under some settings, and this deployment's settings leave "
+        "it out. The deploy does not drop the old "
+        "resource out of state or destroy it, because it may hold data (a KMS "
+        "key, for example, encrypts the deployment's data). The deploy puts "
+        "the state back as it was, and logs whether it could. Deploy with the "
+        "settings the earlier release had. For the stack KMS key that means "
+        "CustomerManagedKmsKeyArn empty: it is a creation-time choice no update "
+        "can change. For another resource, change the setting in a later deploy, "
+        "or decide the old resource's fate yourself and remove it from state with "
+        "`terraform state rm` before deploying again; see docs/terraform.md, "
+        "'Upgrading from a module that used awscc'. Imports a setting can "
+        "leave out: " + (", ".join(counted) if counted else "none")
+    )
+
+
+#: Terraform's error for an ``import`` whose object no longer exists: deleted
+#: outside Terraform since the earlier release created it (an email subscription
+#: SNS expired unconfirmed, measured on an upgrade from 0.6.15).
+MISSING_IMPORT_MARKER = "Cannot import non-existent remote object"
+_MISSING_IMPORT = re.compile(
+    re.escape(MISSING_IMPORT_MARKER)
+    + r'\s+While attempting to import an existing object to\s+"([^"]+)"'
+)
+_DIAGNOSTIC_FRAME = re.compile(r"[\u2502\u2577\u2575]")
+
+
+def missing_import_addresses(output: str) -> List[str]:
+    """The ``to`` addresses a plan's output reports as
+    :data:`MISSING_IMPORT_MARKER`, read through Terraform's diagnostic frame and
+    line wrapping (ANSI escapes already removed)."""
+    text = _DIAGNOSTIC_FRAME.sub(" ", output)
+    return sorted(set(_MISSING_IMPORT.findall(text)))
+
+
+class MissingImportObjects(IDPConfigurationError):
+    """A plan refused because adopted objects no longer exist."""
+
+    def __init__(self, addresses: List[str], message: str):
+        super().__init__(message)
+        self.addresses = addresses
+
+
+def keeps_data(address: str, manifest: Dict[str, Any], module_address: str) -> bool:
+    """Whether the module lists the resource at ``address`` (a root address with
+    instance keys) as stateful or retained, the two lists the deploy's plan
+    guard already protects (``statefulAddresses``, ``retainedAddresses``)."""
+    rel = _strip_keys(address)
+    if module_address and rel.startswith(module_address + "."):
+        rel = rel[len(module_address) + 1 :]
+    kept = set(manifest.get("statefulAddresses") or []) | set(
+        manifest.get("retainedAddresses") or []
+    )
+    return rel in kept
+
+
+#: Resource types AWS deletes by itself, and why. An import of one of these whose
+#: object is gone is left out and the resource created anew; every other type's
+#: missing object is refused, since a wrong import id looks the same. Add a type
+#: only when it has been seen to vanish this way.
+VANISHING_TYPES: Dict[str, str] = {
+    "aws_sns_topic_subscription": (
+        "SNS deletes an email subscription that is not confirmed within 48 hours "
+        "(measured on an upgrade from 0.6.15)"
+    ),
+}
+
+
+def vanishes_on_its_own(address: str) -> bool:
+    return _split(_strip_keys(address))[1] in VANISHING_TYPES
+
+
+def drop_imports(directory: Path, addresses: Iterable[str]) -> None:
+    """Remove the ``import`` blocks for ``addresses`` from :data:`ADOPTION_FILE`."""
+    path = Path(directory) / ADOPTION_FILE
+    gone = set(addresses)
+    text = path.read_text()
+    for block in re.finditer(
+        r'import \{\n  to = (\S+)\n  id = ("(?:[^"\\]|\\.)*")\n\}\n\n?', text
+    ):
+        if block.group(1) in gone:
+            text = text.replace(block.group(0), "", 1)
+    path.write_text(text)
+
+
 def _adopt_instances(
     res: Dict[str, Any], targets: List[Dict[str, Any]], from_module_rel: str, where: str
 ) -> List[Adoption]:
     state_module = res.get("module") or ""
     out = []
     for inst in res.get("instances") or []:
-        suffix = _key_suffix(inst.get("index_key"))
+        index_key = inst.get("index_key")
+        suffix = _key_suffix(index_key)
         old = f"{state_module}.{res['type']}.{res['name']}{suffix}"
         attributes = inst.get("attributes") or {}
         adoption = Adoption(old=old)
@@ -146,9 +298,10 @@ def _adopt_instances(
                     f"adoption of {where} names {target['address']} in another "
                     "module, which this version of idp-cli cannot adopt"
                 )
+            to_suffix = target_key_suffix(target, index_key, old)
             adoption.imports.append(
                 Import(
-                    to=f"{state_module}.{to_type}.{to_name}{suffix}",
+                    to=f"{state_module}.{to_type}.{to_name}{to_suffix}",
                     id=fill_import_id(target["importId"], attributes, old),
                 )
             )
@@ -163,8 +316,9 @@ def plan_adoptions(
 
     ``module_address`` is where the root configuration calls the IDP module
     (``module.idp`` for an idp-cli directory). Manifest addresses are relative to
-    it and carry no instance keys; each state instance's own keys (a counted
-    nested module, a counted resource) are carried over to its new addresses.
+    it and carry no instance keys. A counted nested module's key is carried over
+    from the state; a resource's own key comes from how the new module keys the
+    target (:func:`target_key_suffix`), not from the state.
 
     An entry with ``fromPattern`` instead of ``from`` is a fallback for the entry
     whose ``from`` is its ``fallbackFor``: used only when that address is not in
