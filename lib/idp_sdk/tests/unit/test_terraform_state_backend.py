@@ -397,6 +397,27 @@ class TestEnsureStateBackend:
         ]
 
 
+class TestInitialisedBackendType:
+    def _record(self, directory: Path, text: str) -> None:
+        (directory / ".terraform").mkdir()
+        (directory / ".terraform" / tf.LOCAL_STATE_FILE).write_text(text)
+
+    def test_a_backend_the_init_recorded(self, tmp_path):
+        self._record(tmp_path, json.dumps({"backend": {"type": "s3", "config": {}}}))
+        assert tf.initialised_backend_type(tmp_path) == "s3"
+
+    def test_no_init_record_is_the_local_default(self, tmp_path):
+        assert tf.initialised_backend_type(tmp_path) is None
+
+    def test_a_record_without_a_backend_is_the_local_default(self, tmp_path):
+        self._record(tmp_path, json.dumps({"version": 3}))
+        assert tf.initialised_backend_type(tmp_path) is None
+
+    def test_an_unreadable_record_is_the_local_default(self, tmp_path):
+        self._record(tmp_path, "not json")
+        assert tf.initialised_backend_type(tmp_path) is None
+
+
 class TestBackendTf:
     def test_the_backend_block(self):
         text = tf.render_backend_tf(

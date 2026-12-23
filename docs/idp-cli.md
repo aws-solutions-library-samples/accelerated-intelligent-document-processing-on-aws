@@ -1100,6 +1100,50 @@ any `awscc` resource the module no longer has; the plan destroys those through
 
 ---
 
+### `terraform rewrite-dependencies`
+
+Clears the `Error: Cycle` an upgrade's plan can report, for a root configuration **you
+wrote yourself**. `idp-cli deploy --terraform` does the same on its own when its plan
+reports the cycle, so a directory it wrote never needs this.
+
+```bash
+idp-cli terraform rewrite-dependencies --terraform-dir ./infra --apply
+```
+
+Run it after `terraform plan` reports `Error: Cycle` on an upgrade. It reads the
+configuration in `--terraform-dir`, following each module where `terraform init`
+installed it, and the state, and removes the dependencies the state recorded between
+resources the configuration still declares and resources it no longer declares, which
+is what makes the plan order those deletes in a cycle. With `--apply` it first writes
+the state it pulled to `idp-rewrite-dependencies-backup-<timestamp>.tfstate` under
+`~/.idp-cli/terraform-backups/<root directory name>-<hash of its path>/`, readable by
+its owner only and outside `--terraform-dir`, which is often a git repository, and
+then pushes the rewritten state; without, it counts the records and pushes nothing.
+It prints the backup's absolute path. Then plan again. Only recorded dependencies
+change, and the next apply records them again from the configuration;
+`terraform state push -force <backup>` before that apply puts the state back as it
+was. The backup holds every value in the state, secret ones included, so delete it
+once the upgrade has applied.
+
+It refuses, and exits non-zero:
+
+- a `--terraform-dir` that declares no resources, such as the parent of your root
+  directory; pass the directory where you run `terraform plan`;
+- a configuration whose module `terraform init` has not installed;
+- a state that still holds `awscc` resources the module adopts. Run
+  [`terraform adopt-awscc`](#terraform-adopt-awscc) with `--apply` first: rewritten
+  before it, the records of resources about to be adopted would be dropped as if
+  those resources were being deleted. The module's `idp-terraform.json` says which
+  resources it adopts. When the installed module has none, any `awscc` resource
+  the configuration does not declare is refused the same way, and
+  `--awscc-adopted` confirms that the adoption has already run.
+
+It reports nothing to rewrite when no record crosses, in which case the cycle has
+another cause. `--terraform-bin` and `--json` work as for the other commands. See
+[Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
+
+---
+
 ### `terraform migrate-from-genai-idp-terraform`
 
 Moves a deployment of the separate
@@ -1633,7 +1677,7 @@ either case, as it is for the table form. `--format json` is still ignored with
 When using `--include-metering` with `--get-time`, you'll see GB-seconds usage by stage:
 - Assessment, OCR, Classification, Extraction, Summarization
 - Statistics: Average, Median, Min, Max, Std Dev, Total
-- Cost estimates based on AWS Lambda pricing ($0.0000166667 per GB-second)
+- Cost estimates based on the arm64 AWS Lambda price in `us-east-1` ($0.0000133334 per GB-second), since every function in the solution is arm64
 
 **Example Output with Timing:**
 

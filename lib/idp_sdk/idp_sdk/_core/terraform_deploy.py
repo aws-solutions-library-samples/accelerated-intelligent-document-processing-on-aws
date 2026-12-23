@@ -2540,6 +2540,43 @@ def finish_adoption(directory: Path, imports: List[Any]) -> None:
     adopt.remove_adoption_file(directory)
 
 
+def finish_leftovers(runner: "TerraformRunner", directory: Path) -> None:
+    """After a successful apply, remove ``terraform_adopt.LEFTOVER_PROVIDER_FILE``
+    once the state holds no awscc resource (#2890).
+
+    :func:`prepare_adoption` decides about the file before the plan, from the
+    state as it was then, so the apply that destroys the last awscc resource
+    used to leave the file behind until the next deploy, with the directory
+    still declaring the awscc provider. This reads the state again after the
+    apply. The file stays when the state still holds an awscc resource, and
+    when the state cannot be read: the next deploy decides again, and a provider
+    block kept too long is harmless where one removed too early would leave a
+    remaining awscc resource with no provider to destroy it through.
+    """
+    from idp_sdk._core import terraform_adopt as adopt
+
+    if not (Path(directory) / adopt.LEFTOVER_PROVIDER_FILE).exists():
+        return
+    try:
+        state = adopt.raw_state(runner.capture("state", "pull"))
+    except (IDPStackError, ValueError) as error:
+        logger.warning(
+            "Kept %s: the state could not be read after the apply (%s); the next "
+            "deploy removes it once the state holds no awscc resource",
+            adopt.LEFTOVER_PROVIDER_FILE,
+            error,
+        )
+        return
+    if adopt.leftover_awscc_addresses(state, []):
+        return
+    adopt.write_leftover_provider(directory, None)
+    if not (Path(directory) / adopt.LEFTOVER_PROVIDER_FILE).exists():
+        logger.info(
+            "Removed %s: the state holds no awscc resource after the apply",
+            adopt.LEFTOVER_PROVIDER_FILE,
+        )
+
+
 #: The first module whose inline-policy addresses differ from 0.6.15's. An
 #: upgrade from a module before it onto it or past it can finish its apply with
 #: one of a role's inline policies deleted (measured on 0.6.15 to 0.6.16; #2259);
@@ -3273,6 +3310,22 @@ def read_managed_backend(directory: Path) -> Optional[Dict[str, str]]:
     return found
 
 
+def initialised_backend_type(directory: Path) -> Optional[str]:
+    """The backend type ``terraform init`` recorded for ``directory`` in
+    ``.terraform/terraform.tfstate`` (``"s3"``, for a backend the user wrote or
+    idp-cli wrote, or ``"local"`` for a ``backend "local"`` block, whose ``path``
+    may put the state somewhere other than ``terraform.tfstate``); ``None`` when
+    it recorded none, which is the implied local backend."""
+    path = Path(directory) / ".terraform" / LOCAL_STATE_FILE
+    try:
+        recorded = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    backend = recorded.get("backend") if isinstance(recorded, dict) else None
+    kind = backend.get("type") if isinstance(backend, dict) else None
+    return kind if isinstance(kind, str) and kind else None
+
+
 def verify_state_backend(
     directory: Path, region: str, *, s3: Any = None, sts: Any = None
 ) -> Optional[str]:
@@ -3656,18 +3709,37 @@ def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text)
 
 
+def installed_modules(directory: Path) -> Dict[str, Path]:
+    """``{key: directory}`` for every module ``terraform init`` installed for the
+    root configuration in ``directory``, from ``.terraform/modules/modules.json``,
+    keyed as Terraform keys them (``idp``, ``idp.workflowsstack``); empty when
+    there is no such record."""
+    path = Path(directory) / ".terraform" / "modules" / "modules.json"
+    try:
+        modules = json.loads(path.read_text()).get("Modules") or []
+    except (OSError, ValueError, AttributeError):
+        return {}
+    found: Dict[str, Path] = {}
+    for mod in modules:
+        if isinstance(mod, dict) and mod.get("Key") and mod.get("Dir"):
+            found[str(mod["Key"])] = Path(directory) / str(mod["Dir"])
+    return found
+
+
 def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
     """``(declared, forgotten)`` for the root configuration in ``directory``:
     every resource and data source it declares, and every address a ``removed``
     block forgets, as addresses without instance keys
     (``module.idp.module.workflowsstack.aws_lambda_function.x``), following each
-    module call whose source is a local path. ``None`` when a module call names a
-    source that is not a local path: what that module declares is then unknown,
-    and the rewrite must not guess."""
+    module call whose source is a local path, and each other one into the
+    directory ``terraform init`` installed it in (:func:`installed_modules`).
+    ``None`` when a module call is neither: what that module declares is then
+    unknown, and the rewrite must not guess."""
     declared: set = set()
     forgotten: set = set()
+    installed = installed_modules(directory)
 
-    def walk(folder: Path, prefix: str, depth: int) -> bool:
+    def walk(folder: Path, prefix: str, depth: int, key: str = "") -> bool:
         if depth > 16:
             return False
         for tf_file in sorted(folder.glob("*.tf")):
@@ -3680,11 +3752,15 @@ def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
                 forgotten.add(prefix + strip_instance_keys(address))
             for name, body in _MODULE_CALL.findall(text):
                 source = _MODULE_SOURCE.search(body)
-                if not source or not source.group(1).startswith(("./", "../")):
+                child_key = f"{key}.{name}" if key else name
+                if source and source.group(1).startswith(("./", "../")):
+                    child = (folder / source.group(1)).resolve()
+                elif child_key in installed:
+                    child = installed[child_key].resolve()
+                else:
                     return False
-                child = (folder / source.group(1)).resolve()
                 if not child.is_dir() or not walk(
-                    child, f"{prefix}module.{name}.", depth + 1
+                    child, f"{prefix}module.{name}.", depth + 1, child_key
                 ):
                     return False
         return True
@@ -3739,8 +3815,9 @@ def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) ->
     if found is None:
         logger.info(
             "Not rewriting the recorded dependencies: the configuration in %s calls "
-            "a module from a source that is not a local path, so what it declares "
-            "is unknown. If the plan reports a cycle, see docs/terraform.md.",
+            "a module that is neither a local path nor installed by `terraform "
+            "init`, so what it declares is unknown. If the plan reports a cycle, "
+            "see docs/terraform.md.",
             directory,
         )
         return 0
