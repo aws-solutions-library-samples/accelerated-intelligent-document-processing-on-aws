@@ -149,9 +149,19 @@ COUNTER_IDLE_SECONDS = 60
 MAX_CHANGED_FIELDS = 200
 CLAIM_NEXT_ATTEMPTS = 10
 CLAIM_NEXT_TIER_PEEK = 5
+#: How many items of a queue Claim next reads per page after its first read (the
+#: peek), while it looks for candidates in the caller's scope.
+CLAIM_NEXT_SCAN_PAGE = 50
 #: The most pages of a queue Claim next reads to find its candidates, when the items
-#: it reads first are outside the caller's scope.
+#: it reads first are outside the caller's scope: the peek and then up to nine reads
+#: of ``CLAIM_NEXT_SCAN_PAGE`` items.
 CLAIM_NEXT_MAX_PAGES = 10
+#: The most pages one queue listing reads to fill a page, when the items it reads
+#: are outside the caller's scope.
+LIST_MAX_PAGES = 10
+#: An item the caller released (Skip) this recently is offered to them by Claim next
+#: only after every other candidate, so Next item does not hand it straight back.
+RECENT_RELEASE_MS = 15 * 60_000
 #: Draft objects live in the output bucket under the document's review segment.
 DRAFT_KEY_FORMAT = "{doc}/review/drafts/{cycle}/{section}/{revision:06d}.json"
 #: A copy of a section's result as the reviewer saw it, kept when the run after
@@ -881,12 +891,28 @@ class ReviewQueueService:
                 after = keys.position_value(
                     position, "a", keys.SORT_KEY_RE, operation=OP_LIST_QUEUE_ITEMS
                 )
-            items, lek = self.store.query_queue(
-                ref, open_only=claimable, limit=limit, after=after
-            )
-            # A page can be short, or empty with a token: the items outside the
-            # caller's scope are read and left out. The token carries the sort key
-            # of the last item read, sealed, so it reveals neither.
+            # The items outside the caller's scope are read and left out, so the
+            # queue is read on, a bounded number of pages, until the page is full.
+            # A page can still be short, or empty with a token, behind a long run
+            # of such items. The token carries the sort key of the last item read,
+            # sealed, so it reveals neither.
+            items: list[ReviewItemRecord] = []
+            lek: Optional[dict[str, Any]] = None
+            for _ in range(LIST_MAX_PAGES):
+                # Reading no more than the page still lacks keeps every item read
+                # either returned or outside the scope, so the token can resume
+                # after the last one read.
+                read, lek = self.store.query_queue(
+                    ref,
+                    open_only=claimable,
+                    limit=limit - len(items),
+                    after=after,
+                    start_key=lek,
+                )
+                after = None
+                items.extend(i for i in read if self._sees(caller, i))
+                if len(items) >= limit or not lek:
+                    break
             token = None
             if lek and with_token:
                 token = keys.encode_cursor(
@@ -895,10 +921,7 @@ class ReviewQueueService:
                     principal=caller.reviewer_key,
                     listing=listing,
                 )
-            return ReviewItemPage(
-                items=self._views([i for i in items if self._sees(caller, i)], caller),
-                next_token=token,
-            )
+            return ReviewItemPage(items=self._views(items, caller), next_token=token)
         frontier = None
         if cursor:
             position = keys.decode_cursor(
@@ -1255,6 +1278,7 @@ class ReviewQueueService:
         tiers: dict[int, list[QueueRef]] = {}
         for r, priority in refs:
             tiers.setdefault(priority, []).append(r)
+        _, now_ms, _ = self._now()
         attempts = 0
         saw_open = False
         cap_hits = 0
@@ -1262,7 +1286,15 @@ class ReviewQueueService:
             candidates: list[ReviewItemRecord] = []
             for r in tiers[priority]:
                 candidates.extend(self._claimable_peek(caller, r))
-            candidates.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+            # Oldest first, except that an item the caller just skipped goes behind
+            # the others: Skip keeps its enqueue time, so it would be next again.
+            candidates.sort(
+                key=lambda i: (
+                    self._recently_released_by(caller, i, now_ms),
+                    i.enqueued_at_ms,
+                    i.doc_key,
+                )
+            )
             for candidate in candidates:
                 saw_open = True
                 if attempts >= CLAIM_NEXT_ATTEMPTS:
@@ -1291,14 +1323,37 @@ class ReviewQueueService:
         """
         found: list[ReviewItemRecord] = []
         start: Optional[dict] = None
-        for _ in range(CLAIM_NEXT_MAX_PAGES):
+        for page in range(CLAIM_NEXT_MAX_PAGES):
+            # The first read is the peek itself, so a queue whose oldest items are
+            # in scope costs no more than that; the larger reads only follow items
+            # that were left out.
+            limit = CLAIM_NEXT_TIER_PEEK if page == 0 else CLAIM_NEXT_SCAN_PAGE
             items, start = self.store.query_queue(
-                ref, open_only=True, limit=CLAIM_NEXT_TIER_PEEK, start_key=start
+                ref, open_only=True, limit=limit, start_key=start
             )
             found.extend(i for i in items if self._sees(caller, i))
             if len(found) >= CLAIM_NEXT_TIER_PEEK or not start:
                 break
         return found[:CLAIM_NEXT_TIER_PEEK]
+
+    @staticmethod
+    def _recently_released_by(
+        caller: CallerContext, record: ReviewItemRecord, now_ms: int
+    ) -> bool:
+        """Whether the item's latest result is the caller's own release (Skip),
+        recorded within ``RECENT_RELEASE_MS``."""
+        if not record.recorded_results:
+            return False
+        latest = record.recorded_results[-1]
+        if latest.review_result != ReviewResult.RELEASED.value:
+            return False
+        if (latest.reviewed_by or "").lower() != (caller.email or "").lower():
+            return False
+        try:
+            at = datetime.fromisoformat(str(latest.reviewed_at).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return False
+        return now_ms - _ms(at) < RECENT_RELEASE_MS
 
     def _owned_live(
         self, caller: CallerContext, object_key: str, cycle_id: str

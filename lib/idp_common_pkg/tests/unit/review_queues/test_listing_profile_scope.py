@@ -167,6 +167,8 @@ class TestClaimNextTakesOnlyItemsInScope:
     ):
         from idp_common.review_queues import service as service_module
 
+        # A small read page, so the bound is reached without seeding hundreds.
+        monkeypatch.setattr(service_module, "CLAIM_NEXT_SCAN_PAGE", 5)
         for n in range(80):
             _seed(service, f"b{n:02}.pdf", "profile-b")
         reads = []
@@ -485,7 +487,11 @@ class TestPageTokensRevealNothing:
     """A page token names nothing the caller was not returned, and is refused on
     any other listing or for any other caller."""
 
-    def test_one_queue_token_names_no_item_left_out(self, service):
+    def test_one_queue_token_names_no_item_left_out(self, service, monkeypatch):
+        from idp_common.review_queues import service as service_module
+
+        # One read per page, so the page ends on the item left out.
+        monkeypatch.setattr(service_module, "LIST_MAX_PAGES", 1)
         _seed(service, "first-a0.pdf", "profile-a")
         _seed(service, "first-out.pdf", "profile-b")  # read last, left out
         _seed(service, "first-a1.pdf", "profile-a")

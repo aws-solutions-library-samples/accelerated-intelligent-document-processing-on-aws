@@ -72,6 +72,10 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class BulkJobGone(Exception):
+    """The job's META row is gone (the job was deleted) while its worker ran."""
+
+
 def _condition_failed(exc: BaseException) -> bool:
     from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED
 
@@ -225,7 +229,11 @@ class BulkJobStore:
         *,
         expires_after: Optional[int] = None,
     ) -> bool:
-        """Put one document's result (once) and count it; ``False`` if already there."""
+        """Put one document's result (once) and count it; ``False`` if already there.
+
+        Raises ``BulkJobGone`` when the job's META row no longer exists, rather than
+        counting into a new META row that holds only the counts.
+        """
         meta_pk = keys.bulk_job_pk(job_id)
         item = {
             "PK": meta_pk,
@@ -249,28 +257,35 @@ class BulkJobStore:
             if _condition_failed(e):
                 return False
             raise
-        self.client.update_item(
-            keys.bulk_job_key(job_id),
+        self._add(
+            job_id,
             "ADD #p :one, #c.#o :one",
-            expression_attribute_names={
-                "#p": "Processed",
-                "#c": "Counts",
-                "#o": result.outcome.value,
-            },
-            expression_attribute_values={":one": 1},
-            return_values="NONE",
+            {"#p": "Processed", "#c": "Counts", "#o": result.outcome.value},
+            {":one": 1},
         )
         return True
 
     def add_total(self, job_id: str, n: int) -> None:
         if n:
+            self._add(job_id, "ADD #t :n", {"#t": "Total"}, {":n": n})
+
+    def _add(
+        self, job_id: str, expression: str, names: dict[str, str], values: dict
+    ) -> None:
+        """An ``ADD`` to an existing META row; ``BulkJobGone`` when it is gone."""
+        try:
             self.client.update_item(
                 keys.bulk_job_key(job_id),
-                "ADD #t :n",
-                expression_attribute_names={"#t": "Total"},
-                expression_attribute_values={":n": n},
+                expression,
+                expression_attribute_names=names,
+                expression_attribute_values=values,
                 return_values="NONE",
+                condition_expression="attribute_exists(PK)",
             )
+        except Exception as e:
+            if _condition_failed(e):
+                raise BulkJobGone(job_id) from None
+            raise
 
     # ---- results and listings
 
@@ -889,6 +904,10 @@ class BulkSkipService:
             raise ReviewValidationError(
                 "JOB_ACTIVE", "cancel the job, or wait for it to finish, first"
             )
+        # Release is conditional on this job id, so it frees the lock only if this
+        # job still holds it: a cancelled job holds it until its worker next runs,
+        # and a deleted job's worker stops at its next write.
+        self.jobs.release_lock(job_id)
         logger.info("event=bulk_job_deleted")
         return True
 
@@ -1019,6 +1038,8 @@ class BulkSkipService:
         stale wake-up)."""
         meta = self.jobs.get(job_id)
         if meta is None:
+            # Deleted (only a finished job can be): free a lock it still holds.
+            self.jobs.release_lock(job_id)
             return None
         if meta.get("Status") in {s.value for s in FINAL_JOB_STATUSES}:
             if meta.get("Status") == JobStatus.CANCELLED.value:
@@ -1031,6 +1052,9 @@ class BulkSkipService:
             return None
         now = self.clock()
         if not self.jobs.acquire_lock(job_id, int(now.timestamp() * 1000)):
+            # Waiting behind another job is progress, not a stall: the heartbeat
+            # keeps a queued job from reading as stalled while it waits its turn.
+            self._heartbeat(job_id)
             return DEFER_SECONDS
         if meta.get("Status") == JobStatus.QUEUED.value:
             # Conditional, so a job cancelled while queued is not restarted.
@@ -1062,13 +1086,31 @@ class BulkSkipService:
         if caller is None:
             self.fail_job(job_id, "scope_revoked")
             return None
+        try:
+            return self._run_pages(job_id, meta, caller, remaining_seconds)
+        except BulkJobGone:
+            logger.info("event=bulk_job_stopped_deleted")
+            self.jobs.release_lock(job_id)
+            return None
+
+    def _run_pages(
+        self,
+        job_id: str,
+        meta: dict[str, Any],
+        caller: ReviewCaller,
+        remaining_seconds: Callable[[], float],
+    ) -> Optional[int]:
+        """The page loop of ``run_job_step``, once the job holds the lock."""
         deps = self._deps()
         resubmits = 0
         while remaining_seconds() > WORKER_RESERVE_SECONDS:
             if self.queue_depth is not None and self.queue_depth() >= self.pacing_cap:
                 self._heartbeat(job_id)
                 return DEFER_SECONDS
-            meta = self.jobs.get(job_id) or meta
+            current = self.jobs.get(job_id)
+            if current is None:
+                raise BulkJobGone(job_id)
+            meta = current
             if meta.get("Status") == JobStatus.CANCELLED.value:
                 logger.info("event=bulk_job_stopped_cancelled")
                 self.jobs.release_lock(job_id)
@@ -1156,6 +1198,8 @@ class BulkSkipService:
                 names={"#np": "NextPage"},
                 values={":p": page},
             ):
+                if self.jobs.get(job_id) is None:
+                    raise BulkJobGone(job_id)
                 logger.info("event=bulk_job_page_raced")
                 return None
             self.jobs.acquire_lock(job_id, int(self.clock().timestamp() * 1000))

@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Who works a queue, and an Annotator taking work from it (My Work › Queues).
+"""Who works a queue, and an Annotator taking work from it (Home › Queues).
 
 A queue is worked by the Annotators listed on it (an empty list means none; Admins
 work every queue). A listed Annotator claims an item, which assigns it to them with
@@ -112,7 +112,7 @@ class TestProductionClaims:
         assert record.lease_expires_at_ms is not None and record.sweep_at_ms is not None
         assert record.lease_expires_at_ms > before + 365 * 24 * 3600 * 1000
         assert before + 29 * 60_000 < record.sweep_at_ms < before + 31 * 60_000
-        # It is in the Annotator's own work (My Work › Tasks).
+        # It is in the Annotator's own work (Home › Tasks).
         mine = service.list_my_work(_annotator(), limit=10, cursor=None)
         assert [i.object_key for i in mine.items] == ["a.pdf"]
 
@@ -153,6 +153,88 @@ class TestProductionClaims:
         )
         with pytest.raises(ReviewAccessDenied):
             service.get_item_detail(_annotator(), "d.pdf")
+
+
+def _seed_at(service, doc_key, queue, enqueued_ms, profile="default"):
+    record = ReviewItemRecord(
+        doc_key=doc_key,
+        cycle_id="0" * 21,
+        profile=profile,
+        queue=queue,
+        state="OPEN",
+        enqueued_at="2026-10-16T00:00:00Z",
+        enqueued_at_ms=enqueued_ms,
+        sections=["1"],
+    )
+    service.store.client.put_item(item_to_dynamo(record))
+
+
+def _scoped(profile):
+    return CallerContext(
+        reviewer_key=ANN,
+        email=ANN,
+        groups=frozenset({"Annotator"}),
+        allowed_versions=[profile],
+    )
+
+
+@pytest.mark.unit
+class TestNextItem:
+    def test_next_item_does_not_hand_back_the_item_just_skipped(
+        self, directory, review_table
+    ):
+        service = _service(directory, review_table)
+        base = int(time.time() * 1000) - 60_000
+        _seed_at(service, "old.pdf", "listed", base)
+        _seed_at(service, "new.pdf", "listed", base + 1_000)
+
+        first = service.claim_next(_annotator())
+        assert first.item is not None and first.item.object_key == "old.pdf"
+        service.release(_annotator(), "old.pdf", "0" * 21, "Out of time")
+
+        # Skip keeps the item's enqueue time, so it would be the oldest again.
+        second = service.claim_next(_annotator())
+        assert second.item is not None and second.item.object_key == "new.pdf"
+
+    def test_a_skipped_item_is_still_offered_when_it_is_the_only_one(
+        self, directory, review_table
+    ):
+        service = _service(directory, review_table)
+        _seed_at(service, "only.pdf", "listed", int(time.time() * 1000))
+        service.claim_next(_annotator())
+        service.release(_annotator(), "only.pdf", "0" * 21, "Out of time")
+
+        again = service.claim_next(_annotator())
+        assert again.item is not None and again.item.object_key == "only.pdf"
+
+    def test_a_scoped_annotator_reaches_their_item_behind_another_profiles_backlog(
+        self, directory, review_table
+    ):
+        service = _service(directory, review_table)
+        base = int(time.time() * 1000) - 600_000
+        for i in range(60):
+            _seed_at(service, f"other/{i:02d}.pdf", "listed", base + i, "other")
+        _seed_at(service, "mine.pdf", "listed", base + 100, "claims")
+
+        got = service.claim_next(_scoped("claims"))
+        assert got.item is not None and got.item.object_key == "mine.pdf"
+
+    def test_a_queue_page_is_filled_past_items_outside_the_scope(
+        self, directory, review_table
+    ):
+        service = _service(directory, review_table)
+        base = int(time.time() * 1000) - 600_000
+        for i in range(5):
+            _seed_at(service, f"other/{i}.pdf", "listed", base + i, "other")
+        _seed_at(service, "mine-1.pdf", "listed", base + 10, "claims")
+        _seed_at(service, "mine-2.pdf", "listed", base + 11, "claims")
+        refs = service._caller_refs(_scoped("claims"), None)
+        ref = next(r for r, _ in refs if r.queue == "listed")
+
+        page = service.list_queue_items(
+            _scoped("claims"), ref, claimable=False, limit=2, cursor=None
+        )
+        assert [i.object_key for i in page.items] == ["mine-1.pdf", "mine-2.pdf"]
 
 
 @pytest.fixture
