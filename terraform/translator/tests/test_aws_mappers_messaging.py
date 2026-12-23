@@ -390,6 +390,7 @@ def test_generated_secret_is_generated_once_and_never_regenerated(vendored):
         assert f"{kind} = true" in gen
         assert f"min_{kind} = 1" in gen
     assert "min_special" not in gen
+    assert "keepers = { secret = aws_secretsmanager_secret.generated.arn }" in gen
     version = block(out, 'resource "aws_secretsmanager_secret_version" "generated"')
     assert "secret_string = random_password.generated_value.result" in version
     assert f'version_stages = ["{SEED_STAGE}"]' in version

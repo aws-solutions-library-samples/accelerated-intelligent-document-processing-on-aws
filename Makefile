@@ -825,8 +825,8 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # and a probe a template rule must refuse. That evaluates what validate leaves
 # unknown: count/for_each, parameter-keyed lookups, variable validations and the
 # template's rules (rules.tf). A real `terraform plan` cannot run offline, because
-# the module's aws_caller_identity and aws_secretsmanager_random_password data
-# sources call AWS even with -refresh=false and every skip_* provider setting; a
+# the module's aws_caller_identity data source calls AWS
+# even with -refresh=false and every skip_* provider setting; a
 # mock plan does not run the real provider's own plan logic. OpenTofu is not
 # planned because its mocks fill computed attributes with random strings at plan
 # time, which the provider's validators reject. Nothing it runs reaches AWS, so

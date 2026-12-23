@@ -531,5 +531,6 @@ def test_the_real_checkout_lock_is_what_a_publish_reads(tmp_path):
     pins = terraform_tools.read_pins(copy)
     assert [a.mirror_path for a in pins.providers] == [
         "registry.terraform.io/hashicorp/aws/terraform-provider-aws_6.72.0_linux_arm64.zip",
+        "registry.terraform.io/hashicorp/random/terraform-provider-random_3.9.1_linux_arm64.zip",
         "registry.terraform.io/hashicorp/time/terraform-provider-time_0.14.2_linux_arm64.zip",
     ]

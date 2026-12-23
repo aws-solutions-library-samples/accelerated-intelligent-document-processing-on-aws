@@ -1961,6 +1961,12 @@ CloudFormation deployment of the same version, but these things differ:
   wildcard names that API. This applies to the workflows stack's IAM-authorized API and
   to a private (`ApiGatewayVisibility=PRIVATE`) API.
 
+- The external OIDC identity provider's client secret is read from Secrets Manager
+  (its `AWSCURRENT` version) at every plan, so a client secret you rotate there
+  reaches the identity provider at the next apply. A CloudFormation stack reads it
+  only when the custom resource that resolves it is updated. See
+  [Secret values in plan and apply output](#secret-values-in-plan-and-apply-output).
+
 - The web UI client writes the refresh token's lifetime in hours with every unit
   named (720 hours by default), where CloudFormation's client holds 30 with no units:
   the same 30 days. The provider cannot hold a units block under a condition without

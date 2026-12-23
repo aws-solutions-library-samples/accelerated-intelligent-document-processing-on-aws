@@ -234,7 +234,7 @@ class SourceRead:
 # prints it when the invocation is updated, replaced or destroyed. A GetAtt of one
 # of these attributes reads the value from where the handler reads it, through a
 # data source whose attribute the provider marks sensitive, instead of the result.
-# (custom type, attribute) -> read. terraform/translator/tests/test_translate.py ties
+# (custom type, attribute) -> read. tests/test_offline_templates.py (translator) ties
 # each entry to a handler that answers NoEcho.
 NO_ECHO_CUSTOM_READS: dict[tuple[str, str], SourceRead] = {
     # src/lambda/resolve_oidc_client_secret answers GetSecretValue's SecretString

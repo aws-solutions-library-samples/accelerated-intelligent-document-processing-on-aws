@@ -427,10 +427,16 @@ class SecretMapper:
                 )
             source = f"{plan.name}_value"
             gen = random_password_lines(given, f"{plan.logical_id}.{kind}")
+            # A replaced secret gets a new value, as CloudFormation generates one
+            # for the new secret, rather than the value of the one it replaced.
+            keepers = [
+                "keepers = { secret = "
+                f"aws_secretsmanager_secret.{plan.name}{idx}.arn }}"
+            ]
             out.append(
                 hcl.block(
                     f'resource "random_password" "{source}"',
-                    count + gen,
+                    count + gen + keepers,
                 )
             )
             body.append(f"secret_string = random_password.{source}{idx}.result")
